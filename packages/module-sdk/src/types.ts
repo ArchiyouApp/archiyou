@@ -136,8 +136,8 @@ export interface AyModuleManifest {
      *
      * A normal module is loaded only when the script declares it, so that nothing is
      * fetched by accident and the dependency is written where a reader looks for it. A
-     * standard module is one the engine itself leans on (core's `make.products()` opens
-     * its sheets with cloudcalc) and that every script should be able to use as it uses
+     * standard module is one the engine itself leans on (core's `make.offer()` opens
+     * the offer template with cloudcalc) and that every script should be able to use as it uses
      * `calc`. The runner then loads it for a run that names its global, or that uses a
      * core feature which needs it (core's STANDARD_MODULE_USES), still before the run
      * and still only then: a script that never touches it pays nothing. `$module()`
@@ -280,8 +280,10 @@ export interface AyModuleWarmContext {
 /** A kind of content a module can ask the app for. 'google-sheet' is a Google
  *  Sheet as an .xlsx export. 'google-sheet-copy' is a copy of one in Google Drive
  *  that the app makes with the user's key (see AyGoogleSheetCopy): the run asks for
- *  it, the app makes it, and the next run gets its address. */
-export type AyContentKind = 'google-sheet' | 'google-sheet-copy';
+ *  it, the app makes it, and the next run gets its address. 'make-db' is a snapshot
+ *  of the product sheet that the server keeps (core's make/db), as JSON: its id is
+ *  a version ('2026-11-24.1') or 'latest'. */
+export type AyContentKind = 'google-sheet' | 'google-sheet-copy' | 'make-db';
 
 /** Content the app fetched BEFORE the run and hands to modules through warm().
  *
@@ -318,8 +320,9 @@ export interface AyContentNeed {
     id: string;
     /** The key the script named for it (`{ key: 'urbuild' }`), if any. A name. */
     key?: string;
-    /** 'open': the script asked for it. 'import': content it opened refers to it. */
-    reason?: 'open' | 'import';
+    /** 'open': the script asked for it. 'import': content it opened refers to it.
+     *  'make.db': the script reckons with the make database. */
+    reason?: 'open' | 'import' | 'make.db';
     /** For a 'google-sheet-copy': the copy to make. */
     copy?: AyGoogleSheetCopy;
 }

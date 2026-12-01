@@ -18,6 +18,8 @@
     "admin:import-cadscripts": "tsx src/admin/import-cadscripts.ts",
     "admin:migrate-sqlite": "tsx src/admin/migrate-sqlite-to-pg.ts",
     "admin:modules": "tsx src/admin/modules.admin.ts",
+    "admin:makedb": "tsx src/admin/makedb.admin.ts",
+    "admin:components": "tsx src/admin/components.admin.ts",
     "admin:translations": "tsx src/admin/translations.admin.ts",
     "admin:users": "tsx src/admin/users.admin.ts",
     "admin:signals": "tsx src/admin/signals.admin.ts",

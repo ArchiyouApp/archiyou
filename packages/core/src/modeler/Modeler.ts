@@ -85,10 +85,11 @@ import { SceneNodeGraphNode, isPointLike } from "@archiyou/meshup";
 import { Layouter, copyShapeDetached } from "./Layouter";
 import { GLTFBuilder } from "../GLTFBuilder";
 import { Animator, animationNamesFor } from "../animator/Animator";
-import { Make } from './Make';
+import { Make } from '../make/Make';
 import { brepShapeToMeshup, meshupShapeToBrep, isBrepShape, DEFAULT_MESHING_QUALITY } from './brep/toMeshup';
 
 import { systemOfUnit, MM_PER_UNIT } from '../units/UnitConverter';
+import { isMeshSolid } from './meshSolid';
 
 // Union classes that combine meshup and brep
 type PointLike = meshup.PointLike // only use one
@@ -156,7 +157,9 @@ export class Modeler
      *  user can access them with modeler.make.wall()  */
     setMake()
     {
-        this._make = new Make(this);
+        // one Make per Modeler: the script's `make` and what shapes reach through their modeler
+        // (shape.product()) must be the same; a new run only resets what Make keeps per run
+        this._make ??= new Make(this);
         this._make.setArchiyou(this._modules);
     }
 
@@ -1403,7 +1406,7 @@ export class Modeler
     private _sceneMeshes(method: string): Array<any>
     {
         const meshes = this._exportScene().shapes().toArray()
-            .filter((s:any) => s?.type === 'Mesh') as Array<any>
+            .filter((s:any) => isMeshSolid(s)) as Array<any>
 
         if (meshes.length === 0)
         {

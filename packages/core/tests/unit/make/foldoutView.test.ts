@@ -12,8 +12,8 @@ import { MaterialManager } from '../../../src/materials/MaterialManager'
 import type { ArchiyouModules } from '../../../src/types'
 import {
     FOLDOUT_SIDES, convexHull, foldoutPlacement, outermostAt, projectableCoordinates, projectionLine, rotateSheetPoint,
-} from '../../../src/modeler/foldoutView'
-import type { FoldoutSide, SheetPoint, SheetSegment } from '../../../src/modeler/foldoutView'
+} from '../../../src/make/build/foldoutView'
+import type { FoldoutSide, SheetPoint, SheetSegment } from '../../../src/make/build/foldoutView'
 
 let modeler: Modeler
 let annotator: Annotator
@@ -34,7 +34,7 @@ const BASE = { x: 2000, y: 1000, z: 500 }
 const TOWER = { x: 400, y: 300, z: 1500 }
 function model(): any
 {
-    modeler.scene().clear?.()
+    (modeler.scene() as any).clear?.()
     const base = modeler.boxBetween([0, 0, 0], [BASE.x, BASE.y, BASE.z]) as any
     const tower = modeler.boxBetween([0, 0, 0], [TOWER.x, TOWER.y, TOWER.z]) as any
     return modeler.collection(base, tower)

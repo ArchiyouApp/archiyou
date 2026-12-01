@@ -54,6 +54,8 @@ interface RunOptions
 {
     file: string;
     code: string;
+    /** A .json file: the script as the server keeps it (code, params, presets) */
+    stored?: Record<string, any>;
     params: Record<string, any>;
     kernel: 'mesh' | 'brep';
     views: Array<ViewSpec>;
@@ -65,6 +67,8 @@ interface RunOptions
     pipelines: Array<PipelineSpec>;   // pipelines whose output is written to outDir
     outDir: string | null;   // null: write no files (sweep, eval)
     modules: Array<string>;  // directories with script modules, for $module()
+    makedb?: string;         // a snapshot of the make database (makedb-<version>.json), for make.db()
+    components?: Array<string>; // folders whose .js files are the components $component('./name') finds
     verbose: boolean;
 }
 
@@ -145,6 +149,47 @@ async function loadRunner(verbose: boolean, moduleDirs: Array<string>): Promise<
     return runner;
 }
 
+/** The engine for another command: the runner, core, and the modules it can load */
+export async function engine(verbose: boolean, dirs: Array<string>): Promise<{ runner: any; core: any; catalog: Array<any> }>
+{
+    const r = await loadRunner(verbose, dirs);
+    return { runner: r, core, catalog };
+}
+
+//// COMPONENTS ////
+
+/** The scripts of the folders as $component('./name') and $component('name') find them, by their
+ *  file name: a .js file is the code, a .json file a script as the server keeps it (code, params,
+ *  presets), which wins. The script's own folder first, then the folders given with --components. */
+export function linkComponents(r: any, folders: Array<string>): Array<string>
+{
+    const scripts = new Map<string, any>();
+    folders.filter(existsSync).forEach(folder => readdirSync(folder).filter(f => f.endsWith('.js')).forEach(f =>
+    {
+        scripts.set(basename(f, '.js').toLowerCase(), core.Script.fromData({ name: basename(f, '.js'), code: readFileSync(join(folder, f), 'utf8') }));
+    }));
+    folders.filter(existsSync).forEach(folder => readdirSync(folder).filter(f => f.endsWith('.json')).forEach(f =>
+    {
+        const data = JSON.parse(readFileSync(join(folder, f), 'utf8'));
+        if (typeof data?.code === 'string') { scripts.set(basename(f, '.json').toLowerCase(), core.Script.fromData({ name: basename(f, '.json'), ...data })); }
+    }));
+    r.linkComponentScripts([...scripts.values()].filter(Boolean));
+    return [...scripts.keys()];
+}
+
+//// MAKE DATABASE ////
+
+/** A snapshot of the make database as the run's content: under its own version and as the latest */
+export function makeDbContent(file: string | undefined): Record<string, any>
+{
+    if (!file) { return {}; }
+    if (!existsSync(file)) { throw new Error(`--makedb: no such file ${file}`); }
+    const bytes = readFileSync(file);
+    const version = String(JSON.parse(bytes.toString('utf8'))?.version ?? '');
+    const item = (id: string) => ({ kind: 'make-db', id, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), version, via: 'public' });
+    return { 'make-db:latest': item('latest'), ...(version ? { [`make-db:${version}`]: item(version) } : {}) };
+}
+
 //// GOOGLE SHEETS ////
 
 const sheets = new Map<string, Promise<any>>();
@@ -181,7 +226,7 @@ async function publicSheets(ids: Array<string>): Promise<Record<string, any>>
 interface LocalModule { entry: any; bundle: string | null }
 
 /** --modules, else the modules checkout next to the engine when run from this repo */
-function moduleDirs(args: Args): Array<string>
+export function moduleDirs(args: Args): Array<string>
 {
     const given = (args.values.modules ?? []).map(userPath);
     const missing = given.find(dir => !existsSync(dir));
@@ -231,10 +276,11 @@ async function runOnce(o: RunOptions): Promise<RunResult>
 {
     const r = await loadRunner(o.verbose, o.modules);
     const name = basename(o.file, extname(o.file));
+    linkComponents(r, [...(o.components ?? []), dirname(o.file)].reverse());
     const started = performance.now();
     const execute = (content: Record<string, any>) => quiet(o.verbose, () => r.execute({
         kernel: o.kernel,
-        script: { name, code: o.code },
+        script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code },
         params: o.params,
         modules: catalog,
         content,
@@ -245,7 +291,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     }));
     // The public Google Sheets the script reads, as the server does: those its code names before
     // the run, and when it still stops for one (named some other way), that one and the run again
-    let content = await publicSheets(core.scanContentNeeds(o.code).map((n: any) => n.id));
+    let content = { ...await publicSheets(core.scanContentNeeds(o.code).filter((n: any) => n.kind === 'google-sheet').map((n: any) => n.id)), ...makeDbContent(o.makedb) };
     let res: any = await execute(content);
     const missing = (res.needs?.content ?? []).filter((n: any) => n.kind === 'google-sheet' && !content[`google-sheet:${n.id}`]).map((n: any) => n.id);
     if (missing.length)
@@ -449,11 +495,13 @@ function sharedVolume(a: any, b: any): number
     try
     {
         // intersection() adds its result to the scene. A mesh result is detached with tmp(); brep's
-        // _intersection() is a variant that never adds it. Not for meshes: Mesh._intersection()
-        // REPLACES the mesh by the shared volume, and every later check would see that instead
-        const shared = a.type === 'Mesh' ? a.intersection(b) : a._intersection(b);
+        // _intersection() is a variant that never adds it. Not for meshes: Solid._intersection()
+        // REPLACES the solid by the shared volume, and every later check would see that instead.
+        // A mesh solid by its class: its type is 'Solid', as a brep solid's is
+        const mesh = core.isMeshSolid(a);
+        const shared = mesh ? a.intersection(b) : a._intersection(b);
         const volume = Math.abs(shared?.volume?.() ?? 0);
-        if (a.type === 'Mesh') { shared?.tmp?.(); }
+        if (mesh) { shared?.tmp?.(); }
         return volume;
     }
     catch
@@ -859,7 +907,10 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
     if (kernel !== 'mesh' && kernel !== 'brep') { throw new Error(`--kernel is mesh or brep, got "${kernel}"`); }
     return {
         file,
-        code: readFileSync(file, 'utf8'),
+        // a .json file is a script as the server keeps it (pnpm admin:components export): its code with its params
+        ...(extname(file) === '.json'
+            ? (() => { const stored = JSON.parse(readFileSync(file, 'utf8')); return { code: String(stored.code ?? ''), stored }; })()
+            : { code: readFileSync(file, 'utf8') }),
         params: paramValues(args.values.param),
         kernel,
         views: parseViews(args.values.views?.[0] ?? DEFAULT_VIEWS),
@@ -871,11 +922,13 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
         pipelines: (args.values.pipeline ?? []).map(parsePipeline),
         outDir,
         modules: moduleDirs(args),
+        makedb: args.values.makedb?.[0] ? userPath(args.values.makedb[0]) : undefined,
+        components: (args.values.components ?? []).map(userPath),
         verbose: args.bools.has('verbose'),
     };
 }
 
-function scriptFile(args: Args, usage: string): string | null
+export function scriptFile(args: Args, usage: string): string | null
 {
     const file = args.positional[0];
     if (!file) { fail(`usage: ${usage}`); return null; }
@@ -946,7 +999,7 @@ export async function animate(args: Args): Promise<number>
     const name = basename(file, extname(file));
     const started = performance.now();
     const exec = (params: Record<string, any>, path: string): Promise<any> => quiet(o.verbose, () => r.execute({
-        kernel: o.kernel, script: { name, code: o.code }, params, modules: catalog, outputs: [path], messages: ['user', 'warn'],
+        kernel: o.kernel, script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code }, params, modules: catalog, outputs: [path], messages: ['user', 'warn'],
     }));
     const glbOf = (res: any): Uint8Array =>
     {

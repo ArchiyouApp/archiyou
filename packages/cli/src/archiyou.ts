@@ -18,7 +18,8 @@ import { api, docs, examples } from './lookup';
 const USAGE = `archiyou <command>
 
   init                      put the Archiyou skill in this project (.agents/ and .claude/, AGENTS.md)
-  run <file.js>             run a script: summary on stdout, model.glb and views.png in --out
+  run <file.js|.json>       run a script (a .json: as the server keeps it, with its params);
+                            summary on stdout, model.glb and views.png in --out
       -p NAME=value           a parameter value (repeatable)
       --views iso,front,cam:x,y,z   the sheet's views (default iso,front,right,top; none for no views;
                               around: eight directions, to find the one that matches a photo)
@@ -30,6 +31,9 @@ const USAGE = `archiyou <command>
                               to --out as <name>.<format>; default dxf (repeatable)
       --clash                 list parts that share volume (touching does not count)
       --check <inventory.json>  compare the parts with an inventory (counts, axes, floor, relations)
+      --makedb <file.json>    a snapshot of the make database for make.db() (archiyou makedb)
+      --components <dir>      .js files that $component('./name') finds by file name; the script's
+                              own folder always (repeatable; these come before it)
       --kernel mesh|brep      default mesh
       --modules <dir>         script modules for $module(): a module directory, or one that holds
                               them (repeatable; client modules, built to bundle.js or dist/bundle.js;
@@ -44,6 +48,18 @@ const USAGE = `archiyou <command>
   animate <file.js>         the model as a GLB with one of its animations (--animation name;
                             default the first parameter sweep), a sweep run once per frame
                             and merged into one clip; takes -p, --kernel, --modules, --out file.glb
+  components <file.js|.json>  the variants of a component script (its presets) as rows of its
+                            product sheet's componenten tab: products, work, costs and Rc; a .json
+                            is a library script (pnpm admin:components export, in apps/server)
+      --makedb <file.json>    the make database to reckon with (archiyou makedb)
+      --sheet <url>           the sheet to write to; default the one the snapshot was made from
+      --components <dir>      component scripts it uses, as for run (repeatable)
+      --preset <name>         only this preset (repeatable; default all)
+      --write                 write them to the sheet's tab componenten, each replacing its rows
+      --json                  everything as JSON
+  makedb --sheet <url>      a snapshot of the product sheet for the make database (make.db()):
+                            its tables and settings, checked, as makedb-<version>.json in --out
+                            (read with GOOGLE_SERVICE_ACCOUNT); exit 1 and no file on errors
   api <name>                the API reference: a function, Class.member, or a class's members
   docs [topic]              the guide and tutorials, as Markdown
   examples [name]           example scripts
@@ -129,6 +145,8 @@ async function main(argv: Array<string>): Promise<number>
         case 'animate': return (await import('./run')).animate(args);
         case 'eval': return (await import('./run')).evaluate(args);
         case 'mark': return (await import('./run')).markPhoto(args);
+        case 'components': return (await import('./components')).components(args);
+        case 'makedb': return (await import('./makedb')).makedb(args);
         case 'api': return api(args.positional.join(' ') || undefined);
         case 'docs': return docs(args.positional.join(' ') || undefined);
         case 'examples': return examples(args.positional[0]);

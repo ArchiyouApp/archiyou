@@ -41,9 +41,10 @@ const ENTRY_POINTS = [
     'src/docs/Docs.ts',
     'src/docs/Document.ts',
     'src/calc/Calc.ts',
-    'src/modeler/Make.ts',
+    'src/make/Make.ts',
     'src/materials/MaterialManager.ts',
-    'src/products/ProductManager.ts',
+    'src/make/estimate/Estimate.ts',
+    'src/make/offer/Offer.ts',
     'src/execution/ParamManager.ts',
     'src/interaction/Handle.ts',
     'src/animator/Animator.ts',
@@ -54,9 +55,9 @@ const ENTRY_POINTS = [
 
 /** Classes (and interfaces) documented with their members, in reference order */
 const CLASSES = [
-    'Mesh', 'Curve', 'Polygon', 'ShapeCollection', 'SceneNode', 'Sketch',
+    'Solid', 'Curve', 'Polygon', 'ShapeCollection', 'SceneNode', 'Sketch',
     'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox',
-    'Docs', 'Document', 'Calc', 'Make', 'ProductManager', 'MaterialManager',
+    'Docs', 'Document', 'Calc', 'Make', 'Estimate', 'Offer', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
     'Animator', 'Animation', 'Styler',
 ]
@@ -77,7 +78,7 @@ export interface ApiParam
 
 export interface ApiEntry
 {
-    /** 'box', 'Mesh', 'Mesh.move', '$component' */
+    /** 'box', 'Solid', 'Solid.move', '$component' */
     id: string
     name: string
     /** Class the member belongs to; absent for globals and classes */

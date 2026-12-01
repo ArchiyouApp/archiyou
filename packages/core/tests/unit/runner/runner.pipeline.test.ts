@@ -291,7 +291,7 @@ describe('Runner pipelines', () =>
         const scope = runner.getScope('default')
         expect(scope.model.length).toBe(1)
         expect(scope.cut.length).toBeGreaterThan(0)
-        expect(scope.cut.toArray().every((s: any) => s.type !== 'Mesh')).toBe(true) // the drawing, not the box
+        expect(scope.cut.toArray().every((s: any) => s.type !== 'Solid')).toBe(true) // the drawing, not the box
         expect(scope.cutDocs.map((d: any) => d._name)).toEqual(['cutsheet'])
 
         const missing = await run(`$component('./panel').pipeline('nope').model();`, ['default/model/glb'])

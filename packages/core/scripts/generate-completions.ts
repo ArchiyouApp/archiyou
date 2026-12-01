@@ -19,7 +19,7 @@
  *   src/modeler/Modeler.ts            → modelerFunctions
  *   src/modeler/shapeAnnotations.ts   → annotation methods per augmented meshup class
  *   ../meshup/src/Shape.ts            → shared transform/info methods
- *   ../meshup/src/Mesh.ts             → Mesh members
+ *   ../meshup/src/Solid.ts            → Solid members (Mesh is its old name, an alias)
  *   ../meshup/src/Curve.ts            → Curve members
  *   ../meshup/src/Polygon.ts          → Polygon members (plane(), planeBetween())
  *   ../meshup/src/ShapeCollection.ts  → ShapeCollection members
@@ -33,8 +33,9 @@
  *   src/interaction/Handle.ts         → Handle members (what $handle() returns)
  *   src/docs/Docs.ts                  → Docs members (the `doc` global)
  *   src/docs/Document.ts              → Document members (what doc.create() and the chain return)
- *   src/modeler/Make.ts               → Make members (the `make` global)
- *   src/products/ProductManager.ts    → ProductManager members (what make.products() returns)
+ *   src/make/Make.ts                  → Make members (the `make` global)
+ *   src/make/estimate/Estimate.ts     → Estimate members (what make.estimate() returns)
+ *   src/make/offer/Offer.ts           → Offer members (what make.offer() returns)
  *   src/animator/Animator.ts          → Animator members (the `animator` global)
  *   src/animator/Animation.ts         → Animation members (what animator.create() returns)
  *
@@ -355,7 +356,7 @@ const collectionAnnotationMethods = extractAnnotationMethods('ShapeCollection')
 /* ------------------------------------------------------------------ */
 
 const meshupShapeMethods      = extractPublicMethods(getClass('../meshup/src/Shape.ts', 'Shape'))
-const meshupMeshMethods       = extractPublicMethods(getClass('../meshup/src/Mesh.ts',    'Mesh'),    new Set(['type', 'constructor']))
+const meshupMeshMethods       = extractPublicMethods(getClass('../meshup/src/Solid.ts',   'Solid'),   new Set(['type', 'constructor']))
 const meshupCurveMethods      = extractPublicMethods(getClass('../meshup/src/Curve.ts',   'Curve'),   new Set(['type', 'constructor']))
 const meshupPolygonMethods    = extractPublicMethods(getClass('../meshup/src/Polygon.ts', 'Polygon'), new Set(['type', 'constructor']))
 const meshupSceneNodeMethods  = extractPublicMethods(getClass('../meshup/src/SceneNode.ts', 'SceneNode'))
@@ -422,11 +423,12 @@ const docsMethods = extractPublicMethods(
 /* ------------------------------------------------------------------ */
 
 const makeMethods = extractPublicMethods(
-    getClass('src/modeler/Make.ts', 'Make'),
+    getClass('src/make/Make.ts', 'Make'),
     new Set(['setArchiyou', 'packReady']),
 )
 
-const productManagerMethods = extractPublicMethods(getClass('src/products/ProductManager.ts', 'ProductManager'))
+const estimateMethods = extractPublicMethods(getClass('src/make/estimate/Estimate.ts', 'Estimate'))
+const offerMethods = extractPublicMethods(getClass('src/make/offer/Offer.ts', 'Offer'))
 
 /* ------------------------------------------------------------------ */
 /*  Extract: animator (the `animator` global and the Animation it makes) */
@@ -449,13 +451,13 @@ const stylerMethods = extractPublicMethods(getClass('src/docs/styler/Styler.ts',
 /* ------------------------------------------------------------------ */
 
 // Every meshup shape inherits from Shape, and shapeAnnotations patches Shape.prototype,
-// so both sets are common to Mesh / Curve / Polygon.
+// so both sets are common to Solid / Curve / Polygon.
 const shapeCommonMembers = mergeMembers(meshupShapeMethods, shapeAnnotationMethods)
 
 const shapeClasses: ShapeClassInfo[] = [
     {
-        label: 'Mesh',
-        detail: 'mesh geometry shape (box, sphere, cylinder, …)',
+        label: 'Solid',
+        detail: 'a solid: box, sphere, cylinder, … (Mesh is its old name)',
         members: mergeMembers(shapeCommonMembers, meshupMeshMethods),
     },
     {
@@ -533,9 +535,14 @@ const shapeClasses: ShapeClassInfo[] = [
         members: makeMethods,
     },
     {
-        label: 'ProductManager',
-        detail: 'make.products(): parts of a model matched to the products of a product sheet, and their costs',
-        members: productManagerMethods,
+        label: 'Estimate',
+        detail: 'make.estimate(): what the shapes weigh, cost and take to make, by the make database',
+        members: estimateMethods,
+    },
+    {
+        label: 'Offer',
+        detail: 'make.offer(template): an offer for a client, made with the offer template',
+        members: offerMethods,
     },
     {
         label: 'Animator',
