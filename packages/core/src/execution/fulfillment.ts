@@ -15,7 +15,7 @@ import {
   SCRIPT_OUTPUT_TABLE_FORMATS,
   SCRIPT_OUTPUT_DOC_FORMATS,
 } from '../constants';
-import type { FulfillmentAccess, ScriptPublishedFulfillmentData } from '../ScriptSchema';
+import { RECORD_VISIBILITIES, type FulfillmentAccess, type RecordVisibility, type ScriptPublishedFulfillmentData } from '../ScriptSchema';
 import type { ScriptOutputData, ScriptOutputDataWrapper } from './types';
 
 //// KIND AND ACCESS ////
@@ -26,10 +26,43 @@ export function isProduct(fulfillment: ScriptPublishedFulfillmentData | null | u
   return fulfillment?.category === 'product';
 }
 
-/** Files from the Download menu: every fulfillment that is no product (absent = download). */
+/** A record to publish ("Publish"): what the visitor entered, kept in the author's dataset. */
+export function isRecord(fulfillment: ScriptPublishedFulfillmentData | null | undefined): boolean
+{
+  return fulfillment?.category === 'record';
+}
+
+/** Files from the Download menu: every fulfillment that is no product and no record
+ *  (absent = download). */
 export function isDownload(fulfillment: ScriptPublishedFulfillmentData | null | undefined): boolean
 {
-  return !!fulfillment && !isProduct(fulfillment);
+  return !!fulfillment && !isProduct(fulfillment) && !isRecord(fulfillment);
+}
+
+/** The dataset a record fulfillment publishes to: its own name for it, else the script's. */
+export function recordDataset(fulfillment: ScriptPublishedFulfillmentData, scriptName: string): string
+{
+  return normalizeDatasetName(fulfillment.dataset?.trim() || scriptName);
+}
+
+/** A dataset's name as it is stored and asked for: lowercase, no spaces. */
+export function normalizeDatasetName(name: string): string
+{
+  return name.trim().toLowerCase().replace(/\s+/g, '_');
+}
+
+/** The visibilities the visitor may choose from: the author's list, and always 'private'. */
+export function recordVisibilities(fulfillment: ScriptPublishedFulfillmentData): RecordVisibility[]
+{
+  const offered = fulfillment.visibility?.length ? fulfillment.visibility : ['keeper' as const];
+  return RECORD_VISIBILITIES.filter((v) => v === 'private' || offered.includes(v));
+}
+
+/** The record's key: the value of the fulfillment's `key` param, as text ('' without one). */
+export function recordKey(fulfillment: ScriptPublishedFulfillmentData, values: Record<string, unknown>): string
+{
+  const value = fulfillment.key ? values[fulfillment.key] : undefined;
+  return (value === undefined || value === null) ? '' : String(value);
 }
 
 /** Who can get this fulfillment. Absent means anyone; a download published before access

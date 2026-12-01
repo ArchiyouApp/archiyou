@@ -27,6 +27,7 @@ const ICONS: Record<ConfiguratorEvent['type'], string> = {
   'fulfillment.unlocked':   'lock-open',
   'fulfillment.downloaded': 'download',
   'fulfillment.failed':     'triangle-alert',
+  'record.published':       'database',
 };
 
 const PAGE = 30;
@@ -214,6 +215,8 @@ export class ConfiguratorEvents extends LitElement
         return html`${msg('Unlocked')} ${what}${who ? html` ${msg(str`for ${who}`)}` : html` ${msg('with the access code')}`}`;
       case 'fulfillment.downloaded':
         return html`${msg('Downloaded')} ${what}`;
+      case 'record.published':
+        return html`${msg('Published')} ${what}${who ? html` ${msg(str`by ${who}`)}` : nothing}`;
       case 'fulfillment.failed':
         return html`${msg('Failed:')} ${what}${who ? html` ${msg(str`to ${who}`)}` : nothing}${event.reason ? html` (${this._reason(event.reason)})` : nothing}`;
     }
