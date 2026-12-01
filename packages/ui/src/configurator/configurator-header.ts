@@ -1,13 +1,15 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
-import { localized, msg } from '@lit/localize';
+import { localized, msg, str } from '@lit/localize';
 
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
+import '@awesome.me/webawesome/dist/components/tooltip/tooltip.js';
 
-import { editorScript } from '@archiyou/editor/src/state/workspace';
+import { editorScript, executionResult } from '@archiyou/editor/src/state/workspace';
 import { translate } from '@archiyou/editor/src/state/locale';
 import { assetUrl } from '@archiyou/editor/src/services/api';
+import { getServerExecutionTarget } from '@archiyou/editor/src/services/execution-service';
 
 import {
   TITLE_KEY, DESCRIPTION_KEY, DETAILS_KEY,
@@ -46,12 +48,39 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
             : nothing}
         </div>
 
-        ${version ? html`<span class="version">${version}</span>` : nothing}
-        <configurator-locale-select></configurator-locale-select>
+        ${this._renderVersion(version)}
       </div>
 
       ${this._renderAbout(script)}
     `;
+  }
+
+  /** One pill for the version, where the script runs, and its language: the version, a
+   *  cloud on the server (a validated published version) or a monitor in this browser,
+   *  then the language picker when there is more than one language. The cloud goes again
+   *  when the server path fails and runs drop back to the browser. */
+  private _renderVersion(version: string | null)
+  {
+    const onServer = getServerExecutionTarget() !== null;
+    return html`
+      <span class="version">
+        ${version ? html`<span>${version}</span>` : nothing}
+        <span class="where" id="where" tabindex="0">
+          <wa-icon library="lucide" name=${onServer ? 'cloud' : 'monitor'}
+                   label=${onServer ? msg('Runs on the server') : msg('Runs in your browser')}></wa-icon>
+        </span>
+        <wa-tooltip for="where">${this._whereTip(onServer)}</wa-tooltip>
+        <configurator-locale-select></configurator-locale-select>
+      </span>`;
+  }
+
+  /** Where the last run was executed and how long it took; just where, before the first run */
+  private _whereTip(onServer: boolean)
+  {
+    const duration = executionResult.get()?.duration;
+    if (duration === undefined) return onServer ? msg('Executed on the server') : msg('Executed on the client');
+    const ms = Math.round(duration);
+    return onServer ? msg(str`Executed on the server in ${ms} ms`) : msg(str`Executed on the client in ${ms} ms`);
   }
 
   /** Description under the title block, expanded by default. The longer
@@ -159,7 +188,7 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
     .name
     {
       font-family: var(--font-sans);
-      font-size: var(--text-base);
+      font-size: var(--text-lg);
       font-weight: 600;
       color: var(--color-text);
       overflow: hidden;
@@ -171,7 +200,7 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
     .author
     {
       font-family: var(--font-sans);
-      font-size: var(--text-xs);
+      font-size: var(--text-sm);
       color: var(--color-text-muted, #888);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -182,7 +211,9 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
 
     .version
     {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-sm);
       flex-shrink: 0;
       align-self: center;
       font-family: var(--font-mono, monospace);
@@ -199,6 +230,30 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
          centers the font's ascent/descent, which leaves the text riding high. */
       text-box: trim-both cap alphabetic;
     }
+
+    /* The version pill holds up to three parts, split by the same thin divider. */
+    .where
+    {
+      display: inline-flex;
+      align-items: center;
+      padding-left: var(--space-sm);
+      border-left: 1px solid var(--color-border, #cfcfcf);
+      cursor: help;
+    }
+
+    /* Inherits the version's grey: a quiet hint, not a badge. */
+    .where wa-icon { font-size: var(--text-xs); }
+
+    /* Prose, so not in the pill's monospace. */
+    .version wa-tooltip
+    {
+      font-family: var(--font-sans);
+      --wa-tooltip-font-size: var(--text-xs);
+      --wa-tooltip-line-height: 1.4;
+      --max-width: 16rem;
+    }
+
+    .where:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: var(--radius-sm, 4px); }
 
     /* ── About: description (always shown) + details behind Show more ── */
 

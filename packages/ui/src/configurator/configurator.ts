@@ -1,9 +1,9 @@
 import { LitElement, html, css, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
-import { localized, msg } from '@lit/localize';
+import { localized, msg, str } from '@lit/localize';
 
-import { createExecutionFailureResult, getServerExecutionTarget, runScript, warmupWorker } from '@archiyou/editor/src/services/execution-service';
+import { createExecutionFailureResult, getServerExecutionTarget, runScript, RunTimedOut, warmupWorker } from '@archiyou/editor/src/services/execution-service';
 import { currentParams, listenToHost, metricValues, postToHost, HOST_COMMANDS, type HostCommand } from '@archiyou/editor/src/services/host-events';
 import { scriptRef, sendSignal } from '@archiyou/editor/src/services/signals';
 import { editorScript } from '@archiyou/editor/src/state/core';
@@ -20,6 +20,10 @@ import { sourceLocale } from '@archiyou/editor/src/i18n/locale-codes';
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult } from '@archiyou/core/src/runner/types';
 import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
+import '@awesome.me/webawesome/dist/components/callout/callout.js';
+import '@awesome.me/webawesome/dist/components/button/button.js';
+import '@awesome.me/webawesome/dist/components/icon/icon.js';
+
 import '../bottom-sheet.js';
 
 import '../viewer/model-viewer.js';
@@ -28,6 +32,11 @@ import './configurator-controls.js';
 import './configurator-metric-bar.js';
 import './configurator-attribution.js';
 import './configurator-viewer-actions.js';
+
+/** How long a visitor waits for a model before being told it failed (both on the server
+ *  and in the browser; see RunScriptOptions.timeoutMs). The server's own limit
+ *  (SERVER_EXECUTION_TIMEOUT_MS) is longer and stays the backstop. */
+const RUN_TIMEOUT_MS = 10_000;
 
 @localized()
 @customElement('page-configurator')
@@ -74,6 +83,7 @@ export class PageConfigurator extends SignalWatcher(LitElement)
             ?embedded=${this.embedded}
           ></configurator-viewer-actions>
           <configurator-attribution class="viewer-attribution"></configurator-attribution>
+          ${this._renderError()}
         </div>
       </div>
 
@@ -97,6 +107,8 @@ export class PageConfigurator extends SignalWatcher(LitElement)
   @state() private _compact = false;
 
   @state() private _executing = false;
+  /** Why the last run gave no model, shown over the viewer until a run succeeds. */
+  @state() private _error: { timedOut: boolean, detail: string } | null = null;
   private _runAgain = false;
   private _resizeObserver: ResizeObserver | null = null;
   private _paramExecTimeout: number | null = null;
@@ -290,9 +302,10 @@ export class PageConfigurator extends SignalWatcher(LitElement)
 
     try
     {
-      const result = await runScript(this._buildRequest());
+      const result = await runScript(this._buildRequest(), { timeoutMs: RUN_TIMEOUT_MS });
       if (result)
       {
+        this._error = result.status === 'success' ? null : this._errorOf(result);
         setExecutionResult(result);
         this._reportToHost(result, changes);
       }
@@ -301,6 +314,7 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     {
       console.error('Configurator: execution failed:', err);
       const failure = createExecutionFailureResult(this._buildRequest(), err);
+      this._error = this._errorOf(failure);
       setExecutionResult(failure);
       this._reportToHost(failure, changes);
     }
@@ -310,6 +324,35 @@ export class PageConfigurator extends SignalWatcher(LitElement)
       setExecuting(false);
       if (this._runAgain) this._execute();
     }
+  }
+
+  private _errorOf(result: RunnerScriptExecutionResult): { timedOut: boolean, detail: string }
+  {
+    const detail = result.errors?.[0]?.message ?? '';
+    return { timedOut: detail === new RunTimedOut(RUN_TIMEOUT_MS).message, detail };
+  }
+
+  /** Over the viewer: the visitor sees why nothing changed, and can try again (a run can
+   *  time out on a busy server and go through the next time). The script's own message
+   *  is the small print; the headline is for someone who did not write it. */
+  private _renderError()
+  {
+    if (!this._error || this._executing) return nothing;
+    const { timedOut, detail } = this._error;
+    return html`
+      <wa-callout class="run-error" variant="danger" size="small">
+        <wa-icon slot="icon" library="lucide" name=${timedOut ? 'timer-off' : 'triangle-alert'}></wa-icon>
+        <div class="run-error-text">
+          <strong>${timedOut
+            ? msg(str`The model took longer than ${RUN_TIMEOUT_MS / 1000} seconds to make.`)
+            : msg('The model could not be made.')}</strong>
+          ${!timedOut && detail ? html`<span class="run-error-detail">${detail}</span>` : nothing}
+        </div>
+        <wa-button size="small" appearance="outlined" variant="danger" @click=${() => this._execute()}>
+          <wa-icon slot="start" library="lucide" name="rotate-ccw"></wa-icon>
+          ${msg('Try again')}
+        </wa-button>
+      </wa-callout>`;
   }
 
   /** What the visitor changed since the last run, with the values this run is made with. */
@@ -453,6 +496,43 @@ export class PageConfigurator extends SignalWatcher(LitElement)
       right: var(--space-md);
       top: var(--space-md);
       z-index: 12;
+    }
+
+    /* Top centre, over the model: where the eye is when the model fails to change. */
+    .run-error
+    {
+      position: absolute;
+      top: var(--space-md);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 13;
+      width: max-content;
+      max-width: min(32rem, calc(100% - 2 * var(--space-md)));
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      box-shadow: var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12));
+    }
+
+    .run-error::part(message)
+    {
+      display: flex;
+      align-items: center;
+      gap: var(--space-md);
+    }
+
+    .run-error-text
+    {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .run-error-detail
+    {
+      font-family: var(--font-mono, monospace);
+      font-size: var(--text-xs);
+      overflow-wrap: anywhere;
     }
 
     configurator-metric-bar

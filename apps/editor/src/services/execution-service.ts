@@ -36,6 +36,7 @@
  * nothing one script was given lingers for another.
  */
 
+import { signal } from '@lit-labs/signals';
 import type { RunnerWorker as RunnerWorkerType, ParamFramesData, ParamFramesReport } from '@archiyou/core';
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult } from '@archiyou/core/src/runner/types';
 import type { ConsoleMessage } from '@archiyou/core/src/console/types';
@@ -65,7 +66,9 @@ export interface ServerExecutionTarget
   scriptAndVersion: string;
 }
 
-let serverTarget: ServerExecutionTarget | null = null;
+/** A signal so the page can show which backend runs it (the configurator header's Cloud
+ *  pill), and see it drop back to the browser when the server path fails. */
+const serverTarget = signal<ServerExecutionTarget | null>(null);
 
 /**
  * Route every subsequent runScript() at the server instead of the local worker.
@@ -79,13 +82,26 @@ let serverTarget: ServerExecutionTarget | null = null;
  */
 export function setServerExecutionTarget(target: ServerExecutionTarget | null): void
 {
-  serverTarget = target;
+  serverTarget.set(target);
 }
 
+/** Read inside a SignalWatcher render, this also re-renders when the target changes. */
 export function getServerExecutionTarget(): ServerExecutionTarget | null
 {
-  return serverTarget;
+  return serverTarget.get();
 }
+
+/** The last foreground run on the server: when it finished, how long the visitor waited
+ *  for it (request to result) and how long the script took on the server. Shown in the
+ *  configurator header's cloud tooltip. Null until one has run. */
+export interface ServerRunTiming
+{
+  at: number;
+  totalMs: number;
+  computeMs: number;
+}
+
+export const lastServerRun = signal<ServerRunTiming | null>(null);
 
 //// PUBLISHED SCRIPT ////
 
@@ -383,6 +399,31 @@ export interface RunScriptOptions
   /** Nobody is waiting on this run (a thumbnail backfill): it is not counted as
    *  foreground activity, so it never holds up the background work's own idle gate. */
   background?: boolean;
+  /** Give up after this long and answer with an error result (see RunTimedOut). On the
+   *  server the clock covers the whole request; locally it starts once the kernel is
+   *  loaded, so a first download on a slow line is not counted. A local run that times
+   *  out takes the worker down with it, as stopExecution() does: a script running
+   *  synchronously cannot be interrupted any other way. Unset: no limit (the editor). */
+  timeoutMs?: number;
+}
+
+/** A run that took longer than RunScriptOptions.timeoutMs */
+export class RunTimedOut extends Error
+{
+  override name = 'RunTimedOut';
+  constructor(readonly timeoutMs: number)
+  {
+    super(`The model took longer than ${Math.round(timeoutMs / 1000)} s to make.`);
+  }
+}
+
+/** The run, or a RunTimedOut rejection after `ms`; no limit when `ms` is unset. */
+function withTimeout<T>(run: Promise<T>, ms: number | undefined): Promise<T>
+{
+  if (!ms) return run;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RunTimedOut(ms)), ms); });
+  return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -399,15 +440,26 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
   }
   try
   {
-    const target = serverTarget;
+    const target = serverTarget.get();
     if (target)
     {
       try
       {
-        return await runOnServer(target, request);
+        const started = performance.now();
+        const result = await withTimeout(runOnServer(target, request), options.timeoutMs);
+        if (!options.background)
+        {
+          lastServerRun.set({ at: Date.now(), totalMs: performance.now() - started, computeMs: result.duration ?? 0 });
+        }
+        return result;
       }
       catch (error)
       {
+        // Slow is not broken: the server is still the right place, and falling back would
+        // load the kernel on top of a run that is already late. Say so; the next run asks
+        // the server again. (The request itself goes on; its answer is dropped.)
+        if (error instanceof RunTimedOut) return createExecutionFailureResult(request, error);
+
         // Transport failure: the pipeline is down (503), validation was withdrawn
         // (401/403), we are being throttled (429), or the network is gone. Drop to the
         // local worker and stop trying — retrying per keystroke would just be slow.
@@ -450,11 +502,20 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
       if (publishedScript) request.publishedScript ??= publishedScript;
 
       // The viewer needs the full result (scenegraph/annotations/handles), so use run().
-      return await runLocalWithContent(request);
+      // The kernel first, outside the time limit (getWorker() is shared, so the run below
+      // finds it ready).
+      if (options.timeoutMs) await getWorker();
+      return await withTimeout(runLocalWithContent(request), options.timeoutMs);
     }
     catch (error)
     {
       if (error instanceof RunStopped) return undefined;
+      if (error instanceof RunTimedOut)
+      {
+        // The worker is still busy with it and would hold up every run after it
+        stopExecution();
+        return createExecutionFailureResult(request, error);
+      }
       console.error('runScript(): failed:', error);
       return createExecutionFailureResult(request, error);
     }
@@ -488,7 +549,7 @@ export async function mergeParamFrames(
  */
 export async function warmupWorker(): Promise<void>
 {
-  if (serverTarget) return;
+  if (serverTarget.get()) return;
 
   // Fetch the module catalog alongside the kernel so the first run doesn't wait
   // on it. Deliberately not awaited together with a failure path: a missing

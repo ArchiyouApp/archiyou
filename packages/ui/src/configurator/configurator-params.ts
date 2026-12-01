@@ -4,6 +4,7 @@ import { SignalWatcher } from '@lit-labs/signals';
 import { localized, msg } from '@lit/localize';
 
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
+import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
 import '@awesome.me/webawesome/dist/components/tab-group/tab-group.js';
 import '@awesome.me/webawesome/dist/components/tab/tab.js';
 import '@awesome.me/webawesome/dist/components/tab-panel/tab-panel.js';
@@ -25,7 +26,7 @@ import {
   setConfiguratorParamMenuCollapsed,
 } from '@archiyou/editor/src/state/configurator';
 import { configuratorParams, configuratorValueFor, setConfiguratorValue } from '@archiyou/editor/src/state/configurator';
-import { activeParamEntry, isObjectListParam } from '@archiyou/editor/src/state/workspace';
+import { activeParamEntry, executing, isObjectListParam } from '@archiyou/editor/src/state/workspace';
 import { translate } from '@archiyou/editor/src/state/locale';
 import { groupKey } from '@archiyou/core/src/i18n/keys';
 
@@ -44,17 +45,25 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
     // Read here, act on it in updated(): signal reads belong in render() so SignalWatcher
     // tracks them, the same pattern model-viewer uses for its pending-* fields.
     this._pendingActiveEntry = activeParamEntry.get();
+    // A run is under way (local or on the server): the spinner takes the icon's place and
+    // the fields are covered until the result is in, so nothing is changed half-way.
+    const busy      = executing.get();
 
     return html`
       <div class="header" @click=${this._toggleCollapse}>
-        <wa-icon library="lucide" name="sliders-horizontal"></wa-icon>
+        ${busy
+          ? html`<wa-spinner label=${msg('Updating the model')}></wa-spinner>`
+          : html`<wa-icon library="lucide" name="sliders-horizontal"></wa-icon>`}
         <span class="title">${msg('Parameters')}</span>
         <span class="spacer"></span>
         <wa-icon library="lucide" name=${collapsed ? 'chevron-down' : 'chevron-up'}></wa-icon>
       </div>
 
       ${!collapsed ? html`
-        <div class="body" @param-value-change=${this._handleParamValueChange}>
+        <div class="body" aria-busy=${busy ? 'true' : 'false'} @param-value-change=${this._handleParamValueChange}>
+          <!-- Takes the clicks while a run is under way. A drag already going on keeps
+               going: the slider holds the pointer capture, so its events never reach this. -->
+          ${busy ? html`<div class="blocker"></div>` : nothing}
           ${groups.length <= 1
             ? this._renderGroup('main', params)
             : html`
@@ -230,7 +239,33 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
 
     .body
     {
+      position: relative;
       background: var(--color-bg);
+    }
+
+    /* Blocks at once, but only fades the fields after a moment: a fast local run then
+       passes without a flash, and a slow one (the server, a heavy script) shows it is busy. */
+    .blocker
+    {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      cursor: progress;
+      background: color-mix(in srgb, var(--color-bg) 55%, transparent);
+      animation: blocker-in 150ms ease-out 200ms both;
+    }
+
+    @keyframes blocker-in
+    {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+
+    .header wa-spinner
+    {
+      font-size: var(--text-sm);
+      --track-width: 2px;
+      --indicator-color: var(--configurator-accent, var(--color-primary));
     }
 
     .empty
@@ -242,8 +277,10 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
       padding: var(--space-md);
     }
 
-    /* Tabs read as a peer of the "Parameters" header, so they share its type
-       size; the inline margin keeps them off the panel edges. */
+    /* The tabs sit one level below the "Parameters" header: a full-width strip in the
+       subtle surface grey, smaller lowercase labels, the fields on white beneath. Group
+       names are the author's (often camelCase or Title Case); lowercase makes a set of
+       them read as one. */
     wa-tab-group
     {
       --track-color: var(--color-border);
@@ -251,17 +288,29 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
       --indicator-color: var(--configurator-accent, var(--color-primary));
     }
 
+    wa-tab-group::part(nav)
+    {
+      background: var(--color-surface-subtle);
+    }
+
     wa-tab-group::part(tabs)
     {
-      margin: 0 var(--space-lg);
+      padding: 0 var(--space-sm);
     }
 
     wa-tab::part(base)
     {
       font-family: var(--font-sans);
-      font-size: var(--text-sm);
+      font-size: var(--text-xs);
       font-weight: 500;
-      padding: var(--space-sm) var(--space-md);
+      text-transform: lowercase;
+      color: var(--color-text-muted, #888);
+      padding: var(--space-sm) var(--space-sm);
+    }
+
+    wa-tab[active]::part(base)
+    {
+      color: var(--color-text);
     }
 
     wa-tab-panel
