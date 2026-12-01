@@ -11,8 +11,8 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import * as meshup from '@archiyou/meshup'
 import { Style } from '@archiyou/meshup'
 
-import { weldFaces, meshFaces, signedVolume, newell, type PlanarFace, type Vec3 } from '../../../src/modeler/exportGeometry'
-import { cascadedStyle, isVisible, toRgb01 } from '../../../src/modeler/exportStyle'
+import { weldFaces, meshFaces, signedVolume, newell, type PlanarFace, type Vec3 } from '../../../src/exporters/exportGeometry'
+import { cascadedStyle, isVisible, toRgb01 } from '../../../src/exporters/exportStyle'
 
 type P = [number, number, number]
 const c = (x: number, y: number, z: number): P => [x, y, z]

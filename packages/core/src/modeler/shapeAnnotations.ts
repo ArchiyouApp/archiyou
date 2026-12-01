@@ -17,13 +17,13 @@
  */
 
 import * as meshup from '@archiyou/meshup'
-import { buildDXF, type toDXFOptions } from './DXFExporter'
+import { buildDXF, type toDXFOptions } from '../exporters/DXFExporter'
 import type { ProductForOptions } from '../make/Make'
 // Type-only — see the dynamic import in SceneNode.toDAE() below.
-import type { toDAEOptions } from './DAEExporter'
+import type { toDAEOptions } from '../exporters/DAEExporter'
 import type { DimensionOptions, LabelOptions } from '../annotator/types'
 import { collectAnnotations } from '../annotator/annotationLayer'
-import { renderDrawing, sceneSVG } from './SVGExporter'
+import { renderDrawing, sceneSVG } from '../exporters/SVGExporter'
 import { layoutShapes } from './Layouter'
 
 /** meshup's own collection serializer, kept as the fallback for a drawing with nothing
@@ -343,7 +343,7 @@ function linkedAnnotations(modeler: any, shapes: Array<any>): Array<any> {
     // ./DAEExporter is loaded on demand: it pulls in the COLLADA WASM writer, which no
     // script needs until it actually asks for a .dae. Already returned a Promise, so
     // going async costs callers nothing.
-    const { buildDAE } = await import('./DAEExporter')
+    const { buildDAE } = await import('../exporters/DAEExporter')
     const modeler = this.shapes().toArray()[0]?._modeler
     return buildDAE(this, { units: modeler?.units?.(), ...options })
 }

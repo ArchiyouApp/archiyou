@@ -5,7 +5,7 @@ import { isKernelShapeOrCollection, kernelShapeToSVG } from '../modeler/typeguar
 import type { AnyShapeOrCollection } from '../modeler/types'
 import { stripOuterSVGTags, getPreserveAspectRatio, convertValueFromToUnit } from './utils'
 import { collectAnnotations, annotationMarginMm } from '../annotator/annotationLayer'
-import { drawableLayer, renderDrawingFromLayer, type SVGLayer } from '../modeler/SVGExporter'
+import { drawableLayer, renderDrawingFromLayer, type SVGLayer } from '../exporters/SVGExporter'
 import { STYLER_DEFAULT_RULES, toStylerRuleEntries, drawnClassLists, unmatchedSelectors, unmatchedMessage, type Styler, type StylerRule, type StylerRuleEntry } from './styler/Styler'
 import { resolveScale, scaleLabel, AUTO_SCALES, type ResolvedScale } from './scale'
 import { buildViewFurniture, type Furniture } from './viewFurniture'

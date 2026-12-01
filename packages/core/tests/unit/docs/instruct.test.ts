@@ -12,7 +12,7 @@ import { Docs } from '../../../src/docs/Docs'
 import { Instruct, SUBJECT_GROUP, CONTEXT_GROUP } from '../../../src/docs/instruct/Instruct'
 import { Step } from '../../../src/docs/instruct/Step'
 import type { ArchiyouModules } from '../../../src/types'
-import { projectMeshes } from '../../../src/modeler/SVGExporter'
+import { projectMeshes } from '../../../src/exporters/SVGExporter'
 import { loadPack3dModule } from '../../../src/make/Make'
 
 let modeler: Modeler

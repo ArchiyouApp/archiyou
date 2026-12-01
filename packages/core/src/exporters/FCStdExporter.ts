@@ -44,9 +44,9 @@
 
 import * as meshup from '@archiyou/meshup'
 
-import type { ModelUnits } from './types'
+import type { ModelUnits } from '../modeler/types'
 import { MM_PER_UNIT } from '../units/UnitConverter'
-import { isBrepShape } from './brep/toMeshup'
+import { isBrepShape } from '../modeler/brep/toMeshup'
 import { cascadedStyle, isVisible, toRgb01 } from './exportStyle'
 import {
     Welder, weldFaces, meshFaces, newell, dot, sub, add, scale, cross, len, unit,
@@ -56,8 +56,8 @@ import {
     recipeOf, resolveRecipe, mapRecipe, affineApply, affineFrame, affineInverse, axesToQuaternion, leafNodes,
     RecipeReport, fmt,
     type Vec3, type Affine, type RecipeNode, type LeafNode, type BooleanNode, type RecipeMapping, type MapContext,
-} from './Recipe'
-import { isMeshSolid } from './meshSolid';
+} from '../modeler/Recipe'
+import { isMeshSolid } from '../modeler/typeguards';
 
 //// 1. OPTIONS ////
 
@@ -717,7 +717,7 @@ const FC_DEFAULT_RGB = [0x99, 0x99, 0x99] as const;
 
 async function brepShapeText(shape: any, mm: number): Promise<string | null>
 {
-    const { getOc } = await import('./brep/index');
+    const { getOc } = await import('../modeler/brep/index');
     const oc = getOc();
     let ocShape = shape._ocShape;
     if (!ocShape) return null;

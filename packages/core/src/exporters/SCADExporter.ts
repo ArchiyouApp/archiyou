@@ -33,15 +33,15 @@
 
 import * as meshup from '@archiyou/meshup'
 
-import type { ModelUnits } from './types'
-import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from './brep/toMeshup'
+import type { ModelUnits } from '../modeler/types'
+import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from '../modeler/brep/toMeshup'
 import { isVisible, toRgb01 } from './exportStyle'
 import { weldFaces, meshFaces, signedVolume, newell, cross, dot, sub, len, unit, type Vec3, type PlanarFace } from './exportGeometry'
 import {
     recipeOf, resolveRecipe, mapRecipe, affineCompose, RecipeReport,
     type Affine, type LeafNode, type BooleanNode, type RecipeMapping,
-} from './Recipe'
-import { isMeshSolid } from './meshSolid';
+} from '../modeler/Recipe'
+import { isMeshSolid } from '../modeler/typeguards';
 
 //// 1. OPTIONS ////
 

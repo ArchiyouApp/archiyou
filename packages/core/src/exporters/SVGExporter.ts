@@ -43,15 +43,15 @@
  */
 
 import type * as meshup from '@archiyou/meshup'
-import type { ModelUnits } from './types'
+import type { ModelUnits } from '../modeler/types'
 import { detectExportFrame, drawnInPlane, isPlanFrame, planeTolerance, projectorFor, shapeBox,
-    type ExportFrame, type ExportPlane } from './utils'
+    type ExportFrame, type ExportPlane } from '../modeler/utils'
 import { annotationLayer, annotationMarginMm, collectAnnotations } from '../annotator/annotationLayer'
 import type { AnnotationFormat } from '../annotator/annotationLayer'
-import { isKernelShapeCollection } from './typeguards'
+import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
 import type { StylerRuleEntry } from '../docs/styler/Styler'
-import { isMeshSolid } from './meshSolid';
+import { isMeshSolid } from '../modeler/typeguards';
 
 //// TYPES ////
 

@@ -17,7 +17,7 @@
  *  for its face — was lifted out of Make.partList() unchanged; `tests/unit/modeler/parts.test.ts`
  *  pins the rows that produced before the move.
  *
- *  Duck-typed on purpose, like modeler/SVGExporter.ts and annotator/annotationLayer.ts: it reads
+ *  Duck-typed on purpose, like exporters/SVGExporter.ts and annotator/annotationLayer.ts: it reads
  *  `obbox()`, `isSolid()`, `name()`, `style` and `_node` off whatever it is handed, so it works
  *  for either kernel and needs no runtime meshup import.
  */

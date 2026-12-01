@@ -7,7 +7,7 @@ import type { ArchiyouModules } from '../../../src/types'
 /**
  * COLLADA (.dae) export for the Modeler pipeline.
  * Covers n-gon <polylist> faces, vertex welding, the scene-graph hierarchy, materials,
- * curves-as-lines and the asset header. See src/modeler/DAEExporter.ts.
+ * curves-as-lines and the asset header. See src/exporters/DAEExporter.ts.
  */
 describe('Modeler DAE export', () =>
 {

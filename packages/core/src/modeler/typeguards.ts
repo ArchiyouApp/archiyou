@@ -1,13 +1,23 @@
 import type { PointLike } from '@archiyou/meshup'
 import type { AnyShapeCollection, AnyShapeOrCollection } from './types'
 
-import { isPointLike as meshupIsPointLike } from '@archiyou/meshup'
+import { isPointLike as meshupIsPointLike, Solid as MeshupSolid } from '@archiyou/meshup'
 
 export function isPointLike(value: any): value is PointLike
 {
     // brep accepts a superset of meshup's PointLike (relative coord strings, axis shorthands)
     // and reads anything with x/y/z, so the mesh contract is the right common denominator here.
     return meshupIsPointLike(value);
+}
+
+/*  meshup's solid class was called Mesh and its `type` was 'Mesh'. It is Solid now (Mesh is an
+    alias of the same class) and its `type` is 'Solid', the same as a brep solid. So `type` no
+    longer tells the two kernels apart; the class does. */
+
+/** A solid of the mesh kernel (meshup), not of brep */
+export function isMeshSolid(shape: unknown): boolean
+{
+    return shape instanceof MeshupSolid;
 }
 
 //// KERNEL-NEUTRAL SHAPE GUARDS ////

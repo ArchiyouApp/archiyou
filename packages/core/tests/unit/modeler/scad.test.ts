@@ -19,7 +19,7 @@ import * as meshup from '@archiyou/meshup'
 import { Modeler } from '../../../src/modeler/Modeler'
 import type { ArchiyouModules } from '../../../src/types'
 import { installRecipeRecorder, uninstallRecipeRecorder, setRecipeRecording } from '../../../src/modeler/Recipe'
-import { buildSCAD, scadNumber, scadVector, placed, SCADNames } from '../../../src/modeler/SCADExporter'
+import { buildSCAD, scadNumber, scadVector, placed, SCADNames } from '../../../src/exporters/SCADExporter'
 
 type V3 = [number, number, number]
 

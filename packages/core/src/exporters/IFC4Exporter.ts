@@ -36,11 +36,11 @@
  *     part of that element. So the wrapper layer make.wall() creates never becomes a product.
  */
 
-import type { ModelUnits } from './types'
+import type { ModelUnits } from '../modeler/types'
 import { MM_PER_UNIT } from '../units/UnitConverter'
-import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from './brep/toMeshup'
-import { recipeOf, resolveRecipe, asCuboid, type Classification } from './Recipe'
-import { isMeshSolid } from './meshSolid';
+import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from '../modeler/brep/toMeshup'
+import { recipeOf, resolveRecipe, asCuboid, type Classification } from '../modeler/Recipe'
+import { isMeshSolid } from '../modeler/typeguards';
 
 //// 1. SPEC ////
 

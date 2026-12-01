@@ -113,7 +113,7 @@ export const SCRIPT_OUTPUT_TABLE_FORMATS = ['json','xlsx','html'] // see types: 
 export const SCRIPT_OUTPUT_DOC_FORMATS = ['json','pdf','svg','svg-pages'] // see types: ScriptOutputDocFormat
 
 /** The output path for a script's thumbnail as an SVG line drawing (see
- *  modeler/SVGExporter.ts) — for headless consumers that want the drawing itself. The app
+ *  exporters/SVGExporter.ts) — for headless consumers that want the drawing itself. The app
  *  no longer stores these: its previews are PNGs rendered from the run's GLB by the viewer
  *  (packages/ui model-viewer's renderModelThumbnail). */
 export const THUMBNAIL_OUTPUT_PATH =

@@ -35,7 +35,7 @@ import type { AnnotationFormat } from './annotationLayer'
 import { DOC_DEFAULT_SVG_FONT_FAMILY, DOC_DIMENSION_LINES_TEXT_HEIGHT, DOC_DIMENSION_LINES_ARROW_SIZE,
     DOC_DIMENSION_LINES_LINE_WIDTH } from '../constants'
 import { svgXY, svgLine, svgLeader, svgArrow, svgTextLabel } from './svgPrimitives'
-import { isMeshSolid } from '../modeler/meshSolid';
+import { isMeshSolid } from '../modeler/typeguards';
 
 /*  Fallbacks for the label proportions, used only when a DimensionLine cannot reach an
     Annotator (a line built outside the app, a unit test). The real settings live on the

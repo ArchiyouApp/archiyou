@@ -16,7 +16,7 @@ import type { ArchiyouModules } from '../../../src/types'
 import {
     tokeniseName, classifyScene, classifyTree, measureScene, explainIfc, entityOfTag, IFC_ENTITIES,
     type IfcClassification, type IfcProduct,
-} from '../../../src/modeler/IFC4Exporter'
+} from '../../../src/exporters/IFC4Exporter'
 
 describe('tokeniseName', () =>
 {

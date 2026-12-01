@@ -12,7 +12,7 @@
  *     snapshot, fixtures/house/housetest.ifc-classes.txt (refresh with `vitest -u`), and the
  *     meaning is pinned by contract assertions that do not care about evidence wording.
  *
- * Settings under test: IFC_ENTITIES and TUNING in src/modeler/IFC4Exporter.ts.
+ * Settings under test: IFC_ENTITIES and TUNING in src/exporters/IFC4Exporter.ts.
  */
 
 import { describe, it, expect, beforeAll } from 'vitest'
@@ -22,7 +22,7 @@ import { join } from 'path'
 import { Runner } from '../../../src/runner/Runner'
 import { Script } from '../../../src/Script'
 import type { ScriptData } from '../../../src/ScriptSchema'
-import { measureScene, classifyTree, explainIfc, ifcHistogram, type FeatureTree, type IfcClassification } from '../../../src/modeler/IFC4Exporter'
+import { measureScene, classifyTree, explainIfc, ifcHistogram, type FeatureTree, type IfcClassification } from '../../../src/exporters/IFC4Exporter'
 import { parseIFC, structuralProblems, readBack, validateWithIfcOpenShell } from './ifc.helpers'
 
 const FIXTURES = join(__dirname, '../../fixtures/house')

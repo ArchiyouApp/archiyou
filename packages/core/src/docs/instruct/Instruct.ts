@@ -30,7 +30,7 @@
 import { collectParts, nonPartCount, type Part } from '../../modeler/parts'
 import { resolvePartRef, shapesOf, wholePart } from '../../modeler/refs'
 import { placementsOf } from '../../modeler/placements'
-import { projectMeshes } from '../../modeler/SVGExporter'
+import { projectMeshes } from '../../exporters/SVGExporter'
 import { Layouter } from '../../modeler/Layouter'
 import { Label, labelShapeFor } from '../../annotator/AnnotatorLabel'
 import { Step } from './Step'
@@ -44,7 +44,7 @@ import {
 import type { LabelOptions } from '../../annotator/types'
 import type { Docs } from '../Docs'
 import type { LayoutAnimationInterpolation, LayoutTransformation } from '../../modeler/types'
-import { isMeshSolid } from '../../modeler/meshSolid';
+import { isMeshSolid } from '../../modeler/typeguards';
 
 /** Seconds. Matches GLTF_ANIMATION_DURATION so a step's motion reads like the scene's own. */
 const DEFAULT_DURATION = 1.0

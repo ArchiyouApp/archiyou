@@ -4,7 +4,7 @@ COLLADA (`.dae`) writer for Archiyou: a small Rust crate compiled to WebAssembly
 vendored + patched copy of [`collada_io`](https://github.com/5mattmatt1/voxport) 0.1.0
 (MIT OR Apache-2.0).
 
-Used by `packages/core/src/modeler/DAEExporter.ts`, which walks the meshup scene graph and
+Used by `packages/core/src/exporters/DAEExporter.ts`, which walks the meshup scene graph and
 drives this writer. See `Modeler.toDAE()`.
 
 ## Install

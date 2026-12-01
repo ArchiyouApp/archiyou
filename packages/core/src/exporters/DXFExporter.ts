@@ -31,15 +31,15 @@
 
 import type * as meshup from '@archiyou/meshup'
 import type { SpanParams, SpanPoint } from '@archiyou/meshup'
-import type { ModelUnits } from './types'
-import type { AnyShape } from './types'
+import type { ModelUnits } from '../modeler/types'
+import type { AnyShape } from '../modeler/types'
 import { MM_PER_UNIT } from '../units/UnitConverter'
 import { Color } from '@archiyou/meshup'
 import { resolveStylerRule, stylerExportRules, stylerOf, stylerHatch, type StylerRuleEntry } from '../docs/styler/Styler'
 import { detectExportFrame, isOnPlane, planeTolerance, projectorFor, shapeBox, IDENTITY_PROJECTOR,
-    PLANE_TOLERANCE, type Box, type ExportPlane, type Projector, type Vec3 } from './utils'
+    PLANE_TOLERANCE, type Box, type ExportPlane, type Projector, type Vec3 } from '../modeler/utils'
 
-export type { ExportPlane } from './utils'
+export type { ExportPlane } from '../modeler/utils'
 
 //// TYPES ////
 

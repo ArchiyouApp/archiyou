@@ -16,7 +16,7 @@ import * as meshup from '@archiyou/meshup'
 import { Modeler } from '../../../src/modeler/Modeler'
 import type { ArchiyouModules } from '../../../src/types'
 import { installRecipeRecorder, uninstallRecipeRecorder, setRecipeRecording } from '../../../src/modeler/Recipe'
-import { buildSCAD, type SCADResult } from '../../../src/modeler/SCADExporter'
+import { buildSCAD, type SCADResult } from '../../../src/exporters/SCADExporter'
 import { renderPart, compareWithShape, type SCADBackend } from './scad.render'
 
 describe('OpenSCAD round trip', () =>

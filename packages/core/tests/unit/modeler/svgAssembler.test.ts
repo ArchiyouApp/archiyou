@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { buildSVGDocument, type SVGLayer } from '../../../src/modeler/SVGExporter'
+import { buildSVGDocument, type SVGLayer } from '../../../src/exporters/SVGExporter'
 
 const layer = (elements: Array<string>, box: SVGLayer['box'], cssClass?: string): SVGLayer =>
     ({ elements, box, cssClass })

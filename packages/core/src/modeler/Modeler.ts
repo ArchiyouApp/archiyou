@@ -38,27 +38,27 @@ import { validate, optional } from "../decorators";
 import { type AnyShape, isAnyShape } from "./types";
 import { isKernelShapeCollection, isKernelShapeOrCollection } from "./typeguards";
 
-import { buildDXF, cascadedStyleData, type toDXFOptions } from "./DXFExporter";
+import { buildDXF, cascadedStyleData, type toDXFOptions } from "../exporters/DXFExporter";
 import { detectExportFrame } from "./utils";
 import { buildSVG, buildProjectionSVG, buildThumbnailSVG, buildThumbnailSVGFromCurves, sceneSVG,
     type toSVGOptions, type toProjectionSVGOptions,
-    type ThumbnailSVGOptions, type ThumbnailSVGResult } from "./SVGExporter";
+    type ThumbnailSVGOptions, type ThumbnailSVGResult } from "../exporters/SVGExporter";
 // Type-only: ./DAEExporter is reached through a dynamic import in toDAE() so the COLLADA
 // writer and its ~171 KB of base64 WASM stay out of the eager bundle. See DAEExporter.ts.
-import type { toDAEOptions } from "./DAEExporter";
-import type { toFCStdOptions } from "./FCStdExporter";
-import type { toSCADOptions } from "./SCADExporter";
-import type { BuildIFCOptions } from "./IFC4Exporter";
+import type { toDAEOptions } from "../exporters/DAEExporter";
+import type { toFCStdOptions } from "../exporters/FCStdExporter";
+import type { toSCADOptions } from "../exporters/SCADExporter";
+import type { BuildIFCOptions } from "../exporters/IFC4Exporter";
 
 /** The IFC classifier and exporter, loaded on demand like the other exporters: it is large and most
  *  runs never use it. toIFC() loads it itself. explainIFC() is synchronous for scripts, so the Runner
  *  loads it before running a script that calls explainIFC() (Runner._loadIFCWhenUsed). */
-let ifcModule: typeof import("./IFC4Exporter") | null = null;
+let ifcModule: typeof import("../exporters/IFC4Exporter") | null = null;
 
 /** Load the IFC module once; later calls resolve immediately. */
-export async function loadIFCModule(): Promise<typeof import("./IFC4Exporter")>
+export async function loadIFCModule(): Promise<typeof import("../exporters/IFC4Exporter")>
 {
-    ifcModule ??= await import("./IFC4Exporter");
+    ifcModule ??= await import("../exporters/IFC4Exporter");
     return ifcModule;
 }
 
@@ -89,7 +89,7 @@ import { Make } from '../make/Make';
 import { brepShapeToMeshup, meshupShapeToBrep, isBrepShape, DEFAULT_MESHING_QUALITY } from './brep/toMeshup';
 
 import { systemOfUnit, MM_PER_UNIT } from '../units/UnitConverter';
-import { isMeshSolid } from './meshSolid';
+import { isMeshSolid } from './typeguards';
 
 // Union classes that combine meshup and brep
 type PointLike = meshup.PointLike // only use one
@@ -1490,7 +1490,7 @@ export class Modeler
      *  <lines>. Returns null when the scene holds no exportable geometry. */
     async toDAE(options?: toDAEOptions): Promise<string | null>
     {
-        const { buildDAE } = await import('./DAEExporter')
+        const { buildDAE } = await import('../exporters/DAEExporter')
         return buildDAE(this._exportScene(), { units: this.units(), ...(options ?? {}) })
     }
 
@@ -1499,7 +1499,7 @@ export class Modeler
      *  original shapes, and brep shapes are written exactly. See FCStdExporter.ts. */
     async toFCStd(options?: toFCStdOptions): Promise<Uint8Array | null>
     {
-        const { buildFCStd } = await import('./FCStdExporter')
+        const { buildFCStd } = await import('../exporters/FCStdExporter')
         const result = await buildFCStd(this.scene(), { units: this.units(), ...(options ?? {}) })
         if (result) console.info(`Modeler::toFCStd(): ${result.report.toString()}`)
         return result?.data ?? null
@@ -1553,7 +1553,7 @@ export class Modeler
      *  scene, where the recipes are. See SCADExporter.ts. */
     async toSCAD(options?: toSCADOptions): Promise<string | null>
     {
-        const { buildSCAD } = await import('./SCADExporter')
+        const { buildSCAD } = await import('../exporters/SCADExporter')
         const result = buildSCAD(this.scene(), { units: this.units(), ...(options ?? {}) })
         if (result) console.info(`Modeler::toSCAD(): ${result.report.toString()}`)
         return result?.text ?? null

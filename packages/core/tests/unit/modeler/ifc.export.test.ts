@@ -24,7 +24,7 @@ import { MATERIALEN_ROWS } from '../materials/materialen.fixture'
 import type { ArchiyouModules } from '../../../src/types'
 import {
     formatReal, formatSPF, escapeSPFString, ifcGuid, buildIFC, SPFWriter,
-} from '../../../src/modeler/IFC4Exporter'
+} from '../../../src/exporters/IFC4Exporter'
 import { parseIFC, structuralProblems, readBack, validateWithIfcOpenShell } from './ifc.helpers'
 
 const OUTPUTS = join(__dirname, '../../outputs/modeler')

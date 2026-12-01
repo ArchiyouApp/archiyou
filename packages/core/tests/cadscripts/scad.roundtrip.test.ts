@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
-import { buildSCAD } from '../../src/modeler/SCADExporter'
+import { buildSCAD } from '../../src/exporters/SCADExporter'
 import { renderPart, compareWithShape, type SCADBackend } from '../unit/modeler/scad.render'
 
 const SCRIPTS = fs.readdirSync('./tests/cadscripts/scripts').filter(f => f.endsWith('.js')).sort()

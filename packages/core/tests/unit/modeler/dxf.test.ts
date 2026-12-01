@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 
 import { Modeler } from '../../../src/modeler/Modeler'
-import { DXFDocument, writeCurveToDXF, dxfHatchPattern } from '../../../src/modeler/DXFExporter'
+import { DXFDocument, writeCurveToDXF, dxfHatchPattern } from '../../../src/exporters/DXFExporter'
 import { Styler, stylerHatch } from '../../../src/docs/styler/Styler'
 import { Annotator } from '../../../src/annotator/Annotator'
 import type { ArchiyouModules } from '../../../src/types'
@@ -9,7 +9,7 @@ import type { ArchiyouModules } from '../../../src/types'
 /**
  * DXF export for the Modeler pipeline (SmartSceneNode / SmartShapeCollection).
  * Covers native geometry entities, dimensions, unit header, 2D-only
- * filtering, and structural well-formedness. See src/modeler/DXFExporter.ts.
+ * filtering, and structural well-formedness. See src/exporters/DXFExporter.ts.
  */
 describe('Modeler DXF export', () =>
 {
@@ -325,7 +325,7 @@ describe('Modeler DXF export', () =>
     /**
      * Layers and styling. What an author calls a layer is a SceneNode, and its colour and
      * linetype cascade to the shapes beneath it — so both have to be read off the scene tree,
-     * not off the shape. See the LAYERS & STYLE section of src/modeler/DXFExporter.ts.
+     * not off the shape. See the LAYERS & STYLE section of src/exporters/DXFExporter.ts.
      */
     describe('layers and styling', () =>
     {
@@ -469,7 +469,7 @@ describe('Modeler DXF export', () =>
      * A DXF is a drawing on XY, but models are not: a wall elevation is built on XZ, a
      * section on YZ. The exporter finds the plane the 2D geometry lies on and writes the
      * drawing in that plane's frame — nothing in the scene moves. See the EXPORT PLANE
-     * section of src/modeler/DXFExporter.ts.
+     * section of src/exporters/DXFExporter.ts.
      */
     describe('drawing plane detection', () =>
     {

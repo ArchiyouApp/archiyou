@@ -6,10 +6,10 @@ import { Modeler } from '../../../src/modeler/Modeler'
 import type { ArchiyouModules } from '../../../src/types'
 import * as brep from '../../../src/modeler/brep/index'
 import { installRecipeRecorder, uninstallRecipeRecorder, setRecipeRecording } from '../../../src/modeler/Recipe'
-import { buildFCStd, writePlanarBRep, writePolylineBRep, type FCStdParam, type BRepFace } from '../../../src/modeler/FCStdExporter'
+import { buildFCStd, writePlanarBRep, writePolylineBRep, type FCStdParam, type BRepFace } from '../../../src/exporters/FCStdExporter'
 
 /**
- * FreeCAD export. See src/modeler/FCStdExporter.ts.
+ * FreeCAD export. See src/exporters/FCStdExporter.ts.
  *
  * FreeCAD itself is not available to the test run, so each FreeCAD rule the reader enforces is
  * checked the way the reader applies it (verified against FreeCAD 1.1.3 sources):

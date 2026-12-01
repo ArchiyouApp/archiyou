@@ -10,7 +10,7 @@ import { Modeler } from '../../../src/modeler/Modeler'
 import { Annotator } from '../../../src/annotator/Annotator'
 import { Docs } from '../../../src/docs/Docs'
 import { Styler, STYLER_DEFAULT_RULES, compileStylerRules, resolveStylerRule, stylerPaintOrder, stylerHatchDefs } from '../../../src/docs/styler/Styler'
-import { buildSVGDocument, renderDrawing } from '../../../src/modeler/SVGExporter'
+import { buildSVGDocument, renderDrawing } from '../../../src/exporters/SVGExporter'
 import { MaterialManager } from '../../../src/materials/MaterialManager'
 import type { ArchiyouModules } from '../../../src/types'
 

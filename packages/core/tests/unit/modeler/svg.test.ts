@@ -174,7 +174,7 @@ describe('Modeler SVG export', () =>
      * The layer style cascade. A layer is a SceneNode and its colour and linetype cascade to
      * the shapes beneath it, resolved at export time — meshup's toSVGElem() reads
      * `shape.style` alone and knows nothing about it. See withCascadedStyles() in
-     * src/modeler/SVGExporter.ts, and the same resolution in the DXF exporter.
+     * src/exporters/SVGExporter.ts, and the same resolution in the DXF exporter.
      */
     describe('layer style cascade', () =>
     {

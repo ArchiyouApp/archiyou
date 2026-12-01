@@ -11,7 +11,7 @@
  *  came to draw every dimension twice while meshup deduped.
  */
 
-import type { SVGLayer } from '../modeler/SVGExporter'
+import type { SVGLayer } from '../exporters/SVGExporter'
 import type { Projector } from '../modeler/utils'
 import type { UnitSystem, ImperialNotation } from '../units/UnitConverter'
 import type { ModelUnits } from '../modeler/types'

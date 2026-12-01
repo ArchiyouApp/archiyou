@@ -21,8 +21,8 @@ import {
 } from '@archiyou/collada-wasm'
 import { MM_PER_UNIT } from '../units/UnitConverter'
 import { cascadedStyle, isVisible, toRgb01 } from './exportStyle'
-import type { ModelUnits } from './types'
-import { isMeshSolid } from './meshSolid'
+import type { ModelUnits } from '../modeler/types'
+import { isMeshSolid } from '../modeler/typeguards'
 
 //// TYPES ////
 
