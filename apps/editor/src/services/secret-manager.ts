@@ -27,6 +27,7 @@ import { signal } from '@lit-labs/signals';
 import type { AyContentItem, AyContentNeed, AyGoogleSheetCopy } from '@archiyou/core/src/modules/sdkTypes';
 
 import { resolveMakeDb } from './make-db-content.js';
+import { resolveRecords } from './records-content.js';
 
 //// KEYS ////
 
@@ -300,10 +301,13 @@ class ClientSecretManager
   {
     const unique = [...new Map(needs.filter((n) => n.kind === 'google-sheet').map((n) => [n.id, n])).values()];
     // the snapshot of the product sheet (make.db()) comes from this app's own server, not Google
-    const [outcomes, db] = await Promise.all([Promise.all(unique.map((need) => this._resolveSheet(need, trust))), resolveMakeDb(needs)]);
-    const content = { ...Object.fromEntries(outcomes.flatMap((o) => (o.item ? [[`google-sheet:${o.item.id}`, o.item]] : []))), ...db.content };
+    // and so do the datasets of records (calc.records()): the server gives this reader's view
+    const [outcomes, db, records] = await Promise.all([
+      Promise.all(unique.map((need) => this._resolveSheet(need, trust))), resolveMakeDb(needs), resolveRecords(needs)]);
+    const content = { ...Object.fromEntries(outcomes.flatMap((o) => (o.item ? [[`google-sheet:${o.item.id}`, o.item]] : []))), ...db.content, ...records.content };
     const problems = [...outcomes.flatMap((o) => (o.problem ? [o.problem] : [])),
-      ...db.problems.map((message): ContentProblem => ({ id: 'make-db', code: 'failed', message }))];
+      ...db.problems.map((message): ContentProblem => ({ id: 'make-db', code: 'failed', message })),
+      ...records.problems.map((message): ContentProblem => ({ id: 'records', code: 'failed', message }))];
     return { content, problems };
   }
 

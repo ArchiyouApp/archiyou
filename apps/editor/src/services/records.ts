@@ -17,6 +17,7 @@ import { editorScript } from '../state/core.js';
 import { buildConfiguratorRequest, configuratorValues } from '../state/configurator.js';
 import { api } from './api.js';
 import { runScript } from './execution-service.js';
+import { forgetRecords } from './records-content.js';
 
 type Envelope<T> = { success: boolean; data: T; error?: string };
 
@@ -60,6 +61,8 @@ export async function publishRecord(fulfillment: ScriptPublishedFulfillmentData,
     visibility: options.visibility,
     code: options.code ?? null,
   });
+  // a script on this page that reads the dataset sees the new record on its next run
+  forgetRecords();
   return response.data;
 }
 
@@ -92,6 +95,7 @@ export function loadRecord(record: RecordData): void
 export async function withdrawRecord(id: string): Promise<void>
 {
   await api.delete(`/records/${encodeURIComponent(id)}`);
+  forgetRecords();
 }
 
 /** A dataset as the signed-in user (or an anonymous visitor) may read it. */

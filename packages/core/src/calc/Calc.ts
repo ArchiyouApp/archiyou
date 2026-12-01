@@ -9,6 +9,32 @@
  import { Table } from './Table'
  import type { Metric, MetricName, MetricOptions, TableLocation, DataRows } from './types' 
  import { isDataRows, isTableStyle } from './typeguards'
+ import { ContentNeededError, contentKey, type AyContentItem } from '../modules/sdkTypes'
+ import { datasetId } from '../modules/contentNeeds'
+
+ /** A dataset as a run is given it (content kind 'records'): the server's DatasetData. */
+ interface RecordsContent
+ {
+    revision:number
+    records:Array<{
+        owner:string, key:string, rev:number, version:string|null, visibility:string, created:string,
+        values:Record<string, unknown>, data:Record<string, unknown>,
+    }>
+ }
+
+ /** A record's table as rows of plain objects; anything else reads as no rows. */
+ function rowsOf(table:unknown):Array<Record<string, unknown>>
+ {
+    return Array.isArray(table) ? table.filter((row) => row && typeof row === 'object' && !Array.isArray(row)) : [];
+ }
+
+ /** The values a table cell can hold: text, numbers and booleans. A list or object param
+  *  becomes its JSON text, so the row stays flat. */
+ function scalars(values:Record<string, unknown>):Record<string, string|number|boolean|null>
+ {
+    return Object.fromEntries(Object.entries(values ?? {}).map(([name, v]) =>
+        [name, (v === null || ['string', 'number', 'boolean'].includes(typeof v)) ? v as string|number|boolean|null : JSON.stringify(v)]));
+ }
 
 
  declare var WorkerGlobalScope: any; // avoid TS errors with possible unknown variable
@@ -107,9 +133,60 @@
             newTable.setColumns(columns)
         }
         this.db.saveTable(newTable, name);
-        
+
         return newTable;
     }
+
+    /**
+     *  A dataset of records, as a Table: what signed-in visitors of a configurator published
+     *  through a "Publish" button (a `record` fulfillment). The name is '<author>/<dataset>'.
+     *
+     *  One row per record: who published it (`owner`), what it is about (`key`), when
+     *  (`created`), with which script version (`version`), and the param values they set, each
+     *  in a column of its own. With `{ table }`: the rows of that table of every record
+     *  instead (the tables the script made when it was published), each with its `owner` and
+     *  `key` in front.
+     *
+     *  A run reads what its reader may see: public records, the reader's own, and for the
+     *  dataset's author those shared with the author. It never writes: publishing is the
+     *  visitor's act in the configurator.
+     *
+     *  @example
+     *  times = calc.records('urbuild/builder_times')                       // one row per builder and component
+     *  rows  = calc.records('urbuild/builder_times', { table: 'times' })   // their hours per phase
+     *  calc.table('hours', rows.toData())
+     *
+     *  When the run was not given the dataset, the run stops and asks for it (result.needs);
+     *  the app fetches it and runs again, as for a Google Sheet.
+     */
+    records(name:string, options:{ table?:string } = {}):Table
+    {
+        const id = datasetId(name);
+        if(!id){ throw new Error(`Calc::records: "${name}" is not a dataset: give '<author>/<dataset>', for example 'urbuild/builder_times'`); }
+
+        const content = (this._archiyou?.runner as any)?.getActiveExecRequest?.()?.content as Record<string, AyContentItem>|undefined;
+        const item = content?.[contentKey('records', id)];
+        if(!item)
+        {
+            throw new ContentNeededError(
+                `calc.records('${id}'): the dataset was not given to this run. The editor and the server fetch it before a run.`,
+                { content: [{ kind: 'records', id, reason: 'records' }] });
+        }
+
+        // parsed once per dataset revision, however often the script asks
+        const key = `${id}|${item.version}`;
+        if(!this._datasets.has(key)){ this._datasets.set(key, JSON.parse(new TextDecoder().decode(item.bytes)) as RecordsContent); }
+        const records = this._datasets.get(key)!.records ?? [];
+
+        const about = (r:RecordsContent['records'][number]) => ({ owner: r.owner, key: r.key });
+        const rows = (options.table)
+            ? records.flatMap((r) => rowsOf(r.data?.[options.table!]).map((row) => ({ ...about(r), ...row })))
+            : records.map((r) => ({ ...about(r), created: r.created, version: r.version ?? '', visibility: r.visibility, ...scalars(r.values) }));
+        return new Table(rows as DataRows);
+    }
+
+    /** The datasets this run parsed, by id and revision. */
+    private _datasets = new Map<string, RecordsContent>();
 
     //// IO ////
 
