@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-11-24 → (open) |
+| Dates | 2026-11-24 → 2026-12-01 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent |
 | Human | Mark van der Net: raised the problem, chose the approach from the options, wrote the prompts, reviews the code |
@@ -10,7 +10,14 @@
 | Session transcript | kept locally (session 6a76b679); the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
-(filled when the unit closes)
+
+The prompts as typed; left out: the skill text the tool inserted and the summaries written when the session ran out of context.
+
+```
+2026-11-24 15:09 +0100  For HTML annotation like the dimension labels and handles its ugly that they are always in front of the model, even if they are in 3D behind. Is there a easy way to avoid this? Study up on some ways. It should be easy and simple. Preferable close to the html rendering itself
+2026-11-24 15:22 +0100  ok implement it
+2026-11-24 15:53 +0100  For the text of the cloud icon, its too long: "Executed on the server/client in <ms>"
+```
 
 ## Plan (agent output, reviewed by the human before implementation)
 
@@ -48,8 +55,14 @@ dimension is edited and while a handle is dragged.
   first opaque hit.
 
 ## Review and decisions by the human
-(filled as you go)
+
+- Asked for an easy, simple way close to the HTML rendering; chose the raycast option from the ones
+  studied ("ok implement it").
+- The prompt of 15:53 is about the configurator's cloud tooltip (record 2026-11-24-dev-execution-services).
+- 2026-12-01: had the viewer work committed and this record closed in another session.
 
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 7f32de7 | Viewer: labels and handles behind the model fade | "For HTML annotation like the dimension labels and handles ..." / "ok implement it" |
+| b4a2366 | Record: labels and handles behind the model fade (open) | "ok implement it" |
