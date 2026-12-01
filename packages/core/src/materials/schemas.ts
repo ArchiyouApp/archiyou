@@ -1,7 +1,7 @@
 /**
  *  materials/schemas.ts
  *
- *  Runtime schema of a Material, as read from the `materialen` tab of the core sheet
+ *  Runtime schema of a Material, as read from the `materials` tab of the core sheet
  *  (fromRows.ts). Defined with TypeBox so it can be validated with Check()/Errors() from
  *  'typebox/value' — the same pattern as ScriptSchema and calc/schemas.ts.
  */

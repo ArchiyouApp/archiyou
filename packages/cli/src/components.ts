@@ -1,22 +1,23 @@
 /**
  *  `archiyou components <file.js> --makedb <snapshot.json>`: the variants of a component script as
- *  rows of its product sheet's componenten tab.
+ *  rows of its product sheet's components tab.
  *
- *  A component script names its variants as presets: the reference size and the layers of each,
- *  the preset's name the component's id in the sheet, with a label and what it is a variant of:
+ *  A component script names its variants as presets: what makes each variant (its layers), with
+ *  the component's id in the sheet (the option `component`, else the preset's name), a label and
+ *  what it is a variant of. The reference size is the script's defaults:
  *
- *      $PARAMS.preset('hsbwand_esb', { WIDTH: 3000, HEIGHT: 2700, DEPTH: 235, SHEATHING: 'esb15' },
- *          { label: 'HSB wand 235, houtvezel, ESB', variantOf: 'hsbwand' })
+ *      $PARAMS.preset('esb', { DEPTH: 235, SHEATHING: 'esb15' },
+ *          { component: 'timber_frame_wall_esb', label: 'Timber frame wall 235, wood fiber, ESB', variantOf: 'timber_frame_wall' })
  *
  *  Per preset the script runs with the make database (a snapshot of the sheet, archiyou makedb);
  *  its shapes are taken off as products (make.estimate(all()).componentRows()) and its Rc is taken from the
  *  layers (materials.rc(), ISO 6946). The table says what each component holds; --write puts them
- *  in the tab componenten of the sheet the snapshot was made from (or --sheet), each replacing its
- *  rows there, a new variant after its family, with where it came from (bron). Writing needs the
+ *  in the tab components of the sheet the snapshot was made from (or --sheet), each replacing its
+ *  rows there, a new variant after its family, with where it came from (source). Writing needs the
  *  service account (GOOGLE_SERVICE_ACCOUNT, google.ts).
  *
- *  The script is a local .js file (bron: its name and a hash of its code), or a script of the
- *  library as the server's admin command writes it (bron: author/name@version, bron-id the
+ *  The script is a local .js file (source: its name and a hash of its code), or a script of the
+ *  library as the server's admin command writes it (source: author/name@version, source id the
  *  version's id):
  *
  *      pnpm admin:components export archiyou/timberwall:0.31 --out ./components     (apps/server)
@@ -65,8 +66,9 @@ export async function components(args: Args): Promise<number>
     const code = own + TAIL;
     // from the library: author, name and version; a local file has no version: its name and a hash of its code
     const source = stored
-        ? { bron: stored.source?.bron ?? `${stored.author}/${stored.name}@${stored.version ?? 'zonder versie'}`, bronId: stored.source?.id ?? stored.id }
-        : { bron: `bestand ${basename(file)} #${createHash('sha256').update(own).digest('hex').slice(0, 8)}` };
+        // (an export of before 2026-12 says `bron`)
+        ? { source: stored.source?.source ?? stored.source?.bron ?? `${stored.author}/${stored.name}@${stored.version ?? 'unversioned'}`, sourceId: stored.source?.id ?? stored.id }
+        : { source: `file ${basename(file)} #${createHash('sha256').update(own).digest('hex').slice(0, 8)}` };
     const execute = async (params: Record<string, any>) =>
     {
         const script = stored ? { ...stored, code } : { name, code };
@@ -93,7 +95,7 @@ export async function components(args: Args): Promise<number>
         if (res.status !== 'success') { fail(`preset ${preset} fails: ${res.errors?.[0]?.message ?? res.status}`); return 1; }
         const rc = scope.__components_rc;
         made.push({
-            id: preset,
+            id: options.component ?? preset,
             label: options.label ?? preset,
             variantOf: options.variantOf ?? null,
             values,
@@ -128,7 +130,7 @@ export async function components(args: Args): Promise<number>
         if (!serviceAccount()) { fail('--write needs a service account (GOOGLE_SERVICE_ACCOUNT) with edit rights on the sheet'); return 1; }
         if (!id) { fail('--write: the snapshot names no sheet; give it with --sheet <url>'); return 1; }
         const written = await writeComponents(id, made);
-        written.forEach(w => out(`written ${w.id}: componenten!A${w.from}:A${w.to}`));
+        written.forEach(w => out(`written ${w.id}: components!A${w.from}:A${w.to}`));
     }
     return 0;
 }

@@ -3,7 +3,8 @@ import { MakeDb, validateSnapshot, snapshotFromTables, nextVersion, compareVersi
 import { scanContentNeeds, makeDbNeeds } from '../../../src/modules/contentNeeds'
 import { Runner } from '../../../src/runner/Runner'
 
-/** A snapshot as a sync makes it: the tables as rows with their header first */
+/** A snapshot as a sync made it of the sheet when it was Dutch (until 2026-12): the tables as rows
+ *  with their header first. MakeDb reads it as its English translation. */
 function snapshot(overrides: Partial<MakeDbSnapshot> = {}): MakeDbSnapshot
 {
     const s = snapshotFromTables({
@@ -31,7 +32,8 @@ function snapshot(overrides: Partial<MakeDbSnapshot> = {}): MakeDbSnapshot
                 ['hsbwand', 'materiaal', 'sls-38x235', '', '', ''],
             ],
         },
-        settings: { 'settings.rate_labor': 40, 'outputs.marges.materiaal': 10, 'outputs.marges.arbeid': 20, 'outputs.marges.algemeen': 5, 'settings.waste': [['balk', 0.1]] },
+        settings: { 'settings.rate_labor': 40, 'settings.labor_factor': 1.5, 'outputs.marges.materiaal': 10, 'outputs.marges.arbeid': 20, 'outputs.marges.algemeen': 5,
+            'settings.waste': [['balk', 0.1]] },
     })
     return { ...s, ...overrides }
 }
@@ -46,7 +48,8 @@ describe('make/db: the snapshot of the product sheet', () =>
         expect(s.tables.materialen).toEqual([{ materiaal_id: 'naaldhout_constructief', naam: 'Naaldhout C24', toepassing: 'constructiehout',
             'dichtheid (kg/m3)': 450, 'warmtegeleidingscoëfficiënt λ (W/(m·K))': 0.13 }])
         expect(s.tables.producten[0]!['product_id']).toBe('sls-38x235')
-        expect(validateSnapshot(s)).toEqual([{ level: 'warning', at: 'bewerkingen:row 2', message: 'no naam: a note, not read' }])
+        // checked as the English one it reads as
+        expect(validateSnapshot(s)).toEqual([{ level: 'warning', at: 'operations:row 2', message: 'no name: a note, not read' }])
     })
 
     it('reports every problem: errors that make it unusable, warnings to look at', () =>
@@ -58,14 +61,14 @@ describe('make/db: the snapshot of the product sheet', () =>
         const issues = validateSnapshot({ ...s, version: '24-11-2026' })
         expect(issues.filter(i => i.level === 'error').map(i => `${i.at}: ${i.message}`)).toEqual([
             'version: "24-11-2026" is not a version like 2026-11-24.1',
-            'producten:sls-38x235: product_id "sls-38x235" also on row 1',
-            'bewerkingen: missing or empty',
+            'products:sls-38x235: product_id "sls-38x235" also on row 1',
+            'operations: missing or empty',
             'settings.rate_labor: missing, or not a number',
         ])
         expect(issues.filter(i => i.level === 'warning').map(i => `${i.at}: ${i.message}`)).toEqual([
-            'producten:sls-38x235: breedte "veertig" is not a number', 'producten:row 3: no product_id: a note, not read'])
+            'products:sls-38x235: width "veertig" is not a number', 'products:row 3: no product_id: a note, not read'])
         expect(validateSnapshot({ ...snapshot(), tables: { ...snapshot().tables, producten: [{ product_id: 'a' }] } })[0]!.message)
-            .toBe('no column "productgroep", "vorm", "materiaal"')
+            .toBe('no column "product_group", "form", "material"')
     })
 
     it('numbers its versions per day, and orders them as numbers', () =>
@@ -81,11 +84,16 @@ describe('make/db: the snapshot of the product sheet', () =>
         const db = MakeDb.fromJSON(JSON.stringify(snapshot()))
         expect(db.version).toBe('2026-11-24.1')
         expect(db.setting('settings.rate_labor')).toBe(40)
+        // in English: tables, headings, values and ids; a Dutch table name still reads
+        expect(db.table('products')).toEqual([{ product_group: 'SLS', product_id: 'sls-38x235', form: 'beam', material: 'softwood_structural',
+            thickness: '', width: 38, height: 235, length: 5400 }])
         expect(db.table('producten')).toHaveLength(1)
-        // a note under a table (bewerkingen ends with one) is in the snapshot, not in the table
-        expect(db.snapshot.tables.bewerkingen).toHaveLength(2)
-        expect(db.table('bewerkingen').map(r => r['naam'])).toEqual(['afkorten'])
-        expect(db.issues.map(i => i.at)).toEqual(['bewerkingen:row 2'])
+        expect(db.setting('outputs.margins.material')).toBe(10)
+        expect(db.setting('outputs.marges.materiaal')).toBe(10)
+        // a note under a table (operations ends with one) is in the snapshot, not in the table
+        expect(db.snapshot.tables.operations).toHaveLength(2)
+        expect(db.table('operations').map(r => [r['name'], r['phase'], r['work unit']])).toEqual([['crosscut', 'preparation', 'pcs']])
+        expect(db.issues.map(i => i.at)).toEqual(['operations:row 2'])
         expect(String(db)).toBe('make-db 2026-11-24.1 (URBUILD_DATABASE_CORE)')
         expect(() => new MakeDb({ ...snapshot(), format: 2 })).toThrow(/not usable:\n  format: format 2; this core reads format 1/)
         expect(() => MakeDb.fromJSON('{')).toThrow(/not JSON/)
@@ -123,11 +131,12 @@ describe('make/db: the whole sheet', () =>
             settings: { ...snapshot().settings, 'outputs.hsbwand.costm2': 157.8 },
         })
         const db = new MakeDb(s)
-        expect(db.tables()).toEqual(['materialen', 'producten', 'bewerkingen', 'componenten', 'instellingen'])
-        expect(db.table('instellingen')).toEqual([{ A: 'element', naam: 'uurtarief arbeid', waarde: 40, id: 'settings.rate_labor' }])
+        expect(db.tables()).toEqual(['materials', 'products', 'operations', 'components', 'settings'])
+        expect(db.table('instellingen')).toEqual([{ A: 'element', name: 'uurtarief arbeid', value: 40, id: 'settings.rate_labor' }])
+        expect(db.setting('outputs.timber_frame_wall.costm2')).toBe(157.8)
         expect(db.setting('outputs.hsbwand.costm2')).toBe(157.8)
-        expect(db.source.skipped).toEqual(['bouwers', 'bouwersprijzen'])
-        expect(() => db.table('bouwers')).toThrow(/no such table; .* has: materialen, producten, bewerkingen, componenten, instellingen/)
+        expect(db.source.skipped).toEqual(['builders', 'builder_prices'])
+        expect(() => db.table('bouwers')).toThrow(/no such table; .* has: materials, products, operations, components, settings/)
         expect(validateSnapshot({ ...s, tables: { ...s.tables, kapot: 'x' as any } }).map(i => `${i.at}: ${i.message}`)).toContain('kapot: not rows of records')
     })
 })
@@ -139,7 +148,7 @@ describe('make.db() in a run', () =>
     it('reads the snapshot the run was given', async () =>
     {
         const r = await new Runner().load()
-        const result = await r.execute({ script: { code: "db = make.db(); V = db.version; RATE = db.setting('settings.rate_labor'); N = db.table('producten').length" },
+        const result = await r.execute({ script: { code: "db = make.db(); V = db.version; RATE = db.setting('settings.rate_labor'); N = db.table('products').length" },
             content: { 'make-db:latest': item('latest', snapshot()) }, outputs: [] } as any)
         const scope = r.getScope('default') as any
         expect(result.status).toBe('success')

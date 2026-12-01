@@ -30,13 +30,13 @@ describe('MaterialManager', () =>
 {
     describe('materials from the core sheet', () =>
     {
-        it('reads a row of the materialen tab', () =>
+        it('reads a row of the materials tab, also a row of it when it was Dutch (materialen)', () =>
         {
             const timber = materialFromRow(MATERIALEN_ROWS[0]!)!
             expect(timber).toMatchObject({
-                name: 'naaldhout_constructief',
+                name: 'softwood_structural',
                 group: 'wood',
-                application: 'constructiehout',
+                application: 'structural_timber',
                 strengthClass: 'C24',
                 fireClass: 'D-s2,d0',
                 density: { value: 493, unit: 'kg/m3' },
@@ -402,7 +402,8 @@ describe('MaterialManager', () =>
             ])
 
             expect(totals.byMaterial).toHaveLength(2)
-            const steel = totals.byMaterial.find(r => r.name === 'constructiestaal')!
+            // a Dutch id of before 2026-12 is its English one
+            const steel = totals.byMaterial.find(r => r.name === 'structural_steel')!
             expect(steel.count).toBe(2)
             expect(steel.volume).toBe(2e6)
             expect(steel.mass).toBeCloseTo(mgr.massKgFor(mgr.get('constructiestaal')!, 2e6)!, 6)

@@ -36,7 +36,7 @@ export interface Box3
 
 export interface FastenOptions
 {
-    /** Product id of the screw, as in the products sheet: 'schroef-rvs-6x100'. Its diameter and
+    /** Product id of the screw, as in the products sheet: 'screw-stainless-6x100'. Its diameter and
      *  length are read from the id ('…6x100') unless given. */
     product?: string;
     /** Diameter of the screw. */
@@ -52,10 +52,10 @@ export interface FastenOptions
     /** Distance from the ends of a contact to the first and last screw. Default 3 × the
      *  diameter, at least 10 mm. */
     edge?: number;
-    /** The component of the products sheet the screws belong to ('hsbwand'), so its labour
+    /** The component of the products sheet the screws belong to ('timber_frame_wall'), so its labour
      *  recipe prices them and complete() knows the model has them. */
     component?: string;
-    /** What they fasten, for the product list: 'buitenplaat op het frame'. */
+    /** What they fasten, for the product list: 'sheathing on the frame'. */
     label?: string;
 }
 
@@ -77,7 +77,7 @@ export interface Screw
     pair: [number, number];
 }
 
-/** Diameter and length from a product id like 'schroef-rvs-4.5x50'. */
+/** Diameter and length from a product id like 'screw-stainless-4.5x50'. */
 export function screwSize(product: string | undefined): { diameter?: number; length?: number }
 {
     const match = String(product ?? '').match(/(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(?!.*\d+x\d)/);

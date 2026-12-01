@@ -2,11 +2,11 @@
  * components — a component script of the library as a file, to publish its variants to the
  * product sheet from where the Google key is.
  *
- * A component's variants (its presets: hsbwand, hsbwand_esb, ...) become rows of the sheet's
- * componenten tab with the CLI: `archiyou components <script.json> --makedb <snapshot> --write`.
+ * A component's variants (its presets: timber_frame_wall, timber_frame_wall_esb, ...) become rows of the sheet's
+ * components tab with the CLI: `archiyou components <script.json> --makedb <snapshot> --write`.
  * The server keeps no Google key (plans/PROTECTED_CONTENT.md §12.4), so it only hands out the
  * script: its code, params and presets, and which version it is, so every row in the sheet says
- * what made it (bron: 'archiyou/timberwall@0.31', bron-id: the version's id).
+ * what made it (source: 'archiyou/timberwall@0.31', source id: the version's id).
  *
  * Exit codes:
  *   0  written, or the listing printed
@@ -16,7 +16,7 @@
  * Usage (from apps/server):
  *   pnpm admin:components versions archiyou/timberwall
  *   pnpm admin:components export archiyou/timberwall[:0.31] [--out <dir>]
- *     without a version: the latest saved one (its bron then says it has none, with its date)
+ *     without a version: the latest saved one (its source then says it has none, with its date)
  */
 
 import '../env';
@@ -62,9 +62,9 @@ if (!chosen)
 }
 const data = await scriptStore.getVersion(author, fileId, chosen.id);
 const day = new Date(chosen.updated).toISOString().slice(0, 10);
-const bron = `${author}/${name}@${chosen.version ?? `zonder versie, ${day}`}`;
+const source = `${author}/${name}@${chosen.version ?? `unversioned, ${day}`}`;
 const file = path.join(out, `${name}@${chosen.version ?? day}.json`);
 fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(file, JSON.stringify({ ...data, source: { bron, id: chosen.id } }, null, 1));
-console.log(`written ${file} (${bron})`);
+fs.writeFileSync(file, JSON.stringify({ ...data, source: { source, id: chosen.id } }, null, 1));
+console.log(`written ${file} (${source})`);
 process.exit(0);

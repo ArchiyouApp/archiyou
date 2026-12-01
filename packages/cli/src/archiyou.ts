@@ -49,13 +49,13 @@ const USAGE = `archiyou <command>
                             default the first parameter sweep), a sweep run once per frame
                             and merged into one clip; takes -p, --kernel, --modules, --out file.glb
   components <file.js|.json>  the variants of a component script (its presets) as rows of its
-                            product sheet's componenten tab: products, work, costs and Rc; a .json
+                            product sheet's components tab: products, work, costs and Rc; a .json
                             is a library script (pnpm admin:components export, in apps/server)
       --makedb <file.json>    the make database to reckon with (archiyou makedb)
       --sheet <url>           the sheet to write to; default the one the snapshot was made from
       --components <dir>      component scripts it uses, as for run (repeatable)
       --preset <name>         only this preset (repeatable; default all)
-      --write                 write them to the sheet's tab componenten, each replacing its rows
+      --write                 write them to the sheet's tab components, each replacing its rows
       --json                  everything as JSON
   makedb --sheet <url>      a snapshot of the product sheet for the make database (make.db()):
                             its tables and settings, checked, as makedb-<version>.json in --out

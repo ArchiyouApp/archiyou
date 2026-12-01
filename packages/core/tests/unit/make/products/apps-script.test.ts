@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { DUTCH } from '../../../../src/make/db/vocabulary'
 
 /**
  * The URBUILD library (Apps Script): the buttons of the core sheet and of a builder sheet, see
@@ -68,7 +69,7 @@ describe('URBUILD library: the core', () =>
     {
         const c = gs.coreColumns(HEADER)
         expect([c.fase, c.product, c.voorbewerking, c.afbouw, c.totaal]).toEqual([col('fase'), col('product'), col('voorbewerkingskosten'), col('afbouwkosten'), col('totale kosten')])
-        expect(() => gs.coreColumns(['component', 'product'])).toThrow(/kolommen niet gevonden: gebouwdeel/)
+        expect(() => gs.coreColumns(['component', 'product'])).toThrow(/columns not found: gebouwdeel/)
     })
 
     it('reads a block per component: its material lines, its labour per phase and its price per unit incl. margins', () =>
@@ -108,7 +109,25 @@ describe('URBUILD library: the core', () =>
         const rough = gs.seedComponent(wall, new Map(), 40)
         expect(rough.material).toBeCloseTo((136.61 + 100.6) / 9, 4)
         expect(rough.hours).toEqual([0, 0, 0, 0, 0])
-        expect(rough.notes).toEqual(['maat 8.1 m2 uit breedte en hoogte tegen 9 in het core-sheet: de uren per eenheid wijken af', 'geen TOTAAL-regel: uren op 0'])
+        expect(rough.notes).toEqual(['size 8.1 m2 from width and height against 9 in the core sheet: the hours per unit differ', 'no TOTAL row: hours set to 0'])
+    })
+
+    it('reads the core in English (since 2026-12) as it read it in Dutch: the same blocks and seeds', () =>
+    {
+        // the tab as MAKE_DATABASE has it now: English headings, phases and units
+        const heading = DUTCH['heading:components'] as Record<string, string>
+        const value = (h: string, v: unknown) => typeof v !== 'string' ? v
+            : h === 'fase' ? ((DUTCH.phase as Record<string, string>)[v] ?? v)
+            : (h === 'prijseenheid' || h === 'eenheid maat') ? ((DUTCH.unit as Record<string, string>)[v] ?? v) : v
+        const english = (rows: Array<Array<unknown>>) => rows.map((r) => r.map((v, i) => value(HEADER[i]!, v)))
+        const header = HEADER.map((h) => heading[h] ?? h)
+        const dutch = gs.coreBlocks(HEADER, [...WALL, ...KITCHEN])
+        const now = gs.coreBlocks(header, english([...WALL, ...KITCHEN]))
+        expect(now.map((b: any) => ({ ...b, eenheid: b.eenheid === 'pcs' ? 'st' : b.eenheid, lines: b.lines.map((l: any) => ({ ...l, unit: l.unit })) })).map((b: any) => [b.id, b.costs, b.baseline, b.lines.length, b.gwp]))
+            .toEqual(dutch.map((b: any) => [b.id, b.costs, b.baseline, b.lines.length, b.gwp]))
+        // the builder sheet stays Dutch: a piece is 'st' there
+        expect(now.map((b: any) => gs.seedComponent(b, new Map(), 40)).map((x: any) => [x.inputs, x.material, x.hours]))
+            .toEqual(dutch.map((b: any) => gs.seedComponent(b, new Map(), 40)).map((x: any) => [x.inputs, x.material, x.hours]))
     })
 
     it('reads the table layout: the id on every row, no totals, so it adds them up and prices them with the margins', () =>

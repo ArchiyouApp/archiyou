@@ -1,8 +1,8 @@
 /**
- *  Components of a product sheet's componenten tab, written from a model (components.ts).
+ *  Components of a product sheet's components tab, written from a model (components.ts).
  *
  *  The tab is a table: the component's id on every row. Its first row says what it is (name,
- *  group, size, Rc, where it came from), then per product a row (fase materiaal) with the
+ *  group, size, Rc, where it came from), then per product a row (phase material) with the
  *  operations on it below it, then the work on the element as a whole. Every formula reads its
  *  own row only (an operation's quantity is factor x its product's rows in the component, by
  *  SUMIFS), so a row of any kind can be taken from the tab itself as the template of that kind:
@@ -21,10 +21,10 @@ import { batchUpdate, formulas, spreadsheet, writeValues } from './google';
 /** Where a written component came from */
 export interface Provenance
 {
-    /** 'archiyou/timberwall@0.31', or for a local file 'bestand timberwall.js #3f2a9c1d' */
-    bron: string;
+    /** 'archiyou/timberwall@0.31', or for a local file 'file timberwall.js #3f2a9c1d' */
+    source: string;
     /** The id of the script's version in the library, when it is from there */
-    bronId?: string;
+    sourceId?: string;
     /** The main model it was published from: 'archiyou/ur_house_detailed@0.12' */
     via?: string;
 }
@@ -43,11 +43,11 @@ export interface GeneratedComponent
     warnings: Array<string>;
 }
 
-const TAB = 'componenten';
+const TAB = 'components';
 const HEADER_ROWS = 2;
 /** The columns that say where a component came from, added to the tab when it has not got them */
-export const PROVENANCE_COLUMNS = ['variant van', 'bron', 'bron-id', 'preset', 'via', 'gegenereerd'];
-const QUANTITY_COLUMNS: Record<string, string> = { st: 'stuks (totaal)', lengte: 'lengte (totaal m1)', oppervlak: 'oppervlak (totaal m2)', volume: 'volume (totaal m3)', zaaglengte: 'zaaglengte (totaal m1)' };
+export const PROVENANCE_COLUMNS = ['variant of', 'source', 'source id', 'preset', 'via', 'generated'];
+const QUANTITY_COLUMNS: Record<string, string> = { pcs: 'pieces (total)', length: 'length (total m)', area: 'area (total m2)', volume: 'volume (total m3)', cut_length: 'cut length (total m)' };
 
 const letter = (i: number): string => (i < 26 ? '' : letter(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26));
 const num = (v: number, digits = 4): number => Math.round(v * 10 ** digits) / 10 ** digits;
@@ -64,7 +64,7 @@ export function retarget(formula: string, map: Map<number, number>): string
     });
 }
 
-type Kind = 'component' | 'materiaal' | 'bewerking' | 'element';
+type Kind = 'component' | 'material' | 'operation' | 'element';
 
 /** The tab as read: its rows from row 1, the columns by name, and what kind each row is */
 export class Tab
@@ -80,10 +80,10 @@ export class Tab
     kind(row: number): Kind | null
     {
         if (!this.id(row)) { return null; }
-        if (this.cell(row, 'naam (in de offerte)')) { return 'component'; }
-        if (this.cell(row, 'fase') === 'materiaal') { return 'materiaal'; }
-        if (!this.cell(row, 'bewerking')) { return null; }
-        return this.cell(row, 'product') ? 'bewerking' : 'element';
+        if (this.cell(row, 'name (in the offer)')) { return 'component'; }
+        if (this.cell(row, 'phase') === 'material') { return 'material'; }
+        if (!this.cell(row, 'operation')) { return null; }
+        return this.cell(row, 'product') ? 'operation' : 'element';
     }
     /** 1-based rows of a component, in order */
     rowsOf(id: string): Array<number>
@@ -116,8 +116,8 @@ export function sheetRows(t: Tab, b: GeneratedComponent, start: number, date: st
         if (i >= 0) { cells[i] = value ?? ''; }
     };
     // what the family says about a product: its row, or the row of the product it is like
-    const productRow = (ids: Array<string>) => family.find(r => t.kind(r) === 'materiaal' && ids.includes(t.cell(r, 'product')));
-    const operationRow = (ids: Array<string>, operation: string) => family.find(r => t.kind(r) === 'bewerking' && ids.includes(t.cell(r, 'product')) && t.cell(r, 'bewerking') === operation);
+    const productRow = (ids: Array<string>) => family.find(r => t.kind(r) === 'material' && ids.includes(t.cell(r, 'product')));
+    const operationRow = (ids: Array<string>, operation: string) => family.find(r => t.kind(r) === 'operation' && ids.includes(t.cell(r, 'product')) && t.cell(r, 'operation') === operation);
     const renamed = (text: string, from: Array<string>, to: string) => from.filter(id => id !== to).reduce((s, id) => s.split(id).join(to), text);
 
     const out: Array<{ cells: Array<string | number>; from: number }> = [];
@@ -127,20 +127,20 @@ export function sheetRows(t: Tab, b: GeneratedComponent, start: number, date: st
     {
         const from = t.template('component');
         const cells = fromTemplate(from, row);
-        ['gebouwdeel', 'componentgroep', 'eenheid maat'].forEach(n => put(cells, n, first ? t.cell(first, n) : ''));
+        ['building part', 'component group', 'size unit'].forEach(n => put(cells, n, first ? t.cell(first, n) : ''));
         put(cells, 'component', b.id);
-        put(cells, 'naam (in de offerte)', b.rc ? `${b.label} (Rc ${dec(b.rc.rc, 1)})` : b.label);
-        put(cells, 'representatieve breedte (mm)', b.values.WIDTH ?? (first ? t.cell(first, 'representatieve breedte (mm)') : ''));
-        put(cells, 'representatieve hoogte (mm)', b.values.HEIGHT ?? (first ? t.cell(first, 'representatieve hoogte (mm)') : ''));
-        put(cells, 'representatieve diepte (mm)', b.rc ? num(b.rc.layers.reduce((s: number, l: any) => s + l.thickness, 0) * 1000, 1) : (first ? t.cell(first, 'representatieve diepte (mm)') : ''));
+        put(cells, 'name (in the offer)', b.rc ? `${b.label} (Rc ${dec(b.rc.rc, 1)})` : b.label);
+        put(cells, 'representative width (mm)', b.values.WIDTH ?? (first ? t.cell(first, 'representative width (mm)') : ''));
+        put(cells, 'representative height (mm)', b.values.HEIGHT ?? (first ? t.cell(first, 'representative height (mm)') : ''));
+        put(cells, 'representative depth (mm)', b.rc ? num(b.rc.layers.reduce((s: number, l: any) => s + l.thickness, 0) * 1000, 1) : (first ? t.cell(first, 'representative depth (mm)') : ''));
         put(cells, 'Rc (m2K/W)', b.rc ? num(b.rc.rc, 2) : '');
-        put(cells, 'opmerkingen', b.rc ? `Rc ISO 6946 uit de lagen van het model (bovengrens ${dec(b.rc.upper - 0.17, 2)}, ondergrens ${dec(b.rc.lower - 0.17, 2)})` : '');
-        put(cells, 'variant van', b.variantOf ?? '');
-        put(cells, 'bron', b.source.bron);
-        put(cells, 'bron-id', b.source.bronId ?? '');
+        put(cells, 'notes', b.rc ? `Rc ISO 6946 from the model's layers (upper bound ${dec(b.rc.upper - 0.17, 2)}, lower bound ${dec(b.rc.lower - 0.17, 2)})` : '');
+        put(cells, 'variant of', b.variantOf ?? '');
+        put(cells, 'source', b.source.source);
+        put(cells, 'source id', b.source.sourceId ?? '');
         put(cells, 'preset', b.id);
         put(cells, 'via', b.source.via ?? '');
-        put(cells, 'gegenereerd', date);
+        put(cells, 'generated', date);
         out.push({ cells, from });
         row++;
     }
@@ -150,22 +150,22 @@ export function sheetRows(t: Tab, b: GeneratedComponent, start: number, date: st
     {
         const ids = [line.id, ...(line.like ?? [])];
         const known = productRow(ids);
-        const from = t.template('materiaal');
+        const from = t.template('material');
         const cells = fromTemplate(from, row);
         Object.values(QUANTITY_COLUMNS).forEach(n => put(cells, n, ''));
         put(cells, 'component', b.id);
-        put(cells, 'bouwdeel', known ? t.cell(known, 'bouwdeel') : '');
-        put(cells, 'fase', 'materiaal');
+        put(cells, 'category', known ? t.cell(known, 'category') : '');
+        put(cells, 'phase', 'material');
         put(cells, 'product', line.id);
-        put(cells, 'bewerking', '');
-        put(cells, 'omschrijving', line.description || '');
-        if (line.st > 0) { put(cells, 'stuks (totaal)', num(line.st, 3)); }
-        if (line.oppervlak > 0) { put(cells, 'oppervlak (totaal m2)', num(line.oppervlak, 3)); }
-        else if (line.lengte > 0) { put(cells, 'lengte (totaal m1)', num(line.lengte, 3)); }
-        if (line.vorm === 'balk' && line.volume > 0) { put(cells, 'volume (totaal m3)', num(line.volume, 4)); }
-        if (line.zaaglengte > 0) { put(cells, 'zaaglengte (totaal m1)', num(line.zaaglengte, 3)); }
-        put(cells, 'materiaalverlies', line.waste ?? (known ? t.cell(known, 'materiaalverlies') : ''));
-        put(cells, 'opmerkingen', '');
+        put(cells, 'operation', '');
+        put(cells, 'description', line.description || '');
+        if (line.pcs > 0) { put(cells, 'pieces (total)', num(line.pcs, 3)); }
+        if (line.area > 0) { put(cells, 'area (total m2)', num(line.area, 3)); }
+        else if (line.length > 0) { put(cells, 'length (total m)', num(line.length, 3)); }
+        if (line.form === 'beam' && line.volume > 0) { put(cells, 'volume (total m3)', num(line.volume, 4)); }
+        if (line.cut_length > 0) { put(cells, 'cut length (total m)', num(line.cut_length, 3)); }
+        put(cells, 'material waste', line.waste ?? (known ? t.cell(known, 'material waste') : ''));
+        put(cells, 'notes', '');
         put(cells, 'per', '');
         put(cells, 'factor', '');
         PROVENANCE_COLUMNS.forEach(n => put(cells, n, ''));
@@ -175,19 +175,19 @@ export function sheetRows(t: Tab, b: GeneratedComponent, start: number, date: st
         (line.steps as Array<any>).forEach(step =>
         {
             const op = operationRow(ids, step.operation);
-            const opFrom = t.template('bewerking');
+            const opFrom = t.template('operation');
             const c2 = fromTemplate(opFrom, row);
             Object.values(QUANTITY_COLUMNS).forEach(n => put(c2, n, ''));
             put(c2, 'component', b.id);
-            put(c2, 'bouwdeel', known ? t.cell(known, 'bouwdeel') : '');
-            put(c2, 'fase', step.fase);
+            put(c2, 'category', known ? t.cell(known, 'category') : '');
+            put(c2, 'phase', step.phase);
             put(c2, 'product', line.id);
-            put(c2, 'bewerking', step.operation);
-            const text = op ? t.cell(op, 'omschrijving') : '';
-            put(c2, 'omschrijving', text ? renamed(text, ids, line.id) : `${line.id}: ${dec(step.factor, 2)} per ${step.per}`);
+            put(c2, 'operation', step.operation);
+            const text = op ? t.cell(op, 'description') : '';
+            put(c2, 'description', text ? renamed(text, ids, line.id) : `${line.id}: ${dec(step.factor, 2)} per ${step.per}`);
             put(c2, 'per', step.per);
             put(c2, 'factor', num(step.factor, 6));
-            put(c2, 'opmerkingen', '');
+            put(c2, 'notes', '');
             PROVENANCE_COLUMNS.forEach(n => put(c2, n, ''));
             out.push({ cells: c2, from: opFrom });
             row++;
@@ -205,7 +205,7 @@ export function sheetRows(t: Tab, b: GeneratedComponent, start: number, date: st
     return out;
 }
 
-/** Write the components to the tab componenten; returns where each went */
+/** Write the components to the tab components; returns where each went */
 export async function writeComponents(id: string, components: Array<GeneratedComponent>): Promise<Array<{ id: string; from: number; to: number }>>
 {
     const date = new Date().toISOString().slice(0, 10);

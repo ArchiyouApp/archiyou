@@ -665,29 +665,29 @@ function makeOffer(scope, { byVolume = false } = {})
     // the house as components of the product sheet, each in its unit (m2 or pieces)
     const offer = make.offer(OFFER_TEMPLATE);
     [
-        ['schroeffundering', { oppervlak: footprint }], // the foundation with the ground floor on it: one component
-        ['verdiepingsvloer', { oppervlak: footprint * (scope.NUM_FLOORS - 1) }],
-        ['hsbwand', byVolume ? null : { oppervlak: net(scope.areaWalls) }],
-        ['dak', byVolume ? null : { oppervlak: scope.areaRoof }],
-        ['gevel', { oppervlak: net(scope.areaFacade) }],
-        // windows down to the floor are fixed, the others draaikiep
-        ['vastraam', { oppervlak: area(windows.filter(o => o.sill === 0)) }],
-        ['draaikiepraam', { oppervlak: area(windows.filter(o => o.sill > 0)) }],
-        ['voordeur', { st: doors.filter(o => o.width < 1800).length }],
-        ['schuifpui', { st: doors.filter(o => o.width >= 1800).length }],
-        ['trap', { st: (scope.NUM_FLOORS > 1) ? 1 : 0 }],
-        ['toilet', { st: 1 }],
-        ['badkamer_klein', { st: 1 }],
-        ['keuken', { st: 1 }],
-        ['elektra', { oppervlak: scope.floorAreaGross }],
-        ['verwarming', { st: 1 }],
+        ['ground_screw_foundation', { area: footprint }], // the foundation with the ground floor on it: one component
+        ['upper_floor', { area: footprint * (scope.NUM_FLOORS - 1) }],
+        ['timber_frame_wall', byVolume ? null : { area: net(scope.areaWalls) }],
+        ['roof', byVolume ? null : { area: scope.areaRoof }],
+        ['facade', { area: net(scope.areaFacade) }],
+        // windows down to the floor are fixed, the others tilt and turn
+        ['fixed_window', { area: area(windows.filter(o => o.sill === 0)) }],
+        ['tilt_turn_window', { area: area(windows.filter(o => o.sill > 0)) }],
+        ['front_door', { pcs: doors.filter(o => o.width < 1800).length }],
+        ['sliding_door', { pcs: doors.filter(o => o.width >= 1800).length }],
+        ['stair', { pcs: (scope.NUM_FLOORS > 1) ? 1 : 0 }],
+        ['toilet', { pcs: 1 }],
+        ['bathroom_small', { pcs: 1 }],
+        ['kitchen', { pcs: 1 }],
+        ['electrical', { area: scope.floorAreaGross }],
+        ['heating', { pcs: 1 }],
     ]
         .filter(([, quantity]) => quantity && Object.values(quantity)[0] > 0)
         .forEach(([component, quantity]) => offer.add(component, quantity));
     if(byVolume)
     {
-        offer.add('hsbwand', scope.wallsCombined, { label: 'wanden' });
-        offer.add('dak', scope.roofSolids, { label: 'dak' });
+        offer.add('timber_frame_wall', scope.wallsCombined, { label: 'walls' });
+        offer.add('roof', scope.roofSolids, { label: 'roof' });
     }
 
     // the template's kengetallen (sizes in cm), and days of transport by size: Tiny 1 ... Villa 4

@@ -1,7 +1,7 @@
 /**
  *  make/db/snapshot.ts — the make database as a file: a snapshot of the product sheet.
  *
- *  The sheet (URBUILD_DATABASE_CORE) is where people keep the materials, products, operations,
+ *  The sheet (MAKE_DATABASE) is where people keep the materials, products, operations,
  *  components and settings. A sync (the CLI: `archiyou makedb`) takes the whole sheet as computed:
  *  every tab as a table, every other named range as a value (but the builders' tabs, which get a
  *  layer of their own); checks it against the schema below and writes it as one JSON file with a
@@ -12,9 +12,9 @@
  *        "format": 1,
  *        "version": "2026-11-24.1",
  *        "date": "2026-11-24T14:05:00.000Z",
- *        "source": { "sheet": "1o0_…", "title": "URBUILD_DATABASE_CORE", "tabs": [...], "skipped": ["bouwers", "bouwersprijzen"] },
- *        "tables": { "materialen": [{…}], "producten": [{…}], "bewerkingen": [{…}], "componenten": [{…}], "instellingen": [{…}] },
- *        "settings": { "settings.rate_labor": 40, "outputs.marges.materiaal": 10, "settings.waste": [["balk", 0.1], …], "outputs.hsbwand.costm2": 157.8, … }
+ *        "source": { "sheet": "1o0_…", "title": "MAKE_DATABASE", "tabs": [...], "skipped": ["builders", "builder_prices", "translation"] },
+ *        "tables": { "materials": [{…}], "products": [{…}], "operations": [{…}], "components": [{…}], "settings": [{…}] },
+ *        "settings": { "settings.rate_labor": 40, "outputs.margins.material": 10, "outputs.waste": [["beam", 0.1], …], "outputs.timber_frame_wall.costm2": 157.8, … }
  *      }
  *
  *  A table is its rows as records by the sheet's header, as the sheet has them: the core's
@@ -23,13 +23,18 @@
  *  first row with data as the header, by the tab's name (a column without a heading by its letter).
  *  The four tables the core reckons with (MAKE_DB_TABLES) are checked; the others come as they are.
  *  Settings are the sheet's other named ranges by name: a value for a cell, rows for a range.
+ *
+ *  The sheet was Dutch until 2026-12 (materialen, producten, …): a snapshot made of it then is
+ *  read as the English one it translates to (english.ts), so its numbers stay usable.
  */
+
+import { toEnglishSnapshot } from './english';
 
 export const MAKE_DB_FORMAT = 1;
 
 /** The tables the core reckons with, by the name of their named range in the sheet (tables.<name>).
  *  A snapshot has the sheet's other tabs too, by their own names. */
-export type MakeDbTableName = 'materialen' | 'producten' | 'bewerkingen' | 'componenten';
+export type MakeDbTableName = 'materials' | 'products' | 'operations' | 'components' | 'recipes';
 
 export type MakeDbRow = Record<string, unknown>;
 
@@ -67,38 +72,47 @@ interface TableSchema
     required: Array<string>;
     /** Columns of numbers: a value there that is not a number is a problem */
     numbers?: Array<string>;
+    /** A table a snapshot may be without (made before the sheet had it): checked when it is there */
+    optional?: boolean;
 }
 
 export const MAKE_DB_TABLES: Record<MakeDbTableName, TableSchema> = {
-    materialen: {
-        key: 'materiaal_id',
-        required: ['materiaal_id', 'naam', 'toepassing', 'dichtheid (kg/m3)', 'warmtegeleidingscoëfficiënt λ (W/(m·K))'],
-        numbers: ['dichtheid (kg/m3)', 'warmtegeleidingscoëfficiënt λ (W/(m·K))'],
+    materials: {
+        key: 'material_id',
+        required: ['material_id', 'name', 'application', 'density (kg/m3)', 'thermal conductivity λ (W/(m·K))'],
+        numbers: ['density (kg/m3)', 'thermal conductivity λ (W/(m·K))'],
     },
-    producten: {
+    products: {
         key: 'product_id',
-        required: ['product_id', 'productgroep', 'vorm', 'materiaal'],
-        numbers: ['dikte', 'breedte', 'hoogte', 'lengte'],
+        required: ['product_id', 'product_group', 'form', 'material'],
+        numbers: ['thickness', 'width', 'height', 'length'],
     },
-    bewerkingen: {
-        key: 'naam',
+    operations: {
+        key: 'name',
         // time is the norm; the cost per unit is the sheet's: time / 3600 x rate x labour factor
-        required: ['naam', 'fase', 'werkeenheid', 'tijd (seconden)', 'kosten (EUR per werkeenheid)'],
-        numbers: ['tijd (seconden)', 'kosten (EUR per werkeenheid)'],
+        required: ['name', 'phase', 'work unit', 'time (seconds)', 'cost (EUR per work unit)'],
+        numbers: ['time (seconds)', 'cost (EUR per work unit)'],
     },
-    componenten: {
+    components: {
         key: null,   // a component has several rows; its id is on its first (or every) row
-        required: ['component', 'fase', 'product', 'bewerking', 'per', 'factor'],
+        required: ['component', 'phase', 'product', 'operation', 'per', 'factor'],
+    },
+    // what is always done to a product of a group (since 2026-12; see products/recipes.ts readRecipes())
+    recipes: {
+        key: null,   // a group has a row per operation
+        required: ['product_group', 'operation', 'per', 'factor'],
+        numbers: ['factor'],
+        optional: true,
     },
 };
 
 /** The settings a reckoning cannot do without */
-export const MAKE_DB_SETTINGS = ['settings.rate_labor', 'outputs.marges.materiaal', 'outputs.marges.arbeid', 'outputs.marges.algemeen'];
+export const MAKE_DB_SETTINGS = ['settings.rate_labor', 'settings.labor_factor', 'outputs.margins.material', 'outputs.margins.labor', 'outputs.margins.general'];
 
 export interface MakeDbIssue
 {
     level: 'error' | 'warning';
-    /** Where: 'producten', 'producten:sls-38x235', 'settings.rate_labor', 'version' */
+    /** Where: 'products', 'products:sls-38x235', 'settings.rate_labor', 'version' */
     at: string;
     message: string;
 }
@@ -117,7 +131,8 @@ export function validateSnapshot(snapshot: unknown): Array<MakeDbIssue>
     const issues: Array<MakeDbIssue> = [];
     const error = (at: string, message: string) => issues.push({ level: 'error', at, message });
     const warn = (at: string, message: string) => issues.push({ level: 'warning', at, message });
-    const s = snapshot as Partial<MakeDbSnapshot> | null;
+    // a snapshot of the sheet when it was Dutch is checked as the English one it reads as
+    const s = (snapshot && typeof snapshot === 'object' ? toEnglishSnapshot(snapshot as MakeDbSnapshot) : snapshot) as Partial<MakeDbSnapshot> | null;
 
     if (!s || typeof s !== 'object') { error('snapshot', 'not an object'); return issues; }
     if (s.format !== MAKE_DB_FORMAT) { error('format', `format ${String(s.format)}; this core reads format ${MAKE_DB_FORMAT}`); }
@@ -128,8 +143,9 @@ export function validateSnapshot(snapshot: unknown): Array<MakeDbIssue>
     (Object.keys(MAKE_DB_TABLES) as Array<MakeDbTableName>).forEach(name =>
     {
         const rows = s.tables?.[name];
-        if (!Array.isArray(rows) || rows.length === 0) { error(name, 'missing or empty'); return; }
         const schema = MAKE_DB_TABLES[name];
+        if (schema.optional && rows === undefined) { return; }
+        if (!Array.isArray(rows) || rows.length === 0) { error(name, 'missing or empty'); return; }
         const columns = new Set(rows.flatMap(r => Object.keys(r ?? {})));
         const missing = schema.required.filter(c => !columns.has(c));
         if (missing.length) { error(name, `no column ${missing.map(c => `"${c}"`).join(', ')}`); return; }
@@ -142,7 +158,7 @@ export function validateSnapshot(snapshot: unknown): Array<MakeDbIssue>
             const at = key ? `${name}:${key}` : `${name}:row ${i + 1}`;
             if (schema.key)
             {
-                // the sheet's own convention: a row without its key is a note (bewerkingen ends
+                // the sheet's own convention: a row without its key is a note (operations ends
                 // with an explanation in column B), not part of the table
                 if (!key) { warn(at, `no ${schema.key}: a note, not read`); return; }
                 else if (seen.has(key)) { error(at, `${schema.key} "${key}" also on row ${seen.get(key)! + 1}`); }

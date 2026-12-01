@@ -154,10 +154,10 @@ export type MaterialGroup =
 /** A full material definition. */
 export interface Material
 {
-    /** The sheet's `materiaal_id`, e.g. 'naaldhout_constructief', 'osb', 'houtvezel_flex'. */
+    /** The sheet's `material_id`, e.g. 'softwood_structural', 'osb', 'woodfiber_flex'. */
     name: string;
     group: MaterialGroup;
-    /** The sheet's `toepassing`: constructiehout, isolatie, plaatmateriaal, folies, … */
+    /** The sheet's `application`: structural_timber, insulation, sheet_material, membranes, … */
     application?: string;
     aliases?: string[];
     description?: string;

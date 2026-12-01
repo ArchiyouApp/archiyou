@@ -8,10 +8,11 @@
  *      db = make.db()                  // the latest the run was given
  *      db = make.db('2026-11-24.1')    // a pinned one
  *      db.version                      // '2026-11-24.1'
- *      db.table('producten')           // rows as the sheet has them
+ *      db.table('products')            // rows as the sheet has them
  *      db.setting('settings.rate_labor')
  */
 
+import { settingName, tableName, toEnglishSnapshot } from './english';
 import { MAKE_DB_TABLES, validateSnapshot, type MakeDbIssue, type MakeDbRow, type MakeDbSnapshot, type MakeDbTableName } from './snapshot';
 
 export class MakeDb
@@ -30,7 +31,8 @@ export class MakeDb
             throw new Error(`make.db(): the snapshot ${(snapshot as any)?.version ?? ''} is not usable:\n${shown}`
                 + (errors.length > 10 ? `\n  ... and ${errors.length - 10} more` : ''));
         }
-        this.snapshot = snapshot;
+        // a snapshot of the sheet when it was Dutch reads as the English one
+        this.snapshot = toEnglishSnapshot(snapshot);
         this.issues = issues;
     }
 
@@ -55,9 +57,10 @@ export class MakeDb
 
     /** The rows of a table, as the sheet has them: one of the four the core reckons with, without
      *  their notes (a row without the table's key, see MAKE_DB_TABLES), or another tab by its name
-     *  ('instellingen') */
+     *  ('settings'). A Dutch table name ('producten') is read as its English one. */
     table(name: MakeDbTableName | string): Array<MakeDbRow>
     {
+        name = tableName(name);
         const rows = this.snapshot.tables[name];
         if (!rows) { throw new Error(`make.db().table('${name}'): no such table; ${this} has: ${this.tables().join(', ')}`); }
         const key = (MAKE_DB_TABLES as Record<string, { key: string | null }>)[name]?.key;
@@ -79,10 +82,10 @@ export class MakeDb
     /** A setting by the name of its named range in the sheet: 'settings.rate_labor' */
     setting<T = unknown>(name: string): T | undefined
     {
-        return this.snapshot.settings[name] as T | undefined;
+        return this.snapshot.settings[settingName(name)] as T | undefined;
     }
 
-    /** What a result names to say which numbers it used: 'make-db 2026-11-24.1 (URBUILD_DATABASE_CORE)' */
+    /** What a result names to say which numbers it used: 'make-db 2026-12-02.1 (MAKE_DATABASE)' */
     toString(): string
     {
         return `make-db ${this.version}${this.source.title ? ` (${this.source.title})` : ''}`;

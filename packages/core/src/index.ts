@@ -62,7 +62,7 @@ export { isMeshSolid } from './modeler/meshSolid';
 
 // The make database: a versioned snapshot of the product sheet (make/db/snapshot.ts). The server
 // keeps them, the CLI makes them; both check them with the same schema.
-export { MakeDb, validateSnapshot, snapshotFromTables, nextVersion, compareVersions, MAKE_DB_FORMAT, MAKE_DB_TABLES } from './make/db';
+export { MakeDb, validateSnapshot, snapshotFromTables, nextVersion, compareVersions, MAKE_DB_FORMAT, MAKE_DB_TABLES, toEnglishSnapshot, english, toEnglish } from './make/db';
 export type { MakeDbSnapshot, MakeDbIssue, MakeDbTableName } from './make/db';
 
 // Key public types

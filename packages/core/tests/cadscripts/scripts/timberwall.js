@@ -1,13 +1,13 @@
 // timberwall
-// Timber frame wall with its layers and screws: the component hsbwand of URBUILD_DATABASE_CORE
+// Timber frame wall with its layers and screws: the component timber_frame_wall of MAKE_DATABASE
 
 $PARAMS.define('WIDTH', 'number', { label: "Width", group: "main", units: "mm", order: 0, default: 3000, minimum: 1000, maximum: 4000, multipleOf: 1 });
 $PARAMS.define('HEIGHT', 'number', { label: "Height", group: "main", units: "mm", order: 1, default: 2700, minimum: 1000, maximum: 3000, multipleOf: 1 });
 $PARAMS.define('DEPTH', 'options', { label: "Depth", group: "main", order: 2, default: 235, options: [120, 140, 184, 235] });
 $PARAMS.define('INSULATION', 'options', { label: "Insulation", group: "layers", order: 3, default: "woodwool", options: ["none", "glasswool", "woodwool", "hempflax"] });
-$PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "houtvezel16", options: ["none", "houtvezel16", "esb15"] });
-$PARAMS.define('MEMBRANE', 'options', { label: "Vapour control (inside)", group: "layers", order: 5, default: "none", options: ["none", "dampremmer"] });
-$PARAMS.define('LINING', 'options', { label: "Lining (inside)", group: "layers", order: 6, default: "gips12.5", options: ["none", "gips12.5"] });
+$PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "woodfiber16", options: ["none", "woodfiber16", "esb15"] });
+$PARAMS.define('MEMBRANE', 'options', { label: "Vapour control (inside)", group: "layers", order: 5, default: "none", options: ["none", "vapor_control"] });
+$PARAMS.define('LINING', 'options', { label: "Lining (inside)", group: "layers", order: 6, default: "plasterboard12.5", options: ["none", "plasterboard12.5"] });
 $PARAMS.define('TOP_CONNECT', 'boolean', { label: "Double Top", group: "main", order: 7, default: true });
 $PARAMS.define('OPENING', 'boolean', { label: "With opening", group: "opening", order: 8, default: false });
 $PARAMS.define('OPENING_START', 'number', { label: "Opening start", group: "opening", units: "mm", order: 9, default: 1000, minimum: 0, maximum: 4000, multipleOf: 1 });
@@ -21,42 +21,44 @@ $PARAMS.define('ROOF_RIDGE_CENTER', 'number', { label: "Ridge at %", group: "roo
 
 STUD_THICKNESS = 38;
 GRID = 600;                      // studs center to center
-COMPONENT = 'hsbwand';           // the component of URBUILD_DATABASE_CORE this wall is
+// the component of MAKE_DATABASE this wall is, when it runs none of its presets (below): its parts,
+// adds and completes are reckoned as parts of it, also in a model that uses this wall
+make.component('timber_frame_wall');
 
 // The layers, by the product of the core sheet they are. Everything else about them (thickness,
 // λ, density, CO2, price) comes from the sheet through the product's material.
 SHEATHINGS = {
-    houtvezel16: { product: 'houtvezel-buitenplaat-16-mg4-635x2510', thickness: 16, board: [2510, 635] },
-    // worked as the wood fibre board it replaces (its block has no ESB): not as the gypsum, a plaat too
-    esb15: { product: 'esb-15-mg4-675x2580', thickness: 15, board: [2580, 675], recipe: 'houtvezel-buitenplaat-16-mg4-635x2510' },
+    woodfiber16: { product: 'woodfiber-sheathing-16-tg4-635x2510', thickness: 16, board: [2510, 635] },
+    // worked as the wood fiber board it replaces (its block has no ESB): not as the gypsum, a board too
+    esb15: { product: 'esb-15-tg4-675x2580', thickness: 15, board: [2580, 675], recipe: 'woodfiber-sheathing-16-tg4-635x2510' },
 };
-MEMBRANES = { dampremmer: { product: 'dampremmer-1500x50000', thickness: 0.2 } };
-LININGS = { 'gips12.5': { product: 'gipsplaat-12.5-1200', thickness: 12.5 } };
+MEMBRANES = { vapor_control: { product: 'vapor-control-1500x50000', thickness: 0.2 } };
+LININGS = { 'plasterboard12.5': { product: 'plasterboard-12.5-1200', thickness: 12.5 } };
 // the mat for the cavity, by its depth where known: cut at an angle (a gable), a piece can look thinner
-WOODWOOL_MATS = { 120: 'houtvezel-flex-120', 140: 'houtvezel-flex-140', 184: 'houtvezel-flex-200', 235: 'houtvezel-flex-240' };
-INSULATION_PRODUCTS = { woodwool: WOODWOOL_MATS[$DEPTH] ?? 'HOUTVEZEL-FLEX', hempflax: 'HENNEP', glasswool: 'GLASWOL-ROL' };
+WOODWOOL_MATS = { 120: 'woodfiber-flex-120', 140: 'woodfiber-flex-140', 184: 'woodfiber-flex-200', 235: 'woodfiber-flex-240' };
+INSULATION_PRODUCTS = { woodwool: WOODWOOL_MATS[$DEPTH] ?? 'WOODFIBER-FLEX', hempflax: 'HEMP', glasswool: 'GLASSWOOL-ROLL' };
 
-// The screws: what goes where, as the block of hsbwand describes it
+// The screws: what goes where, as the block of timber_frame_wall describes it
 SCREWS = {
-    frame: { product: 'schroef-rvs-6x100', pattern: 'end', count: 2, label: 'regels op de stijlen' },        // 2 through a plate into each stud end
-    double: { product: 'schroef-rvs-5x60', pitch: 400, label: 'dubbele bovenregel' },                       // the double top plate: 60 mm, so it stays in the plate below
-    sheathing: { product: 'schroef-rvs-4.5x50', pitch: 150, label: 'buitenplaat op het frame' },                   // the outside board on studs and plates
-    lining: { product: 'schroef-verzinkt-4x40', pitch: 200, label: 'binnenplaat op het frame' },                   // gypsum: about 12 a m2
+    frame: { product: 'screw-stainless-6x100', pattern: 'end', count: 2, label: 'plates on the studs' },        // 2 through a plate into each stud end
+    double: { product: 'screw-stainless-5x60', pitch: 400, label: 'double top plate' },                       // the double top plate: 60 mm, so it stays in the plate below
+    sheathing: { product: 'screw-stainless-4.5x50', pitch: 150, label: 'sheathing on the frame' },                   // the outside board on studs and plates
+    lining: { product: 'screw-galvanized-4x40', pitch: 200, label: 'lining on the frame' },                   // gypsum: about 12 a m2
 };
-TAPE = 'tape-universeel-60';
+TAPE = 'tape-universal-60';
 
 //// VARIANTS ////
-// The variants of this component, each a block of the core sheet's componenten tab: a preset
-// with the reference size and its layers. The blocks are made from these by running the script
-// per preset (archiyou components timberwall.js); the preset's name is the component's id.
+// The variants of this component, each a component of the core sheet: a preset with what makes
+// it this variant (its layers; the reference size is the defaults, 3000 x 2700), and the component
+// it is. A run with these values is that component, whatever its size (make.component()); the
+// components' rows are made from these by running the script per preset (archiyou components).
 
-REFERENCE = { WIDTH: 3000, HEIGHT: 2700, TOP_CONNECT: true, OPENING: false, ROOF_HEIGHT: 0, MEMBRANE: 'none' };
-$PARAMS.preset('hsbwand', { ...REFERENCE, DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'houtvezel16', LINING: 'gips12.5' },
-    { label: 'HSB wand 235, houtvezel' });
-$PARAMS.preset('hsbwand_esb', { ...REFERENCE, DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'esb15', LINING: 'gips12.5' },
-    { label: 'HSB wand 235, houtvezel, ESB', variantOf: 'hsbwand' });
-$PARAMS.preset('hsbwand_140', { ...REFERENCE, DEPTH: 140, INSULATION: 'woodwool', SHEATHING: 'houtvezel16', LINING: 'gips12.5' },
-    { label: 'HSB wand 140, houtvezel', variantOf: 'hsbwand' });
+$PARAMS.preset('standard', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'woodfiber16', LINING: 'plasterboard12.5' },
+    { component: 'timber_frame_wall', label: 'Timber frame wall 235, wood fiber' });
+$PARAMS.preset('esb', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'esb15', LINING: 'plasterboard12.5' },
+    { component: 'timber_frame_wall_esb', label: 'Timber frame wall 235, wood fiber, ESB', variantOf: 'timber_frame_wall' });
+$PARAMS.preset('140', { DEPTH: 140, INSULATION: 'woodwool', SHEATHING: 'woodfiber16', LINING: 'plasterboard12.5' },
+    { component: 'timber_frame_wall_140', label: 'Timber frame wall 140, wood fiber', variantOf: 'timber_frame_wall' });
 
 //// PARAM DYNAMICS ////
 
@@ -149,10 +151,10 @@ lining = liningSpec ? panel(liningSpec.thickness, $DEPTH/2 + (membraneSpec?.thic
 // Drawn as a circle on the face each goes in at and a line along its length (make.fasten)
 
 screws = [
-    make.fasten(horizontals, verticals, { ...SCREWS.frame, component: COMPONENT }),
-    topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), { ...SCREWS.double, component: COMPONENT }) : null,
-    sheathing ? make.fasten(sheathing, frame, { ...SCREWS.sheathing, component: COMPONENT }) : null,
-    lining ? make.fasten(lining, frame, { ...SCREWS.lining, component: COMPONENT }) : null,
+    make.fasten(horizontals, verticals, SCREWS.frame),
+    topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), SCREWS.double) : null,
+    sheathing ? make.fasten(sheathing, frame, SCREWS.sheathing) : null,
+    lining ? make.fasten(lining, frame, SCREWS.lining) : null,
 ].filter(Boolean);
 
 //// CAM PIPELINE ////
@@ -195,21 +197,21 @@ spec = doc
     .height(1.0)
 
 //// PRODUCTS ////
-// What the parts are, as products of the make database (URBUILD_DATABASE_CORE), in its component
-// hsbwand: its rows give their recipes. A model using this wall reckons with them in make.estimate().
+// What the parts are, as products of the make database (MAKE_DATABASE), in its component
+// timber_frame_wall: its rows give their recipes. A model using this wall reckons with them in make.estimate().
 // The wall draws all of its layers and screws; complete() only adds the work on the element as a
 // whole (squaring, handling, mounting) and what a layer left out would have had.
 
 // finger-jointed only where longer than SLS comes
-frame.product(['SLS', 'SLS-GEVINGERLAST'], { component: COMPONENT, label: 'stijlen en regels' });
+frame.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates' });
 if(INSULATION_PRODUCTS[$INSULATION])
 {
     // by a group, a mat of 240 fills a cavity of 235
-    wall.insulation.product(INSULATION_PRODUCTS[$INSULATION], { component: COMPONENT, tolerance: 5, label: 'isolatie tussen de stijlen' });
+    wall.insulation.product(INSULATION_PRODUCTS[$INSULATION], { tolerance: 5, label: 'insulation between the studs' });
 }
-if(sheathing) { sheathing.product(sheathingSpec.product, { component: COMPONENT, label: 'buitenplaat', recipe: sheathingSpec.recipe }); }
-if(membrane) { membrane.product(membraneSpec.product, { component: COMPONENT, label: 'dampremmende folie' }); }
-if(lining) { lining.product(liningSpec.product, { component: COMPONENT, label: 'binnenplaat' }); }
+if(sheathing) { sheathing.product(sheathingSpec.product, { label: 'sheathing', recipe: sheathingSpec.recipe }); }
+if(membrane) { membrane.product(membraneSpec.product, { label: 'vapor control membrane' }); }
+if(lining) { lining.product(liningSpec.product, { label: 'lining' }); }
 
 // Tape: the seams of the outside boards (lying, in rows) taped in the workshop, and the edges
 // of the element taped on site
@@ -220,14 +222,14 @@ if(sheathing)
     const rows = Math.ceil($HEIGHT / boardHeight);
     const seams = (rows - 1) * $WIDTH + rows * (Math.ceil($WIDTH / boardLength) - 1) * boardHeight;
     const edges = 2 * ($WIDTH + $HEIGHT);
-    make.add(TAPE, { lengte: (seams + edges) / 1000 }, { component: COMPONENT, label: 'plaatnaden en elementomtrek' });
+    make.add(TAPE, { length: (seams + edges) / 1000 }, { label: 'board seams and element edges' });
 }
 
 // what this wall leaves out or replaces, so complete() does not add the block's own
-BLOCK_SHEATHING = SHEATHINGS.houtvezel16.product;
+BLOCK_SHEATHING = SHEATHINGS.woodfiber16.product;
 leftOut = [
     ...(sheathing ? [] : [SCREWS.sheathing.product, TAPE]),
     ...(sheathingSpec?.product === BLOCK_SHEATHING ? [] : [BLOCK_SHEATHING]),
-    ...(lining ? [] : ['gipsplaat-12.5-1200', SCREWS.lining.product]),
+    ...(lining ? [] : ['plasterboard-12.5-1200', SCREWS.lining.product]),
 ];
-make.complete(COMPONENT, { oppervlak: wallAreaM2 }, { except: leftOut });
+make.complete({ area: wallAreaM2 }, { except: leftOut });

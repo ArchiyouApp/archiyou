@@ -7,10 +7,13 @@
  *
  *   1. id       the product id
  *   2. group    a product group ('SLS', 'OSB')
- *   3. alias    one of the product's aliases (the sheet's column `aliassen`: English and Dutch)
- *   4. words    every word of the name is in the product's term, aliases, groups or id
+ *   3. renamed  an id or group of the sheet when it was Dutch (until 2026-12): 'SLS-GEVINGERLAST'
+ *               is now 'SLS-FINGERJOINTED', 'schroef-verzinkt-6x140' 'screw-galvanized-6x140'.
+ *               Found as the English one, with a warning that it was renamed.
+ *   4. alias    one of the product's aliases (the sheet's column `aliases`: English and Dutch)
+ *   5. words    every word of the name is in the product's term, aliases, groups or id
  *               ('SLS 38x235', 'osb 18', 'wood fibre insulation')
- *   5. fuzzy    an alias, group or id within a few letters of the name ('stdu' → 'stud')
+ *   6. fuzzy    an alias, group or id within a few letters of the name ('stdu' → 'stud')
  *
  *  resolve() then lets a part's size choose among them (a group has many sizes), as the
  *  products API always did: as measured, else turned (an offcut thinner than it is thick).
@@ -19,9 +22,17 @@
 
 import type { PartMeasure } from '../../modeler/parts';
 import type { MakeDb } from '../db';
+import { english, renamedNote } from '../db/english';
 import { toProduct, fit, orient, compareRanks, sizeText, type Product } from './products';
 
 export type LookupHow = 'id' | 'group' | 'alias' | 'words' | 'fuzzy';
+
+/** A name of the Dutch sheet as its English product id or group, when the vocabulary has it */
+const englishName = (name: string): string | undefined =>
+{
+    const n = String(name ?? '').trim();
+    return english('product', n) ?? english('product', n.toLowerCase()) ?? english('product_group', n) ?? english('product_group', n.toUpperCase());
+};
 
 export interface Lookup
 {
@@ -30,6 +41,8 @@ export interface Lookup
     candidates: Array<Product>;
     /** For a fuzzy match: the alias, group or id it was read as */
     read?: string;
+    /** A Dutch id or group of the sheet before 2026-12: its English name, which it was found as */
+    renamed?: string;
 }
 
 export interface ResolveIssue
@@ -93,10 +106,10 @@ export class Catalog
 
     constructor(readonly db: MakeDb)
     {
-        this.products = db.table('producten').map(row => toProduct(row as any));
+        this.products = db.table('products').map(row => toProduct(row as any));
         this.entries = this.products.map(product =>
         {
-            const aliases = String(product.row['aliassen'] ?? '').split(',').map(normalize).filter(Boolean);
+            const aliases = String(product.row['aliases'] ?? '').split(',').map(normalize).filter(Boolean);
             const groups = product.groups.map(normalize);
             const term = normalize(product.row['term']);
             const id = normalize(product.id);
@@ -122,9 +135,13 @@ export class Catalog
             return candidates.length ? { how, candidates } : null;
         };
         const tokens = q.split(' ');
-        const found = pick('id', e => e.id === q)
-            ?? pick('group', e => e.groups.includes(q))
-            ?? pick('alias', e => e.aliases.includes(q))
+        const exact = pick('id', e => e.id === q) ?? pick('group', e => e.groups.includes(q));
+        if (exact) { return exact; }
+        // a name of the sheet when it was Dutch: as its English one
+        const renamed = englishName(name);
+        const asEnglish = renamed && normalize(renamed) !== q ? this.find(renamed) : null;
+        if (asEnglish && (asEnglish.how === 'id' || asEnglish.how === 'group')) { return { ...asEnglish, renamed }; }
+        const found = pick('alias', e => e.aliases.includes(q))
             ?? pick('words', e => tokens.every(t => e.words.has(t)));
         if (found) { return found; }
 
@@ -163,6 +180,7 @@ export class Catalog
             return { ...lookup, product: null, measure, issues };
         }
         if (lookup.how === 'fuzzy') { issues.push({ level: 'warning', message: `'${name}' read as '${lookup.read}'` }); }
+        if (lookup.renamed) { issues.push({ level: 'warning', message: renamedNote(name, lookup.renamed) }); }
 
         if (!measure)
         {
@@ -200,7 +218,7 @@ export class Catalog
     }
 
     /** resolve() for several names: the first whose product fits the part, else the first that
-     *  gives it a product without an error, else the first name's resolution ([SLS, SLS-GEVINGERLAST]: finger-jointed only where
+     *  gives it a product without an error, else the first name's resolution ([SLS, SLS-FINGERJOINTED]: finger-jointed only where
      *  longer than SLS comes) */
     resolveFirst(names: Array<string>, measure: PartMeasure | null, tolerance: number = 1, check: boolean = true): { name: string, resolution: Resolution }
     {
@@ -225,6 +243,6 @@ export class Catalog
     /** The components of the sheet by id: their first rows */
     components(): Array<string>
     {
-        return [...new Set(this.db.table('componenten').map(r => String(r['component'] ?? '').trim()).filter(Boolean))];
+        return [...new Set(this.db.table('components').map(r => String(r['component'] ?? '').trim()).filter(Boolean))];
     }
 }

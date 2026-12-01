@@ -1,44 +1,45 @@
 /**
  *  make/catalog/products.ts — what a product of the sheet is, and which product a part is.
  *
- *  A product row (the sheet's producten) read for matching: its groups, how its parts are
- *  measured (by its vorm: linear, sheet or piece), its sizes and the stock it is cut from. And,
+ *  A product row (the sheet's products) read for matching: its groups, how its parts are
+ *  measured (by its form: linear, sheet or piece), its sizes and the stock it is cut from. And,
  *  for a part of a model with its measure, how well it fits a product and what quantities it
  *  adds. Shared by shape.product() and the products API; no state, no sheet, no run.
  */
 
 import type { PartMeasure } from '../../modeler/parts';
 
-/** A row of the products table (`tables.producten`): the columns this class reads. The
+/** A row of the products table (`tables.products`): the columns this class reads. The
  *  other columns (prices, LCA, sources) are kept and shown, but not needed. */
 export interface ProductRow
 {
     product_id: string;
-    /** One or more groups, comma separated: a product line and families ('OSB-SQE, OSB'). */
-    productgroep?: string | null;
-    /** balk, plaat, mat, rol, baan, laag, pan, profiel, paal, stuk, raam, deur, ... */
-    vorm?: string | null;
-    dikte?: number | null;
-    breedte?: number | null;
-    hoogte?: number | null;
-    lengte?: number | null;
-    basiseenheid?: string | null;
+    /** One or more groups, comma separated: a product line and families ('OSB-SE, OSB'). */
+    product_group?: string | null;
+    /** beam, board, batt, roll, strip, layer, tile, profile, pile, piece, window, door, ... */
+    form?: string | null;
+    thickness?: number | null;
+    width?: number | null;
+    height?: number | null;
+    length?: number | null;
+    'base unit'?: string | null;
     [column: string]: unknown;
 }
 
-/** Quantities of a line, in the units of the sheet's `project` tab. */
+/** Quantities of a line, in the units of the sheet. Until 2026-12 these were st, lengte,
+ *  oppervlak, volume and zaaglengte: the script API still takes those, and says they were renamed. */
 export interface ProductQuantities
 {
     /** pieces */
-    st?: number;
-    /** m1 */
-    lengte?: number;
+    pcs?: number;
+    /** m */
+    length?: number;
     /** m2 */
-    oppervlak?: number;
+    area?: number;
     /** m3 */
     volume?: number;
-    /** m1 */
-    zaaglengte?: number;
+    /** m sawn */
+    cut_length?: number;
 }
 
 /** How parts are measured for a product: see the top of this file. */
@@ -48,7 +49,8 @@ export interface Product
 {
     id: string;
     groups: Array<string>;
-    vorm: string;
+    /** beam, board, batt, piece, ...: how it is measured */
+    form: string;
     measure: ProductMeasure;
     /** Linear: the cross-section, sorted (mm). Piece: every size the sheet gives, sorted. */
     dims: Array<number>;
@@ -60,11 +62,11 @@ export interface Product
     row: ProductRow;
 }
 
-export const LINEAR = new Set(['balk', 'paal', 'profiel']);
-export const SHEET = new Set(['plaat', 'mat', 'rol', 'baan', 'laag', 'pan']);
-/** Mats are pressed into a bay across their width, so only the cut to length is sawn. */
-const SAWN_TO_LENGTH_ONLY = new Set(['mat']);
-const SAWN = new Set(['plaat', 'mat']);
+export const LINEAR = new Set(['beam', 'pile', 'profile']);
+export const SHEET = new Set(['board', 'batt', 'roll', 'strip', 'layer', 'tile']);
+/** Batts are pressed into a bay across their width, so only the cut to length is sawn. */
+const SAWN_TO_LENGTH_ONLY = new Set(['batt']);
+const SAWN = new Set(['board', 'batt']);
 
 
 
@@ -81,18 +83,18 @@ const sorted = (values: Array<number | null>): Array<number> =>
 /** A product row, read for matching. */
 export function toProduct(row: ProductRow): Product
 {
-    const vorm = String(row.vorm ?? '').trim().toLowerCase();
-    const [dikte, breedte, hoogte, lengte] = [row.dikte, row.breedte, row.hoogte, row.lengte].map(size);
-    const measure: ProductMeasure = LINEAR.has(vorm) ? 'linear' : SHEET.has(vorm) ? 'sheet' : 'piece';
-    const groups = String(row.productgroep ?? '').split(',').map(g => g.trim()).filter(Boolean);
+    const form = String(row.form ?? '').trim().toLowerCase();
+    const [thickness, width, height, length] = [row.thickness, row.width, row.height, row.length].map(size);
+    const measure: ProductMeasure = LINEAR.has(form) ? 'linear' : SHEET.has(form) ? 'sheet' : 'piece';
+    const groups = String(row.product_group ?? '').split(',').map(g => g.trim()).filter(Boolean);
 
     const shape = {
-        linear: { dims: sorted([dikte, breedte, hoogte]), thickness: null, stock: [lengte ?? Infinity] },
-        sheet: { dims: [], thickness: dikte, stock: [breedte ?? Infinity, lengte ?? Infinity].sort((a, b) => a - b) },
-        piece: { dims: sorted([dikte, breedte, hoogte, lengte]), thickness: null, stock: [] },
+        linear: { dims: sorted([thickness, width, height]), thickness: null, stock: [length ?? Infinity] },
+        sheet: { dims: [], thickness, stock: [width ?? Infinity, length ?? Infinity].sort((a, b) => a - b) },
+        piece: { dims: sorted([thickness, width, height, length]), thickness: null, stock: [] },
     }[measure];
 
-    return { id: String(row.product_id).trim(), groups, vorm, measure, ...shape, row };
+    return { id: String(row.product_id).trim(), groups, form, measure, ...shape, row };
 }
 
 /** How well a part fits a product: a rank (lower is better), or null when it does not fit. */
@@ -120,7 +122,7 @@ export function fit(product: Product, m: PartMeasure, tolerance: number): Array<
     }
 
     // a piece: the sizes the sheet gives are the part's largest ones (a part has three, a row
-    // with dikte, breedte, hoogte and lengte four: its largest three)
+    // with thickness, width, height and length four: its largest three)
     const dims = product.dims.slice(-part.length);
     const largest = part.slice(part.length - dims.length);
     return dims.every((d, i) => near(largest[i]!, d)) ? [0] : null;
@@ -177,8 +179,8 @@ export function sheetUse(product: Product, m: PartMeasure, tolerance: number): {
     const [across, along] = count(m.width, a) * count(m.length, b) <= count(m.width, b) * count(m.length, a) ? [a, b] : [b, a];
     const pieces = count(m.width, across) * count(m.length, along);
 
-    if (!SAWN.has(product.vorm)) { return { pieces, sawn: 0 }; }
-    const rip = !SAWN_TO_LENGTH_ONLY.has(product.vorm) && cut(m.width, across) ? m.length : 0;
+    if (!SAWN.has(product.form)) { return { pieces, sawn: 0 }; }
+    const rip = !SAWN_TO_LENGTH_ONLY.has(product.form) && cut(m.width, across) ? m.length : 0;
     const crosscut = cut(m.length, along) ? m.width : 0;
     return { pieces, sawn: rip + crosscut };
 }
@@ -189,24 +191,24 @@ export function partQuantities(product: Product, m: PartMeasure, tolerance: numb
     const volume = m.volume / 1e9;
     if (product.measure === 'linear')
     {
-        return { st: 1, lengte: m.length / 1000, oppervlak: 0, volume, zaaglengte: 0 };
+        return { pcs: 1, length: m.length / 1000, area: 0, volume, cut_length: 0 };
     }
     if (product.measure === 'sheet')
     {
         const { pieces, sawn } = sheetUse(product, m, tolerance);
-        return { st: pieces, lengte: 0, oppervlak: m.width * m.length / 1e6, volume, zaaglengte: sawn / 1000 };
+        return { pcs: pieces, length: 0, area: m.width * m.length / 1e6, volume, cut_length: sawn / 1000 };
     }
-    return { st: 1, lengte: 0, oppervlak: 0, volume, zaaglengte: 0 };
+    return { pcs: 1, length: 0, area: 0, volume, cut_length: 0 };
 }
 
 export const sizeText = (m: PartMeasure): string =>
     [m.thickness, m.width, m.length].map(v => Math.round(v * 10) / 10).join(' x ');
 
 /** A product as a specification names it: its type and the size that tells it apart
- *  ('SLS-regel 38x235', 'Houtvezel buitenplaat 16 mm'). */
+ *  ('SLS stud 38x235', 'Wood fibre sheathing 16 mm'). */
 export function productLabel(p: Product): string
 {
-    // the type up to its first comma that is not inside brackets: 'Bouwplank (gezaagd, ruw), vuren'
+    // the type up to its first comma that is not inside brackets: 'Rough board (sawn, unplaned), spruce'
     const type = String(p.row['type'] ?? p.id).replace(/\([^)]*\)/g, m => m.replace(/,/g, '\u0000')).split(',')[0]!.replace(/\u0000/g, ',').trim();
     const size = p.measure === 'linear' && p.dims.length === 2 ? p.dims.map(d => Math.round(d)).join('x')
         : p.measure === 'sheet' && p.thickness ? `${p.thickness} mm` : '';

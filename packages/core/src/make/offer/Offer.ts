@@ -7,8 +7,8 @@
  *  the model's quantities and computes the template:
  *
  *      offer = make.offer(OFFER_TEMPLATE)
- *      offer.add('hsbwand', { oppervlak: 48 }).add('dak', { oppervlak: 40 })
- *      offer.add('hsbwand', walls)              // or shapes that are a mass of it, by their volume
+ *      offer.add('timber_frame_wall', { area: 48 }).add('roof', { area: 40 })
+ *      offer.add('timber_frame_wall', walls)    // or shapes that are a mass of it, by their volume
  *      wb = offer.compute({ bouwer: 'URBUILD', scenario: 'DIY Bouwpakket' })
  *      offer.outputs()                         // the template's outputs: bouwkosten, specificaties, ...
  *      offer.outputs({ scenario: 'Full Service' })   // another scenario, the offer unchanged
@@ -17,6 +17,10 @@
  *      wb.cloudcopy({ title: 'Offerte Jansen', share: 'writer' })   // the client's copy
  *
  *  The reckoning is ProductManager's (fromOffer(), offer()); this is its face for scripts.
+ *
+ *  The template itself stays Dutch (its tabs, inputs and outputs: bouwer, bouwkosten, scenario);
+ *  the components and quantities a script gives are those of the make database, in English since
+ *  2026-12. A Dutch one ('hsbwand', { oppervlak: 48 }) is still taken, with a warning.
  */
 
 import type { ProductManager, OfferOptions, OfferScenarios, ProductQuantities } from '../products/ProductManager';
@@ -29,9 +33,9 @@ export class Offer
     constructor(private readonly engine: ProductManager) {}
 
     /**
-     *  A component of the template in a quantity of its unit: `add('hsbwand', { oppervlak: 48 })`,
-     *  `add('keuken', { st: 1 })`; or shapes that are a mass of it, by their volume:
-     *  `add('hsbwand', walls, { label: 'wanden' })`, converted at the builder's price per m3.
+     *  A component of the template in a quantity of its unit: `add('timber_frame_wall', { area: 48 })`,
+     *  `add('kitchen', { pcs: 1 })`; or shapes that are a mass of it, by their volume:
+     *  `add('timber_frame_wall', walls, { label: 'walls' })`, converted at the builder's price per m3.
      *  Adding the same component again adds up.
      */
     add(component: string, quantities: ProductQuantities | any, options: { label?: string } = {}): this

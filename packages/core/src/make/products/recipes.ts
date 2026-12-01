@@ -1,43 +1,43 @@
 /**
  *  products/recipes.ts
  *
- *  What the sheet says about the work on a product, read from its componenten tab.
+ *  What the sheet says about the work on a product, read from its components tab.
  *
  *  A block of that tab is one representative component (a wall of 8.1 m2). It has a row per
- *  product (fase 'materiaal'), and under each product the operations on it. Three columns say how:
+ *  product (phase 'material'), and under each product the operations on it. Three columns say how:
  *
  *      product             on an operation: the product it belongs to; empty for the work on
- *                          the element as a whole (bouwdeel 'element')
+ *                          the element as a whole (category 'element')
  *      per, factor         the operation is factor x that quantity of the product:
- *                          afkorten = 2 x st, schulpen = 1 x zaaglengte
+ *                          crosscut = 2 x pcs, rip = 1 x cut_length
  *
  *  So the recipes stay where partners can read and change them, and a product's labour follows
  *  from its quantities. The same rows give the block's costs, for a component priced as a whole.
  */
 
-/** A quantity of a line, in the units of the sheet: st, m1, m2, m3, m1 sawn. */
-export type QuantityKey = 'st' | 'lengte' | 'oppervlak' | 'volume' | 'zaaglengte';
+/** A quantity of a line, in the units of the sheet: pieces, m, m2, m3, m sawn. */
+export type QuantityKey = 'pcs' | 'length' | 'area' | 'volume' | 'cut_length';
 
 /** The cost columns: material, and the work by its phase. */
-export type CostCategory = 'material' | 'onsite' | 'voorbewerking' | 'assemblage' | 'montage' | 'afbouw';
+export type CostCategory = 'material' | 'onsite' | 'preparation' | 'assembly' | 'installation' | 'finishing';
 
 const COST_COLUMNS: Record<CostCategory, string> = {
-    material: 'materiaalkosten',
-    onsite: 'onsitekosten',
-    voorbewerking: 'voorbewerkingskosten',
-    assemblage: 'assemblagekosten',
-    montage: 'montagekosten',
-    afbouw: 'afbouwkosten',
+    material: 'material cost',
+    onsite: 'onsite cost',
+    preparation: 'preparation cost',
+    assembly: 'assembly cost',
+    installation: 'installation cost',
+    finishing: 'finishing cost',
 };
 
-const UNIT_QUANTITY: Record<string, QuantityKey> = { st: 'st', m1: 'lengte', m2: 'oppervlak', m3: 'volume' };
+const UNIT_QUANTITY: Record<string, QuantityKey> = { pcs: 'pcs', m: 'length', m2: 'area', m3: 'volume' };
 
 /** One operation of a product's recipe: factor x the product's quantity `per`. */
 export interface RecipeStep
 {
     operation: string;
     /** The cost category it counts in. */
-    fase: string;
+    phase: string;
     per: QuantityKey;
     factor: number;
 }
@@ -45,44 +45,47 @@ export interface RecipeStep
 export interface ComponentSpecProduct
 {
     id: string;
-    vorm: string;
-    /** What part of the component it is: constructiehout, isolatie, bevestigingsmiddelen, ... */
-    bouwdeel?: string;
+    form: string;
+    /** What part of the component it is (the column category): structural_timber, insulation, fasteners, ... */
+    category?: string;
     /** Its quantities in the representative component. */
     quantities: Record<QuantityKey, number>;
     steps: Array<RecipeStep>;
 }
 
 /** Work on the element as a whole: `amount` of `quantity` for the representative size. In the
- *  table layout it says how: `factor` per element, or per m2 of it (`per` 'oppervlak'). */
+ *  table layout it says how: `factor` per element, or per m2 of it (`per` 'area'). */
 export interface ElementWork
 {
     operation: string;
     quantity: QuantityKey;
     amount: number;
-    per?: 'element' | 'oppervlak';
+    per?: 'element' | 'area';
     factor?: number;
 }
 
 /** What a component's first row says about it. */
 export interface ComponentSpecInfo
 {
-    gebouwdeel: string;
-    groep: string;
-    naam: string;
+    /** The section of the offer it is in: shell, openings, interior, ... */
+    building_part: string;
+    /** Its component group: the components of one group are alternatives for one row of an offer */
+    group: string;
+    /** Its name in the offer */
+    name: string;
     /** The component it is a variant of, or ''. */
     variantOf: string;
     /** m2K/W, or null when the sheet has none. */
     rc: number | null;
-    /** Where it came from: 'archiyou/timberwall@0.31', or 'handmatig'. */
-    bron: string;
+    /** Where it came from: 'archiyou/timberwall@0.31', or by hand. */
+    source: string;
 }
 
 /** One representative component of the sheet. */
 export interface ComponentSpec
 {
     id: string;
-    /** m2 or st */
+    /** m2 or pcs */
     unit: string;
     /** The representative size, in `unit`. */
     size: number;
@@ -93,7 +96,7 @@ export interface ComponentSpec
     element: Array<ElementWork>;
     /** The costs of the representative component, excluding margins. */
     costs: Record<CostCategory, number>;
-    /** Its hours of work by phase, as the sheet's `arbeidstijd (uur)` (time x labour factor). */
+    /** Its hours of work by phase, as the sheet's `labor time (hours)` (time x labour factor). */
     hours: Record<CostCategory, number>;
     /** The CO2 of the representative component, kg: A1-A3, A4-C4, D. */
     gwp: [number, number, number];
@@ -116,6 +119,49 @@ export function quantityOfUnit(unit: unknown): QuantityKey | null
     return UNIT_QUANTITY[text(unit)] ?? null;
 }
 
+const QUANTITY_KEYS: ReadonlySet<string> = new Set<QuantityKey>(['pcs', 'length', 'area', 'volume', 'cut_length']);
+
+/**
+ *  The recipes table (`tables.recipes`, since 2026-12): what is always done to a product of a
+ *  group, wherever it is used: `product_group, operation, phase, per, factor` ('SLS', 'crosscut',
+ *  'preparation', 'pcs', 2). A row may name a product id instead of a group, for one product.
+ *  What depends on where a product is used (tape along seams, the reveals of a window) is not
+ *  here: the component says it (its own rows, or its script with make.add()).
+ *
+ *  By group or product id; `phaseOf` gives the phase of an operation when a row has none.
+ *  A row with an unknown `per` or without an operation is left out and said in `problems`.
+ */
+export function readRecipes(rows: Array<Record<string, unknown>>, phaseOf: (operation: string) => string = () => ''):
+    { recipes: Map<string, Array<RecipeStep>>, problems: Array<string> }
+{
+    const recipes = new Map<string, Array<RecipeStep>>();
+    const problems: Array<string> = [];
+    rows.forEach((row, i) =>
+    {
+        const key = text(row['product_group']);
+        const operation = text(row['operation']);
+        if (!key && !operation) { return; }
+        const per = text(row['per']);
+        if (!key || !operation || !QUANTITY_KEYS.has(per))
+        {
+            problems.push(`recipes row ${i + 2}: needs a product_group, an operation and a per (pcs, length, area, volume or cut_length)`);
+            return;
+        }
+        const step: RecipeStep = { operation, phase: text(row['phase']) || phaseOf(operation), per: per as QuantityKey, factor: number(row['factor']) };
+        recipes.set(key, [...(recipes.get(key) ?? []), step]);
+    });
+    return { recipes, problems };
+}
+
+/** A component's own steps for a product laid over the recipe of its group: the same operation
+ *  (and per) takes the component's factor, others are added. */
+export function overRecipe(recipe: Array<RecipeStep>, own: Array<RecipeStep>): Array<RecipeStep>
+{
+    const key = (s: RecipeStep) => `${s.operation}|${s.per}`;
+    const mine = new Set(own.map(key));
+    return [...recipe.filter(s => !mine.has(key(s))), ...own];
+}
+
 /** The column of the Rc in either layout */
 const rcOf = (row: Record<string, unknown>): number | null =>
 {
@@ -124,17 +170,17 @@ const rcOf = (row: Record<string, unknown>): number | null =>
 };
 
 /**
- *  The components of the componenten table, by id. Null when these rows are not such a table
- *  (a builder's componenten tab has the same name and another layout). Two layouts:
+ *  The components of the components table, by id. Null when these rows are not such a table
+ *  (a builder's components tab has the same name and another layout). Two layouts:
  *   - blocks: the id on a component's first row only, its rows below it, then its totals
  *   - a table: the id on every row; its first row (with its name) says what the component is,
- *     then per product a row (fase materiaal) with the operations on it below it, and the work on
+ *     then per product a row (phase material) with the operations on it below it, and the work on
  *     the element as a whole. An operation is per all rows of its product in the component.
  */
 export function readComponents(rows: Array<Record<string, unknown>>): Map<string, ComponentSpec> | null
 {
     const first = rows[0];
-    if (!first || !['bewerking', 'fase', 'product', 'per', 'factor'].every(column => column in first))
+    if (!first || !['operation', 'phase', 'product', 'per', 'factor'].every(column => column in first))
     {
         return null;
     }
@@ -152,54 +198,54 @@ export function readComponents(rows: Array<Record<string, unknown>>): Map<string
             if (known) { block = known; }
             else
             {
-                const size = number(row['representatieve maat']);
-                const [width, height, depth] = ['breedte', 'hoogte', 'diepte'].map(side => number(row[`representatieve ${side} (mm)`]));
+                const size = number(row['representative size']);
+                const [width, height, depth] = ['width', 'height', 'depth'].map(side => number(row[`representative ${side} (mm)`]));
                 block = {
                     id, size,
-                    unit: text(row['eenheid maat']),
+                    unit: text(row['size unit']),
                     volume: width! * height! * depth! / 1e9,
-                    info: { gebouwdeel: text(row['gebouwdeel']), groep: text(row['componentgroep']), naam: text(row['naam (in de offerte)']),
-                        variantOf: text(row['variant van']), rc: rcOf(row), bron: text(row['bron']) },
+                    info: { building_part: text(row['building part']), group: text(row['component group']), name: text(row['name (in the offer)']),
+                        variantOf: text(row['variant of']), rc: rcOf(row), source: text(row['source']) },
                     products: [],
                     element: [],
-                    costs: { material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0 },
-                    hours: { material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0 },
+                    costs: { material: 0, onsite: 0, preparation: 0, assembly: 0, installation: 0, finishing: 0 },
+                    hours: { material: 0, onsite: 0, preparation: 0, assembly: 0, installation: 0, finishing: 0 },
                     gwp: [0, 0, 0],
                     layout: 'block',
                 };
                 blocks.set(id, block);
             }
         }
-        else if (id && block && !text(row['naam (in de offerte)'])) { block.layout = 'table'; }
+        else if (id && block && !text(row['name (in the offer)'])) { block.layout = 'table'; }
         // the rows under a block's total have no phase, nor has a component's first row in a table
-        const fase = text(row['fase']);
-        if (!block || !fase) { return; }
+        const phase = text(row['phase']);
+        if (!block || !phase) { return; }
         const current: ComponentSpec = block;
 
         (Object.keys(COST_COLUMNS) as Array<CostCategory>).forEach(category =>
         {
             current.costs[category] += number(row[COST_COLUMNS[category]]);
         });
-        if (fase !== 'materiaal' && fase in COST_COLUMNS) { current.hours[fase as CostCategory] += number(row['arbeidstijd (uur)']); }
+        if (phase !== 'material' && phase in COST_COLUMNS) { current.hours[phase as CostCategory] += number(row['labor time (hours)']); }
         ['GWP A1-A3 (kg)', 'GWP A4-C4 (kg)', 'GWP D (kg)'].forEach((column, i) => { current.gwp[i] += number(row[column]); });
 
         // a material row is a product of the block; any other row with a product is work on it
-        const operation = text(row['bewerking']);
+        const operation = text(row['operation']);
         const product = text(row['product']);
-        if (fase === 'materiaal')
+        if (phase === 'material')
         {
             if (product)
             {
                 current.products.push({
                     id: product,
-                    vorm: text(row['vorm / werkeenheid']).toLowerCase(),
-                    bouwdeel: text(row['bouwdeel']),
+                    form: text(row['form / work unit']).toLowerCase(),
+                    category: text(row['category']),
                     quantities: {
-                        st: number(row['stuks (totaal)']),
-                        lengte: number(row['lengte (totaal m1)']),
-                        oppervlak: number(row['oppervlak (totaal m2)']),
-                        volume: number(row['volume (totaal m3)']),
-                        zaaglengte: number(row['zaaglengte (totaal m1)']),
+                        pcs: number(row['pieces (total)']),
+                        length: number(row['length (total m)']),
+                        area: number(row['area (total m2)']),
+                        volume: number(row['volume (total m3)']),
+                        cut_length: number(row['cut length (total m)']),
                     },
                     steps: [],
                 });
@@ -210,18 +256,18 @@ export function readComponents(rows: Array<Record<string, unknown>>): Map<string
         if (!operation) { return; }
         if (!product)
         {
-            const quantity = quantityOfUnit(row['vorm / werkeenheid']);
+            const quantity = quantityOfUnit(row['form / work unit']);
             const per = text(row['per']);
             if (quantity)
             {
-                current.element.push({ operation, quantity, amount: number(row['hoeveelheid in prijseenheid']),
-                    ...(per === 'element' || per === 'oppervlak' ? { per, factor: number(row['factor']) } : {}) });
+                current.element.push({ operation, quantity, amount: number(row['quantity in price unit']),
+                    ...(per === 'element' || per === 'area' ? { per, factor: number(row['factor']) } : {}) });
             }
             return;
         }
         const per = text(row['per']) as QuantityKey;
         if (!per) { return; }
-        const step = { operation, fase, per, factor: number(row['factor']) };
+        const step = { operation, phase, per, factor: number(row['factor']) };
         if (text(row['component']))
         {
             // the table: per all rows of the product in the component, whichever comes first
@@ -281,14 +327,14 @@ export function mergeRecipes(recipes: Array<Array<RecipeStep>>): Array<RecipeSte
  *  one, else by length, else per piece of its basic unit, else by volume. */
 export function materialPrice(row: Record<string, unknown>, q: Record<QuantityKey, number>): number
 {
-    if (q.oppervlak) { return q.oppervlak * number(row['prijs per m2']); }
-    if (q.lengte)
+    if (q.area) { return q.area * number(row['price per m2']); }
+    if (q.length)
     {
-        const stock = number(row['lengte']) / 1000;
-        const perMetre = text(row['prijseenheid']) === 'm1' ? number(row['prijs'])
-            : stock > 0 ? number(row['prijs per basiseenheid']) / stock : 0;
-        return q.lengte * perMetre;
+        const stock = number(row['length']) / 1000;
+        const perMetre = text(row['price unit']) === 'm' ? number(row['price'])
+            : stock > 0 ? number(row['price per base unit']) / stock : 0;
+        return q.length * perMetre;
     }
-    if (q.st) { return q.st * number(row['prijs per basiseenheid']); }
-    return q.volume * number(row['prijs per m3']);
+    if (q.pcs) { return q.pcs * number(row['price per base unit']); }
+    return q.volume * number(row['price per m3']);
 }

@@ -25,7 +25,8 @@ function snapshot(version: string): Buffer
             bewerkingen: [['naam', 'fase', 'werkeenheid', 'tijd (seconden)', 'kosten (EUR per werkeenheid)'], ['afkorten', 'voorbewerking', 'st', 90, 1.5]],
             componenten: [['component', 'fase', 'product', 'bewerking', 'per', 'factor'], ['hsbwand', 'materiaal', 'sls-38x235', '', '', '']],
         },
-        settings: { 'settings.rate_labor': 40, 'outputs.marges.materiaal': 10, 'outputs.marges.arbeid': 10, 'outputs.marges.algemeen': 0 },
+        // the sheet as it was in Dutch (until 2026-12): the store reads it as its English translation
+        settings: { 'settings.rate_labor': 40, 'settings.labor_factor': 1.5, 'outputs.marges.materiaal': 10, 'outputs.marges.arbeid': 10, 'outputs.marges.algemeen': 0 },
     });
     return Buffer.from(JSON.stringify(s));
 }

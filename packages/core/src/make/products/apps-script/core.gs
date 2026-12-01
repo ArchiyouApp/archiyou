@@ -1,13 +1,17 @@
 /**
- *  core.gs — the URBUILD library, the part of the core sheet URBUILD_DATABASE_CORE: its buttons
- *  "Bouwerssheet aanmaken" and "Naar de offerte publiceren", and what a builder sheet reads from it.
+ *  core.gs — the URBUILD library, the part of the core sheet MAKE_DATABASE: its buttons
+ *  "Create builder sheet" and "Publish to the offer", and what a builder sheet reads from it.
+ *
+ *  The core is English since 2026-12 (components, builder_prices, building part, preparation cost, …);
+ *  this reads it in English and, for a copy of before, in Dutch. The builder sheets and the offer
+ *  stay Dutch: what goes to them keeps their names (eenheid 'st', the tab BOUWERSPRIJZEN).
  *
  *  The core is the source of the products, the operations and the components. A builder works in
  *  their own sheet, a copy of URBUILD_BOUWER_BASE (settings.builder_template) that URBUILD owns and
  *  shares with them. That copy holds the core's data as it was, not linked: the builder changes what
  *  they want, and fetches the core's again with the buttons of its tab update (builder.gs).
  *
- *  Prices go one way: a builder publishes to the core (tabs bouwersprijzen and bouwers), and URBUILD
+ *  Prices go one way: a builder publishes to the core (tabs builder_prices and builders), and URBUILD
  *  publishes those to the offer (URBUILD_CLIENT_OFFER_TEMPLATE, settings.offer_sheet), with the core's
  *  CO2 and Rc per component. URBUILD itself is a builder with a sheet of its own.
  *
@@ -20,27 +24,31 @@
 const BUILDER_INPUTS = ['component', 'gebouwdeel', 'groep', 'naam (in de offerte)', 'variant van', 'breedte (mm)', 'hoogte (mm)',
   'diepte (mm)', 'eenheid'];
 
-/** The columns of the core's componenten header that the seed reads, found by the start of their name. */
+/** The columns of the core's components header that the seed reads, found by the start of their name:
+ *  the English heading, else the Dutch one of before 2026-12. */
 function coreColumns(header)
 {
-  const find = (start) => header.findIndex((h) => String(h).trim().toLowerCase().startsWith(start));
+  const at = (start) => header.findIndex((h) => String(h).trim().toLowerCase().startsWith(start));
+  const find = (...starts) => starts.map(at).find((i) => i >= 0) ?? -1;
   const cols = {
-    component: find('component'), gebouwdeel: find('gebouwdeel'), groep: find('componentgroep'), naam: find('naam'),
-    breedte: find('representatieve breedte'), hoogte: find('representatieve hoogte'), diepte: find('representatieve diepte'),
-    maat: find('representatieve maat'), eenheid: find('eenheid maat'), fase: find('fase'), product: find('product'), omschrijving: find('omschrijving'),
-    prijseenheid: find('prijseenheid'), eenheidsprijs: find('eenheidsprijs'), hoeveelheid: find('hoeveelheid in prijseenheid'),
-    materiaal: find('materiaalkosten'), totaal: find('totale kosten'),
+    component: find('component'), gebouwdeel: find('building part', 'gebouwdeel'), groep: find('component group', 'componentgroep'),
+    naam: find('name', 'naam'), breedte: find('representative width', 'representatieve breedte'),
+    hoogte: find('representative height', 'representatieve hoogte'), diepte: find('representative depth', 'representatieve diepte'),
+    maat: find('representative size', 'representatieve maat'), eenheid: find('size unit', 'eenheid maat'), fase: find('phase', 'fase'),
+    product: find('product'), omschrijving: find('description', 'omschrijving'), prijseenheid: find('price unit', 'prijseenheid'),
+    eenheidsprijs: find('unit price', 'eenheidsprijs'), hoeveelheid: find('quantity in price unit', 'hoeveelheid in prijseenheid'),
+    materiaal: find('material cost', 'materiaalkosten'), totaal: find('total cost', 'totale kosten'),
   };
-  PHASES.forEach((p) => { cols[p] = header.findIndex((h) => new RegExp(`^${p}s?kosten`).test(String(h).trim().toLowerCase())); });
+  PHASES.forEach((p) => { cols[p] = header.findIndex((h) => new RegExp(`^(${CORE_PHASES[p]} cost|${p}s?kosten)`).test(String(h).trim().toLowerCase())); });
   const missing = Object.entries(cols).filter(([, i]) => i < 0).map(([k]) => k);
-  if (missing.length > 0) throw new Error(`componenten: kolommen niet gevonden: ${missing.join(', ')}`);
+  if (missing.length > 0) throw new Error(`components: columns not found: ${missing.join(', ')}`);
   // optional: the component a block is a variant of (blocks made from a script's presets have it)
-  cols.variant = find('variant van');
+  cols.variant = find('variant of', 'variant van');
   return cols;
 }
 
-/** The component blocks of the core's componenten rows (below the header): per block its size, its
- *  product lines (the rows of fase materiaal: an operation names its product too), its labour cost
+/** The component blocks of the core's components rows (below the header): per block its size, its
+ *  product lines (the rows of phase material: an operation names its product too), its labour cost
  *  per phase and its price per unit incl. margins, its CO2 per unit and its Rc. Two layouts: blocks
  *  (the id on a component's first row, a TOTAAL row and the price per unit below it), and a table
  *  (the id on every row, no totals: they are added up here, the price with `margins`, percentages
@@ -68,13 +76,13 @@ function coreBlocks(header, rows, margins)
     if (!block) return list;
     const omschrijving = text(r[c.omschrijving]);
     const fase = text(r[c.fase]).toLowerCase();
-    if (/^TOTAAL/i.test(omschrijving))
+    if (/^(TOTAAL|TOTAL)/i.test(omschrijving))
     {
       block.costs = Object.fromEntries(PHASES.map((p) => [p, num(r[c[p]])]));
       block.costs.material = num(r[c.materiaal]);
       return list;
     }
-    if (block.costs && block.baseline === null && /^per (m2|st|stuk)\b.*incl/i.test(omschrijving))
+    if (block.costs && block.baseline === null && /^per (m2|st|stuk|pcs|piece)\b.*incl/i.test(omschrijving))
     {
       block.baseline = num(r[c.totaal]);
       return list;
@@ -84,7 +92,7 @@ function coreBlocks(header, rows, margins)
     block.sums.material += num(r[c.materiaal]);
     PHASES.forEach((p) => { block.sums[p] += num(r[c[p]]); });
     gwpCols.forEach((g, i) => { if (g >= 0) block.sums.gwp[i] += num(r[g]); });
-    if (fase === 'materiaal' && text(r[c.product]) !== '')
+    if ((fase === 'material' || fase === 'materiaal') && text(r[c.product]) !== '')
     {
       block.lines.push({ product: text(r[c.product]), omschrijving, unit: text(r[c.prijseenheid]), price: num(r[c.eenheidsprijs]),
         qty: num(r[c.hoeveelheid]), material: num(r[c.materiaal]) });
@@ -107,7 +115,7 @@ function coreBlocks(header, rows, margins)
   return blocks;
 }
 
-/** The label of each product of the core (tables.producten: header, rows), by its id: productLabel(). */
+/** The label of each product of the core (tables.products: header, rows), by its id: productLabel(). */
 function productLabels(header, rows)
 {
   const id = header.findIndex((h) => text(h) === 'product_id');
@@ -122,15 +130,16 @@ function productLabels(header, rows)
 function seedComponent(block, labels, rate)
 {
   const notes = [];
-  const unit = block.eenheid === 'st' ? 'st' : 'm2';
+  // the builder sheet is Dutch: a piece is 'st' there (the core says 'pcs' since 2026-12)
+  const unit = block.eenheid === 'st' || block.eenheid === 'pcs' ? 'st' : 'm2';
   // The size the builder sheet divides by, from the inputs: m2 of breedte x hoogte, or 1 piece.
   const size = unit === 'st' ? 1 : block.breedte * block.hoogte / 1000000;
   const maat = block.maat > 0 ? block.maat : size;
   if (block.maat > 0 && size > 0 && Math.abs(size - block.maat) > 0.01 * block.maat)
   {
-    notes.push(`maat ${size} ${unit} uit breedte en hoogte tegen ${block.maat} in het core-sheet: de uren per eenheid wijken af`);
+    notes.push(`size ${size} ${unit} from width and height against ${block.maat} in the core sheet: the hours per unit differ`);
   }
-  if (!block.costs) notes.push('geen TOTAAL-regel: uren op 0');
+  if (!block.costs) notes.push('no TOTAL row: hours set to 0');
   const material = block.costs ? block.costs.material : block.lines.reduce((s, l) => s + l.material, 0);
   const hours = PHASES.map((p) => (block.costs && rate > 0 ? Math.round(block.costs[p] / rate * 100) / 100 : 0));
   const names = block.lines.map((l) => labels.get(l.product) || l.product);
@@ -165,8 +174,8 @@ function expiredBuilders(builderRows, today)
 /** What a builder sheet takes from the core, read once: the seeds of its component rows. */
 function coreSnapshot(core)
 {
-  const products = core.getRangeByName('tables.producten').getValues();
-  const all = core.getSheetByName('componenten').getDataRange().getValues();
+  const products = (core.getRangeByName('tables.products') || core.getRangeByName('tables.producten')).getValues();
+  const all = sheetOf(core, 'components', 'componenten').getDataRange().getValues();
   const headerAt = all.findIndex((r) => text(r[0]).toLowerCase() === 'component');
   const [header, rows] = [all[headerAt], all.slice(headerAt + 1)];
   const labels = productLabels(products[0], products.slice(1));
@@ -184,8 +193,8 @@ function coreMargins(core)
 function onOpenCore()
 {
   SpreadsheetApp.getUi().createMenu('Archiyou')
-    .addItem('Bouwerssheet aanmaken', 'bouwerssheetAanmaken')
-    .addItem('Naar de offerte publiceren', 'naarOffertePubliceren')
+    .addItem('Create builder sheet', 'createBuilderSheet')
+    .addItem('Publish to the offer', 'publishToOffer')
     .addToUi();
 }
 
@@ -196,15 +205,15 @@ function createBuilderSheet()
 {
   const ui = SpreadsheetApp.getUi();
   const core = SpreadsheetApp.getActive();
-  const name = ui.prompt('Bouwerssheet aanmaken', 'Naam van de bouwer (zo heet hij in de offerte):', ui.ButtonSet.OK_CANCEL);
+  const name = ui.prompt('Create builder sheet', 'Name of the builder (as the offer names them):', ui.ButtonSet.OK_CANCEL);
   if (name.getSelectedButton() !== ui.Button.OK || !name.getResponseText().trim()) return;
   const alias = name.getResponseText().trim();
-  const mail = ui.prompt('Bouwerssheet aanmaken', 'E-mail van de bouwer (krijgt bewerkrechten op zijn sheet en op dit core-sheet; leeg = niet delen):', ui.ButtonSet.OK_CANCEL);
+  const mail = ui.prompt('Create builder sheet', 'E-mail of the builder (gets edit access to their sheet and to this core sheet; empty = do not share):', ui.ButtonSet.OK_CANCEL);
   if (mail.getSelectedButton() !== ui.Button.OK) return;
   const template = text(named(core, 'settings.builder_template'));
   if (!template)
   {
-    ui.alert('Vul op instellingen eerst "sjabloon bouwerssheet" (settings.builder_template) in.');
+    ui.alert('First fill in the builder sheet template (settings.builder_template) on the tab settings.');
     return;
   }
 
@@ -222,11 +231,11 @@ function createBuilderSheet()
     copy.addEditor(email);
     DriveApp.getFileById(core.getId()).addEditor(email);
   }
-  ui.alert(`Bouwerssheet aangemaakt: ${book.getUrl()}`
-    + (seeded.notes.length ? `\n\nNakijken:\n${seeded.notes.join('\n')}` : ''));
+  ui.alert(`Builder sheet created: ${book.getUrl()}`
+    + (seeded.notes.length ? `\n\nTo check:\n${seeded.notes.join('\n')}` : ''));
 }
 
-/** Button: the prices the builders published to this sheet (tabs bouwersprijzen and bouwers) to the
+/** Button: the prices the builders published to this sheet (tabs builder_prices and builders) to the
  *  offer, with the core's CO2 and Rc as they are now. The offer's fixed rows ("alle") stay. */
 function publishToOffer()
 {
@@ -235,22 +244,22 @@ function publishToOffer()
   const url = text(named(core, 'settings.offer_sheet'));
   if (!url)
   {
-    ui.alert('Vul op instellingen eerst "offerte-sheet" (settings.offer_sheet) in.');
+    ui.alert('First fill in the offer sheet (settings.offer_sheet) on the tab settings.');
     return;
   }
-  const coreBuilders = core.getSheetByName('bouwers');
+  const coreBuilders = sheetOf(core, 'builders', 'bouwers');
   const builderWidth = coreBuilders.getLastColumn();
   const builders = dataRows(coreBuilders, CORE_FIRST_ROW, builderWidth).filter((r) => text(r[0]) !== '');
-  const prices = dataRows(core.getSheetByName('bouwersprijzen'), CORE_FIRST_ROW, PRICE_HEADER.length).filter((r) => text(r[0]) !== '');
+  const prices = dataRows(sheetOf(core, 'builder_prices', 'bouwersprijzen'), CORE_FIRST_ROW, PRICE_HEADER.length).filter((r) => text(r[0]) !== '');
   if (prices.length === 0)
   {
-    ui.alert('Er zijn nog geen bouwersprijzen: een bouwer publiceert ze vanuit zijn bouwerssheet (tabblad publiceer prijzen).');
+    ui.alert('There are no builder prices yet: a builder publishes them from their builder sheet (tab publiceer prijzen).');
     return;
   }
   const expired = expiredBuilders(builders, new Date());
-  const names = builders.map((r) => `${text(r[0])} (${prices.filter((p) => text(p[0]) === text(r[0])).length} componenten)`);
-  const ok = ui.alert('Naar de offerte publiceren', `${names.join('\n')}`
-    + (expired.length ? `\n\nNiet meer geldig: ${expired.join(', ')}. Toch publiceren?` : ''), ui.ButtonSet.OK_CANCEL);
+  const names = builders.map((r) => `${text(r[0])} (${prices.filter((p) => text(p[0]) === text(r[0])).length} components)`);
+  const ok = ui.alert('Publish to the offer', `${names.join('\n')}`
+    + (expired.length ? `\n\nNo longer valid: ${expired.join(', ')}. Publish anyway?` : ''), ui.ButtonSet.OK_CANCEL);
   if (ok !== ui.Button.OK) return;
 
   const offer = SpreadsheetApp.openByUrl(url);
@@ -258,5 +267,5 @@ function publishToOffer()
   const rows = offerPriceRows(dataRows(target, OFFER_FIRST_ROW, PRICE_HEADER.length), prices, coreSpecs(core));
   writeRows(target, OFFER_FIRST_ROW, rows, PRICE_HEADER.length);
   writeRows(offer.getSheetByName('BOUWERS'), OFFER_FIRST_ROW, builders, builderWidth);
-  ui.alert(`${rows.length} prijzen van ${builders.length} bouwer(s) gepubliceerd in ${offer.getName()}.`);
+  ui.alert(`${rows.length} prices of ${builders.length} builder(s) published to ${offer.getName()}.`);
 }

@@ -165,7 +165,7 @@ describe('ProductManager: the offer page', () =>
     {
         const pm = new ProductManager().fromOffer(template() as any)
         expect(() => pm.offerHtml()).toThrow(/needs an offer first/)
-        pm.add('hsbwand-160', { oppervlak: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'DIY Bouwpakket' })
+        pm.add('hsbwand-160', { area: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'DIY Bouwpakket' })
         const html = pm.offerHtml({ klant: 'Fam. Jansen' })
         expect(html).toContain('Fam. Jansen')
         expect(html).toContain('Bouwer C')
@@ -176,7 +176,7 @@ describe('ProductManager: the offer page', () =>
         const calc = new Calc()
         calc.setArchiyou({} as any)
         const pm = new ProductManager(() => ({ calc }) as any).fromOffer(template() as any)
-        pm.add('hsbwand-160', { oppervlak: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'DIY Bouwpakket' })
+        pm.add('hsbwand-160', { area: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'DIY Bouwpakket' })
         const table = pm.offerPage('offerte')
         expect(calc.db.table('offerte')).toBe(table)
         expect(table.columns()).toEqual(['onderdeel', 'type', 'specificatie', 'hoeveelheid', 'eenheid', 'prijs per eenheid',
@@ -189,7 +189,7 @@ describe('ProductManager: the offer page', () =>
     {
         const wb = template()
         const pm = new ProductManager().fromOffer({ ...wb, tables: () => [{ name: 'bouwersprijzen' }, { name: 'bouwers' }] } as any)
-        pm.add('hsbwand-160', { oppervlak: 10 }).offer({ bouwer: 'Bouwer C' })
+        pm.add('hsbwand-160', { area: 10 }).offer({ bouwer: 'Bouwer C' })
         expect(() => pm.offerHtml()).toThrow(/no table bouwkosten/)
     })
 })
@@ -239,7 +239,7 @@ describe('ProductManager: the offer in every scenario', () =>
         const wb = template()
         const pm = new ProductManager().fromOffer(wb as any)
         expect(() => pm.offerScenarios()).toThrow(/needs an offer first/)
-        pm.add('hsbwand-160', { oppervlak: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'DIY Bouwpakket' })
+        pm.add('hsbwand-160', { area: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'DIY Bouwpakket' })
 
         const data = pm.offerScenarios()
         // the template's scenarios; the builder's row says nothing about DIY Full, so it stays
@@ -260,7 +260,7 @@ describe('ProductManager: the offer in every scenario', () =>
         // a scenario the builder does not offer is left out; given scenarios are taken as they are
         const no = template()
         no.table = ((name: string, input?: any) => (name === 'bouwers' ? [{ bouwer: 'Bouwer C', 'DIY Full': false }] : template().table(name, input))) as any
-        const pm2 = new ProductManager().fromOffer(no as any).add('hsbwand-160', { oppervlak: 10 })
+        const pm2 = new ProductManager().fromOffer(no as any).add('hsbwand-160', { area: 10 })
         pm2.offer({ bouwer: 'Bouwer C' })
         expect(pm2.offerScenarios().scenarios).toEqual(['Full Service', 'DIY Bouwpakket'])
         expect(pm2.offerScenarios({ scenarios: ['DIY Full'] }).scenarios).toEqual(['DIY Full'])
@@ -271,7 +271,7 @@ describe('ProductManager: the offer in every scenario', () =>
         const calc = new Calc()
         calc.setArchiyou({} as any)
         const pm = new ProductManager(() => ({ calc }) as any).fromOffer(template() as any)
-        pm.add('hsbwand-160', { oppervlak: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'Full Service' })
+        pm.add('hsbwand-160', { area: 10 }).offer({ bouwer: 'Bouwer C', scenario: 'Full Service' })
 
         const table = pm.scenarioTable('costs')
         expect(calc.db.table('costs')).toBe(table)

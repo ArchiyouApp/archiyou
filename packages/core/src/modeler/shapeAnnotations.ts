@@ -52,7 +52,7 @@ declare module '@archiyou/meshup' {
         /** Give this shape a product of the make database by name ('SLS', 'stud', 'osb 18'); its size
          *  chooses among what the name can mean. Chainable. Without a name: what it is. See make/catalog. */
         product(name?: string | Array<string>, options?: ProductForOptions): any
-        /** Make this shape a mass of a component of the make database ('hsbwand'). Chainable.
+        /** Make this shape a mass of a component of the make database ('timber_frame_wall'). Chainable.
          *  Without an id: what it is. */
         component(id?: string): any
         /** Drawn, but reckoned as part of something else: a component ('dak') or the shape it is on.
@@ -235,7 +235,7 @@ ShapeProto.product = function (this: any, name?: string, options?: any) {
     return this
 }
 
-/** Make this shape a mass of a component of the make database ('hsbwand'); without an id: what it is. */
+/** Make this shape a mass of a component of the make database ('timber_frame_wall'); without an id: what it is. */
 ShapeProto.component = function (this: any, id?: string) {
     const make = makeOf(this, 'component')
     if (id === undefined) return make?.productOf(this)

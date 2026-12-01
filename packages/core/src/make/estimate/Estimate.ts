@@ -4,12 +4,12 @@
  *  The shapes say what they are (shape.product(), shape.component()); the make database says the
  *  rest: prices, recipes, times, margins, waste. make.estimate() adds it up:
  *
- *      stud = box(38, 235, 2700).product('SLS', { component: 'hsbwand' })
+ *      stud = box(38, 235, 2700).product('SLS', { component: 'timber_frame_wall' })
  *      est = make.estimate()             // every shape of the scene, or make.estimate(wall)
  *      est.weight()                      // kg
- *      est.cost()                        // { material, onsite, voorbewerking, ..., total }: incl. the sheet's margins
- *      est.time()                        // hours by phase: time x the labour factor, as the sheet's arbeidstijd
- *      est.by('component')               // the same per component, product, label, material, vorm, group or phase
+ *      est.cost()                        // { material, onsite, preparation, assembly, installation, finishing, total }: incl. the sheet's margins
+ *      est.time()                        // hours by phase: time x the labour factor, as the sheet's labor time
+ *      est.by('component')               // the same per component, product, label, material, form, group or phase
  *      est.order()                       // what to buy, in the stock it is sold in
  *      est.cuts()                        // per length of stock, the parts sawn from it
  *      est.check()                       // what it could not reckon with, and why
@@ -17,17 +17,25 @@
  *  The reckoning is ProductManager's, read from the snapshot (fromDb()): one engine for the
  *  sheet's own components and for a model. Line costs exclude the margins (as the sheet's
  *  component rows); cost() and by() include them (as the sheet's component prices).
+ *
+ *  The make database is English since 2026-12. An id a script still writes in Dutch (a product,
+ *  a component, an operation: 'hsbwand', 'tape-universeel-60'), a Dutch quantity key (st, lengte,
+ *  oppervlak, zaaglengte) and by('vorm') are taken as their English ones, with a warning once
+ *  each in check() and make.check().
  */
 
 import { collectParts, partSource, type PartMeasure } from '../../modeler/parts';
 import type { MakeDb } from '../db';
+import { englishId, englishQuantities, renamedNote } from '../db/english';
+import type { VocabularyKind } from '../db/vocabulary';
 import { ProductManager, cutPlan, type ProductCosts, type ProductLine, type OrderLine, type ProductQuantities, type Product } from '../products/ProductManager';
 import { toProduct } from '../catalog/products';
 import { Catalog } from '../catalog/Catalog';
 import type { Table } from '../../calc/Table';
 import type { MakeExtras } from '../Make';
 
-export type EstimateKey = 'component' | 'product' | 'label' | 'material' | 'vorm' | 'group' | 'phase';
+/** What by() groups by. 'vorm' is the Dutch for 'form', still taken with a warning. */
+export type EstimateKey = 'component' | 'product' | 'label' | 'material' | 'form' | 'group' | 'phase';
 
 export interface EstimateOptions
 {
@@ -98,8 +106,8 @@ interface Added
     options: { label?: string, component?: string, waste?: number, recipe?: string, except?: Array<string>, elements?: number };
 }
 
-const CATEGORIES = ['material', 'onsite', 'voorbewerking', 'assemblage', 'montage', 'afbouw'] as const;
-const zero = (): ProductCosts => ({ material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0, total: 0 });
+const CATEGORIES = ['material', 'onsite', 'preparation', 'assembly', 'installation', 'finishing'] as const;
+const zero = (): ProductCosts => ({ material: 0, onsite: 0, preparation: 0, assembly: 0, installation: 0, finishing: 0, total: 0 });
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const text = (v: unknown): string => String(v ?? '').trim();
 
@@ -112,6 +120,8 @@ export class Estimate
     private _issues: Array<EstimateIssue> = [];
     private _shapes: any;
     private _cache = new Map<string, ProductManager>();
+    /** The Dutch names it was given and has warned of, once each */
+    private _renamed = new Set<string>();
 
     /**
      *  @param db - the make database to reckon with
@@ -143,10 +153,15 @@ export class Estimate
                 this._issue('warning', `${this._name(shape)}`, `its product was found in make database ${made.db}; the estimate reckons with ${db.version}`);
             }
             const label = made.label ?? (part.group && part.group !== 'main' ? part.group : this._name(shape));
+            // the component and recipe a script named, in English
+            const where = this._name(shape);
+            const block = made.block ? this._english(made.block, ['component'], where) : '';
+            const recipe = made.recipe ? this._english(made.recipe, ['product'], where) : undefined;
             if (made.component)
             {
                 const own = typeof shape?.volume === 'function' ? Math.abs(Number(shape.volume())) : NaN;
-                this._placed.push({ shape, component: made.component, volume: Number.isFinite(own) && own > 0 ? own : part.measure.volume, block: made.component, label });
+                const component = this._english(made.component, ['component'], where);
+                this._placed.push({ shape, component, volume: Number.isFinite(own) && own > 0 ? own : part.measure.volume, block: component, label });
                 return;
             }
             if (made.pending)
@@ -154,12 +169,12 @@ export class Estimate
                 // named in a run without the make database: found now, as shape.product() would have
                 const { name, resolution: r } = this._catalog().resolveFirst(made.pending, made.measure ?? part.measure, made.tolerance, made.fit !== false);
                 r.issues.forEach(i => this._issue(i.level, `${this._name(shape)}.product(${made.said ?? `'${name}'`})`, i.message));
-                if (r.product) { this._placed.push({ shape, product: r.product, measure: r.measure ?? part.measure, block: made.block ?? '', label, recipe: made.recipe, waste: made.waste }); }
+                if (r.product) { this._placed.push({ shape, product: r.product, measure: r.measure ?? part.measure, block, label, recipe, waste: made.waste }); }
                 return;
             }
             const product = this._products().get(made.product);
             if (!product) { this._issue('error', this._name(shape), `'${made.product}' is not in make database ${db.version}`); return; }
-            this._placed.push({ shape, product, measure: made.measure ?? part.measure, block: made.block ?? '', label, recipe: made.recipe, waste: made.waste });
+            this._placed.push({ shape, product, measure: made.measure ?? part.measure, block, label, recipe, waste: made.waste });
         }));
         // the problems of the components the shapes come from: their own make.check()
         shares.forEach((_, extras) =>
@@ -173,9 +188,8 @@ export class Estimate
         // a complete() per use of a component: a wall used twice is two elements to square and mount
         shares.forEach((share, extras) =>
         {
-            extras.adds.forEach(a => this._added.push({ kind: 'add', id: a.id, quantities: scaled(a.quantities, share), options: a.options }));
-            extras.completes.forEach(c => this._added.push({ kind: 'complete', id: c.component, quantities: scaled(c.quantities, share),
-                options: { ...c.options, elements: share } }));
+            extras.adds.forEach(a => this._push('add', a.id, scaled(a.quantities, share), a.options));
+            extras.completes.forEach(c => this._push('complete', c.component, scaled(c.quantities, share), { ...c.options, elements: share }));
         });
 
         if (this._loose.length)
@@ -187,19 +201,19 @@ export class Estimate
 
     //// WHAT THE MODEL DOES NOT SHOW ////
 
-    /** Add what the model does not show: `est.add('tape-universeel-60', { lengte: 12 }, { component: 'hsbwand' })` */
+    /** Add what the model does not show: `est.add('tape-universal-60', { length: 12 }, { component: 'timber_frame_wall' })` */
     add(id: string, quantities: ProductQuantities, options: Added['options'] = {}): this
     {
-        this._added.push({ kind: 'add', id, quantities, options });
+        this._push('add', id, quantities, options);
         this._cache.clear();
         return this;
     }
 
     /** Add what a component of the sheet has that the model does not: its rows scaled to `quantities`,
-     *  except the products the model has. `est.complete('hsbwand', { oppervlak: 8.1 })` */
+     *  except the products the model has. `est.complete('timber_frame_wall', { area: 8.1 })` */
     complete(component: string, quantities: ProductQuantities, options: { label?: string, except?: Array<string> } = {}): this
     {
-        this._added.push({ kind: 'complete', id: component, quantities, options });
+        this._push('complete', component, quantities, options);
         this._cache.clear();
         return this;
     }
@@ -218,7 +232,7 @@ export class Estimate
         return this.lines().reduce((sum, l) => sum + l.weight, 0);
     }
 
-    /** The costs by category, including the sheet's margins, excluding BTW and the project surcharges */
+    /** The costs by category, including the sheet's margins, excluding VAT and the project surcharges */
     cost(): ProductCosts
     {
         const { lines: _l, hours: _h, noRecipe: _r, noPrice: _p, ...costs } = this._engine(null).compute();
@@ -233,11 +247,12 @@ export class Estimate
 
     /**
      *  The same, per group: component (of the sheet), product, label (the shapes' groups or the
-     *  label given), material, vorm, group (the product's first group) or phase (one group per
+     *  label given), material, form, group (the product's first group) or phase (one group per
      *  cost category). In the order the model first has them.
      */
-    by(key: EstimateKey): Array<EstimateGroup>
+    by(by: EstimateKey | 'vorm'): Array<EstimateGroup>
     {
+        const key = this._key(by, 'by');
         if (key === 'phase')
         {
             const overview = this._engine(null).compute();
@@ -260,7 +275,7 @@ export class Estimate
         });
     }
 
-    /** The order list: what to buy, in the stock it is sold in, priced excl. margins and BTW (see ProductManager.orderList()) */
+    /** The order list: what to buy, in the stock it is sold in, priced excl. margins and VAT (see ProductManager.orderList()) */
     order(options: { byComponent?: boolean } = {}): Array<OrderLine>
     {
         return this._engine(null).orderList({ ...options, kerf: this.options.kerf });
@@ -289,7 +304,7 @@ export class Estimate
     }
 
     /**
-     *  The model as rows of the sheet's componenten tab: per product its quantities and the work
+     *  The model as rows of the sheet's components tab: per product its quantities and the work
      *  its recipe gives, then the work on the element; totals incl. margins. What `archiyou components`
      *  writes for a component's variants (see ProductManager.componentRows()).
      */
@@ -319,19 +334,20 @@ export class Estimate
     //// TABLES ////
 
     /** The lines as a table; with `by`, a row per group */
-    table(name = 'estimate', options: { by?: EstimateKey } = {}): Table
+    table(name = 'estimate', options: { by?: EstimateKey | 'vorm' } = {}): Table
     {
         const calc = this.modules?.()?.calc;
         if (!calc) { throw new Error('make.estimate().table(): tables are only available inside a run'); }
         const r = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
         if (options.by)
         {
-            const rows = this.by(options.by).map(g => [g.key, r(g.weight, 1), r(g.hours.total), ...CATEGORIES.map(k => r(g.cost[k])), r(g.cost.total)]);
-            return calc.table(name, rows, [options.by, 'weight (kg)', 'hours', ...CATEGORIES, 'total']) as Table;
+            const by = this._key(options.by, 'table');
+            const rows = this.by(by).map(g => [g.key, r(g.weight, 1), r(g.hours.total), ...CATEGORIES.map(k => r(g.cost[k])), r(g.cost.total)]);
+            return calc.table(name, rows, [by, 'weight (kg)', 'hours', ...CATEGORIES, 'total']) as Table;
         }
-        const rows = this.lines().map(l => [l.id, l.description, l.vorm, r(l.st, 3), r(l.lengte, 3), r(l.oppervlak, 3), r(l.volume, 4),
+        const rows = this.lines().map(l => [l.id, l.description, l.form, r(l.pcs, 3), r(l.length, 3), r(l.area, 3), r(l.volume, 4),
             r(l.weight, 1), r(l.hours?.total ?? 0), r(l.costs?.total ?? 0), l.labour ?? '']);
-        return calc.table(name, rows, ['product', 'description', 'vorm', 'st', 'm1', 'm2', 'm3', 'weight (kg)', 'hours', 'cost excl. margins', 'recipe']) as Table;
+        return calc.table(name, rows, ['product', 'description', 'form', 'pcs', 'm', 'm2', 'm3', 'weight (kg)', 'hours', 'cost excl. margins', 'recipe']) as Table;
     }
 
     /** The order list as a table: see ProductManager.orderTable() */
@@ -410,7 +426,9 @@ export class Estimate
         walk(this._shapes);
         counts.forEach(({ id, component, count, labels }) =>
         {
-            try { pm.add(id, { st: count }, { label: [...labels].join(', '), ...(component ? { component } : {}) }); }
+            const product = this._english(id, ['product'], `make.fasten('${id}')`);
+            const of = component ? this._english(component, ['component'], `make.fasten('${id}')`) : undefined;
+            try { pm.add(product, { pcs: count }, { label: [...labels].join(', '), ...(of ? { component: of } : {}) }); }
             catch (e) { if (!group) { this._issue('error', `make.fasten('${id}')`, (e as Error).message); } }
         });
     }
@@ -422,8 +440,8 @@ export class Estimate
             case 'component': return p.block;
             case 'product': return p.product?.id ?? p.component ?? '';
             case 'label': return p.label;
-            case 'material': return p.product ? text(p.product.row['materiaal']) : '';
-            case 'vorm': return p.product?.vorm ?? 'component';
+            case 'material': return p.product ? text(p.product.row['material']) : '';
+            case 'form': return p.product?.form ?? 'component';
             case 'group': return p.product?.groups[0] ?? p.component ?? '';
             default: return '';
         }
@@ -437,8 +455,8 @@ export class Estimate
             case 'component': return a.kind === 'complete' ? a.id : (a.options.component ?? '');
             case 'product': return a.id;
             case 'label': return a.options.label ?? a.id;
-            case 'material': return product ? text(product.row['materiaal']) : '';
-            case 'vorm': return product?.vorm ?? '';
+            case 'material': return product ? text(product.row['material']) : '';
+            case 'form': return product?.form ?? '';
             case 'group': return product?.groups[0] ?? a.id;
             default: return '';
         }
@@ -474,15 +492,15 @@ export class Estimate
     private _weightOf(product: Product, q: ProductQuantities): number
     {
         const row = product.row;
-        const density = num(row['dichtheid (kg/m3)']) || num(this._densities().get(text(row['materiaal'])));
+        const density = num(row['density (kg/m3)']) || num(this._densities().get(text(row['material'])));
         if (num(q.volume) > 0 && density > 0) { return num(q.volume) * density; }
-        const mass = num(row['massa (kg)']);
+        const mass = num(row['mass (kg)']);
         if (!mass) { return 0; }
-        if (num(q.st) > 0 && product.measure === 'piece') { return num(q.st) * mass; }
+        if (num(q.pcs) > 0 && product.measure === 'piece') { return num(q.pcs) * mass; }
         const [a, b] = product.stock;
-        if (product.measure === 'linear' && num(q.lengte) > 0 && Number.isFinite(a!)) { return num(q.lengte) * 1000 / a! * mass; }
-        if (product.measure === 'sheet' && num(q.oppervlak) > 0 && Number.isFinite(a! * b!)) { return num(q.oppervlak) * 1e6 / (a! * b!) * mass; }
-        return num(q.st) * mass;
+        if (product.measure === 'linear' && num(q.length) > 0 && Number.isFinite(a!)) { return num(q.length) * 1000 / a! * mass; }
+        if (product.measure === 'sheet' && num(q.area) > 0 && Number.isFinite(a! * b!)) { return num(q.area) * 1e6 / (a! * b!) * mass; }
+        return num(q.pcs) * mass;
     }
 
     private _catalogOf: Catalog | null = null;
@@ -494,13 +512,62 @@ export class Estimate
     private _productMap: Map<string, Product> | null = null;
     private _products(): Map<string, Product>
     {
-        return this._productMap ??= new Map(this.db.table('producten').map(row => { const p = toProduct(row as any); return [p.id, p]; }));
+        return this._productMap ??= new Map(this.db.table('products').map(row => { const p = toProduct(row as any); return [p.id, p]; }));
     }
 
     private _densityMap: Map<string, number> | null = null;
     private _densities(): Map<string, number>
     {
-        return this._densityMap ??= new Map(this.db.table('materialen').map(row => [text(row['materiaal_id']), num(row['dichtheid (kg/m3)'])]));
+        return this._densityMap ??= new Map(this.db.table('materials').map(row => [text(row['material_id']), num(row['density (kg/m3)'])]));
+    }
+
+    private _operationNames: Set<string> | null = null;
+    private _componentNames: Set<string> | null = null;
+    /** Whether the make database has an id of one of these kinds */
+    private _knows(id: string, kinds: Array<VocabularyKind>): boolean
+    {
+        this._operationNames ??= new Set(this.db.table('operations').map(r => text(r['name'])));
+        this._componentNames ??= new Set(this.db.table('components').map(r => text(r['component'])).filter(Boolean));
+        return kinds.some(k => (k === 'product' && this._products().has(id)) || (k === 'operation' && this._operationNames!.has(id))
+            || (k === 'component' && this._componentNames!.has(id)));
+    }
+
+    /** An id a script wrote, as the make database has it: a Dutch one of the sheet before 2026-12
+     *  as its English one, said once ('hsbwand' is now 'timber_frame_wall') */
+    private _english(id: string, kinds: Array<VocabularyKind>, where: string): string
+    {
+        const found = englishId(id, kinds, en => this._knows(en, kinds));
+        if (found.renamed) { this._renamedOnce(id, where, renamedNote(id, found.id)); }
+        return found.id;
+    }
+
+    private _renamedOnce(key: string, where: string, message: string): void
+    {
+        if (this._renamed.has(key)) { return; }
+        this._renamed.add(key);
+        this._issue('warning', where, message);
+    }
+
+    /** by('vorm') as by('form'), said once */
+    private _key(key: EstimateKey | 'vorm', method: string): EstimateKey
+    {
+        if (key !== 'vorm') { return key; }
+        this._renamedOnce('key:vorm', `est.${method}('vorm')`, renamedNote('vorm', 'form'));
+        return 'form';
+    }
+
+    /** What make.add(), make.complete(), est.add() and est.complete() added, by English ids and quantity keys */
+    private _push(kind: Added['kind'], id: string, quantities: ProductQuantities, options: Added['options']): void
+    {
+        const where = `${kind === 'add' ? 'make.add' : 'make.complete'}('${id}')`;
+        const { quantities: q, renamed } = englishQuantities((quantities ?? {}) as Record<string, unknown>);
+        renamed.forEach(([dutch, en]) => this._renamedOnce(`quantity:${dutch}`, where, `the quantity ${renamedNote(dutch, en)}`));
+        const english = this._english(id, kind === 'add' ? ['product', 'operation', 'component'] : ['component'], where);
+        const component = options.component ? this._english(options.component, ['component'], where) : undefined;
+        const recipe = options.recipe ? this._english(options.recipe, ['product'], where) : undefined;
+        const except = options.except?.map(p => this._english(p, ['product'], where));
+        this._added.push({ kind, id: english, quantities: q as ProductQuantities, options: {
+            ...options, ...(component ? { component } : {}), ...(recipe ? { recipe } : {}), ...(except ? { except } : {}) } });
     }
 
     private _issue(level: 'warning' | 'error', where: string, message: string): void

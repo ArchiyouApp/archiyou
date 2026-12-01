@@ -42,7 +42,11 @@ export interface PresetOptions
 {
     label?: string;
     description?: string;
+    /** The component of the make database this preset is a variant of ('timber_frame_wall') */
     variantOf?: string;
+    /** The component of the make database this preset is ('timber_frame_wall_esb'): what
+     *  make.component() gives while it runs. Default: the preset's name. */
+    component?: string;
 }
 
 export class ParamManager
@@ -773,6 +777,26 @@ export class ParamManager
     presetOptions(name: string): PresetOptions
     {
         return this._presetOptions[name] ?? {};
+    }
+
+    /**
+     *  The preset this run is: of the presets the script declared, the one whose values the
+     *  params have now. A preset names only what makes it this variant ({ DEPTH: 140 }); the
+     *  params it does not name may have any value (a wall of 4200 wide is still the 140 wall).
+     *  When several match, the one that names the most values; when two of those tie, none.
+     *  Null when none matches, or before the script declared its presets.
+     */
+    activePreset(): string | null
+    {
+        const params = this.getParamsMap();
+        const now = (name: string) => { const p: any = params[name]; return p ? (p._value ?? p.default) : undefined; };
+        const matching = Object.keys(this._definedPresets)
+            .map(name => ({ name, values: this.presetValues(name) ?? {} }))
+            .filter(p => Object.keys(p.values).length > 0 && Object.entries(p.values).every(([k, v]) => deepEqual(now(k.toUpperCase()), v)))
+            .sort((a, b) => Object.keys(b.values).length - Object.keys(a.values).length);
+        if (matching.length === 0) { return null; }
+        if (matching.length > 1 && Object.keys(matching[0]!.values).length === Object.keys(matching[1]!.values).length) { return null; }
+        return matching[0]!.name;
     }
 
     /** The values of a preset declared this run, by param name: { WIDTH: 3000, DEPTH: 235 } */

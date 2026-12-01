@@ -10,7 +10,7 @@
  *      (File → New → Script, names without .gs) and paste them. Save.
  *   2. Deploy → New deployment → type Library → Deploy. Share the project with the builders (view),
  *      so their sheets can load it. Project settings → copy the Script ID.
- *   3. In URBUILD_DATABASE_CORE: Extensions → Apps Script → Libraries + → paste the Script ID,
+ *   3. In MAKE_DATABASE (the core): Extensions → Apps Script → Libraries + → paste the Script ID,
  *      identifier URBUILD, the latest version → Add. Replace the code with core-sheet.gs. Save.
  *   4. The same in URBUILD_BOUWER_BASE with builder-sheet.gs. A builder sheet is a copy of it, so it
  *      takes its script and the library along.
@@ -25,19 +25,24 @@
 const CATEGORIES = ['material', 'onsite', 'voorbewerking', 'assemblage', 'montage', 'afbouw'];
 const SURCHARGES = ['projectkosten', 'bouwplaats', 'bedrijfskosten', 'risico', 'winst', 'btw'];
 const PHASES = ['onsite', 'voorbewerking', 'assemblage', 'montage', 'afbouw'];
-const LINEAR = ['balk', 'paal', 'profiel'];
-const SHEET = ['plaat', 'mat', 'rol', 'baan', 'laag', 'pan'];
+/** The core's forms, English since 2026-12 (beam, board, …) and Dutch as before (balk, plaat, …) */
+const LINEAR = ['beam', 'pile', 'profile', 'balk', 'paal', 'profiel'];
+const SHEET = ['board', 'batt', 'roll', 'strip', 'layer', 'tile', 'plaat', 'mat', 'rol', 'baan', 'laag', 'pan'];
+/** The core's phases in English, in the order of PHASES (the builder sheets and the offer stay Dutch) */
+const CORE_PHASES = { onsite: 'onsite', voorbewerking: 'preparation', assemblage: 'assembly', montage: 'installation', afbouw: 'finishing' };
 
-/** The price list of builders, the same 21 columns in the core (bouwersprijzen) and the offer
+/** The price list of builders, the same 21 columns in the core (builder_prices) and the offer
  *  (BOUWERSPRIJZEN): per component its price per unit by cost category, then CO2, Rc and hours. */
 const PRICE_HEADER = ['bouwer', 'prijspeil', 'gebouwdeel', 'groep', 'component', 'naam', 'omschrijving', 'eenheid',
   'materiaal', 'onsite', 'voorbewerking', 'assemblage', 'montage', 'afbouw', 'totaal per eenheid', 'totaal per m3',
   'GWP A1-A3 per eenheid', 'GWP A4-C4 per eenheid', 'Rc', 'uren per eenheid', 'uren per m3'];
-/** Per builder (core: bouwers, offer: BOUWERS): the date, the scenarios offered, the surcharges in %,
+/** Per builder (core: builders, offer: BOUWERS): the date, the scenarios offered, the surcharges in %,
  *  the DIY factor and how long the prices are valid. The scenarios are those of the sheet's header. */
 const BUILDER_HEADER_END = [...SURCHARGES, 'doe-het-zelf factor', 'geldig tot'];
+/** The same in the core's builders tab, English since 2026-12 */
+const CORE_SURCHARGES = { projectkosten: 'project', bouwplaats: 'site', bedrijfskosten: 'overhead', risico: 'risk', winst: 'profit', btw: 'vat' };
 
-/** The first data row in the core's tabs bouwersprijzen and bouwers (title, header above it). */
+/** The first data row in the core's tabs builder_prices and builders (title, header above it). */
 const CORE_FIRST_ROW = 3;
 /** The first data row of the offer's BOUWERSPRIJZEN and BOUWERS (title, notes and header above it). */
 const OFFER_FIRST_ROW = 6;
@@ -57,11 +62,14 @@ function productLabel(row)
 {
   const type = String(row.type || row.product_id || '').replace(/\([^)]*\)/g, (m) => m.replace(/,/g, '\u0000'))
     .split(',')[0].replace(/\u0000/g, ',').trim();
-  const vorm = String(row.vorm || '').trim().toLowerCase();
+  // the core's columns in English (form, thickness, …), or Dutch as before 2026-12 (vorm, dikte, …)
+  const pick = (en, nl) => (row[en] !== undefined && row[en] !== '' ? row[en] : row[nl]);
+  const vorm = String(pick('form', 'vorm') || '').trim().toLowerCase();
+  const thickness = pick('thickness', 'dikte');
   const size = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
-  const section = [row.dikte, row.breedte, row.hoogte].map(size).filter((v) => v !== null).sort((a, b) => a - b);
+  const section = [thickness, pick('width', 'breedte'), pick('height', 'hoogte')].map(size).filter((v) => v !== null).sort((a, b) => a - b);
   const label = LINEAR.includes(vorm) && section.length === 2 ? section.map(Math.round).join('x')
-    : SHEET.includes(vorm) && size(row.dikte) ? `${size(row.dikte)} mm` : '';
+    : SHEET.includes(vorm) && size(thickness) ? `${size(thickness)} mm` : '';
   return label ? `${type} ${label}` : type;
 }
 
@@ -101,7 +109,7 @@ function coreSpecs(core)
       gwp: core.getRangeByName(`outputs.${id}.gwp`).getValues()[0],
       rc: names.includes(`outputs.${id}.rc`) ? core.getRangeByName(`outputs.${id}.rc`).getValue() : '',
     }]);
-  const all = core.getSheetByName('componenten').getDataRange().getValues();
+  const all = sheetOf(core, 'components', 'componenten').getDataRange().getValues();
   const headerAt = all.findIndex((r) => text(r[0]).toLowerCase() === 'component');
   const fromRows = headerAt < 0 ? [] : coreBlocks(all[headerAt], all.slice(headerAt + 1), null)
     .filter((b) => b.table)
@@ -128,6 +136,19 @@ function writeRows(sheet, firstRow, rows, width)
 function replaceRows(sheet, firstRow, alias, fresh, width)
 {
   writeRows(sheet, firstRow, mergeRows(dataRows(sheet, firstRow, width), alias, fresh), width);
+}
+
+/** The first of these tabs a book has: the core's English name first, its Dutch one of before 2026-12. */
+function sheetOf(book, ...names)
+{
+  return names.map((n) => book.getSheetByName(n)).find((s) => s) || null;
+}
+
+/** The value of the first of these named ranges a book has, or null (English name first, then Dutch). */
+function namedOf(book, ...names)
+{
+  const name = names.find((n) => book.getRangeByName(n));
+  return name ? named(book, name) : null;
 }
 
 /** The value of a named range, or null when the sheet has none. */

@@ -1,7 +1,7 @@
 /**
  *  materials/MaterialManager.ts
  *
- *  The materials of a run. What a material is comes from the `materialen` tab of the core sheet
+ *  The materials of a run. What a material is comes from the `materials` tab of the core sheet
  *  (URBUILD_DATABASE_CORE), where everyone can check it, as the make database has it (make.db(), a
  *  snapshot of the sheet): the first time a material is asked for, the run's make database gives
  *  them. How a material looks is kept in code (appearance.ts), so `shape.material('osb')` draws as
@@ -20,6 +20,7 @@ import type {
 import { EMBODIED_MODULES, MATERIAL_PROPERTY_KEYS } from './types';
 import { MM_PER_UNIT } from '../units/UnitConverter';
 import { APPEARANCE, APPEARANCE_GROUP, appearanceOf } from './appearance';
+import { english } from '../make/db/english';
 import { materialsFromRows } from './fromRows';
 import { rcOfBoxes, type RcOptions, type RcResult, type ThermalBox, type Vec3 } from './rc';
 
@@ -355,7 +356,7 @@ export class MaterialManager
         try
         {
             const db = (this._archiyou as any)?.modeler?.make?.db?.();
-            if (db) { this.fromRows(db.table('materialen')); }
+            if (db) { this.fromRows(db.table('materials')); }
         }
         catch
         {
@@ -363,7 +364,7 @@ export class MaterialManager
         }
     }
 
-    /** Load materials from rows shaped like the `materialen` tab (see fromRows.ts): the make
+    /** Load materials from rows shaped like the `materials` tab (see fromRows.ts): the make
      *  database's, which get() loads by itself, or rows a test gives. */
     fromRows(rows: Array<Record<string, unknown>>): this
     {
@@ -385,16 +386,17 @@ export class MaterialManager
     }
 
     /**
-     * Look up a material by its `materiaal_id` (or an alias). Before a sheet is loaded, a material
-     * with a known look (appearance.ts) comes back with that look and no properties.
+     * Look up a material by its `material_id` (or an alias). Before a sheet is loaded, a material
+     * with a known look (appearance.ts) comes back with that look and no properties. A Dutch id of
+     * before 2026-12 ('gipsplaat') finds its English one ('plasterboard'), with a warning once.
      */
     get(name: string): Material | null
     {
         if (!name) return null;
         this._fromMakeDb();
-        const loaded = this._index.get(name.toLowerCase());
+        const id = this._english(name.toLowerCase());
+        const loaded = this._index.get(id);
         if (loaded) return loaded;
-        const id = name.toLowerCase();
         return (!this.loaded && APPEARANCE[id]) ? { name: id, group: APPEARANCE_GROUP[id] ?? 'other', viz: appearanceOf(id) } : null;
     }
 
@@ -412,7 +414,7 @@ export class MaterialManager
         if (!m)
         {
             console.warn(this.loaded
-                ? `MaterialManager::resolve(): the core sheet has no material '${name}' (its materialen tab, column materiaal_id)`
+                ? `MaterialManager::resolve(): the core sheet has no material '${name}' (its materials tab, column material_id)`
                 : `MaterialManager::resolve(): unknown material '${name}': the materials come from the make database, `
                     + `which this run was not given (sign in; from the CLI: --makedb <file>)`);
             return null;
@@ -421,6 +423,21 @@ export class MaterialManager
     }
 
     private _warnedUnloaded = false;
+    private _warnedRenamed = new Set<string>();
+
+    /** A material id in English: a Dutch one of before 2026-12 as its translation, said once */
+    private _english(id: string): string
+    {
+        if (this._index.has(id)) { return id; }
+        const en = english('material', id);
+        if (en === undefined || en === id) { return id; }
+        if (!this._warnedRenamed.has(id))
+        {
+            this._warnedRenamed.add(id);
+            console.warn(`MaterialManager: material '${id}' is now '${en}' (MAKE_DATABASE is English since 2026-12)`);
+        }
+        return en;
+    }
 
     /** Say once per run that properties need the sheet. */
     private _warnUnloaded(material: Material): void
@@ -688,7 +705,7 @@ export class MaterialManager
     private _noTexture = new Set<string>();
 
     /**
-     * Load a texture image (by its path, './textures/<materiaal_id>_sides.jpg': see appearance.ts)
+     * Load a texture image (by its path, './textures/<material_id>_sides.jpg': see appearance.ts)
      * and return it as a base64 data URI, cached. Null when there is no such file: the material
      * has its colour only. That is not a problem, so it is not said, and not asked again.
      */

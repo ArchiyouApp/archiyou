@@ -1552,6 +1552,8 @@ ${contextLines.join('\n')}
         // for params the script only declares in code ($PARAMS.define) and that have no stored definition
         scope._paramManager._requestValues = paramValues;
         scope.$PARAMS = scope._paramManager;
+        // the script's own name ('timberwall'), as a component run and as the main script: make.component() defaults to it
+        scope._scriptName = String(request.script?.name ?? '').trim();
         
         // Reset some modules
         scope._archiyou.modeler.reset(); // reset before we begin

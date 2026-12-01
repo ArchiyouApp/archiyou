@@ -7,40 +7,44 @@
  *
  *  The sheet is the core: it holds the products with their sizes and prices, the operations
  *  with their norms and times, the recipes that turn a product's quantities into labour (the
- *  componenten tab, see recipes.ts), and the margins. Partners can read and check all of it.
+ *  components tab, see recipes.ts), and the margins. Partners can read and check all of it.
  *  This class only does what a sheet cannot: add up the quantities of the parts (place()) and
  *  of what the model does not show (add(), complete()), and price them by the sheet's rows.
  *
  *      pm = new ProductManager(modules).fromDb(make.db())          // the snapshot of the sheet
- *      pm.place(stud, { product: 'sls-38x235', measure, block: 'hsbwand' })
- *      pm.add('tape-universeel-60', { lengte: 12 })                // what the model does not show
- *      pm.complete('hsbwand', { oppervlak: 8.1 })                  // the rest of the component
+ *      pm.place(stud, { product: 'sls-38x235', measure, block: 'timber_frame_wall' })
+ *      pm.add('tape-universal-60', { length: 12 })                 // what the model does not show
+ *      pm.complete('timber_frame_wall', { area: 8.1 })             // the rest of the component
  *      overview = pm.compute()                                     // costs and hours per category and line
  *
- *  How a part is measured follows the product's vorm, not how the part looks: a wall's
- *  insulation is long for its section (a beam to partList()), but it is filled with mats.
- *   - linear (balk, paal, profiel): the section picks the size; stuks and lengte (m1)
- *   - sheet (plaat, mat, rol, baan, laag, pan): the thickness picks the size; stuks
- *     (pieces of stock needed), oppervlak (m2) and, for sawn sheets, zaaglengte (m1)
- *   - anything else is a piece (stuk, raam, deur, ...): stuks
+ *  How a part is measured follows the product's form, not how the part looks: a wall's
+ *  insulation is long for its section (a beam to partList()), but it is filled with batts.
+ *   - linear (beam, pile, profile): the section picks the size; pcs and length (m)
+ *   - sheet (board, batt, roll, strip, layer, tile): the thickness picks the size; pcs
+ *     (pieces of stock needed), area (m2) and, for sawn sheets, cut_length (m)
+ *   - anything else is a piece (piece, window, door, ...): pcs
  *  Volume (m3) is always given. Quantities are net: the costs add the waste.
  *
+ *  The sheet and these names were Dutch until 2026-12 (st, lengte, oppervlak, zaaglengte; vorm;
+ *  'hsbwand'). A Dutch workbook (fromWorkbook()) is read as its English translation, and a Dutch
+ *  id or quantity given to add() or complete() is taken as its English one, with a warning.
+ *
  *  The labour of a product follows its recipe in the sheet. `component` says which: the product
- *  in that component's block, else one like it there (same group, same vorm), else the same
- *  product, group or vorm anywhere in the sheet. The overview says which one it took.
+ *  in that component's block, else one like it there (same group, same form), else the same
+ *  product, group or form anywhere in the sheet. The overview says which one it took.
  *
  *  A shape that is only a mass (a box for a wall, a block for a bathroom) is not measured for
- *  products at all: it is a component of the sheet (shape.component('hsbwand')) and its
+ *  products at all: it is a component of the sheet (shape.component('timber_frame_wall')) and its
  *  volume is priced at the component's cost per m3. That is rough on purpose: the component
- *  stands for a representative build-up, and its rows in the sheet's componenten tab say which.
+ *  stands for a representative build-up, and its rows in the sheet's components tab say which.
  *  That tab is a table (see recipes.ts): the component's id on every row, its first row with its
  *  name, group, size and Rc, no totals; its costs are added up from its rows. In the older layout
  *  of blocks, a component is what has an output `outputs.<component>.costm3`, next to its cost
- *  per unit, `costm2` or `costst`.
+ *  per unit, `costm2` or `costpcs`.
  *
  *  A product without a recipe of its own follows one like it; `recipe` says which where the
  *  likeness is wrong: an ESB board on a wall's outside is worked as the wood fibre board it
- *  replaces, `{ recipe: 'houtvezel-buitenplaat-16-mg4-635x2510' }`, not as the gypsum board inside.
+ *  replaces, `{ recipe: 'woodfiber-sheathing-16-tg4-635x2510' }`, not as the gypsum board inside.
  *
  *  Sizes are in mm, as in the sheet, and so is the model.
  */
@@ -50,8 +54,10 @@ import type { ArchiyouModules } from '../../types';
 import type { Table } from '../../calc/Table';
 import { ModuleUnavailableError } from '../../modules/unavailableStub';
 import type { MakeDb } from '../db';
+import { english, englishQuantities, outputsToEnglish, renamedNote, rowsToEnglish, settingName, tableName, toEnglish } from '../db/english';
+import type { VocabularyKind } from '../db/vocabulary';
 import { offerPageData, renderOfferHtml, type OfferPageOptions, type OfferSource } from './offer-html';
-import { combineRows, materialPrice, mergeRecipes, quantityOfUnit, readComponents, type ComponentSpec, type ComponentSpecProduct, type RecipeStep } from './recipes';
+import { combineRows, materialPrice, mergeRecipes, overRecipe, quantityOfUnit, readComponents, readRecipes, type ComponentSpec, type ComponentSpecProduct, type RecipeStep } from './recipes';
 import { toProduct, partQuantities, productLabel,
     type Product, type ProductMeasure, type ProductRow, type ProductQuantities } from '../catalog/products';
 
@@ -59,33 +65,33 @@ export { toProduct, type Product, type ProductMeasure, type ProductRow, type Pro
 
 //// TYPES ////
 
-/** A row of the operations table (`tables.bewerkingen`). */
+/** A row of the operations table (`tables.operations`). */
 export interface OperationRow
 {
-    naam: string;
-    /** onsite, voorbewerking, assemblage, montage or afbouw: the cost column it counts in */
-    fase?: string | null;
-    werkeenheid?: string | null;
-    omschrijving?: string | null;
+    name: string;
+    /** onsite, preparation, assembly, installation or finishing: the cost column it counts in */
+    phase?: string | null;
+    'work unit'?: string | null;
+    description?: string | null;
     [column: string]: unknown;
 }
 
-/** A component, as fromRows() takes it. fromWorkbook() reads them from the componenten table's
+/** A component, as fromRows() takes it. fromWorkbook() reads them from the components table's
  *  first rows, or in the older layout from the sheet's outputs: `outputs.<component>.costm3`,
- *  and `costm2` or `costst` for its unit. */
+ *  and `costm2` or `costpcs` for its unit. */
 export interface ComponentRow
 {
     component: string;
-    /** What one unit of the component is: m2 or st. */
-    eenheid?: string | null;
-    gebouwdeel?: string | null;
+    /** What one unit of the component is: m2 or pcs. */
+    unit?: string | null;
+    building_part?: string | null;
     [column: string]: unknown;
 }
 
 export interface Component
 {
     id: string;
-    /** m2 or st */
+    /** m2 or pcs */
     unit: string;
     row: ComponentRow;
 }
@@ -93,30 +99,30 @@ export interface Component
 
 export interface ProductOptions
 {
-    /** Material waste as a fraction (0.1 is 10 %). Default: the sheet's waste for the vorm. */
+    /** Material waste as a fraction (0.1 is 10 %). Default: the sheet's waste for the form. */
     waste?: number;
     /** Describes the line, for the table. Default: the parts' group names. */
     label?: string;
-    /** The component of the sheet this is part of ('hsbwand'): its block has the recipe. */
+    /** The component of the sheet this is part of ('timber_frame_wall'): its block has the recipe. */
     component?: string;
     /** A product whose recipe this one follows, where it has none of its own: an ESB board on
      *  the outside of a wall is worked as the wood fibre board it replaces, not as the gypsum
-     *  board that is a plaat too. */
+     *  board that is a board too. */
     recipe?: string;
 }
 
 /** Costs by category, as the sheet's cost columns: material, and the work by its phase, in the
- *  order of building: voorbewerking (product → part) and assemblage (parts → element) in the
- *  workshop, montage (element → building) and afbouw (finishing after montage) on site, and
- *  onsite: work for the project as a whole. */
+ *  order of building: preparation (product → part) and assembly (parts → element) in the
+ *  workshop, installation (element → building) and finishing (after installation) on site, and
+ *  onsite: work for the project as a whole. Until 2026-12: voorbewerking, assemblage, montage, afbouw. */
 export interface ProductCosts
 {
     material: number;
     onsite: number;
-    voorbewerking: number;
-    assemblage: number;
-    montage: number;
-    afbouw: number;
+    preparation: number;
+    assembly: number;
+    installation: number;
+    finishing: number;
     total: number;
 }
 
@@ -125,45 +131,45 @@ export interface ProductLine extends Required<ProductQuantities>
     /** A product id, a component, or the name of an operation. */
     id: string;
     kind: LineKind;
-    /** The product's vorm, the operation's unit of work, or 'component'. */
-    vorm: string;
+    /** The product's form, the operation's unit of work, or 'component'. */
+    form: string;
     description: string;
-    /** Waste as a fraction, or null for the sheet's default for the vorm. */
+    /** Waste as a fraction, or null for the sheet's default for the form. */
     waste: number | null;
     /** How many shapes of the model are in this line. */
     shapes: number;
     /** Costs excluding margins, after compute(). */
     costs: ProductCosts | null;
-    /** Hours of work by phase (time x the labour factor, as the sheet's arbeidstijd), after
+    /** Hours of work by phase (time x the labour factor, as the sheet's labor time), after
      *  compute(); `material` is always 0. */
     hours: ProductCosts | null;
-    /** Whose recipe gave the labour, after compute(): 'hsbwand/sls-38x235', 'hsbwand/balk', 'SLS'. */
+    /** Whose recipe gave the labour, after compute(): 'timber_frame_wall/sls-38x235', 'timber_frame_wall/beam', 'SLS'. */
     labour: string | null;
 }
 
 export type LineKind = 'product' | 'component' | 'operation';
 
 /** A component of the sheet as the offer's price list has it: its price per unit by cost
- *  category, including the sheet's margins, excluding BTW and the project surcharges. */
+ *  category, including the sheet's margins, excluding VAT and the project surcharges. */
 export interface OfferPrice
 {
-    gebouwdeel: string;
+    building_part: string;
     /** The component group: the components of one group are alternatives for one row of the
-     *  offer, chosen with its dropdown (wanden: HSB wand, strobalen wand). */
-    groep: string;
+     *  offer, chosen with its dropdown (walls: timber frame wall, straw bale wall). */
+    group: string;
     component: string;
     /** The name the offer shows in its dropdown. */
-    naam: string;
+    name: string;
     /** The component's main products, for the offer's specification. */
-    omschrijving: string;
-    /** m2 or st */
-    eenheid: string;
+    description: string;
+    /** m2 or pcs */
+    unit: string;
     material: number;
     onsite: number;
-    voorbewerking: number;
-    assemblage: number;
-    montage: number;
-    afbouw: number;
+    preparation: number;
+    assembly: number;
+    installation: number;
+    finishing: number;
 }
 
 export interface OfferOptions
@@ -209,15 +215,15 @@ export interface ComponentRowLine extends Required<ProductQuantities>
 {
     id: string;
     kind: LineKind;
-    vorm: string;
+    form: string;
     description: string;
-    /** Waste as a fraction: the line's own, else the sheet's default for its vorm. */
+    /** Waste as a fraction: the line's own, else the sheet's default for its form. */
     waste: number | null;
     /** The product's groups, most specific first ('SLS', ...); empty for work on the element. */
     groups: Array<string>;
     /** Costs excluding margins. */
     costs: ProductCosts;
-    /** Whose recipe gave the steps: 'hsbwand/sls-38x235', 'hsbwand/SCHROEF-RVS'; null when none. */
+    /** Whose recipe gave the steps: 'timber_frame_wall/sls-38x235', 'timber_frame_wall/SCREW-STAINLESS'; null when none. */
     recipe: string | null;
     /** The products of the sheet's rows that recipe was read from: the line itself, or ones like it. */
     like: Array<string>;
@@ -228,7 +234,7 @@ export interface ComponentRowLine extends Required<ProductQuantities>
 export interface ComponentRowStep
 {
     operation: string;
-    fase: string;
+    phase: string;
     per: keyof ProductQuantities;
     factor: number;
     quantity: number;
@@ -260,38 +266,42 @@ export interface ProductOverview extends ProductCosts
 /** A line of the order list: a product to buy for one component, in the stock it is sold in. */
 export interface OrderLine
 {
-    /** The component of the sheet it is for ('hsbwand'), with `byComponent`; else, and when the
+    /** The component of the sheet it is for ('timber_frame_wall'), with `byComponent`; else, and when the
      *  model did not say, ''. */
     component: string;
     product: string;
-    /** The product as a specification names it: 'SLS-regel 38x235'. */
+    /** The product as a specification names it: 'SLS stud 38x235'. */
     description: string;
     /** The stock it is bought in (mm): [length] of a beam, [width, length] of a sheet; empty
-     *  for what is sold per m1, per m2 or per piece. */
+     *  for what is sold per m, per m2 or per piece. */
     stock: Array<number>;
     /** How many to buy, in `unit`. */
     quantity: number;
-    /** st (pieces of stock, or pieces), m1 or m2 */
-    unit: 'st' | 'm1' | 'm2';
+    /** pcs (pieces of stock, or pieces), m or m2 */
+    unit: 'pcs' | 'm' | 'm2';
     /** What the model needs, net, in `netUnit`. */
     net: number;
-    /** m1 for a beam, m2 for a sheet, st for anything else */
-    netUnit: 'st' | 'm1' | 'm2';
-    /** The price of one `unit`, excluding the sheet's margins and BTW. */
+    /** m for a beam, m2 for a sheet, pcs for anything else */
+    netUnit: 'pcs' | 'm' | 'm2';
+    /** The price of one `unit`, excluding the sheet's margins and VAT. */
     price: number;
     /** quantity x price */
     total: number;
 }
 
-/** What fromWorkbook() reads, by name. The defaults are those of the URHOUSE sheet. */
+/** What fromWorkbook() reads, by name. The defaults are those of the make database; a Dutch
+ *  name (producten, bewerkingen, componenten) is read as its English one. */
 export interface ProductSheetOptions
 {
-    /** The products table. Default 'producten'. */
+    /** The products table. Default 'products'. */
     products?: string;
-    /** The operations table. Default 'bewerkingen'. */
+    /** The operations table. Default 'operations'. */
     operations?: string;
-    /** The recipes and representative components, see recipes.ts. Default 'componenten'. */
+    /** The recipes and representative components, see recipes.ts. Default 'components'. */
     components?: string;
+    /** What is always done to a product of a group, see readRecipes(). Default 'recipes'; a sheet
+     *  without it (before 2026-12) takes every recipe from its components. */
+    recipes?: string;
 }
 
 /** A workbook of the cloudcalc module, as far as this class uses it. */
@@ -314,7 +324,7 @@ interface Entry
 {
     id: string;
     kind: LineKind;
-    vorm: string;
+    form: string;
     quantities: ProductQuantities;
     label?: string;
     /** The component whose recipe it follows. */
@@ -326,9 +336,11 @@ interface CostData
 {
     blocks: Map<string, ComponentSpec>;
     /** Percentages. */
-    margins: { materiaal: number, arbeid: number, algemeen: number };
-    /** Waste as a fraction, by vorm. */
+    margins: { material: number, labor: number, general: number };
+    /** Waste as a fraction, by form. */
     waste: Map<string, number>;
+    /** The recipes table: steps by product group or product id (empty for a sheet without it) */
+    recipes: Map<string, Array<RecipeStep>>;
 }
 
 interface Addition extends ProductOptions
@@ -340,8 +352,8 @@ interface Addition extends ProductOptions
 
 //// SETTINGS ////
 
-const QUANTITY_KEYS = ['st', 'lengte', 'oppervlak', 'volume', 'zaaglengte'] as const;
-const COST_KEYS = ['material', 'onsite', 'voorbewerking', 'assemblage', 'montage', 'afbouw', 'total'] as const;
+const QUANTITY_KEYS = ['pcs', 'length', 'area', 'volume', 'cut_length'] as const;
+const COST_KEYS = ['material', 'onsite', 'preparation', 'assembly', 'installation', 'finishing', 'total'] as const;
 const CATEGORIES = COST_KEYS.slice(0, 6) as ReadonlyArray<Exclude<typeof COST_KEYS[number], 'total'>>;
 
 const DEFAULT_TOLERANCE = 1;
@@ -374,12 +386,14 @@ export function cutPlan<P extends { length: number }>(parts: Array<P>, stock: nu
 }
 
 /** The price of a quantity of a product, excluding margins: see materialPrice(). */
+const none = (): Required<ProductQuantities> => ({ pcs: 0, length: 0, area: 0, volume: 0, cut_length: 0 });
 const priceOf = (product: Product, q: ProductQuantities): number =>
-    materialPrice(product.row, { st: 0, lengte: 0, oppervlak: 0, volume: 0, zaaglengte: 0, ...q });
+    materialPrice(product.row, { ...none(), ...q });
+const zeroCosts = (): ProductCosts => ({ material: 0, onsite: 0, preparation: 0, assembly: 0, installation: 0, finishing: 0, total: 0 });
 
 /** What to buy of a product for the parts (lengths in mm, beams only) and the quantities
  *  added by size: beams in lengths of stock, cut from them; sheets in pieces of stock by
- *  their area with its waste; what is sold per m1 or m2 in those, with its waste. */
+ *  their area with its waste; what is sold per m or m2 in those, with its waste. */
 function orderOf(product: Product, parts: Array<number>, added: Required<ProductQuantities>, waste: number, kerf: number)
     : Pick<OrderLine, 'stock' | 'quantity' | 'unit' | 'net' | 'netUnit' | 'price'>
 {
@@ -387,28 +401,28 @@ function orderOf(product: Product, parts: Array<number>, added: Required<Product
     if (product.measure === 'linear')
     {
         const [stock] = product.stock as [number];
-        const net = (parts.reduce((sum, l) => sum + l, 0) + added.lengte * 1000) / 1000;
+        const net = (parts.reduce((sum, l) => sum + l, 0) + added.length * 1000) / 1000;
         if (stock === Infinity)
         {
-            return { stock: [], quantity: up(net * (1 + waste), 0.1), unit: 'm1', net, netUnit: 'm1', price: priceOf(product, { lengte: 1 }) };
+            return { stock: [], quantity: up(net * (1 + waste), 0.1), unit: 'm', net, netUnit: 'm', price: priceOf(product, { length: 1 }) };
         }
         // added by size: lengths of stock with the waste; added in pieces: those
-        const extra = added.lengte ? up(added.lengte * 1000 * (1 + waste) / stock, 1) : up(added.st, 1);
-        return { stock: [stock], quantity: cutLengths(parts, stock, kerf) + extra, unit: 'st', net, netUnit: 'm1', price: priceOf(product, { lengte: stock / 1000 }) };
+        const extra = added.length ? up(added.length * 1000 * (1 + waste) / stock, 1) : up(added.pcs, 1);
+        return { stock: [stock], quantity: cutLengths(parts, stock, kerf) + extra, unit: 'pcs', net, netUnit: 'm', price: priceOf(product, { length: stock / 1000 }) };
     }
     if (product.measure === 'sheet')
     {
         const [a, b] = product.stock as [number, number];
-        const net = added.oppervlak;
+        const net = added.area;
         if (b === Infinity)
         {
-            return { stock: [], quantity: up(net * (1 + waste), 0.1), unit: 'm2', net, netUnit: 'm2', price: priceOf(product, { oppervlak: 1 }) };
+            return { stock: [], quantity: up(net * (1 + waste), 0.1), unit: 'm2', net, netUnit: 'm2', price: priceOf(product, { area: 1 }) };
         }
         const area = a * b / 1e6;
-        const quantity = net ? up(net * (1 + waste) / area, 1) : up(added.st, 1);
-        return { stock: [a, b], quantity, unit: 'st', net, netUnit: 'm2', price: priceOf(product, { oppervlak: area }) || priceOf(product, { st: 1 }) };
+        const quantity = net ? up(net * (1 + waste) / area, 1) : up(added.pcs, 1);
+        return { stock: [a, b], quantity, unit: 'pcs', net, netUnit: 'm2', price: priceOf(product, { area }) || priceOf(product, { pcs: 1 }) };
     }
-    return { stock: [], quantity: up(added.st, 1), unit: 'st', net: added.st, netUnit: 'st', price: priceOf(product, { st: 1 }) };
+    return { stock: [], quantity: up(added.pcs, 1), unit: 'pcs', net: added.pcs, netUnit: 'pcs', price: priceOf(product, { pcs: 1 }) };
 }
 
 /** The shapes' names without their index, as partList() writes them: 'insulation0' → 'insulation'. */
@@ -418,6 +432,28 @@ const baseNames = (shapes: Array<any>): string =>
         .map((n: string) => n.replace(/[\s_\-.]*\d+$/, '') || n)
         .filter(Boolean))]
         .join(', ');
+
+/** A workbook of the sheet when it was Dutch as its English translation: its tables, their
+ *  headings and the names in them, its named ranges and outputs. An English one reads as it is. */
+function englishWorkbook(wb: SheetWorkbook): SheetWorkbook
+{
+    const actual = (name: string): string =>
+    {
+        const names = wb.tables().map(t => t.name);
+        return names.find(n => n === name) ?? names.find(n => tableName(n) === name) ?? name;
+    };
+    return {
+        table: (name: string, input?: Record<string, unknown>) =>
+        {
+            const real = actual(name);
+            const rows = input === undefined ? wb.table(real) : wb.table(real, input);
+            return real !== name ? rowsToEnglish(name, rows) : rows;
+        },
+        tables: () => wb.tables().map(t => ({ ...t, name: tableName(t.name) })),
+        compute: (input: Record<string, unknown>) => outputsToEnglish(wb.compute(input) as Record<string, unknown>),
+        namedRanges: () => (typeof wb.namedRanges === 'function' ? wb.namedRanges() : []).map(r => ({ ...r, name: settingName(r.name) })),
+    };
+}
 
 //// MANAGER ////
 
@@ -433,7 +469,7 @@ export class ProductManager
     private _operations: Array<OperationRow> = [];
     private _components: Array<Component> = [];
     private _workbook: SheetWorkbook | null = null;
-    private _sheet: Required<ProductSheetOptions> = { products: 'producten', operations: 'bewerkingen', components: 'componenten' };
+    private _sheet: Required<ProductSheetOptions> = { products: 'products', operations: 'operations', components: 'components', recipes: 'recipes' };
     /** Per shape, what it is (place()). A later place() replaces it. */
     private _assigned = new Map<any, Assignment>();
     private _added: Array<Addition> = [];
@@ -454,6 +490,8 @@ export class ProductManager
     private _recipes = new Map<string, { steps: Array<RecipeStep>, source: string, like: Array<string> } | null>();
     /** The offer template fromOffer() read. */
     private _offer: SheetWorkbook | null = null;
+    /** The Dutch names add(), complete() and the like were given and have warned of, once each */
+    private _renamed = new Set<string>();
     /** The template and inputs of the last offer(), for its page. */
     private _offered: { wb: SheetWorkbook, input: Record<string, unknown> } | null = null;
 
@@ -477,27 +515,29 @@ export class ProductManager
         {
             throw new Error('ProductManager.fromWorkbook(): expected a workbook: table(), tables(), compute(), namedRanges()');
         }
-        this._sheet = { ...this._sheet, ...options };
-        const operations = wb.tables().some(t => t.name === this._sheet.operations) ? wb.table(this._sheet.operations) : [];
-        // a component is what has a cost per m3; costm2 or costst says its unit
+        // a workbook of the sheet when it was Dutch reads as its English translation
+        const sheet = englishWorkbook(wb);
+        this._sheet = { ...this._sheet, ...Object.fromEntries(Object.entries(options).map(([k, v]) => [k, tableName(String(v))])) };
+        const operations = sheet.tables().some(t => t.name === this._sheet.operations) ? sheet.table(this._sheet.operations) : [];
+        // a component is what has a cost per m3; costm2 or costpcs says its unit
         // in the order of the sheet: the row their cost per m3 is on
-        const ranges = wb.namedRanges();
+        const ranges = sheet.namedRanges();
         const costs = ranges
-            .map(r => r.name.match(/^outputs\.([^.]+)\.cost(m2|st|m3)$/))
+            .map(r => r.name.match(/^outputs\.([^.]+)\.cost(m2|pcs|m3)$/))
             .filter((m): m is RegExpMatchArray => m !== null);
-        // the row of the cell after the tab: 'componenten2'!$AD$40 is 40
+        // the row of the cell after the tab: 'components2'!$AD$40 is 40
         const rowOf = (id: string) => Number(String(ranges.find(r => r.name === `outputs.${id}.costm3`)?.range ?? '').split('!').pop()!.match(/[A-Z]+\$?(\d+)/i)?.[1] ?? Infinity);
         let components: Array<ComponentRow> = [...new Set(costs.filter(m => m[2] === 'm3').map(m => m[1]!))]
             .sort((a, b) => rowOf(a) - rowOf(b))
-            .map(id => ({ component: id, eenheid: costs.find(m => m[1] === id && m[2] !== 'm3')?.[2] ?? null }));
+            .map(id => ({ component: id, unit: costs.find(m => m[1] === id && m[2] !== 'm3')?.[2] ?? null }));
         // the table layout has no named ranges per component, nor has a snapshot: its components are its first rows
-        const specs = wb.tables().some(t => t.name === this._sheet.components) ? readComponents(wb.table(this._sheet.components)) : null;
+        const specs = sheet.tables().some(t => t.name === this._sheet.components) ? readComponents(sheet.table(this._sheet.components)) : null;
         if (specs && (components.length === 0 || [...specs.values()].some(b => b.layout === 'table')))
         {
-            components = [...specs.values()].map(b => ({ component: b.id, eenheid: b.unit || null, gebouwdeel: b.info.gebouwdeel }));
+            components = [...specs.values()].map(b => ({ component: b.id, unit: b.unit || null, building_part: b.info.building_part }));
         }
-        this.fromRows(wb.table(this._sheet.products) as Array<ProductRow>, operations as Array<OperationRow>, components);
-        this._workbook = wb;
+        this.fromRows(sheet.table(this._sheet.products) as Array<ProductRow>, operations as Array<OperationRow>, components);
+        this._workbook = sheet;
         return this;
     }
 
@@ -515,7 +555,7 @@ export class ProductManager
         const seen = new Set<string>();
         const components = this._offerPrices(wb)
             .filter(r => r.bouwer !== 'alle' && !seen.has(r.component) && seen.add(r.component))
-            .map(r => ({ component: r.component, eenheid: r.eenheid, gebouwdeel: r.gebouwdeel, groep: r.groep }));
+            .map(r => ({ component: r.component, unit: toEnglish('unit', r.eenheid), building_part: r.gebouwdeel, group: r.groep }));
         this.fromRows([], [], components);
         this._offer = wb;
         return this;
@@ -523,9 +563,9 @@ export class ProductManager
 
     /**
      *  Products (and operations and components) given as rows with the columns of the sheet:
-     *  product_id, productgroep, vorm, dikte, breedte, hoogte, lengte; naam, werkeenheid;
-     *  component, eenheid. Without the componenten tab and margins compute() is not available,
-     *  but add() and list() are.
+     *  product_id, product_group, form, thickness, width, height, length; name, work unit;
+     *  component, unit. In English: fromWorkbook() translates a Dutch sheet, this does not.
+     *  Without the components tab and margins compute() is not available, but add() and list() are.
      */
     fromRows(products: Array<ProductRow>, operations: Array<OperationRow> = [], components: Array<ComponentRow> = []): this
     {
@@ -535,10 +575,10 @@ export class ProductManager
             throw new Error('ProductManager: products are loaded once, before place() and add()');
         }
         this._products = products.filter(r => r?.product_id).map(toProduct);
-        this._operations = operations.filter(r => r?.naam);
+        this._operations = operations.filter(r => r?.name);
         this._components = components
             .filter(r => r?.component)
-            .map(row => ({ id: String(row.component).trim(), unit: String(row.eenheid ?? '').trim(), row }));
+            .map(row => ({ id: String(row.component).trim(), unit: String(row.unit ?? '').trim(), row }));
         // an offer template has components only
         if (this._products.length === 0 && this._components.length === 0)
         {
@@ -589,6 +629,8 @@ export class ProductManager
     place(shape: any, what: { product?: string, measure?: PartMeasure, component?: string, volume?: number, label?: string, block?: string, recipe?: string, waste?: number }): this
     {
         const label = what.label ?? baseNames([shape]);
+        what = { ...what, component: this._english(what.component, ['component'], 'place'), block: this._english(what.block, ['component'], 'place'),
+            product: this._english(what.product, ['product'], 'place'), recipe: this._english(what.recipe, ['product'], 'place') };
         this._checkComponent('place', what.block);
         if (what.component)
         {
@@ -619,23 +661,28 @@ export class ProductManager
 
     /**
      *  Add what the model does not show: a product (screws, tape), an operation of the sheet
-     *  (montagewand, aftapen) or a component (wall, per m3, m2 or piece), with its quantities.
+     *  (install_wall, tape) or a component (wall, per m3, m2 or piece), with its quantities.
      *  Adding the same id again adds up.
      *
-     *  @param id - A product id, the name of an operation, or a component.
-     *  @param quantities - In the sheet's units: st, lengte (m1), oppervlak (m2), volume (m3), zaaglengte (m1).
+     *  @param id - A product id, the name of an operation, or a component. A Dutch one of the
+     *    sheet before 2026-12 ('montagewand') is taken as its English one, with a warning.
+     *  @param quantities - In the sheet's units: pcs, length (m), area (m2), volume (m3), cut_length (m).
+     *    The Dutch keys (st, lengte, oppervlak, zaaglengte) are taken too, with a warning.
      *
-     *      pm.add('schroef-rvs-6x100', { st: 32 }).add('montagewand', { st: 1 })
+     *      pm.add('screw-stainless-6x100', { pcs: 32 }).add('install_wall', { pcs: 1 })
      *
      *  In a script: make.add() (see Make), which goes with the shapes to make.estimate().
      */
     add(id: string, quantities: ProductQuantities, options: ProductOptions = {}): this
     {
+        id = this._english(id, ['product', 'operation', 'component'], 'add')!;
+        quantities = this._quantities(quantities, 'add');
+        options = { ...options, component: this._english(options.component, ['component'], 'add'), recipe: this._english(options.recipe, ['product'], 'add') };
         this._checkComponent('add', options.component);
         const kind = this._kindOf(id);
         if (!kind)
         {
-            const known = [...this._products.map(p => p.id), ...this._operations.map(o => o.naam), ...this._components.map(c => c.id)];
+            const known = [...this._products.map(p => p.id), ...this._operations.map(o => o.name), ...this._components.map(c => c.id)];
             const close = known.filter(k => k.toLowerCase().includes(id.toLowerCase().slice(0, 4))).slice(0, 8);
             throw new Error(`ProductManager.add('${id}'): not a product, an operation or a component of the sheet` +
                 (close.length ? `. Did you mean: ${close.join(', ')}?` : ''));
@@ -649,11 +696,11 @@ export class ProductManager
         {
             // priced per m3 when it has a volume, else per its own unit
             const unit = this._components.find(c => c.id === id)!.unit;
-            const priced = quantities.volume || (unit === 'm2' ? quantities.oppervlak : unit === 'st' ? quantities.st : 0);
+            const priced = quantities.volume || (unit === 'm2' ? quantities.area : unit === 'pcs' ? quantities.pcs : 0);
             if (!priced)
             {
                 throw new Error(`ProductManager.add('${id}'): a component is priced per m3 (volume)` +
-                    (unit === 'm2' ? ' or per m2 (oppervlak)' : unit === 'st' ? ' or per piece (st)' : ''));
+                    (unit === 'm2' ? ' or per m2 (area)' : unit === 'pcs' ? ' or per piece (pcs)' : ''));
             }
         }
         this._added.push({ id, kind, quantities, ...options });
@@ -669,11 +716,13 @@ export class ProductManager
      *  representative component, so this agrees with the component's price per m2 or per piece.
      *  Adds them as operation lines. Needs the sheet: fromDb().
      *
-     *  @param component - A component of the sheet: 'hsbwand'.
-     *  @param quantities - How much of it the model has, in its unit: `{ oppervlak: 21.6 }` or `{ st: 2 }`.
+     *  @param component - A component of the sheet: 'timber_frame_wall'.
+     *  @param quantities - How much of it the model has, in its unit: `{ area: 21.6 }` or `{ pcs: 2 }`.
      */
     elementWork(component: string, quantities: ProductQuantities, options: Pick<ProductOptions, 'label'> & { elements?: number } = {}): this
     {
+        component = this._english(component, ['component'], 'elementWork')!;
+        quantities = this._quantities(quantities, 'elementWork');
         this._checkComponent('elementWork', component);
         const block = this._loadCostData('elementWork').blocks.get(component);
         if (!block)
@@ -689,10 +738,10 @@ export class ProductManager
         // per element: once for each (a component sized in m2 is one element here, or as many as
         // `elements` says: the estimate of a wall used twice); per m2 of it; or, in the block
         // layout, as much as the block has, scaled by size
-        const elements = block.unit === 'st' ? amount : (options.elements ?? 1);
+        const elements = block.unit === 'pcs' ? amount : (options.elements ?? 1);
         block.element.forEach(work => this.add(work.operation, {
             [work.quantity]: work.per === 'element' ? work.factor! * elements
-                : work.per === 'oppervlak' ? work.factor! * (quantities.oppervlak ?? amount)
+                : work.per === 'area' ? work.factor! * (quantities.area ?? amount)
                 : work.amount * amount / block.size,
         }, { label: options.label ?? component, component }));
         return this;
@@ -702,19 +751,22 @@ export class ProductManager
      *  Complete a component with what the model does not show: the products of its block in the
      *  sheet that nothing assigned or added with this component stands for, scaled by size, and
      *  the work on the element as a whole (elementWork()). A product of the block is shown when
-     *  the model has it, or a product of the same line (its first productgroep): rafters of
+     *  the model has it, or a product of the same line (its first product_group): rafters of
      *  sls-38x170 stand for the block's sls-38x285. Call it after the place()s of the component.
      *
-     *  @param component - A component of the sheet: 'hsbwand'.
-     *  @param quantities - How much of it the model has, in its unit: `{ oppervlak: 21.6 }` or `{ st: 2 }`.
+     *  @param component - A component of the sheet: 'timber_frame_wall'.
+     *  @param quantities - How much of it the model has, in its unit: `{ area: 21.6 }` or `{ pcs: 2 }`.
      *  @param options.except - Products of the block to leave out (the model has another build-up).
      *
-     *      pm.complete('hsbwand', { oppervlak: 8.1 })  // sheathing, gypsum, screws, tape and the element work
+     *      pm.complete('timber_frame_wall', { area: 8.1 })  // sheathing, gypsum, screws, tape and the element work
      *
      *  In a script: make.complete() (see Make), which goes with the shapes to make.estimate().
      */
     complete(component: string, quantities: ProductQuantities, options: Pick<ProductOptions, 'label'> & { except?: Array<string>, elements?: number } = {}): this
     {
+        component = this._english(component, ['component'], 'complete')!;
+        quantities = this._quantities(quantities, 'complete');
+        options = { ...options, except: options.except?.map(id => this._english(id, ['product'], 'complete')!) };
         this._checkComponent('complete', component);
         const block = this._loadCostData('complete').blocks.get(component);
         if (!block)
@@ -761,8 +813,8 @@ export class ProductManager
         {
             if (!lines.has(entry.id))
             {
-                lines.set(entry.id, { id: entry.id, kind: entry.kind, vorm: entry.vorm, description: '', waste: this._waste.get(entry.id) ?? null, shapes: 0,
-                    st: 0, lengte: 0, oppervlak: 0, volume: 0, zaaglengte: 0, costs: null, hours: null, labour: null });
+                lines.set(entry.id, { id: entry.id, kind: entry.kind, form: entry.form, description: '', waste: this._waste.get(entry.id) ?? null, shapes: 0,
+                    ...none(), costs: null, hours: null, labour: null });
             }
             const line = lines.get(entry.id)!;
             QUANTITY_KEYS.forEach(k => { line[k] = round(line[k] + (entry.quantities[k] ?? 0)); });
@@ -793,7 +845,7 @@ export class ProductManager
      *  the sheet at the operations' costs per unit. A component line is priced as a whole: do not
      *  also list its products. Needs fromDb().
      *
-     *  @returns `{ material, onsite, voorbewerking, assemblage, montage, afbouw, total, lines, noRecipe, noPrice }`
+     *  @returns `{ material, onsite, preparation, assembly, installation, finishing, total, lines, noRecipe, noPrice }`
      */
     compute(): ProductOverview
     {
@@ -808,28 +860,28 @@ export class ProductManager
         {
             const own = contexts.get(entry.id) ?? new Map<string, Required<ProductQuantities>>();
             contexts.set(entry.id, own);
-            const q = own.get(entry.block ?? '') ?? { st: 0, lengte: 0, oppervlak: 0, volume: 0, zaaglengte: 0 };
+            const q = own.get(entry.block ?? '') ?? none();
             own.set(entry.block ?? '', q);
             QUANTITY_KEYS.forEach(k => { q[k] += entry.quantities[k] ?? 0; });
         });
 
         const priced = lines.map(line =>
         {
-            const costs: ProductCosts = { material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0, total: 0 };
-            const hours: ProductCosts = { material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0, total: 0 };
+            const costs = zeroCosts();
+            const hours = zeroCosts();
             const sources = new Set<string>();
             // amount: units of work of the operation
-            const work = (operation: string, fase: string, amount: number) =>
+            const work = (operation: string, phase: string, amount: number) =>
             {
-                if (!(CATEGORIES as ReadonlyArray<string>).includes(fase)) { return; }
-                costs[fase as typeof CATEGORIES[number]] += amount * this._rate(operation);
-                hours[fase as typeof CATEGORIES[number]] += amount * this._hoursPer(operation);
+                if (!(CATEGORIES as ReadonlyArray<string>).includes(phase)) { return; }
+                costs[phase as typeof CATEGORIES[number]] += amount * this._rate(operation);
+                hours[phase as typeof CATEGORIES[number]] += amount * this._hoursPer(operation);
             };
 
             if (line.kind === 'product')
             {
                 const product = this._products.find(p => p.id === line.id)!;
-                const waste = line.waste ?? data.waste.get(product.vorm) ?? 0;
+                const waste = line.waste ?? data.waste.get(product.form) ?? 0;
                 costs.material = materialPrice(product.row, line) * (1 + waste);
                 if (!costs.material) { noPrice.add(line.id); }
                 contexts.get(line.id)!.forEach((q, block) =>
@@ -837,16 +889,16 @@ export class ProductManager
                     const recipe = this._recipe(product, block, data);
                     if (!recipe) { noRecipe.add(line.id); return; }
                     sources.add(recipe.source);
-                    recipe.steps.forEach(step => work(step.operation, step.fase, step.factor * q[step.per]));
+                    recipe.steps.forEach(step => work(step.operation, step.phase, step.factor * q[step.per]));
                 });
             }
             else if (line.kind === 'operation')
             {
-                const operation = this._operations.find(o => o.naam === line.id)!;
-                const key = quantityOfUnit(operation.werkeenheid);
-                const amount = key ? line[key] + (key === 'lengte' ? line.zaaglengte : 0) : 0;
+                const operation = this._operations.find(o => o.name === line.id)!;
+                const key = quantityOfUnit(operation['work unit']);
+                const amount = key ? line[key] + (key === 'length' ? line.cut_length : 0) : 0;
                 if (!this._rate(line.id)) { noPrice.add(line.id); }
-                work(line.id, String(operation.fase ?? '').trim(), amount);
+                work(line.id, String(operation.phase ?? '').trim(), amount);
             }
             else
             {
@@ -866,29 +918,29 @@ export class ProductManager
         this._hours = priced.map(p => p.hours);
         this._labour = priced.map(p => p.source);
 
-        const { materiaal, arbeid, algemeen } = data.margins;
-        const onMaterial = (1 + materiaal / 100) * (1 + algemeen / 100);
-        const onLabour = (1 + arbeid / 100) * (1 + algemeen / 100);
-        const totals: ProductCosts = { material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0, total: 0 };
+        const margins = data.margins;
+        const onMaterial = (1 + margins.material / 100) * (1 + margins.general / 100);
+        const onLabour = (1 + margins.labor / 100) * (1 + margins.general / 100);
+        const totals = zeroCosts();
         CATEGORIES.forEach(k =>
         {
             totals[k] = priced.reduce((sum, p) => sum + p.costs[k], 0) * (k === 'material' ? onMaterial : onLabour);
         });
         totals.total = CATEGORIES.reduce((sum, k) => sum + totals[k], 0);
 
-        const hours: ProductCosts = { material: 0, onsite: 0, voorbewerking: 0, assemblage: 0, montage: 0, afbouw: 0, total: 0 };
+        const hours = zeroCosts();
         COST_KEYS.forEach(k => { hours[k] = priced.reduce((sum, p) => sum + p.hours[k], 0); });
         return { ...totals, hours, lines: this.list(), noRecipe: [...noRecipe], noPrice: [...noPrice] };
     }
 
     /**
-     *  The model as rows of the sheet's componenten tab: what a component is made of at the
+     *  The model as rows of the sheet's components tab: what a component is made of at the
      *  size it was run at. Per product its quantities and, under it, the work its recipe gives
      *  (factor x the quantity it is per); then the work on the element as a whole. This is how a
      *  component's rows are made from its script, run at its reference size: the quantities come
      *  from the model, its recipes (per, factor) stay the sheet's. Needs fromDb().
      *
-     *      make.estimate().componentRows().lines   // [{ product: 'sls-38x235', st: 9, lengte: 24.5, steps: [{ operation: 'afkorten', per: 'st', factor: 2, quantity: 18 }, ...] }, ...]
+     *      make.estimate().componentRows().lines   // [{ id: 'sls-38x235', pcs: 9, length: 24.5, steps: [{ operation: 'crosscut', phase: 'preparation', per: 'pcs', factor: 2, quantity: 18 }, ...] }, ...]
      */
     componentRows(): ComponentRows
     {
@@ -900,16 +952,16 @@ export class ProductManager
         const lines: Array<ComponentRowLine> = overview.lines.map(line =>
         {
             const quantities = Object.fromEntries(QUANTITY_KEYS.map(k => [k, line[k]])) as Required<ProductQuantities>;
-            const base = { id: line.id, kind: line.kind, vorm: line.vorm, description: line.description, waste: line.waste, groups: [] as Array<string>, like: [] as Array<string>, ...quantities, costs: line.costs!, steps: [] as Array<ComponentRowStep>, recipe: null as string | null };
+            const base = { id: line.id, kind: line.kind, form: line.form, description: line.description, waste: line.waste, groups: [] as Array<string>, like: [] as Array<string>, ...quantities, costs: line.costs!, steps: [] as Array<ComponentRowStep>, recipe: null as string | null };
             if (line.kind !== 'product') { return base; }
             const product = this._products.find(p => p.id === line.id)!;
             const recipe = this._recipe(product, blockOf.get(line.id) ?? '', data);
             base.recipe = recipe?.source ?? null;
             base.like = recipe?.like ?? [];
-            base.waste = line.waste ?? data.waste.get(product.vorm) ?? null;
+            base.waste = line.waste ?? data.waste.get(product.form) ?? null;
             base.groups = product.groups;
             base.steps = (recipe?.steps ?? []).map(step => ({
-                operation: step.operation, fase: step.fase, per: step.per, factor: step.factor,
+                operation: step.operation, phase: step.phase, per: step.per, factor: step.factor,
                 quantity: round(step.factor * quantities[step.per]),
                 cost: step.factor * quantities[step.per] * this._rate(step.operation),
             }));
@@ -923,10 +975,10 @@ export class ProductManager
      *  The order list: the products to buy for the whole project, a line each, in the stock they
      *  are sold in: what a supplier is asked for. Beams in lengths of stock, the parts cut from
      *  them longest first (with a saw cut between two parts); sheets in pieces of stock by their
-     *  area, with the waste of the sheet; what is sold per m1 or m2 in those, with the waste. A
-     *  component the model has as a whole (add('verdiepingsvloer', ...), or a mass) brings the
+     *  area, with the waste of the sheet; what is sold per m or m2 in those, with the waste. A
+     *  component the model has as a whole (add('upper_floor', ...), or a mass) brings the
      *  products of its block in the sheet, scaled by size. Priced by the sheet's product rows,
-     *  excluding its margins and BTW: the purchase, not the client's price. Beams first, then
+     *  excluding its margins and VAT: the purchase, not the client's price. Beams first, then
      *  sheets, then the rest. Needs fromDb().
      *
      *  @param options.byComponent - A list per component of the sheet instead, in the order the
@@ -937,13 +989,12 @@ export class ProductManager
     {
         const data = this._loadCostData('orderList');
         const kerf = options.kerf ?? DEFAULT_KERF;
-        const empty = (): Required<ProductQuantities> => ({ st: 0, lengte: 0, oppervlak: 0, volume: 0, zaaglengte: 0 });
         const needs = new Map<string, { component: string, product: Product, parts: Array<number>, added: Required<ProductQuantities> }>();
         const need = (of: string, product: Product) =>
         {
             const component = options.byComponent ? of : '';
             const key = `${component}|${product.id}`;
-            if (!needs.has(key)) { needs.set(key, { component, product, parts: [], added: empty() }); }
+            if (!needs.has(key)) { needs.set(key, { component, product, parts: [], added: none() }); }
             return needs.get(key)!;
         };
         const add = (component: string, id: string, quantities: ProductQuantities, scale = 1) =>
@@ -958,7 +1009,7 @@ export class ProductManager
         {
             if (entry.kind === 'product' && entry.isShape && this._products.find(p => p.id === entry.id)?.measure === 'linear')
             {
-                need(entry.block ?? '', this._products.find(p => p.id === entry.id)!).parts.push((entry.quantities.lengte ?? 0) * 1000);
+                need(entry.block ?? '', this._products.find(p => p.id === entry.id)!).parts.push((entry.quantities.length ?? 0) * 1000);
             }
             else if (entry.kind === 'product')
             {
@@ -985,9 +1036,9 @@ export class ProductManager
                 || a.label.localeCompare(b.label) || a.n.product.id.localeCompare(b.n.product.id))
             .map(({ n, label }) =>
             {
-                const waste = this._waste.get(n.product.id) ?? data.waste.get(n.product.vorm) ?? 0;
+                const waste = this._waste.get(n.product.id) ?? data.waste.get(n.product.form) ?? 0;
                 const order = orderOf(n.product, n.parts, n.added, waste, kerf);
-                // a piece by its sizes too: 'Houtschroef 4.5x50'
+                // a piece by its sizes too: 'Wood screw 4.5x50'
                 const description = n.product.measure === 'piece' && n.product.dims.length ? `${label} ${n.product.dims.join('x')}` : label;
                 return { component: n.component, product: n.product.id, description, ...order, total: order.quantity * order.price };
             })
@@ -996,15 +1047,16 @@ export class ProductManager
 
     /**
      *  The order list as a table of the script (see orderList()), with its total. Per component,
-     *  with a total per component: a component is named as the sheet names it ('HSB wand').
+     *  with a total per component: a component is named as the sheet names it ('Timber frame wall').
+     *  Units: pcs, m, m2.
      *
      *      products.orderTable('order')                              // to order, for the whole project
      *      products.orderTable('order', { byComponent: true })       // what each component costs
-     *      products.orderTable('order_wall', { component: 'hsbwand' })
+     *      products.orderTable('order_wall', { component: 'timber_frame_wall' })
      *
      *  @param name - Name of the table. Default 'order'.
      *  @param options.byComponent - Per component, see orderList().
-     *  @param options.component - Only this component ('hsbwand'): its lines and its total.
+     *  @param options.component - Only this component ('timber_frame_wall'): its lines and its total.
      *  @param options.kerf - The width of a saw cut (mm). Default 4.
      */
     orderTable(name = 'order', options: { byComponent?: boolean, component?: string, kerf?: number } = {}): Table
@@ -1015,8 +1067,9 @@ export class ProductManager
             throw new Error('ProductManager.orderTable(): tables are only available inside a run');
         }
         const outputs = this._componentOutputs('orderTable');
-        const named = (component: string) => String(outputs[component]?.naam ?? '').trim() || component || 'other';
+        const named = (component: string) => String(outputs[component]?.name ?? '').trim() || component || 'other';
         const r2 = (v: number) => Math.round(v * 100) / 100;
+        options = { ...options, component: this._english(options.component, ['component'], 'orderTable') };
         // the component column only for a list of several
         const one = options.component !== undefined;
         const split = !one && options.byComponent === true;
@@ -1031,38 +1084,38 @@ export class ProductManager
         const sum = (values: Array<unknown>) => r2(values.reduce<number>((total, v) => total + (Number(v) || 0), 0));
         if (!split)
         {
-            return table.footer({ product: 'Total', description: 'excl. margins and BTW', price: sum });
+            return table.footer({ product: 'Total', description: 'excl. margins and VAT', price: sum });
         }
         return table
             .footer({ product: 'subtotal', price: sum }, { groupBy: 'component' })
-            .footer({ component: 'Total', product: 'excl. margins and BTW', price: sum });
+            .footer({ component: 'Total', product: 'excl. margins and VAT', price: sum });
     }
 
     //// OFFER ////
 
     /**
      *  The components of the sheet with their prices per unit by cost category, including the
-     *  sheet's margins and excluding BTW: the price list an offer is made from. A component is in
-     *  it when the sheet gives it a group and a name (`outputs.<component>.groep`, `.naam`).
+     *  sheet's margins and excluding VAT: the price list an offer is made from. A component is in
+     *  it when the sheet gives it a group and a name (`outputs.<component>.group`, `.name`).
      */
     prices(): Array<OfferPrice>
     {
         const out = this._componentOutputs('prices');
         return this._components
             .map(c => ({ c, o: out[c.id] ?? {} }))
-            .filter(({ o }) => o.groep && o.naam && Array.isArray(o.costs))
+            .filter(({ o }) => o.group && o.name && Array.isArray(o.costs))
             .map(({ c, o }) => ({
-                gebouwdeel: String(o.gebouwdeel ?? ''),
-                groep: String(o.groep),
+                building_part: String(o.building_part ?? ''),
+                group: String(o.group),
                 component: c.id,
-                naam: String(o.naam),
-                omschrijving: String(o.producten ?? '').split(',').map(id => id.trim()).filter(Boolean)
+                name: String(o.name),
+                description: String(o.products ?? '').split(',').map(id => id.trim()).filter(Boolean)
                     .map(id => this._products.find(p => p.id === id))
                     .filter((p): p is Product => p !== undefined)
                     .map(productLabel)
                     .filter((label, i, all) => all.indexOf(label) === i)
                     .join(', '),
-                eenheid: c.unit,
+                unit: c.unit,
                 ...Object.fromEntries(CATEGORIES.map((k, i) => [k, Number(o.costs[i]) || 0])) as Pick<OfferPrice, typeof CATEGORIES[number]>,
             }));
     }
@@ -1113,9 +1166,10 @@ export class ProductManager
                 console.warn(`ProductManager.offer(): ${bouwer} has no price for component '${l.id}'; it is not in the offer`);
                 return;
             }
+            // the template's unit is Dutch: m2, or st for a piece
             const quantity = l.volume > 0 && price.perUnit > 0
                 ? l.volume * price.perM3 / price.perUnit
-                : (price.eenheid === 'm2' ? l.oppervlak : l.st);
+                : (toEnglish('unit', price.eenheid) === 'm2' ? l.area : l.pcs);
             const earlier = used.get(price.groep);
             if (earlier && earlier.component !== l.id)
             {
@@ -1342,8 +1396,8 @@ export class ProductManager
         const shapes = [...this._assigned.values()].map(a => ({
             id: a.kind === 'product' ? a.product.id : a.component.id,
             kind: a.kind as LineKind,
-            vorm: a.kind === 'product' ? a.product.vorm : 'component',
-            quantities: a.kind === 'product' ? partQuantities(a.product, a.measure, DEFAULT_TOLERANCE) : { st: 1, volume: a.volume / 1e9 },
+            form: a.kind === 'product' ? a.product.form : 'component',
+            quantities: a.kind === 'product' ? partQuantities(a.product, a.measure, DEFAULT_TOLERANCE) : { pcs: 1, volume: a.volume / 1e9 },
             label: a.label,
             block: a.block,
             isShape: true,
@@ -1351,8 +1405,8 @@ export class ProductManager
         const added = this._added.map(a => ({
             id: a.id,
             kind: a.kind,
-            vorm: a.kind === 'product' ? this._products.find(p => p.id === a.id)!.vorm
-                : a.kind === 'component' ? 'component' : String(this._operations.find(o => o.naam === a.id)?.werkeenheid ?? ''),
+            form: a.kind === 'product' ? this._products.find(p => p.id === a.id)!.form
+                : a.kind === 'component' ? 'component' : String(this._operations.find(o => o.name === a.id)?.['work unit'] ?? ''),
             quantities: a.quantities,
             label: a.label,
             block: a.component,
@@ -1383,21 +1437,26 @@ export class ProductManager
         const blocks = wb.tables().some(t => t.name === name) ? readComponents(wb.table(name)) : null;
         if (!blocks)
         {
-            throw new Error(`ProductManager.${method}(): the sheet has no recipes: a named range tables.${name} with the columns bewerking, fase, product, per, factor`);
+            throw new Error(`ProductManager.${method}(): the sheet has no recipes: a named range tables.${name} with the columns operation, phase, product, per, factor`);
         }
         const outputs = this._sheetOutputs(method);
-        const margins = outputs['marges'];
+        const margins = outputs['margins'];
         if (!margins)
         {
-            throw new Error(`ProductManager.${method}(): the sheet has no margins: named ranges outputs.marges.materiaal, .arbeid and .algemeen`);
+            throw new Error(`ProductManager.${method}(): the sheet has no margins: named ranges outputs.margins.material, .labor and .general`);
         }
-        const waste = new Map<string, number>((Array.isArray(outputs['verlies']) ? outputs['verlies'] : [])
+        const waste = new Map<string, number>((Array.isArray(outputs['waste']) ? outputs['waste'] : [])
             .filter((row: Array<unknown>) => row?.[0])
             .map((row: Array<unknown>) => [String(row[0]).trim().toLowerCase(), Number(row[1]) || 0] as [string, number]));
+        const recipes = wb.tables().some(t => t.name === this._sheet.recipes)
+            ? readRecipes(wb.table(this._sheet.recipes), operation => String(this._operations.find(o => o.name === operation)?.phase ?? '').trim())
+            : { recipes: new Map<string, Array<RecipeStep>>(), problems: [] };
+        recipes.problems.forEach(p => console.warn(`ProductManager.${method}(): ${p}`));
         this._costData = {
             blocks,
             waste,
-            margins: { materiaal: Number(margins.materiaal) || 0, arbeid: Number(margins.arbeid) || 0, algemeen: Number(margins.algemeen) || 0 },
+            recipes: recipes.recipes,
+            margins: { material: Number(margins.material) || 0, labor: Number(margins.labor) || 0, general: Number(margins.general) || 0 },
         };
         return this._costData;
     }
@@ -1405,18 +1464,21 @@ export class ProductManager
     /** The cost of one unit of an operation. */
     private _rate(operation: string): number
     {
-        return Number(this._operations.find(o => o.naam === operation)?.['kosten (EUR per werkeenheid)']) || 0;
+        return Number(this._operations.find(o => o.name === operation)?.['cost (EUR per work unit)']) || 0;
     }
 
-    /** The hours paid for one unit of an operation: its time (`tijd (seconden)`) x the labour factor */
+    /** The hours paid for one unit of an operation: its time (`time (seconds)`) x the labour factor */
     private _hoursPer(operation: string): number
     {
-        return (Number(this._operations.find(o => o.naam === operation)?.['tijd (seconden)']) || 0) / 3600 * this._labourFactor;
+        return (Number(this._operations.find(o => o.name === operation)?.['time (seconds)']) || 0) / 3600 * this._labourFactor;
     }
 
-    /** The recipe a product follows, nearest first: its own row in the component's block, one like
-     *  it in that block, then the same product, group or vorm anywhere. Its own row counts even
-     *  without operations: the sheet then says there is no work on it. */
+    /** The recipe a product follows, nearest first:
+     *   - its own row in the component's block, laid over the recipe of its group (the recipes
+     *     table): the component adds what depends on its use, the group says what is always done.
+     *     Its own row counts even without operations: the sheet then says there is no work on it;
+     *   - the recipe of the product itself or of its group, most specific group first (recipes);
+     *   - one like it in the component's block, then the same product, group or form anywhere. */
     private _recipe(product: Product, block: string, data: CostData): { steps: Array<RecipeStep>, source: string, like: Array<string> } | null
     {
         const key = `${block}|${product.id}`;
@@ -1432,15 +1494,16 @@ export class ProductManager
             return followed;
         }
 
+        // what is always done to it: the recipes table, by the product's id, else its groups in order
+        const always = [product.id, ...product.groups].map(k => ({ key: k, steps: data.recipes.get(k) })).find(r => r.steps);
+
         const inGroup = (id: string, group: string) => this._products.find(p => p.id === id)?.groups.includes(group) === true;
         const scope = (rows: Array<ComponentSpecProduct>, prefix: string) => [
             { source: `${prefix}${product.id}`, rows: rows.filter(r => r.id === product.id), exact: true },
             ...product.groups.map(group => ({ source: `${prefix}${group}`, rows: rows.filter(r => inGroup(r.id, group)), exact: false })),
-            { source: `${prefix}${product.vorm}`, rows: rows.filter(r => r.vorm === product.vorm), exact: false },
+            { source: `${prefix}${product.form}`, rows: rows.filter(r => r.form === product.form), exact: false },
         ];
-        const everywhere = [...data.blocks.values()].flatMap(b => b.products);
-        const own = data.blocks.get(block)?.products;
-        const found = [...(own ? scope(own, `${block}/`) : []), ...scope(everywhere, '')]
+        const pick = (candidates: ReturnType<typeof scope>) => candidates
             .filter(c => c.rows.length > 0)
             .map(c =>
             {
@@ -1448,6 +1511,13 @@ export class ProductManager
                 return { steps: exact ? combineRows(c.rows) : mergeRecipes(c.rows.map(r => r.steps)), source: c.source, exact, like: c.rows.map(r => r.id) };
             })
             .find(c => c.exact || c.steps.length > 0);
+        // the component knows the use: its own row, or one like it there, laid over the recipe
+        const own = data.blocks.get(block)?.products;
+        const inBlock = own ? pick(scope(own, `${block}/`)) : undefined;
+        // else the recipe of the group; else one like it anywhere (a sheet without recipes)
+        const found = inBlock ? { ...inBlock, steps: always ? overRecipe(always.steps!, inBlock.steps) : inBlock.steps }
+            : always ? { steps: always.steps!, source: `recipes/${always.key}`, exact: false, like: [product.id] }
+            : pick(scope([...data.blocks.values()].flatMap(b => b.products), ''));
 
         const recipe = found ? { steps: found.steps, source: found.source, like: [...new Set(found.like)] } : null;
         this._recipes.set(key, recipe);
@@ -1457,9 +1527,36 @@ export class ProductManager
     private _kindOf(id: string): LineKind | null
     {
         if (this._products.some(p => p.id === id)) { return 'product'; }
-        if (this._operations.some(o => o.naam === id)) { return 'operation'; }
+        if (this._operations.some(o => o.name === id)) { return 'operation'; }
         if (this._components.some(c => c.id === id)) { return 'component'; }
         return null;
+    }
+
+    /** An id as the sheet knows it: a Dutch one of the sheet before 2026-12 as its English one,
+     *  warned of once ('hsbwand' is now 'timber_frame_wall'); else as it is */
+    private _english(id: string | undefined, kinds: Array<VocabularyKind>, method: string): string | undefined
+    {
+        if (typeof id !== 'string' || this._kindOf(id)) { return id; }
+        const found = kinds.map(k => english(k, id)).find(en => en !== undefined && this._kindOf(en) !== null);
+        if (!found) { return id; }
+        if (!this._renamed.has(id))
+        {
+            this._renamed.add(id);
+            console.warn(`ProductManager.${method}(): ${renamedNote(id, found)}`);
+        }
+        return found;
+    }
+
+    /** Quantities by their English keys: st, lengte, oppervlak, zaaglengte were renamed (warned of once each) */
+    private _quantities(quantities: ProductQuantities, method: string): ProductQuantities
+    {
+        const { quantities: q, renamed } = englishQuantities((quantities ?? {}) as Record<string, unknown>);
+        renamed.filter(([dutch]) => !this._renamed.has(`quantity:${dutch}`)).forEach(([dutch, en]) =>
+        {
+            this._renamed.add(`quantity:${dutch}`);
+            console.warn(`ProductManager.${method}(): the quantity ${renamedNote(dutch, en)}`);
+        });
+        return q as ProductQuantities;
     }
 
     /** Open a sheet by its URL with the run's cloudcalc module. A sheet the run does not have yet
@@ -1514,7 +1611,8 @@ export class ProductManager
                 bouwer: String(r['bouwer']).trim(),
                 gebouwdeel: String(r['gebouwdeel'] ?? ''),
                 groep: String(r['groep'] ?? ''),
-                component: String(r['component']).trim(),
+                // the template is Dutch: its components by their English id
+                component: toEnglish('component', String(r['component']).trim()),
                 naam: String(r['naam'] ?? ''),
                 eenheid: String(r['eenheid'] ?? ''),
                 perUnit: Number(r['totaal per eenheid']) || 0,
@@ -1522,7 +1620,6 @@ export class ProductManager
             }));
     }
 
-    /** The sheet's outputs: of the last compute(), or computed now. */
     /**
      *  The sheet's outputs, with per component what its outputs.<id>.* say: in the table layout,
      *  which has none, made from its rows: its first row's names, its costs per unit (incl. the
@@ -1531,23 +1628,23 @@ export class ProductManager
     private _componentOutputs(method: string): Record<string, any>
     {
         const outputs = { ...this._sheetOutputs(method) };
-        // a sheet without the componenten table has its components in its outputs only
+        // a sheet without the components table has its components in its outputs only
         const name = this._sheet.components;
         if (!this._workbook!.tables().some(t => t.name === name)) { return outputs; }
         const data = this._loadCostData(method);
-        const { materiaal, arbeid, algemeen } = data.margins;
+        const margins = data.margins;
         data.blocks.forEach(b =>
         {
-            if (b.layout !== 'table' || outputs[b.id]?.naam) { return; }
+            if (b.layout !== 'table' || outputs[b.id]?.name) { return; }
             const per = b.size > 0 ? 1 / b.size : 0;
-            const onMaterial = (1 + materiaal / 100) * (1 + algemeen / 100);
-            const onLabour = (1 + arbeid / 100) * (1 + algemeen / 100);
+            const onMaterial = (1 + margins.material / 100) * (1 + margins.general / 100);
+            const onLabour = (1 + margins.labor / 100) * (1 + margins.general / 100);
             outputs[b.id] = {
-                gebouwdeel: b.info.gebouwdeel, groep: b.info.groep, naam: b.info.naam,
+                building_part: b.info.building_part, group: b.info.group, name: b.info.name,
                 costs: CATEGORIES.map(k => b.costs[k] * per * (k === 'material' ? onMaterial : onLabour)),
                 gwp: b.gwp.map(v => v * per),
                 rc: b.info.rc,
-                producten: [...new Set(b.products.filter(p => !['bevestigingsmiddelen', 'luchtdichting'].includes(p.bouwdeel ?? '')).map(p => p.id))].join(', '),
+                products: [...new Set(b.products.filter(p => !['fasteners', 'airtightness'].includes(p.category ?? '')).map(p => p.id))].join(', '),
             };
         });
         return outputs;

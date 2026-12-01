@@ -9,8 +9,9 @@
  *     core's new components, and on request also refreshes the builder's rows of the core's components
  *     (size, hours, description) with the core's; the builder's own material prices stay;
  *   - Prijzen publiceren writes per component the price per unit by cost category, with the hours
- *     and the core's CO2 and Rc, to the core's tab bouwersprijzen, and the builder's date, scenarios,
- *     surcharges and "geldig tot" to the core's tab bouwers. URBUILD publishes them to the offer.
+ *     and the core's CO2 and Rc, to the core's tab builder_prices, and the builder's date, scenarios,
+ *     surcharges and "geldig tot" to the core's tab builders. URBUILD publishes them to the offer.
+ *  The builder sheet stays Dutch; the core is English since 2026-12 (read in either language).
  *  The builder's name in the offer is settings.offer_alias.
  */
 
@@ -59,11 +60,13 @@ function builderRow(alias, date, scenarios, offered, surcharges, diyFactor, vali
     numberOrBlank(diyFactor), validUntil];
 }
 
-/** The scenarios of a tab bouwers, from its header: the columns between the date and the surcharges. */
+/** The scenarios of a tab builders (bouwers), from its header: the columns between the date and the
+ *  surcharges (English in the core since 2026-12: project, site, …; Dutch before). */
 function scenariosOf(header)
 {
   const names = header.map(text);
-  return names.slice(2, names.indexOf(SURCHARGES[0]));
+  const end = names.findIndex((n) => n === SURCHARGES[0] || n === CORE_SURCHARGES[SURCHARGES[0]]);
+  return names.slice(2, end);
 }
 
 /** Where each seed goes in the builder's componenten tab: the row of its id, else after the last row
@@ -126,9 +129,9 @@ function writeSeeds(book, seeds, options)
 /** The settings a new builder sheet takes from the core: rate, margins, surcharges, and the core itself. */
 function writeBuilderSettings(book, core, alias)
 {
-  ['settings.rate_labor', 'settings.margin_material', 'settings.margin_labor',
-    'outputs.opslagen.bouwplaats', 'outputs.opslagen.bedrijfskosten', 'outputs.opslagen.projectkosten',
-    'outputs.opslagen.risico', 'outputs.opslagen.winst', 'outputs.opslagen.btw'].forEach((n) => setNamed(book, n, named(core, n)));
+  ['settings.rate_labor', 'settings.margin_material', 'settings.margin_labor'].forEach((n) => setNamed(book, n, named(core, n)));
+  // the builder sheet keeps its Dutch names; the core's surcharges are outputs.surcharges.<English> since 2026-12
+  SURCHARGES.forEach((k) => setNamed(book, `outputs.opslagen.${k}`, namedOf(core, `outputs.surcharges.${CORE_SURCHARGES[k]}`, `outputs.opslagen.${k}`)));
   setNamed(book, 'settings.core_sheet', core.getUrl());
   if (alias) setNamed(book, 'settings.offer_alias', alias);
 }
@@ -209,8 +212,8 @@ function publishPrices()
     + 'URBUILD zet ze daarna in de offerte.', ui.ButtonSet.OK_CANCEL);
   if (ok !== ui.Button.OK) return;
 
-  const prices = core.getSheetByName('bouwersprijzen');
-  const builders = core.getSheetByName('bouwers');
+  const prices = sheetOf(core, 'builder_prices', 'bouwersprijzen');
+  const builders = sheetOf(core, 'builders', 'bouwers');
   const header = builders.getRange(CORE_FIRST_ROW - 1, 1, 1, builders.getLastColumn()).getValues()[0];
   const scenarios = scenariosOf(header);
   const offeredRange = book.getRangeByName('settings.offer_scenarios');

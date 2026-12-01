@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { retarget } from '../src/sheetComponents';
 
-describe('retarget: a template row of the componenten tab moved to a new block', () =>
+describe('retarget: a template row of the components tab moved to a new block', () =>
 {
     const map = new Map([[57, 12], [48, 3], [78, 35], [79, 36]]);
 

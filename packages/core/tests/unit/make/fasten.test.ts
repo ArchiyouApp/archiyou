@@ -93,19 +93,21 @@ describe('make.fasten()', () =>
         modeler.reset()
         const plate = modeler.box(1000, 235, 38).move(500, 0, 19)
         const studs = [0, 600].map(x => modeler.box(38, 235, 1000).move(x + 19, 0, 538))
-        modeler.make.fasten(plate, studs, { product: 'schroef-rvs-6x100', pattern: 'end', count: 2 })
+        modeler.make.fasten(plate, studs, { product: 'screw-stainless-6x100', pattern: 'end', count: 2 })
+        modeler.make.fasten(plate, studs, { product: 'schroef-rvs-6x100', pattern: 'end', count: 1 })    // the id of before 2026-12
         const db = new MakeDb(snapshotFromTables({
             version: '2026-11-24.1', source: { sheet: 'test', title: 'TEST' },
             tables: {
-                materialen: [['materiaal_id', 'naam', 'toepassing', 'dichtheid (kg/m3)', 'warmtegeleidingscoëfficiënt λ (W/(m·K))'], ['staal', 'Staal', 'bevestiging', 7850, 50]],
-                producten: [['product_id', 'productgroep', 'vorm', 'materiaal', 'breedte', 'lengte', 'basiseenheid'], ['schroef-rvs-6x100', 'SCHROEF', 'stuk', 'staal', 6, 100, 'st']],
-                bewerkingen: [['naam', 'fase', 'werkeenheid', 'tijd (seconden)', 'kosten (EUR per werkeenheid)'], ['bevestigen', 'assemblage', 'st', 20, 0.33]],
-                componenten: [['component', 'fase', 'product', 'bewerking', 'per', 'factor'], ['frame', 'materiaal', 'schroef-rvs-6x100', '', '', '']],
+                materials: [['material_id', 'name', 'application', 'density (kg/m3)', 'thermal conductivity λ (W/(m·K))'], ['steel', 'Steel', 'fasteners', 7850, 50]],
+                products: [['product_id', 'product_group', 'form', 'material', 'width', 'length', 'base unit'], ['screw-stainless-6x100', 'SCREW', 'piece', 'steel', 6, 100, 'pcs']],
+                operations: [['name', 'phase', 'work unit', 'time (seconds)', 'cost (EUR per work unit)'], ['fasten', 'assembly', 'pcs', 20, 0.33]],
+                components: [['component', 'phase', 'product', 'operation', 'per', 'factor'], ['frame', 'material', 'screw-stainless-6x100', '', '', '']],
             },
-            settings: { 'settings.rate_labor': 40, 'outputs.marges.materiaal': 0, 'outputs.marges.arbeid': 0, 'outputs.marges.algemeen': 0 },
+            settings: { 'settings.rate_labor': 40, 'settings.labor_factor': 1, 'outputs.margins.material': 0, 'outputs.margins.labor': 0, 'outputs.margins.general': 0 },
         }))
         const est = new Estimate(db, modeler.all())
-        expect(est.lines().find(l => l.id === 'schroef-rvs-6x100')).toMatchObject({ st: 4 })
+        expect(est.lines().find(l => l.id === 'screw-stainless-6x100')).toMatchObject({ pcs: 6 })
+        expect(est.check().map(i => i.message)).toContain("'schroef-rvs-6x100' is now 'screw-stainless-6x100' (MAKE_DATABASE is English since 2026-12)")
     })
 })
 

@@ -21,6 +21,7 @@ import { collectParts, partSource } from '../modeler/parts';
 import { ProductManager } from './products/ProductManager';
 import { Offer } from './offer/Offer';
 import { MakeDb } from './db';
+import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
 import { Estimate, type EstimateOptions } from './estimate/Estimate';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
@@ -323,6 +324,7 @@ export class Make
         this._issues = [];
         this._strict = false;
         this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues };
+        this._component = null;
     }
 
     /** Shared BinPacker WASM instance, or null until loaded. */
@@ -2471,7 +2473,7 @@ export class Make
      *
      *  @param from     The parts the screws go through first (their heads are on these).
      *  @param into     The parts the screws go into.
-     *  @param options  - product: the product id of the screw, like 'schroef-rvs-6x100'; its
+     *  @param options  - product: the product id of the screw, like 'screw-stainless-6x100'; its
      *                    diameter and length are read from it ('…6x100') unless given
      *                  - diameter, length: in mm
      *                  - pattern: 'row' (default): `pitch` apart along each contact;
@@ -2479,16 +2481,16 @@ export class Make
      *                  - pitch: distance in a row, default 150 mm
      *                  - count: screws per contact for 'end', default 2
      *                  - edge: distance from the ends of a contact, default 3 × the diameter (at least 10 mm)
-     *                  - component: the component of the products sheet they belong to ('hsbwand')
+     *                  - component: the component of the products sheet they belong to ('timber_frame_wall')
      *  @returns A group 'fastening' with the circles and lines. `.screws` lists each screw: its head,
      *           tip, direction, and how far it goes into the second part (`penetration`).
      *
      *  @example
      *  // Two screws through each plate into the end of every stud, and a board screwed to the studs
      *  wall = make.wall(3000, 2700, 235, 38, 600)
-     *  make.fasten(wall.plates, wall.studs, { product: 'schroef-rvs-6x100', pattern: 'end', count: 2 })
+     *  make.fasten(wall.plates, wall.studs, { product: 'screw-stainless-6x100', pattern: 'end', count: 2 })
      *  board = box(3000, 16, 2700).move(1500, -125.5, 1350)
-     *  make.fasten(board, wall.studs, { product: 'schroef-rvs-4.5x50', pitch: 150 })
+     *  make.fasten(board, wall.studs, { product: 'screw-stainless-4.5x50', pitch: 150 })
      */
     fasten(from: any, into: any, options: FastenOptions = {}): ShapeCollection
     {
@@ -2499,7 +2501,7 @@ export class Make
         const length = (options.length ?? size.length);
         if (!(diameter! > 0) || !(length! > 0))
         {
-            throw new Error(`Make.fasten(): needs the size of the screw: a product id like 'schroef-rvs-6x100', or { diameter, length } in mm`);
+            throw new Error(`Make.fasten(): needs the size of the screw: a product id like 'screw-stainless-6x100', or { diameter, length } in mm`);
         }
         const d = diameter! / mm, l = length! / mm;
         const settings = {
@@ -2530,7 +2532,7 @@ export class Make
         }
 
         // the drawing: a circle of the head (twice the diameter) on the work face, a line to the tip
-        const data = { product: options.product ?? null, diameter: diameter!, length: length!, component: options.component ?? null, label: options.label ?? null };
+        const data = { product: options.product ?? null, diameter: diameter!, length: length!, component: options.component ?? this.component() ?? null, label: options.label ?? null };
         const curves = screws.flatMap(screw =>
         {
             const axis = screw.direction.findIndex(v => v !== 0);
@@ -2567,7 +2569,7 @@ export class Make
      *  make/offer/Offer.ts.
      *
      *      offer = make.offer(OFFER_TEMPLATE)
-     *      offer.add('hsbwand', { oppervlak: 48 }).add('dak', { oppervlak: 40 })
+     *      offer.add('timber_frame_wall', { area: 48 }).add('roof', { area: 40 })
      *      offer.compute({ bouwer: 'URBUILD', scenario: 'DIY Bouwpakket' })
      *      offer.outputs().bouwkosten
      *
@@ -2665,7 +2667,8 @@ export class Make
      *      est.weight(); est.cost(); est.time(); est.by('component'); est.order(); est.cuts(); est.check()
      *
      *  Problems (a shape without a product, a product without a recipe) go to make.check() as well,
-     *  and stop the run when make.strict().
+     *  and stop the run when make.strict(). The make database is English since 2026-12: an id or
+     *  quantity a script still writes in Dutch is taken as its English one, with a warning once.
      *
      *  @param shapes - default: every shape of the scene
      */
@@ -2681,6 +2684,8 @@ export class Make
      *  a product has none, and check() lists it); when strict, it stops the run */
     private _issue(issue: MakeIssue): void
     {
+        // a Dutch name that was renamed is said once, however often it is used
+        if (issue.message.includes(RENAMED_SINCE) && this._issues.some(i => i.message === issue.message)) { return; }
         if (this._strict)
         {
             throw new Error(`${issue.where}: ${issue.message}`);
@@ -2698,7 +2703,7 @@ export class Make
     productFor(shapes: any, name: string | Array<string>, options: ProductForOptions = {}): Array<Resolution>
     {
         // several names: per part the first that gives it a product without an error
-        // (['SLS', 'SLS-GEVINGERLAST']: finger-jointed only where longer than SLS comes)
+        // (['SLS', 'SLS-FINGERJOINTED']: finger-jointed only where longer than SLS comes)
         const names = (Array.isArray(name) ? name : [name]).map(String);
         const said = Array.isArray(name) ? `[${names.map(n => `'${n}'`).join(', ')}]` : `'${name}'`;
         const parts = collectParts(partSource(shapes), { labels: false, order: 'scene', includeHidden: true });
@@ -2709,12 +2714,14 @@ export class Make
             // Without the make database (a run not signed in, a test) the shapes keep the name and
             // their size, and make.estimate() finds the product: a component needs nothing to run
             if (!(e instanceof ContentNeededError)) { throw e; }
-            const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, block: options.component, waste: options.waste, db: options.db ?? null };
+            const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, block: options.component ?? this.component() ?? undefined, waste: options.waste, db: options.db ?? null };
             if (!parts.length) { asArray(shapes).forEach(shape => this._carry(shape, { ...pending, measure: null })); }
             parts.forEach(part => part.shapes.forEach(shape => this._carry(shape, { ...pending, measure: part.measure })));
             return [];
         }
         this._materialsFrom(catalog.db);
+        // the component the part is in: said, else the one this run is (make.component())
+        options = { ...options, component: options.component ?? this.component() ?? undefined };
         const resolve = (measure: any) => { const f = catalog.resolveFirst(names, measure, options.tolerance, options.fit !== false); return { n: f.name, r: f.resolution }; };
         if (!parts.length)
         {
@@ -2732,31 +2739,88 @@ export class Make
     }
 
     /**
-     *  Add what the model does not show, for make.estimate(): `make.add('tape-universeel-60',
-     *  { lengte: 12 }, { component: 'hsbwand', label: 'plaatnaden' })`, quantities in the sheet's
-     *  units (st, lengte m1, oppervlak m2, volume m3). In a component it goes with the shapes it
-     *  gave a product: a model that uses the component twice gets it twice.
+     *  Add what the model does not show, for make.estimate(): `make.add('tape-universal-60',
+     *  { length: 12 }, { component: 'timber_frame_wall', label: 'board joints' })`, quantities in the
+     *  sheet's units (pcs, length m, area m2, volume m3, cut_length m). In a component it goes with
+     *  the shapes it gave a product: a model that uses the component twice gets it twice.
+     *  The Dutch quantity keys of before 2026-12 (st, lengte, oppervlak, zaaglengte) and Dutch ids
+     *  are still taken, with a warning in make.check().
      */
     add(id: string, quantities: Record<string, number>, options: MakeExtras['adds'][number]['options'] = {}): this
     {
-        this._extras.adds.push({ id, quantities, options });
+        const component = options.component ?? this.component() ?? undefined;
+        this._extras.adds.push({ id, quantities: this._quantities(quantities, `make.add('${id}')`), options: component ? { ...options, component } : options });
         return this;
     }
 
     /**
      *  Add what a component of the sheet has that the model does not draw, for make.estimate(): its
-     *  rows scaled to `quantities` (`{ oppervlak: 8.1 }` for a wall), except the products the model
-     *  has as shapes, and those in `except`. Goes with the shapes, as add().
+     *  rows scaled to `quantities` (`{ area: 8.1 }` for a wall), except the products the model
+     *  has as shapes, and those in `except`. Goes with the shapes, as add(). Without a component:
+     *  the one this run is, `make.complete({ area: 8.1 })` (see make.component()).
      */
-    complete(component: string, quantities: Record<string, number>, options: MakeExtras['completes'][number]['options'] = {}): this
+    complete(component: string | Record<string, number>, quantities?: Record<string, number> | MakeExtras['completes'][number]['options'], options: MakeExtras['completes'][number]['options'] = {}): this
     {
-        this._extras.completes.push({ component, quantities, options });
+        if (typeof component !== 'string')
+        {
+            options = (quantities ?? {}) as MakeExtras['completes'][number]['options'];
+            quantities = component;
+            const own = this.component();
+            if (!own) { throw new Error('make.complete(): which component? This run is none: give it, make.complete(\'timber_frame_wall\', { area: 8.1 }), or say make.component(\'timber_frame_wall\')'); }
+            component = own;
+        }
+        this._extras.completes.push({ component, quantities: this._quantities(quantities as Record<string, number>, `make.complete('${component}')`), options });
         return this;
+    }
+
+    private _component: string | null = null;
+
+    /**
+     *  The component of the make database this run is, for the parts it gives a product, what it
+     *  adds and completes (`{ component }` on a call still says otherwise):
+     *   1. the component of the preset it runs ($PARAMS.activePreset()), as the preset's options
+     *      say: `$PARAMS.preset('esb', { SHEATHING: 'esb15' }, { component: 'timber_frame_wall_esb' })`;
+     *   2. else what the script says: `make.component('timber_frame_wall')`;
+     *   3. else a component named after the script and its preset ('timberwall_esb'), the preset,
+     *      or the script ('timberwall'), when the make database has it.
+     *  It travels with the shapes: a model using the component reckons them as parts of it.
+     *
+     *      make.component('timber_frame_wall')     // this script is that component
+     *      make.component()                        // which one it is now, or null
+     */
+    component(id?: string): string | null
+    {
+        if (id !== undefined)
+        {
+            this._component = String(id).trim() || null;
+            return this._component;
+        }
+        const scope: any = (this._modules as any)?.runner?.getActiveScope?.();
+        const params = scope?._paramManager;
+        const preset: string | null = params?.activePreset?.() ?? null;
+        const ofPreset = preset ? params.presetOptions(preset)?.component : undefined;
+        if (ofPreset) { return String(ofPreset); }
+        if (this._component) { return this._component; }
+        const script = String(scope?._scriptName ?? '').trim();
+        const names = [preset && script ? `${script}_${preset}` : '', preset ?? '', script].filter(Boolean);
+        if (!names.length) { return null; }
+        let known: Array<string> = [];
+        try { known = this.catalog().components(); }
+        catch { return null; }   // without the make database it cannot say which exist
+        return names.find(n => known.includes(n)) ?? null;
+    }
+
+    /** Quantities by their English keys: a Dutch key of before 2026-12 is renamed, and said once */
+    private _quantities(quantities: Record<string, number>, where: string): Record<string, number>
+    {
+        const { quantities: q, renamed } = englishQuantities(quantities ?? {});
+        renamed.forEach(([dutch, en]) => this._issue({ level: 'warning', where, name: dutch, message: `the quantity ${renamedNote(dutch, en)}` }));
+        return q;
     }
 
     /**
      *  Say that shapes are drawn but reckoned as part of something else (shape.partOf()): the roof's
-     *  layers in the rows of its component ('dak', by its area with make.complete()), the head plate
+     *  layers in the rows of its component ('roof', by its area with make.complete()), the head plate
      *  in the product of the pile it is on. make.estimate() then neither counts them nor lists them as
      *  having no product.
      *  @param what - a component or product id, or the shape it is part of
@@ -2798,6 +2862,13 @@ export class Make
         }
         const known = catalog.components();
         const where = `${describe(shapes)}.component('${id}')`;
+        // a component of the sheet when it was Dutch ('hsbwand'): its English id, said once
+        const en = english('component', id);
+        if (!known.includes(id) && en && known.includes(en))
+        {
+            this._issue({ level: 'warning', where, name: id, message: renamedNote(id, en) });
+            id = en;
+        }
         if (!known.includes(id))
         {
             const close = known.filter(k => k.includes(id) || id.includes(k)).slice(0, 5);
@@ -2819,7 +2890,7 @@ export class Make
         const product = this.catalog(made.db).get(made.product);
         return product ? {
             kind: 'product', id: product.id, term: String(product.row['term'] ?? '') || undefined, groups: product.groups,
-            vorm: product.vorm, material: String(product.row['materiaal'] ?? '') || undefined,
+            form: product.form, material: String(product.row['material'] ?? '') || undefined,
             name: made.name, how: made.how, measure: made.measure, db: made.db,
         } : undefined;
     }
@@ -2831,7 +2902,7 @@ export class Make
         r.issues.forEach(i => this._issue({ level: i.level, where, name, message: i.message }));
         if (!r.product) { return; }
         const db = this.catalog(options.db).db.version;
-        const material = String(r.product.row['materiaal'] ?? '').trim();
+        const material = String(r.product.row['material'] ?? '').trim();
         shapes.forEach(shape =>
         {
             this._carry(shape, { kind: 'make', product: r.product!.id, name, how: r.how, measure: r.measure, recipe: options.recipe, label: options.label, block: options.component, waste: options.waste, db });
@@ -2843,7 +2914,7 @@ export class Make
     private _materialsFrom(db: MakeDb): void
     {
         const materials = this.archiyou?.materials as any;
-        if (materials && !materials.loaded) { materials.fromRows(db.table('materialen')); }
+        if (materials && !materials.loaded) { materials.fromRows(db.table('materials')); }
     }
 
     /** Generate a part list Calc table from a ShapeCollection of cuboid parts
@@ -3006,9 +3077,9 @@ export interface ProductForOptions
     fit?: boolean;
     /** A version of the make database; default the latest the run was given */
     db?: string;
-    /** Material waste as a fraction (0.15 is 15 %), instead of the sheet's for the product's vorm */
+    /** Material waste as a fraction (0.15 is 15 %), instead of the sheet's for the product's form */
     waste?: number;
-    /** The component of the sheet the part is in ('hsbwand'): its rows give the part's recipe
+    /** The component of the sheet the part is in ('timber_frame_wall'): its rows give the part's recipe
      *  (the work on a stud of a wall), and make.estimate().by('component') groups by it */
     component?: string;
 }
@@ -3044,7 +3115,8 @@ export interface ShapeProduct
     id: string;
     term?: string;
     groups?: Array<string>;
-    vorm?: string;
+    /** beam, board, batt, piece, ... (was `vorm` until 2026-12) */
+    form?: string;
     material?: string;
     /** The name the script gave, and how it was found */
     name?: string;
