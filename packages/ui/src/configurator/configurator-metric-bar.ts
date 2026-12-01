@@ -11,10 +11,11 @@ import '@awesome.me/webawesome/dist/components/popover/popover.js';
 import './configurator-metric-card.js';
 import './configurator-download-menu.js';
 import './configurator-order-form.js';
+import './configurator-record-form.js';
 
 import { editorScript, executing as scriptExecuting, executionResult, deliveryTokenFromUrl } from '@archiyou/editor/src/state/workspace';
 import { translate } from '@archiyou/editor/src/state/locale';
-import { isDownload, isProduct } from '@archiyou/editor/src/services/fulfillment';
+import { isDownload, isProduct, isRecord } from '@archiyou/editor/src/services/fulfillment';
 import type { Metric } from '@archiyou/core/src/calc/types';
 import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
@@ -28,7 +29,7 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
     const metrics = this.withoutMetrics ? [] : this._collectMetrics();
     const executing = !this.withoutMetrics && scriptExecuting.get();
     // Without metrics the bar is only there for the Download button.
-    this.toggleAttribute('hidden', this.withoutMetrics && !this._hasDownloads());
+    this.toggleAttribute('hidden', this.withoutMetrics && !this._hasDownloads() && !this._records().length);
 
     return html`
       <div class="bar">
@@ -64,6 +65,15 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
           </div>
         ` : nothing}
 
+        ${this._records().length ? html`
+          <div class="download-wrap">
+            <button id="record-btn" class="download-btn" title="Publish what you set here">
+              <wa-icon library="lucide" name="upload"></wa-icon>
+              <span>${this._recordLabel()}</span>
+            </button>
+          </div>
+        ` : nothing}
+
         ${this._hasDownloads() ? html`
           <div class="download-wrap">
             <button id="download-btn" class="download-btn" title=${msg('Download')}>
@@ -89,6 +99,19 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
           @wa-after-hide=${this._resetDownloadMenu}
         >
           <configurator-download-menu ?preview=${this.preview}></configurator-download-menu>
+        </wa-popover>
+      ` : nothing}
+
+      ${this._records().length ? html`
+        <wa-popover
+          class="download-popover"
+          for="record-btn"
+          placement="top-end"
+          distance="10"
+          without-arrow
+          @wa-after-hide=${this._resetRecordForm}
+        >
+          <configurator-record-form ?preview=${this.preview}></configurator-record-form>
         </wa-popover>
       ` : nothing}
 
@@ -230,6 +253,25 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
   {
     const products = this._products();
     return products.length === 1 ? products[0].name : 'Order product';
+  }
+
+  /** What a signed-in visitor can publish to the author's dataset ("Publish"). */
+  private _records()
+  {
+    return (editorScript.get()?.published?.fulfillments ?? []).filter(isRecord);
+  }
+
+  /** One record form: its own name ("Publish times"); several: the choice is in the form. */
+  private _recordLabel(): string
+  {
+    const records = this._records();
+    return records.length === 1 ? records[0].name : 'Publish';
+  }
+
+  private _resetRecordForm(e: Event)
+  {
+    if (e.target !== e.currentTarget) return;
+    this.renderRoot.querySelector('configurator-record-form')?.reset();
   }
 
   /** A sent order leaves a fresh form behind once the popover closes. */
