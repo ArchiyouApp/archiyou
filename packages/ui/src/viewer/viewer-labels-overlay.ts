@@ -54,6 +54,8 @@ export interface OverlayLabelPos
   x: number;       // screen px (projected anchor)
   y: number;       // screen px
   visible: boolean;
+  /** The model is in front of the anchor: shown faded (`--ay-occluded-opacity`) */
+  occluded?: boolean;
 }
 
 const DEFAULT_LEN = 40;
@@ -255,6 +257,7 @@ export class ViewerLabelsOverlay extends LitElement
       }
       el.style.display = '';
       el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      el.classList.toggle('ay-occluded', !!p.occluded);
     }
   }
 
@@ -296,6 +299,9 @@ export class ViewerLabelsOverlay extends LitElement
       --ay-leader-color: var(--ay-label-border-color);
       --ay-leader-width: 1px;
 
+      /* A label the model is in front of: faded, like a hidden line in a drawing */
+      --ay-occluded-opacity: 0.15;
+
       /* Marker at the anchor end: a dot, or an arrowhead pointing back down the leader */
       --ay-circle-size: 8px;
       --ay-circle-bg: var(--ay-label-border-color);
@@ -315,6 +321,12 @@ export class ViewerLabelsOverlay extends LitElement
       width: 0;
       height: 0;
       will-change: transform;
+      transition: opacity 120ms ease;
+    }
+
+    /* Behind the model. Full again under the pointer, and while being edited. */
+    .ay-anchor.ay-occluded:not(:hover):not(:focus-within) {
+      opacity: var(--ay-occluded-opacity);
     }
 
     /*  Optical centring: the cap band goes in the middle of the badge, not the line box.

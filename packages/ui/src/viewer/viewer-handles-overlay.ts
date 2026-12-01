@@ -20,6 +20,8 @@ export interface HandleOverlayPos
   x: number;       // screen px (projected anchor)
   y: number;       // screen px
   visible: boolean;
+  /** The model is in front of the anchor: shown faded (`--ay-occluded-opacity`) */
+  occluded?: boolean;
 }
 
 export interface HandleDragEventDetail
@@ -150,6 +152,7 @@ export class ViewerHandlesOverlay extends LitElement
       }
       el.style.display = '';
       el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      el.classList.toggle('ay-occluded', !!p.occluded);
     }
   }
 
@@ -169,6 +172,8 @@ export class ViewerHandlesOverlay extends LitElement
       --ay-handle-bg-hover:    #1D4ED8;
       --ay-handle-bg-dragging: #1E40AF;
       --ay-handle-ring-active: #F59E0B;
+      /* A handle the model is in front of: faded, still there to grab */
+      --ay-occluded-opacity:   0.25;
     }
 
     .ay-handle-anchor {
@@ -178,6 +183,12 @@ export class ViewerHandlesOverlay extends LitElement
       width: 0;
       height: 0;
       will-change: transform;
+      transition: opacity 120ms ease;
+    }
+
+    /* Behind the model. Full again under the pointer, and while dragged through it. */
+    .ay-handle-anchor.ay-occluded:not(:hover):not(:has(.ay-handle--dragging)) {
+      opacity: var(--ay-occluded-opacity);
     }
 
     .ay-handle {

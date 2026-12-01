@@ -58,7 +58,48 @@ import { FadingGrid } from './fading-grid.js';
  *  viewer's path map and the thumbnail renderer, which align GLB children with the
  *  runner's scenegraph by walking the two side by side. */
 const GEO_TYPES = new Set(['Mesh', 'LineSegments', 'LineSegments2', 'Line', 'Line2', 'Points']);
+
 import './viewer-menu.js';
+
+/** Below this opacity a surface is see-through (X-Ray, an instruct step's ghosted parts):
+ *  it hides no label or handle behind it. */
+const OCCLUDER_MIN_OPACITY = 0.5;
+/** How far short of an anchor the occlusion ray stops, as a share of the distance to it, so
+ *  an anchor on a face (a handle, a leader's target) is not hidden by that face, nor by the
+ *  facets of a tessellated curve lying a little in front of the true surface. */
+const OCCLUSION_TOLERANCE = 0.005;
+/** How close to a side of its object's bounding box an anchor counts as on that side (on
+ *  the surface) instead of inside the object, as a share of the box's diagonal. */
+const OWN_SURFACE_TOLERANCE = 0.001;
+
+/** A mesh that can hide a label or handle, with its bounding sphere in world space */
+interface Occluder
+{
+  mesh: THREE.Mesh;
+  centre: THREE.Vector3;
+  radius: number;
+}
+
+/** Whether a surface with this material hides what is behind it. Not when it shows nothing
+ *  (the wireframe style's hidden material), nor when it is see-through: X-Ray, an instruct
+ *  step's ghosted parts. */
+function isOccluding(material: THREE.Material | undefined): boolean
+{
+  return !!material && material.visible && !(material.transparent && material.opacity < OCCLUDER_MIN_OPACITY);
+}
+
+/** A mesh's bounding sphere in its own space: all of its instances for an instanced one */
+function boundingSphereOf(mesh: THREE.Mesh): THREE.Sphere
+{
+  const instanced = mesh as THREE.InstancedMesh;
+  if (instanced.isInstancedMesh)
+  {
+    if (!instanced.boundingSphere) instanced.computeBoundingSphere();
+    return instanced.boundingSphere!;
+  }
+  if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+  return mesh.geometry.boundingSphere!;
+}
 
 // ── Handle drag helpers ───────────────────────────────────────────────────────
 
@@ -185,6 +226,73 @@ function glbHasContent(output: unknown): boolean
   }
   _glbContent.set(output, content);
   return content;
+}
+
+/** The 8 corners of a box, and where each one's shadow falls on the ground at `groundZ` when
+ *  lit from direction `toLight` (unit, pointing at the light). */
+function shadowPoints(box: THREE.Box3, toLight: THREE.Vector3, groundZ: number): THREE.Vector3[]
+{
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(
+    (i & 1) ? box.max.x : box.min.x,
+    (i & 2) ? box.max.y : box.min.y,
+    (i & 4) ? box.max.z : box.min.z,
+  ));
+  // Follow the light's rays down to the ground; a light at or below the horizon throws none
+  const onGround = (toLight.z > 1e-6)
+    ? corners.map(c => c.clone().addScaledVector(toLight, -(c.z - groundZ) / toLight.z))
+    : [];
+  return [...corners, ...onGround];
+}
+
+/** The ground area a box and its shadow cover, in XY, with some room for the soft edge. */
+function shadowFootprint(box: THREE.Box3, toLight: THREE.Vector3, groundZ: number): THREE.Box3
+{
+  const footprint = new THREE.Box3().setFromPoints(shadowPoints(box, toLight, groundZ));
+  const size = footprint.getSize(new THREE.Vector3());
+  return footprint.expandByScalar(Math.max(size.x, size.y) * 0.1);
+}
+
+/** Fit a directional light's shadow camera to everything that casts or catches the shadow:
+ *  the model's box and that box thrown along the light onto the ground at `groundZ`. A low
+ *  light throws a tall model's shadow far past the model, so a frustum around the model alone
+ *  cuts the shadow off. Light and target must already be placed; the light is moved back along
+ *  its direction when part of the model is behind it, which would cast no shadow at all. */
+function fitShadowFrustum(light: THREE.DirectionalLight, box: THREE.Box3, groundZ: number): void
+{
+  const toLight = light.position.clone().sub(light.target.position).normalize();
+  const points = shadowPoints(box, toLight, groundZ);
+
+  // Into the shadow camera's view, placed as DirectionalLightShadow.updateMatrices() places it
+  const camera = light.shadow.camera;
+  const toView = () =>
+  {
+    camera.position.copy(light.position);
+    camera.lookAt(light.target.position);
+    camera.updateMatrixWorld();
+    return new THREE.Box3().setFromPoints(points.map(p => p.clone().applyMatrix4(camera.matrixWorldInverse)));
+  };
+  let view = toView();
+
+  // Room for the soft (PCF) edge, so the blur does not meet the frustum border
+  const size = view.getSize(new THREE.Vector3());
+  const margin = Math.max(size.x, size.y) * 0.05 + 1;
+
+  // The camera looks down -z: a point with view z > -margin is (nearly) behind the light
+  const behind = view.max.z + margin;
+  if (behind > 0)
+  {
+    light.position.addScaledVector(toLight, behind + 1);
+    light.updateMatrixWorld();
+    view = toView();
+  }
+
+  camera.left   = view.min.x - margin;
+  camera.right  = view.max.x + margin;
+  camera.bottom = view.min.y - margin;
+  camera.top    = view.max.y + margin;
+  camera.near = -view.max.z - margin;
+  camera.far  = -view.min.z + margin;
+  camera.updateProjectionMatrix();
 }
 
 /**
@@ -617,6 +725,13 @@ export class ModelViewer extends SignalWatcher(LitElement)
   private _handleRaycaster = new THREE.Raycaster();
   private _rangeHelper?: THREE.Object3D;
   private _projV = new THREE.Vector3(); // reused for world→screen projection
+  /** Tells whether model surface hides a label or handle anchor (_isOccluded) */
+  private _occlusionRaycaster = new THREE.Raycaster();
+  private _occlusionNdc = new THREE.Vector2();
+  private _occlusionWorld = new THREE.Vector3();
+  private _occlusionLocal = new THREE.Vector3();
+  private _occlusionMatrix = new THREE.Matrix4();
+  private _occlusionHits: THREE.Intersection[] = [];
   private _lastGlbOutput?: ScriptOutputData;
   private _pendingGlbOutput?: ScriptOutputData;
   /** The pipeline whose output is shown (see activePipeline): 'default' is the model */
@@ -1082,7 +1197,15 @@ export class ModelViewer extends SignalWatcher(LitElement)
 
     const center = box.getCenter(new THREE.Vector3());
     this._groundMesh.position.set(center.x, center.y, -zOffset);
-    this._groundShadowMesh.position.set(center.x, center.y, -zOffset + shadowOffset);
+
+    // The catcher covers the model and its whole shadow, which a low light throws well past
+    // the model; it only ever draws shadow, so being larger than the ground costs nothing.
+    const toLight = new THREE.Vector3(...VIEWER_LIGHT_POSITION).normalize();
+    const footprint = shadowFootprint(box, toLight, -zOffset + shadowOffset);
+    const fp = footprint.getSize(new THREE.Vector3());
+    const fpCenter = footprint.getCenter(new THREE.Vector3());
+    this._groundShadowMesh.scale.set(Math.max(fp.x, size), Math.max(fp.y, size), 1);
+    this._groundShadowMesh.position.set(fpCenter.x, fpCenter.y, -zOffset + shadowOffset);
   }
 
   /** Scene size = largest dimension of the current model's bounding box (0 if none). */
@@ -1167,25 +1290,19 @@ export class ModelViewer extends SignalWatcher(LitElement)
     // Light position = model centre + light direction * fixed distance.
     // Target = model centre. Direction = lightDir always.
     const lightPos = center.clone().addScaledVector(lightDir, lightDistance);
-    // Keep the frustum tight around the model — just enough to cast the shadow
-    // onto the ground catcher. A tight frustum = more shadow-map texels per
-    // world unit = no acne without needing a huge normalBias.
-    const halfExtent = sceneRadius * 1.5;
-
     this._keyLight.position.copy(lightPos);
     this._keyLight.target.position.copy(center);
+    this._keyLight.target.updateMatrixWorld();
     this._keyLight.shadow.mapSize.set(2048, 2048);
-    this._keyLight.shadow.camera.near = Math.max(lightDistance - sceneRadius * 6, 1);
-    this._keyLight.shadow.camera.far  = lightDistance + sceneRadius * 6;
-    this._keyLight.shadow.camera.left   = -halfExtent;
-    this._keyLight.shadow.camera.right  =  halfExtent;
-    this._keyLight.shadow.camera.top    =  halfExtent;
-    this._keyLight.shadow.camera.bottom = -halfExtent;
     this._keyLight.shadow.bias = 0;
     this._keyLight.shadow.normalBias = 0.02;
     this._keyLight.shadow.radius = 6;
-    this._keyLight.shadow.camera.updateProjectionMatrix();
-    this._keyLight.target.updateMatrixWorld();
+
+    // Keep the frustum tight around the model and its shadow on the ground catcher: a tight
+    // frustum = more shadow-map texels per world unit = no acne without a huge normalBias.
+    const box = (this._currentModel) ? new THREE.Box3().setFromObject(this._currentModel) : new THREE.Box3();
+    if (box.isEmpty()) box.setFromCenterAndSize(center, new THREE.Vector3().setScalar(sceneRadius * 2));
+    fitShadowFrustum(this._keyLight, box, this._groundShadowMesh?.position.z ?? 0);
   }
 
   /**
@@ -3168,10 +3285,11 @@ export class ModelViewer extends SignalWatcher(LitElement)
     {
       this._renderer.render(this._scene, this._isOrtho ? this._orthoCamera! : this._camera);
 
-      // Project HTML overlay labels to screen
-      if (this._htmlLabels.length) this._updateLabelOverlay();
-      // Project interaction handles to screen
-      if (this._htmlHandles.length) this._updateHandleOverlay();
+      // Project HTML overlay labels and interaction handles to screen, faded where the
+      // model is in front of them
+      const occluders = (this._htmlLabels.length || this._htmlHandles.length) ? this._collectOccluders() : [];
+      if (this._htmlLabels.length) this._updateLabelOverlay(occluders);
+      if (this._htmlHandles.length) this._updateHandleOverlay(occluders);
 
       this._dirty = false;
     }
@@ -3232,7 +3350,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     this._dirty = true;
   }
 
-  private _updateLabelOverlay()
+  private _updateLabelOverlay(occluders = this._collectOccluders())
   {
     const overlay = this.renderRoot.querySelector('viewer-labels-overlay') as ViewerLabelsOverlay | null;
     if (!overlay || !this._currentModel) return;
@@ -3246,7 +3364,8 @@ export class ModelViewer extends SignalWatcher(LitElement)
     for (const l of this._htmlLabels)
     {
       // anchor is in modelGroup-local coords → world → NDC → screen px
-      this._projV.copy(l.anchorLocal).applyMatrix4(this._currentModel.matrixWorld).project(cam);
+      this._occlusionWorld.copy(l.anchorLocal).applyMatrix4(this._currentModel.matrixWorld);
+      this._projV.copy(this._occlusionWorld).project(cam);
       const visible = this._projV.z < 1 &&
         this._projV.x >= -1 && this._projV.x <= 1 &&
         this._projV.y >= -1 && this._projV.y <= 1;
@@ -3254,6 +3373,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
         x: (this._projV.x * 0.5 + 0.5) * w,
         y: (-this._projV.y * 0.5 + 0.5) * h,
         visible,
+        occluded: visible && this._isOccluded(this._occlusionWorld, this._projV, cam, occluders),
       };
     }
     overlay.setPositions(positions);
@@ -3262,7 +3382,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
   // ── 10. Interaction handles ──
 
   /** Project each handle's world anchor to screen px and push to the overlay. */
-  private _updateHandleOverlay()
+  private _updateHandleOverlay(occluders = this._collectOccluders())
   {
     const overlay = this.renderRoot.querySelector('viewer-handles-overlay') as ViewerHandlesOverlay | null;
     if (!overlay || !this._currentModel) return;
@@ -3276,7 +3396,8 @@ export class ModelViewer extends SignalWatcher(LitElement)
     for (const hd of this._htmlHandles)
     {
       if (!hd.visible) { positions[hd.id] = { x: 0, y: 0, visible: false }; continue; }
-      this._projV.copy(hd.anchorLocal).applyMatrix4(this._currentModel.matrixWorld).project(cam);
+      this._occlusionWorld.copy(hd.anchorLocal).applyMatrix4(this._currentModel.matrixWorld);
+      this._projV.copy(this._occlusionWorld).project(cam);
       const visible = this._projV.z < 1 &&
         this._projV.x >= -1 && this._projV.x <= 1 &&
         this._projV.y >= -1 && this._projV.y <= 1;
@@ -3284,9 +3405,93 @@ export class ModelViewer extends SignalWatcher(LitElement)
         x: (this._projV.x * 0.5 + 0.5) * w,
         y: (-this._projV.y * 0.5 + 0.5) * height,
         visible,
+        occluded: visible && this._isOccluded(this._occlusionWorld, this._projV, cam, occluders),
       };
     }
     overlay.setPositions(positions);
+  }
+
+  /** The model's meshes that can hide a label or handle: shown, opaque, not a viewer helper
+   *  (the dimension arrows) and not a fat edge line, each with its bounding sphere in world
+   *  space. Gathered per frame, so hiding parts, view styles, instruct steps and animation
+   *  need no bookkeeping here. */
+  private _collectOccluders(): Occluder[]
+  {
+    const occluders: Occluder[] = [];
+    const walk = (o: THREE.Object3D) =>
+    {
+      if (!o.visible || o.userData?.isViewerHelper) return;
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && !(o as any).isLineSegments2
+        && (Array.isArray(mesh.material) || isOccluding(mesh.material)))
+      {
+        const sphere = boundingSphereOf(mesh);
+        occluders.push({
+          mesh,
+          centre: sphere.center.clone().applyMatrix4(mesh.matrixWorld),
+          radius: sphere.radius * mesh.matrixWorld.getMaxScaleOnAxis(),
+        });
+      }
+      o.children.forEach(walk);
+    };
+    if (this._currentModel) walk(this._currentModel);
+    return occluders;
+  }
+
+  /** Whether an opaque surface lies between the camera and a world point, `ndc` being that
+   *  point projected. The ray runs from the camera through the point's own pixel
+   *  (setFromCamera, so orthographic works too) and stops just short of it. Only meshes whose
+   *  bounding sphere that stretch of ray passes through are tested, and the first hit that
+   *  counts ends it. What does not count:
+   *  - surfaces that show nothing or are see-through (isOccluding);
+   *  - the object the point lies inside of: a shape's label, and a handle put at a shape,
+   *    sit at its centre and must not hide behind its own skin. */
+  private _isOccluded(world: THREE.Vector3, ndc: THREE.Vector3, cam: THREE.Camera, occluders: Occluder[]): boolean
+  {
+    if (!occluders.length) return false;
+
+    const rc = this._occlusionRaycaster;
+    rc.setFromCamera(this._occlusionNdc.set(ndc.x, ndc.y), cam);
+    const ray = rc.ray;
+    const far = rc.far = ray.origin.distanceTo(world) * (1 - OCCLUSION_TOLERANCE);
+    const hits = this._occlusionHits;
+
+    return occluders.some(({ mesh, centre, radius }) =>
+    {
+      const along = this._occlusionLocal.subVectors(centre, ray.origin).dot(ray.direction);
+      if (along + radius < 0 || along - radius > far) return false;
+      if (ray.distanceSqToPoint(centre) > radius * radius) return false;
+
+      hits.length = 0;
+      mesh.raycast(rc, hits);
+      return hits.some((hit) =>
+      {
+        const m = Array.isArray(mesh.material) ? mesh.material[hit.face?.materialIndex ?? 0] : mesh.material;
+        return isOccluding(m) && !this._liesInside(world, mesh, hit.instanceId);
+      });
+    });
+  }
+
+  /** Whether a world point lies inside a mesh's own bounding box (its geometry's, so a
+   *  rotated board is measured along its own sides), clear of the box's sides. A point on
+   *  a side, like a handle on a face, is on the surface: seen from behind, the object it
+   *  sits on does hide it. */
+  private _liesInside(world: THREE.Vector3, mesh: THREE.Mesh, instanceId?: number): boolean
+  {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox!;
+
+    const p = this._occlusionLocal.copy(world).applyMatrix4(this._occlusionMatrix.copy(mesh.matrixWorld).invert());
+    if (instanceId !== undefined && (mesh as THREE.InstancedMesh).isInstancedMesh)
+    {
+      (mesh as THREE.InstancedMesh).getMatrixAt(instanceId, this._occlusionMatrix);
+      p.applyMatrix4(this._occlusionMatrix.invert());
+    }
+
+    const margin = box.min.distanceTo(box.max) * OWN_SURFACE_TOLERANCE;
+    return p.x > box.min.x + margin && p.x < box.max.x - margin
+      && p.y > box.min.y + margin && p.y < box.max.y - margin
+      && p.z > box.min.z + margin && p.z < box.max.z - margin;
   }
 
   private _getNDC(e: PointerEvent): THREE.Vector2
@@ -4091,21 +4296,13 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
     // Key light framed on the model, as _updateSpotlightForModel() does.
     const lightVec = new THREE.Vector3(...VIEWER_LIGHT_POSITION);
     const lightDistance = lightVec.length();
-    const sceneRadius = Math.max(maxDim * 0.5, 1);
     keyLight.position.copy(center).addScaledVector(lightVec.normalize(), lightDistance);
     keyLight.target.position.copy(center);
+    keyLight.target.updateMatrixWorld();
     keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.camera.near = Math.max(lightDistance - sceneRadius * 6, 1);
-    keyLight.shadow.camera.far = lightDistance + sceneRadius * 6;
-    const halfExtent = sceneRadius * 1.5;
-    keyLight.shadow.camera.left = -halfExtent;
-    keyLight.shadow.camera.right = halfExtent;
-    keyLight.shadow.camera.top = halfExtent;
-    keyLight.shadow.camera.bottom = -halfExtent;
     keyLight.shadow.normalBias = 0.02;
     keyLight.shadow.radius = 6;
-    keyLight.shadow.camera.updateProjectionMatrix();
-    keyLight.target.updateMatrixWorld();
+    fitShadowFrustum(keyLight, box, box.min.z - maxDim * 0.001);
 
     // A shadow catcher under the model — the only ground there is; no grid.
     if (shadows && (style.groundPlane ?? false))
