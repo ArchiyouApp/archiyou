@@ -38,12 +38,14 @@ import { registerProjectRoutes } from './routes/projects';
 import { registerClientRoutes } from './routes/client';
 import { registerFulfillmentRoutes } from './routes/fulfillments';
 import { registerSignalRoutes } from './routes/signals';
+import { registerRecordRoutes } from './routes/records';
 import { signal, startSignals } from './signals/bus';
 import { moduleHost } from './modules/ModuleHost';
 import { ValidationError } from './validate';
 import { UserError, userService } from './services/UserService';
 import { ScriptStoreError } from './services/ScriptStore';
 import { FeedbackStoreError } from './services/FeedbackStore';
+import { RecordStoreError } from './services/RecordStore';
 import { ProjectStoreError, projectStore } from './services/ProjectStore';
 import { translationQueue } from './translation/TranslationQueue';
 
@@ -257,6 +259,7 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerClientRoutes);   // POST /orders, /d/:token (public, rate limited)
   await fastify.register(registerFulfillmentRoutes); // POST /fulfillments (public, rate limited)
   await fastify.register(registerSignalRoutes);   // POST /signals (public, rate limited)
+  await fastify.register(registerRecordRoutes);   // /records (signed in), /datasets/:keeper/:dataset (public)
   await fastify.register(registerAdminRoutes);    // /admin/* (operator only — users.is_admin)
 }
 
@@ -294,6 +297,9 @@ export function setupErrorHandling(fastify: FastifyInstance): void {
         error.code === 'invalid_token' ? 400 :
         401;
       return reply.code(code).send({ success: false, error: error.message });
+    }
+    if (error instanceof RecordStoreError) {
+      return reply.code(error.status).send({ success: false, error: error.message });
     }
     if (error instanceof FeedbackStoreError) {
       return reply.code(404).send({ success: false, error: error.message });

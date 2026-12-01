@@ -30,7 +30,7 @@ const EMAIL_DEDUPE_MS = 60 * 60 * 1000;
 
 const FILTER_TYPES: Record<Exclude<ConfiguratorEventFilter, 'all'>, ConfiguratorEventType[]> = {
   orders: ['order.received', 'adjust.requested'],
-  fulfillments: ['fulfillment.emailed', 'fulfillment.unlocked', 'fulfillment.downloaded'],
+  fulfillments: ['fulfillment.emailed', 'fulfillment.unlocked', 'fulfillment.downloaded', 'record.published'],
   failed: ['fulfillment.failed'],
 };
 

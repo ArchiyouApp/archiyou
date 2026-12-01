@@ -98,8 +98,15 @@ export const FulfillmentAccessSchema = Type.Union(
 /** What a fulfillment is. A `download`: files from the configurator's Download menu. A
  *  `product`: an "Order product" button that sends the configuration to the author, as a
  *  request in their Projects (plans/PROJECTS.md). */
-export const FULFILLMENT_CATEGORIES = ['download', 'product'] as const
+export const FULFILLMENT_CATEGORIES = ['download', 'product', 'record'] as const
 export type FulfillmentCategory = typeof FULFILLMENT_CATEGORIES[number]
+
+/** Who can read a record (a `record` fulfillment, see below) once its owner published it:
+ *    private  the owner only
+ *    keeper   the owner and the script's author, who keeps the dataset
+ *    public   everyone, and every run that reads the dataset */
+export const RECORD_VISIBILITIES = ['private', 'keeper', 'public'] as const
+export type RecordVisibility = typeof RECORD_VISIBILITIES[number]
 
 /** A fulfillment: a named bundle of outputs (a model, data tables, documents…) the
  *  configurator makes available to end-users, with a delivery method + optional price.
@@ -108,7 +115,14 @@ export type FulfillmentCategory = typeof FULFILLMENT_CATEGORIES[number]
  *
  *  `category` absent means 'download', so configurators published before products keep
  *  working. A product's `exports` are what the author makes for an order (preselected in
- *  a delivery), its `price` an indicative one, and it has no `delivery`. */
+ *  a delivery), its `price` an indicative one, and it has no `delivery`.
+ *
+ *  A `record` is a "Publish" button: the signed-in visitor's param values, and the tables
+ *  named in `exports`, are kept as a record in the author's dataset `dataset` (absent ⇒ the
+ *  script's name), one per visitor and `key` (a param's name: its value tells records of one
+ *  visitor apart, a component for example). `visibility` lists what the visitor may choose
+ *  from (absent ⇒ 'keeper'; 'private' is always allowed). Runs read a dataset with
+ *  calc.records('<author>/<dataset>'). */
 export const ScriptPublishedFulfillmentSchema = Type.Object({
     name:        Type.String(),
     description: Type.Optional(Type.String()),
@@ -120,6 +134,9 @@ export const ScriptPublishedFulfillmentSchema = Type.Object({
     users:       Type.Optional(Type.Array(Type.String())), // handles, for access 'users'
     code:        Type.Optional(Type.String()), // write-only: the server hashes it into codeHash and drops it
     codeHash:    Type.Optional(Type.String()), // server-owned, never sent to visitors
+    dataset:     Type.Optional(Type.String()), // records only; absent ⇒ the script's name
+    key:         Type.Optional(Type.String()), // records only: the param whose value is the record's key
+    visibility:  Type.Optional(Type.Array(Type.Union(RECORD_VISIBILITIES.map((v) => Type.Literal(v)) as LiteralTuple<typeof RECORD_VISIBILITIES>))),
 })
 
 //// TRANSLATIONS ////

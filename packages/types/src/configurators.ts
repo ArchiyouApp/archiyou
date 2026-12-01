@@ -13,6 +13,7 @@ export const CONFIGURATOR_EVENT_TYPES = [
   'fulfillment.unlocked',
   'fulfillment.downloaded',
   'fulfillment.failed',
+  'record.published',
 ] as const;
 export type ConfiguratorEventType = typeof CONFIGURATOR_EVENT_TYPES[number];
 

@@ -5,3 +5,4 @@ export * from './auth';
 export * from './projects';
 export * from './configurators';
 export * from './signals';
+export * from './records';

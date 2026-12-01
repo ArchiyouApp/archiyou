@@ -33,8 +33,8 @@ import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
 import './user-picker.js';
 
 import { CC_LICENCES, FULFILLMENT_DELIVERIES } from '@archiyou/core/src/ScriptSchema';
-import type { CCLicence, FulfillmentAccess, FulfillmentDelivery, ScriptPublishedFulfillmentData } from '@archiyou/core/src/ScriptSchema';
-import { accessOf } from '@archiyou/core/src/execution/fulfillment';
+import type { CCLicence, FulfillmentAccess, FulfillmentCategory, FulfillmentDelivery, RecordVisibility, ScriptPublishedFulfillmentData } from '@archiyou/core/src/ScriptSchema';
+import { accessOf, isRecord, normalizeDatasetName } from '@archiyou/core/src/execution/fulfillment';
 import type { PublicUser } from '@archiyou/types';
 import type { ScriptData, ScriptMeta } from '@archiyou/core/src/execution/types';
 import type { RunnerScriptExecutionRequest } from '@archiyou/core/src/runner/types';
@@ -155,8 +155,15 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
   @state() private _editIndex: number | null = null; // index being edited, null = new
   @state() private _fName        = '';
   @state() private _fDescription = '';
-  /** A download (files from the Download menu) or a product (an "Order product" button). */
-  @state() private _fCategory: 'download' | 'product' = 'download';
+  /** A download (files from the Download menu), a product (an "Order product" button) or a
+   *  record (a "Publish" button: what the visitor entered goes to a dataset of yours). */
+  @state() private _fCategory: FulfillmentCategory = 'download';
+  /** Record: the dataset's name ('' = the script's name). */
+  @state() private _fDataset     = '';
+  /** Record: the param that tells one visitor's records apart ('' = one record per visitor). */
+  @state() private _fKey         = '';
+  /** Record: what the visitor may choose from, besides private. */
+  @state() private _fVisibility: RecordVisibility[] = ['keeper'];
   @state() private _fDelivery: FulfillmentDelivery = 'anonymous download';
   /** Who can get it, see FULFILLMENT_ACCESS. */
   @state() private _fAccess: FulfillmentAccess = 'anyone';
@@ -355,7 +362,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
     const priceLabel = (f.delivery === 'pay' || product) && f.price ? ` ${f.price}` : '';
     const formats = this._fulfillmentFormats(f);
     const access = accessOf(f);
-    const how = (product ? 'product order' : (f.delivery === 'pay' ? 'pay' : 'download'))
+    const how = (product ? 'product order' : isRecord(f) ? 'record' : (f.delivery === 'pay' ? 'pay' : 'download'))
       + (access === 'anyone' ? '' : ` · ${ACCESS_SHORT_LABELS[access]}`);
     return html`
       <div class="fulfillment-item">
@@ -402,18 +409,23 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
   {
     const pipelines = this._pipelines();
     const product = this._fCategory === 'product';
+    const record = this._fCategory === 'record';
     return html`
       <div class="field">
         <label class="field-label">Type</label>
         <select
           class="mini-select"
-          @change=${(e: Event) => { this._fCategory = (e.target as HTMLSelectElement).value as 'download' | 'product'; }}
+          @change=${(e: Event) => this._setCategory((e.target as HTMLSelectElement).value as FulfillmentCategory)}
         >
-          <option value="download" ?selected=${!product}>Download: visitors get the files</option>
+          <option value="download" ?selected=${!product && !record}>Download: visitors get the files</option>
           <option value="product" ?selected=${product}>Product order: visitors send you an order request</option>
+          <option value="record" ?selected=${record}>Record: visitors publish what they set here to you</option>
         </select>
         ${product
           ? html`<span class="hint">Shows an "Order product" button. An order lands as a request in your Projects, with the configuration and the visitor's contact details.</span>`
+          : nothing}
+        ${record
+          ? html`<span class="hint">Shows a "Publish" button for signed-in visitors. Their param values and the tables below are kept as a record in a dataset of yours, which scripts read with calc.records().</span>`
           : nothing}
       </div>
 
@@ -422,7 +434,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
         <input
           class="text-input"
           type="text"
-          placeholder=${product ? 'e.g. Order this table' : 'e.g. Model, Data, Documents'}
+          placeholder=${product ? 'e.g. Order this table' : record ? 'e.g. Publish times' : 'e.g. Model, Data, Documents'}
           .value=${this._fName}
           @input=${(e: InputEvent) => { this._fName = (e.target as HTMLInputElement).value; this._fError = ''; }}
         />
@@ -454,7 +466,9 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
           </div>`
         : nothing}
 
-      ${product
+      ${record ? this._renderRecordFields() : nothing}
+
+      ${product || record
         ? nothing
         : html`
         <div class="field two-col">
@@ -484,13 +498,15 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
             : nothing}
         </div>`}
 
-      ${this._renderAccessField(product)}
+      ${this._renderAccessField(product, record)}
 
       <div class="field">
         <label class="field-label">Outputs</label>
         <span class="hint">${product
           ? 'What you make for an order: preselected when you send the client a delivery. Optional.'
-          : 'Each output line resolves to downloadable files. Toggle the formats to include.'}</span>
+          : record
+            ? 'The tables kept with the record, next to the param values: choose Tables with format json. Optional.'
+            : 'Each output line resolves to downloadable files. Toggle the formats to include.'}</span>
         <div class="rows">
           ${this._fRows.map((row, i) => this._renderOutputRow(row, i, pipelines))}
         </div>
@@ -503,15 +519,96 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
     `;
   }
 
-  /** "Who can get it": the fulfillment's access, with the users or the code it needs. */
-  private _renderAccessField(product: boolean)
+  /** A record's own fields: the dataset, the key and who may read a record. */
+  private _renderRecordFields()
   {
-    const options = accessOptions(product);
-    const access = options.some(o => o.value === this._fAccess) ? this._fAccess : 'anyone';
-    const emailed = !product && (access === 'email' || access === 'clients');
+    const script = editorScript.get();
+    const own = normalizeDatasetName(script?.name ?? '');
+    const dataset = normalizeDatasetName(this._fDataset) || own;
+    const params = Object.values(script?.params ?? {}).map(p => p.name);
+    const author = script?.author || userState.get().name || 'you';
     return html`
       <div class="field">
-        <label class="field-label">Who can get it</label>
+        <label class="field-label">Dataset</label>
+        <input
+          class="text-input"
+          type="text"
+          placeholder=${own}
+          .value=${this._fDataset}
+          @input=${(e: InputEvent) => { this._fDataset = (e.target as HTMLInputElement).value; }}
+        />
+        <span class="hint">Scripts read it with calc.records('${author}/${dataset}').</span>
+      </div>
+
+      <div class="field">
+        <label class="field-label">One record per visitor and</label>
+        <select
+          class="mini-select"
+          @change=${(e: Event) => { this._fKey = (e.target as HTMLSelectElement).value; }}
+        >
+          <option value="" ?selected=${!this._fKey}>nothing else: one record per visitor</option>
+          ${params.map(name => html`<option value=${name} ?selected=${name === this._fKey}>${name}</option>`)}
+        </select>
+        <span class="hint">Publishing again with the same value of this param replaces the visitor's earlier record.</span>
+      </div>
+
+      <div class="field">
+        <label class="field-label">The visitor chooses who can read it</label>
+        ${([['keeper', 'The visitor and you'], ['public', 'Everyone']] as Array<[RecordVisibility, string]>).map(([value, label]) => html`
+          <label class="check-row">
+            <input
+              type="checkbox"
+              .checked=${this._fVisibility.includes(value)}
+              @change=${(e: Event) => this._toggleVisibility(value, (e.target as HTMLInputElement).checked)}
+            />
+            <span>${label}</span>
+          </label>`)}
+        <span class="hint">"Only the visitor" is always possible.</span>
+      </div>
+    `;
+  }
+
+  private _toggleVisibility(value: RecordVisibility, on: boolean)
+  {
+    this._fVisibility = on
+      ? [...this._fVisibility.filter(v => v !== value), value]
+      : this._fVisibility.filter(v => v !== value);
+  }
+
+  /** Switching type: a record is published by signed-in visitors, and its outputs are tables. */
+  private _setCategory(category: FulfillmentCategory)
+  {
+    this._fCategory = category;
+    this._fError = '';
+    if (category === 'record')
+    {
+      if (!this._accessOptions(false, true).some(o => o.value === this._fAccess)) this._fAccess = 'signed-in';
+      this._fRows = [];
+    }
+    else if (this._fRows.length === 0)
+    {
+      this._fRows = [this._defaultRow()];
+    }
+  }
+
+  /** The access rules a type can have: a record always needs an account, so no "anyone"
+   *  and nothing by email. */
+  private _accessOptions(product: boolean, record: boolean)
+  {
+    return record
+      ? accessOptions(true).filter(o => o.value === 'signed-in' || o.value === 'users' || o.value === 'code')
+      : accessOptions(product);
+  }
+
+  /** "Who can get it": the fulfillment's access, with the users or the code it needs. */
+  private _renderAccessField(product: boolean, record = false)
+  {
+    const options = this._accessOptions(product, record);
+    const access = options.some(o => o.value === this._fAccess) ? this._fAccess : options[0].value;
+    const emailed = !product && !record && (access === 'email' || access === 'clients');
+    return html`
+      <div class="field">
+        <label class="field-label">${record ? 'Who can publish' : 'Who can get it'}</label>
         <select
           class="mini-select"
           @change=${(e: Event) => { this._fAccess = (e.target as HTMLSelectElement).value as FulfillmentAccess; this._fError = ''; }}
@@ -521,7 +618,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
         ${emailed
           ? html`<span class="hint">The files are made on the Archiyou server and emailed to the visitor. That needs this version to be validated by an admin first; until then visitors are told it cannot be sent yet. You see every address in the configurator's events.</span>`
           : nothing}
-        ${access === 'signed-in' || access === 'users' || access === 'code'
+        ${!record && (access === 'signed-in' || access === 'users' || access === 'code')
           ? html`<span class="hint">Checked before the download starts. This keeps it out of casual reach, but the configurator's code itself is public.</span>`
           : nothing}
         ${access === 'users'
@@ -823,6 +920,9 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
   {
     this._editIndex = null;
     this._fCategory = 'download';
+    this._fDataset = '';
+    this._fKey = '';
+    this._fVisibility = ['keeper'];
     this._fName = '';
     this._fDescription = '';
     this._fDelivery = 'anonymous download';
@@ -841,7 +941,10 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
     const f = this._fulfillments[i];
     if (!f) return;
     this._editIndex = i;
-    this._fCategory = f.category === 'product' ? 'product' : 'download';
+    this._fCategory = f.category === 'product' ? 'product' : isRecord(f) ? 'record' : 'download';
+    this._fDataset = f.dataset ?? '';
+    this._fKey = f.key ?? '';
+    this._fVisibility = (f.visibility?.length ? f.visibility : ['keeper' as const]).filter(v => v !== 'private');
     this._fName = f.name ?? '';
     this._fDescription = f.description ?? '';
     // A delivery 'email' published before access existed is access 'email' now
@@ -856,7 +959,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       ...r,
       formats: r.formats.includes(OUTPUT_WILDCARD) ? formatsForGroup(r.category) : r.formats,
     }));
-    this._fRows = rows.length ? rows : [this._defaultRow()];
+    this._fRows = rows.length || isRecord(f) ? rows : [this._defaultRow()];
     this._fError = '';
     this._view = 'fulfillment';
   }
@@ -877,16 +980,28 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
     if (!name) { this._fError = 'Please enter a name for this fulfillment.'; return; }
 
     const product = this._fCategory === 'product';
+    const record = this._fCategory === 'record';
     const exports = rowsToExports(this._fRows);
-    if (exports.length === 0 && !product) { this._fError = 'Add at least one output.'; return; }
+    if (exports.length === 0 && !product && !record) { this._fError = 'Add at least one output.'; return; }
 
-    const access = accessOptions(product).some(o => o.value === this._fAccess) ? this._fAccess : 'anyone';
+    const options = this._accessOptions(product, record);
+    const access = options.some(o => o.value === this._fAccess) ? this._fAccess : options[0].value;
     if (access === 'users' && this._fUsers.length === 0) { this._fError = 'Add the users who can get it.'; return; }
     if (access === 'code' && !this._fCode.trim() && !this._fCodeHash) { this._fError = 'Type the access code.'; return; }
 
     // A download keeps the old shape (no category); a product has no delivery method
     const base: ScriptPublishedFulfillmentData = product
       ? { name, description: this._fDescription.trim() || undefined, category: 'product', exports, price: this._fPrice || 0 }
+      : record
+        ? {
+          name,
+          description: this._fDescription.trim() || undefined,
+          category: 'record',
+          exports,
+          ...(normalizeDatasetName(this._fDataset) ? { dataset: normalizeDatasetName(this._fDataset) } : {}),
+          ...(this._fKey ? { key: this._fKey } : {}),
+          visibility: this._fVisibility,
+        }
       : {
         name,
         description: this._fDescription.trim() || undefined,
@@ -1234,6 +1349,14 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       opacity: 0.85;
     }
     .hint.empty { padding: 4px 0; }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      font-size: var(--text-sm);
+      cursor: pointer;
+    }
 
     .text-input {
       width: 100%;

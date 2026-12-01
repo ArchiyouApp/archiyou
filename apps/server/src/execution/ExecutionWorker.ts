@@ -14,6 +14,7 @@ import type { QueueTaskData, QueueTaskResult, QueueDebugTask, RedisConfig } from
 import { isQueueDebugTask } from './types';
 import { connectToRedis } from './utils';
 import { SheetContent } from './SheetContent';
+import { RecordsContent } from './RecordsContent';
 import { makeDbStore } from '../services/MakeDbStore';
 
 
@@ -99,6 +100,8 @@ export class ExecutionWorker
     /** The Google Sheets runs read, kept in memory as long as the Runner. */
     private sheets = new SheetContent(config.execution.contentTtlMs,
         { fetchTimeoutMs: Math.min(15_000, config.execution.timeoutMs / 2) });
+    /** The datasets runs read with calc.records(): the public records, asked from the API. */
+    private records = new RecordsContent(config.execution.contentTtlMs);
 
     private healthCheckInterval: NodeJS.Timeout | null = null;
 
@@ -279,18 +282,22 @@ export class ExecutionWorker
         const named = await this.sheets.resolve(needs);
         // the snapshot of the product sheet the code reckons with (make.db()), kept on this server
         const db = makeDbStore.resolve(needs);
-        let content = { ...(request.content ?? {}), ...named.content, ...db.content };
-        let problems = [...named.problems, ...db.problems];
+        // and the datasets it reads (calc.records()): their public records, from the API
+        const apiUrl = request.componentLibraryUrl;
+        const sets = await this.records.resolve(needs, apiUrl);
+        let content = { ...(request.content ?? {}), ...named.content, ...db.content, ...sets.content };
+        let problems = [...named.problems, ...db.problems, ...sets.problems];
         let result = await execute(content);
 
         // what the run still stopped for, and was not tried before it
         const tried = new Set(needs.map(n => n.id));
-        const missing = (result.needs?.content ?? []).filter(n => (n.kind === 'google-sheet' || n.kind === 'make-db') && !tried.has(n.id) && !content[`${n.kind}:${n.id}`]);
+        const missing = (result.needs?.content ?? []).filter(n => (n.kind === 'google-sheet' || n.kind === 'make-db' || n.kind === 'records') && !tried.has(n.id) && !content[`${n.kind}:${n.id}`]);
         if (missing.length)
         {
             const sheets = await this.sheets.resolve(missing);
             const dbs = makeDbStore.resolve(missing);
-            const more = { content: { ...sheets.content, ...dbs.content }, problems: [...sheets.problems, ...dbs.problems] };
+            const moreSets = await this.records.resolve(missing, apiUrl);
+            const more = { content: { ...sheets.content, ...dbs.content, ...moreSets.content }, problems: [...sheets.problems, ...dbs.problems, ...moreSets.problems] };
             problems = [...problems, ...more.problems];
             if (Object.keys(more.content).length)
             {

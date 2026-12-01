@@ -418,6 +418,23 @@ export const config = {
     path: process.env.SERVER_MAKEDB_PATH ?? './data/makedb',
   },
 
+  /**
+   * Records (routes/records.ts): what signed-in visitors publish through a configurator's
+   * `record` fulfillment, read by runs as datasets. Publishing is rate limited per IP and a
+   * record's tables are capped in size; reading a dataset is public, so limited too.
+   */
+  records: {
+    rateLimit: {
+      max: Number(process.env.SERVER_RECORD_RATE_LIMIT ?? 30),
+      timeWindow: process.env.SERVER_RECORD_RATE_WINDOW ?? '10 minutes',
+    },
+    readRateLimit: {
+      max: Number(process.env.SERVER_RECORD_READ_RATE_LIMIT ?? 300),
+      timeWindow: process.env.SERVER_RECORD_READ_RATE_WINDOW ?? '10 minutes',
+    },
+    maxDataBytes: Number(process.env.SERVER_RECORD_MAX_DATA_BYTES ?? 256 * 1024),
+  },
+
   thumbnails: {
     path: process.env.SERVER_THUMBNAIL_PATH ?? './data/thumbnails',
     /** Public prefix the files are served under. Relative → same origin as the API. */

@@ -17,7 +17,24 @@ export function scanContentNeeds(code: string): AyContentNeed[]
     const urls = [...code.matchAll(/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/g)].map((m) => m[1]!);
     const ids = [...code.matchAll(/\.open\(\s*(['"`])([A-Za-z0-9_-]{25,80})\1/g)].map((m) => m[2]!);
     const sheets: AyContentNeed[] = [...new Set([...urls, ...ids])].map((id) => ({ kind: 'google-sheet', id, reason: 'open' }));
-    return [...sheets, ...makeDbNeeds(code)];
+    return [...sheets, ...makeDbNeeds(code), ...recordsNeeds(code)];
+}
+
+/** The datasets a script reads: every name written into a calc.records('<keeper>/<dataset>'). */
+export function recordsNeeds(code: string): AyContentNeed[]
+{
+    const names = [...code.matchAll(/\bcalc\.records\(\s*(['"`])([^'"`]+)\1/g)].map((m) => datasetId(m[2]!));
+    return [...new Set(names)].filter((id): id is string => id !== null)
+        .map((id) => ({ kind: 'records', id, reason: 'records' }));
+}
+
+/** A dataset's id as content: '<keeper>/<dataset>', lowercase and without spaces, so the
+ *  name in a script, the one a fulfillment was given and the stored one meet. Null when the
+ *  name is not a keeper and a dataset. */
+export function datasetId(name: string): string | null
+{
+    const [keeper, dataset, ...rest] = String(name ?? '').split('/').map((part) => part.trim().toLowerCase().replace(/\s+/g, '_'));
+    return (keeper && dataset && rest.length === 0) ? `${keeper}/${dataset}` : null;
 }
 
 /** The make database a script reckons with: each version make.db('…') pins, and the latest

@@ -48,7 +48,7 @@ import { scriptRef, sendSignal } from './signals.js';
 
 export {
   accessOf, formatExtension, fulfillmentCategories, fulfillmentExports, fulfillmentFormats,
-  isDownload, isEmailed, isProduct,
+  isDownload, isEmailed, isProduct, isRecord, recordDataset, recordKey, recordVisibilities,
   type FulfillmentExport, type FulfillmentFile,
 } from '@archiyou/core/src/execution/fulfillment';
 

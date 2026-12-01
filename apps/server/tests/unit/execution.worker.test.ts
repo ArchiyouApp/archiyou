@@ -141,3 +141,56 @@ describe('Google Sheets a server-side run reads', () => {
         expect(requests).toHaveLength(0);
     });
 });
+
+describe('datasets a server-side run reads (calc.records())', () => {
+    const dataset = { keeper: 'urbuild', dataset: 'builder_times', revision: 3, records: [{ owner: 'vera', key: 'wall' }] };
+
+    /** A worker with a stand-in Runner, no sheets, and an API that answers with `dataset`. */
+    async function worker(runs: Array<(req: any) => any>, status = 200)
+    {
+        const { RecordsContent } = await import('../../src/execution/RecordsContent');
+        const w: any = new ExecutionWorker();
+        const requests: any[] = [];
+        const asked: string[] = [];
+        w.runner = { execute: vi.fn(async (req: any) => { requests.push(req); return runs[requests.length - 1]!(req); }) };
+        w.sheets = { resolve: vi.fn(async () => ({ content: {}, problems: [] })) };
+        w.records = new RecordsContent(60_000, (async (url: string) =>
+        {
+            asked.push(url);
+            return { ok: status === 200, status, json: async () => ({ success: true, data: dataset }) };
+        }) as never);
+        return { w, requests, asked };
+    }
+
+    it('hands the run the datasets its code names, asked from the API without a token', async () => {
+        const { w, requests, asked } = await worker([() => ({ status: 'success' })]);
+        await w.executeWithContent({ script: { code: "t = calc.records('Urbuild/Builder Times')" }, componentLibraryUrl: 'http://api:4100/' }, { timedOut: false });
+        expect(asked).toEqual(['http://api:4100/datasets/urbuild/builder_times']);
+        const item = requests[0].content['records:urbuild/builder_times'];
+        expect(item).toMatchObject({ kind: 'records', id: 'urbuild/builder_times', version: 'public-3' });
+        expect(JSON.parse(new TextDecoder().decode(item.bytes)).records).toEqual(dataset.records);
+    });
+
+    it('asks once within the time a dataset is kept', async () => {
+        const { w, asked } = await worker([() => ({ status: 'success' }), () => ({ status: 'success' })]);
+        const request = { script: { code: "calc.records('urbuild/builder_times')" }, componentLibraryUrl: 'http://api:4100' };
+        await w.executeWithContent(request, { timedOut: false });
+        await w.executeWithContent(request, { timedOut: false });
+        expect(asked).toHaveLength(1);
+    });
+
+    it('fetches a dataset the run stopped for, and runs again', async () => {
+        const need = { kind: 'records', id: 'urbuild/builder_times', reason: 'records' };
+        const { w, requests } = await worker([() => ({ status: 'error', needs: { content: [need] } }), () => ({ status: 'success' })]);
+        const result = await w.executeWithContent({ script: { code: 'run()' }, componentLibraryUrl: 'http://api:4100' }, { timedOut: false });
+        expect(result.status).toBe('success');
+        expect(Object.keys(requests[1].content)).toEqual(['records:urbuild/builder_times']);
+    });
+
+    it('says why when the API does not answer', async () => {
+        const need = { kind: 'records', id: 'urbuild/builder_times', reason: 'records' };
+        const { w } = await worker([() => ({ status: 'error', needs: { content: [need] }, errors: [] })], 503);
+        const result = await w.executeWithContent({ script: { code: "calc.records('urbuild/builder_times')" }, componentLibraryUrl: 'http://api:4100' }, { timedOut: false });
+        expect(result.errors[0].message).toMatch(/the API answered 503/);
+    });
+});

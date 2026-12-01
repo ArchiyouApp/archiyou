@@ -26,9 +26,10 @@
  */
 
 import { sql } from 'drizzle-orm';
-import { pgTable, text, boolean, integer, timestamp, date, json, jsonb, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
+import { pgTable, text, boolean, integer, serial, timestamp, date, json, jsonb, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
 
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
+import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
 import type { DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType } from '@archiyou/types';
 
 /**
@@ -366,3 +367,42 @@ export const signals = pgTable('signals', {
 ]);
 
 export type SignalRow = typeof signals.$inferSelect;
+
+/**
+ * Records (services/RecordStore): what a signed-in visitor of a configurator published
+ * through a `record` fulfillment — their param values and the tables the run made of them.
+ * A dataset is all records under one (`keeper`, `dataset`): the keeper is the script's author.
+ * Within it there is one current record per `owner` and `key` (a component, for example): the
+ * one with the highest `rev`. Nothing is overwritten: publishing again adds a revision, and
+ * withdrawing adds one that says `withdrawn`. `visibility` (core's RECORD_VISIBILITIES) is the
+ * owner's choice of who reads it. `seq` orders all records, so a dataset's revision is its
+ * highest `seq`. Read by runs through calc.records() (GET /datasets/:keeper/:dataset).
+ */
+export const records = pgTable('records', {
+  id: text('id').primaryKey(),
+  seq: serial('seq').notNull(),
+  keeper: text('keeper').notNull(),
+  dataset: text('dataset').notNull(),
+  owner: text('owner').notNull(),
+  key: text('key').notNull().default(''),
+  rev: integer('rev').notNull(),
+  scriptFileId: text('script_file_id').notNull(),
+  scriptVersionId: text('script_version_id').notNull(),
+  /** The script's semver when the record was made ('1.2.0'). */
+  scriptVersion: text('script_version'),
+  fulfillment: text('fulfillment').notNull(),
+  visibility: text('visibility').$type<RecordVisibility>().notNull(),
+  withdrawn: boolean('withdrawn').notNull().default(false),
+  /** The param values the owner entered. */
+  values: jsonb('values').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  /** The tables of the run, by name: rows as the script made them. */
+  data: jsonb('data').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  validUntil: at('valid_until'),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('records_revision').on(t.keeper, t.dataset, t.owner, t.key, t.rev),
+  index('records_by_dataset').on(t.keeper, t.dataset, t.seq),
+  index('records_by_owner').on(t.owner, t.created),
+]);
+
+export type RecordRow = typeof records.$inferSelect;
