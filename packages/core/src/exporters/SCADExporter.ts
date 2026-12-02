@@ -274,7 +274,7 @@ function polygonOf(shape: any): { text: string; plane: string | null } | null
     {
         const ring = (curve: any): Vec3[] => (curve.tessellate?.() ?? []).map((p: any) => [p.x, p.y, p.z])
         outer = ring(shape)
-        holes = ((shape._holes ?? []) as any[]).map(ring)
+        holes = ((shape.holes?.() ?? []) as any[]).map(ring)
     }
     else return null
 

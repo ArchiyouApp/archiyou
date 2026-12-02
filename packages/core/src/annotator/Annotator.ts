@@ -819,7 +819,7 @@ export class Annotator
             else if(typeof shape.tessellate === 'function') // Curve, including compound ones
             {
                 addPolyline(shape.tessellate(), false); // a closed Curve tessellates back to its start
-                (shape._holes ?? []).forEach(addShape);
+                (shape.holes?.() ?? []).forEach(addShape); // copies of the kernel-owned holes
             }
             else if(typeof shape.vertices === 'function') // Polygon and other face-like Shapes
             {
