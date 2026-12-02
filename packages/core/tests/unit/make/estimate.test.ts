@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { snapshotFromTables, toEnglishSnapshot, type MakeDbSnapshot } from '../../../src/make/db'
 import { cutPlan } from '../../../src/make/products/ProductManager'
 import { Estimate } from '../../../src/make/estimate/Estimate'
@@ -361,5 +362,136 @@ describe('make.estimate() of components', () =>
         expect(result.errors ?? []).toEqual([])
         expect(scope.C).toEqual([expect.stringMatching(/^in a component: shape\.product\('banana'\): 'banana' is no product of the sheet/),
             'make.estimate(): 1 shape(s) have no product and are not reckoned with: shape'])
+    })
+})
+
+describe('make.estimate() with a builder\'s own hours', () =>
+{
+    /** What builders published for the reference wall (calc.records(..., { table: 'times' })):
+     *  Vera prepares twice as slowly, installs faster and assembles (the sheet has no assembly). */
+    const TIMES = `[
+        { owner: 'vera', key: 'timber_frame_wall', phase: 'preparation', hours: 0.45 },
+        { owner: 'vera', key: 'timber_frame_wall', phase: 'installation', hours: 3 },
+        { owner: 'vera', key: 'timber_frame_wall', phase: 'assembly', hours: 2 },
+        { owner: 'vera', key: 'timber_frame_wall', phase: 'material', hours: 99 },
+        { owner: 'otto', key: 'timber_frame_wall', phase: 'installation', hours: 5 },
+    ]`
+    const MASS = `mass = box(1000, 100, 2000).component('timber_frame_wall');`
+    const english = { snapshot: englishSnapshot() }
+
+    it('reckons a component as a mass with the builder\'s hours, at the sheet\'s cost per hour', async () =>
+    {
+        const { result, scope } = await run(`${MASS}
+            est = make.estimate(null, { times: ${TIMES}, builder: 'Vera' });
+            LINE = est.lines()[0]; TIME = est.time(); COST = est.cost(); CHECK = est.check();`, english)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.CHECK).toEqual([])
+        // the representative wall itself (0.2 m3): her hours as she gave them
+        expect([scope.TIME.preparation, scope.TIME.installation, scope.TIME.assembly].map(close)).toEqual([0.45, 3, 2])
+        // preparation: 9 euro for 0.225 h in the sheet, so 18 for 0.45; installation 150 x 3 / 3.75;
+        // assembly: the sheet has none, so her 2 hours at the labour rate of 40
+        expect([scope.LINE.costs.preparation, scope.LINE.costs.installation, scope.LINE.costs.assembly].map(close)).toEqual([18, 120, 80])
+        // material is the sheet's, whatever a row says
+        expect(close(scope.LINE.costs.material)).toBe(30)
+        expect(close(scope.COST.total)).toBe(close(30 * 1.1 + (18 + 120 + 80) * 1.2))
+    })
+
+    it('scales with the size of the mass, and leaves a phase the builder did not say', async () =>
+    {
+        const { scope } = await run(`mass = box(2000, 100, 2000).component('timber_frame_wall');
+            est = make.estimate(null, { times: ${TIMES}, builder: 'otto' }); TIME = est.time();`, english)
+        // twice the representative wall: Otto's 5 hours of installation twice, the sheet's preparation twice
+        expect([scope.TIME.installation, scope.TIME.preparation, scope.TIME.assembly].map(close)).toEqual([10, 0.45, 0])
+    })
+
+    it('scales the work on a component\'s products by the builder\'s hours over the sheet\'s', async () =>
+    {
+        const { scope } = await run(`studs = collection(box(38, 140, 2400), box(38, 140, 2400).move(600)).product('stud', { component: 'timber_frame_wall' });
+            NORM = make.estimate().time(); est = make.estimate(null, { times: ${TIMES}, builder: 'vera' }); TIME = est.time(); COST = est.cost();`, english)
+        // 4 crosscuts: 0.15 h in the sheet; Vera takes twice the sheet's preparation
+        expect(close(scope.NORM.preparation)).toBe(0.15)
+        expect(close(scope.TIME.preparation)).toBe(0.3)
+        expect(close(scope.COST.preparation)).toBe(close(4 * 1.5 * 2 * 1.2))
+        expect(close(scope.COST.material)).toBe(close(4.8 * 2 * 1.1 * 1.1))
+    })
+
+    it('takes the one builder there is, asks which of several, and says when a builder published nothing', async () =>
+    {
+        const one = await run(`${MASS} est = make.estimate(null, { times: ${TIMES}.filter(r => r.owner === 'otto') }); TIME = est.time(); CHECK = est.check();`, english)
+        expect(close(one.scope.TIME.installation)).toBe(5)
+        expect(one.scope.CHECK).toEqual([])
+
+        const several = await run(`${MASS} est = make.estimate(null, { times: ${TIMES} }); TIME = est.time(); CHECK = est.check();`, english)
+        expect(close(several.scope.TIME.installation)).toBe(3.75)
+        expect(several.scope.CHECK.map((i: any) => [i.level, i.message])).toEqual([['error', expect.stringMatching(/the times are of 2 builders \(vera, otto\): say which/)]])
+
+        const nobody = await run(`${MASS} est = make.estimate(null, { times: ${TIMES}, builder: 'nina' }); TIME = est.time(); CHECK = est.check();`, english)
+        expect(close(nobody.scope.TIME.installation)).toBe(3.75)
+        expect(nobody.scope.CHECK.map((i: any) => i.level)).toEqual(['warning'])
+
+        const without = await run(`${MASS} est = make.estimate(null, { builder: 'vera' }); TIME = est.time(); CHECK = est.check();`, english)
+        expect(without.scope.CHECK.map((i: any) => i.message)).toEqual([expect.stringMatching(/give the builders' hours too/)])
+    })
+
+    it('reads the times from records: calc.records() with the table of every record', async () =>
+    {
+        const dataset = { revision: 1, records: [{ owner: 'vera', key: 'timber_frame_wall', rev: 1, version: '1.0.0', visibility: 'public', created: '2026-12-01T10:00:00Z',
+            values: {}, data: { times: [{ phase: 'installation', hours: 3 }] } }] }
+        const r = await new Runner().load()
+        const result: any = await r.execute({
+            script: { code: `${MASS} est = make.estimate(null, { times: calc.records('urbuild/builder_times', { table: 'times' }), builder: 'vera' }); TIME = est.time();` },
+            content: {
+                'make-db:latest': item(englishSnapshot()),
+                'records:urbuild/builder_times': { kind: 'records', id: 'urbuild/builder_times', bytes: new TextEncoder().encode(JSON.stringify(dataset)).buffer, version: '1', via: 'public' },
+            }, outputs: [] } as any)
+        expect(result.errors ?? []).toEqual([])
+        expect(close((r.getScope('default') as any).TIME.installation)).toBe(3)
+    })
+})
+
+describe('builder_times: the script a builder publishes hours with', () =>
+{
+    const SCRIPT = readFileSync(new URL('../../../src/make/products/scripts/builder_times.js', import.meta.url), 'utf8')
+
+    async function form(params: Record<string, unknown>)
+    {
+        const r = await new Runner().load()
+        const result: any = await r.execute({ script: { code: SCRIPT }, params, content: { 'make-db:latest': item(englishSnapshot()) }, outputs: [] } as any)
+        return { result, scope: r.getScope('default') as any }
+    }
+
+    it('shows the norm of the make database when the builder sets nothing', async () =>
+    {
+        const { result, scope } = await form({ COMPONENT: 'timber_frame_wall' })
+        expect(result.errors ?? []).toEqual([])
+        const row = (phase: string) => scope.times.find((r: any) => r.phase === phase)
+        expect(row('preparation')).toMatchObject({ hours: 0.225, 'norm hours': 0.225, cost: 9, own: false })
+        expect(row('installation')).toMatchObject({ hours: 3.75, cost: 150, own: false })
+        expect(row('assembly')).toMatchObject({ hours: 0, cost: 0 })
+        // per m2 of its 2 m2: material 30 +10 %, labour 159 +20 %
+        expect(close(scope.normPrice)).toBe(close((30 * 1.1 + 159 * 1.2) / 2))
+        expect(close(scope.price)).toBe(close(scope.normPrice))
+    })
+
+    it('takes the builder\'s hours, and an estimate with them comes to the same hours and price', async () =>
+    {
+        const { scope } = await form({ COMPONENT: 'timber_frame_wall', ASSEMBLY: 2, INSTALLATION: 3 })
+        const hours = Object.fromEntries(scope.times.map((r: any) => [r.phase, r.hours]))
+        expect(hours).toMatchObject({ preparation: 0.225, assembly: 2, installation: 3 })
+        // assembly at the labour rate (the sheet has none), installation at the sheet's cost per hour
+        expect(close(scope.price)).toBe(close((30 * 1.1 + (9 + 2 * 40 + 150 * 3 / 3.75) * 1.2) / 2))
+
+        // as a record: the rows of her table, with whose and which component in front
+        const times = JSON.stringify(scope.times.map((r: any) => ({ owner: 'vera', key: 'timber_frame_wall', ...r })))
+        const estimate = await run(`mass = box(1000, 100, 2000).component('timber_frame_wall');
+            est = make.estimate(null, { times: ${times}, builder: 'vera' }); TIME = est.time(); COST = est.cost();`, { snapshot: englishSnapshot() })
+        expect([estimate.scope.TIME.preparation, estimate.scope.TIME.assembly, estimate.scope.TIME.installation].map(close)).toEqual([0.225, 2, 3])
+        expect(close(estimate.scope.COST.total / 2)).toBe(close(scope.price))
+    })
+
+    it('says so when the make database has no such component', async () =>
+    {
+        const { result } = await form({ COMPONENT: 'kitchen' })
+        expect(JSON.stringify(result.errors)).toMatch(/has no component 'kitchen'/)
     })
 })

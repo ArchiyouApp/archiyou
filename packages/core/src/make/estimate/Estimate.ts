@@ -32,6 +32,7 @@ import { ProductManager, cutPlan, type ProductCosts, type ProductLine, type Orde
 import { toProduct } from '../catalog/products';
 import { Catalog } from '../catalog/Catalog';
 import type { Table } from '../../calc/Table';
+import type { CostCategory } from '../products/recipes';
 import type { MakeExtras } from '../Make';
 
 /** What by() groups by. 'vorm' is the Dutch for 'form', still taken with a warning. */
@@ -45,6 +46,19 @@ export interface EstimateOptions
     kerf?: number;
     /** Include hidden shapes. Default false: a hidden shape is not part of what is built. */
     hidden?: boolean;
+    /**
+     *  A builder's own hours, laid over the make database's: rows `{ owner, key, phase, hours }`,
+     *  the hours of work per phase a builder takes for the component `key` at its representative
+     *  size. As builders publish them as records:
+     *
+     *      times = calc.records('urbuild/builder_times', { table: 'times' })
+     *      est = make.estimate(null, { times, builder: 'vera' })
+     *
+     *  A Table or its rows. See ProductManager.builderHours() for how they are reckoned.
+     */
+    times?: Table | Array<Record<string, unknown>>;
+    /** Whose rows of `times` to take (their `owner`). Needed when `times` has more than one. */
+    builder?: string;
 }
 
 export interface EstimateLine extends ProductLine
@@ -375,6 +389,8 @@ export class Estimate
         const known = this._cache.get(id);
         if (known) { return known; }
         const pm = new ProductManager(this.modules).fromDb(this.db);
+        const own = this._builderHours();
+        if (own.size) { pm.builderHours(own); }
         this._placed.filter(p => !group || this._keyOf(p, group.key) === group.value).forEach(p =>
         {
             try
@@ -399,6 +415,44 @@ export class Estimate
         this._cache.set(id, pm);
         return pm;
     }
+
+    /** The builder's hours of `options.times`, per component and phase: the rows of the one
+     *  builder asked for. Problems are said once (the first engine), as errors. */
+    private _builderHours(): Map<string, Partial<Record<CostCategory, number>>>
+    {
+        if (this._own) { return this._own; }
+        this._own = new Map();
+        const { times, builder } = this.options;
+        if (!times)
+        {
+            if (builder) { this._issue('error', 'make.estimate()', `builder '${builder}': give the builders' hours too, { times: calc.records('<author>/<dataset>', { table: 'times' }) }`); }
+            return this._own;
+        }
+        const rows = (Array.isArray(times) ? times : (times as Table).toData()) as Array<Record<string, unknown>>;
+        const owners = [...new Set(rows.map(r => text(r.owner).toLowerCase()).filter(Boolean))];
+        const who = builder ? text(builder).toLowerCase() : (owners.length === 1 ? owners[0] : null);
+        if (!who)
+        {
+            if (owners.length > 1) { this._issue('error', 'make.estimate()', `the times are of ${owners.length} builders (${owners.join(', ')}): say which, { builder: '${owners[0]}' }`); }
+            return this._own;
+        }
+        if (!owners.includes(who))
+        {
+            this._issue('warning', 'make.estimate()', `builder '${who}' published no times${owners.length ? `; there are times of ${owners.join(', ')}` : ''}: the make database's hours are used`);
+            return this._own;
+        }
+        rows.filter(r => text(r.owner).toLowerCase() === who).forEach(r =>
+        {
+            const component = this._english(text(r.key), ['component'], 'make.estimate() times');
+            const phase = text(r.phase) as CostCategory;
+            const hours = Number(r.hours);
+            if (!component || phase === 'material' || !(CATEGORIES as ReadonlyArray<string>).includes(phase) || !Number.isFinite(hours) || hours < 0) { return; }
+            this._own!.set(component, { ...(this._own!.get(component) ?? {}), [phase]: hours });
+        });
+        return this._own;
+    }
+
+    private _own: Map<string, Partial<Record<CostCategory, number>>> | null = null;
 
     /** The screws make.fasten() drew: one per head, by product and component */
     private _fastenings(pm: ProductManager, group: { key: EstimateKey, value: string } | null): void

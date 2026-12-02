@@ -57,7 +57,7 @@ import type { MakeDb } from '../db';
 import { english, englishQuantities, outputsToEnglish, renamedNote, rowsToEnglish, settingName, tableName, toEnglish } from '../db/english';
 import type { VocabularyKind } from '../db/vocabulary';
 import { offerPageData, renderOfferHtml, type OfferPageOptions, type OfferSource } from './offer-html';
-import { combineRows, materialPrice, mergeRecipes, overRecipe, quantityOfUnit, readComponents, readRecipes, type ComponentSpec, type ComponentSpecProduct, type RecipeStep } from './recipes';
+import { combineRows, materialPrice, mergeRecipes, overRecipe, quantityOfUnit, readComponents, readRecipes, type ComponentSpec, type ComponentSpecProduct, type CostCategory, type RecipeStep } from './recipes';
 import { toProduct, partQuantities, productLabel,
     type Product, type ProductMeasure, type ProductRow, type ProductQuantities } from '../catalog/products';
 
@@ -482,6 +482,11 @@ export class ProductManager
     private _hours: Array<ProductCosts> | null = null;
     /** Hours paid per hour of an operation's time: the sheet's settings.labor_factor (fromDb()) */
     private _labourFactor = 1;
+    /** What an hour of work costs: the sheet's settings.rate_labor (fromDb()) */
+    private _labourRate = 0;
+    /** A builder's own hours: per component, the hours by phase for the component at its
+     *  representative size (builderHours()). Laid over the sheet's in compute(). */
+    private _builderHours = new Map<string, Partial<Record<CostCategory, number>>>();
     /** Per line of the last compute(), whose recipe gave its labour. */
     private _labour: Array<string | null> | null = null;
     /** The sheet's outputs, for the components' prices and the margins. */
@@ -616,6 +621,30 @@ export class ProductManager
         };
         this.fromWorkbook(wb);
         this._labourFactor = Number(db.setting('settings.labor_factor')) || 1;
+        this._labourRate = Number(db.setting('settings.rate_labor')) || 0;
+        return this;
+    }
+
+    /**
+     *  Lay a builder's own hours over the sheet's: per component, the hours of work by phase
+     *  the builder takes for that component at its representative size (what a builder
+     *  publishes for a reference component). compute() then reckons that component with them:
+     *
+     *   - a component as a mass (shape.component()) takes the builder's hours for a phase
+     *     instead of the sheet's, at the sheet's cost per hour of that phase (or the labour
+     *     rate where the sheet has no work in that phase);
+     *   - a product or operation in that component has the work of its recipe scaled by the
+     *     builder's hours over the sheet's for that phase, so the component modelled in
+     *     detail at its representative size comes to the builder's hours. A phase the sheet
+     *     has no work in cannot be shared out over products and is left as it is.
+     *
+     *  Material is never touched. A phase the builder did not say keeps the sheet's hours.
+     */
+    builderHours(hours: Map<string, Partial<Record<CostCategory, number>>>): this
+    {
+        this._builderHours = new Map(hours);
+        this._costs = null;
+        this._hours = null;
         return this;
     }
 
@@ -865,17 +894,27 @@ export class ProductManager
             QUANTITY_KEYS.forEach(k => { q[k] += entry.quantities[k] ?? 0; });
         });
 
+        // a builder's hours for a phase of a component, over the sheet's: 1 when the builder said
+        // none (or the sheet has no work there to scale)
+        const builderFactor = (component: string, phase: string): number =>
+        {
+            const own = this._builderHours.get(component)?.[phase as CostCategory];
+            const norm = data.blocks.get(component)?.hours?.[phase as CostCategory] ?? 0;
+            return (own === undefined || phase === 'material' || !(norm > 0)) ? 1 : own / norm;
+        };
+
         const priced = lines.map(line =>
         {
             const costs = zeroCosts();
             const hours = zeroCosts();
             const sources = new Set<string>();
-            // amount: units of work of the operation
-            const work = (operation: string, phase: string, amount: number) =>
+            // amount: units of work of the operation, in `component` ('' when in none)
+            const work = (operation: string, phase: string, amount: number, component = '') =>
             {
                 if (!(CATEGORIES as ReadonlyArray<string>).includes(phase)) { return; }
-                costs[phase as typeof CATEGORIES[number]] += amount * this._rate(operation);
-                hours[phase as typeof CATEGORIES[number]] += amount * this._hoursPer(operation);
+                const share = amount * builderFactor(component, phase);
+                costs[phase as typeof CATEGORIES[number]] += share * this._rate(operation);
+                hours[phase as typeof CATEGORIES[number]] += share * this._hoursPer(operation);
             };
 
             if (line.kind === 'product')
@@ -889,16 +928,20 @@ export class ProductManager
                     const recipe = this._recipe(product, block, data);
                     if (!recipe) { noRecipe.add(line.id); return; }
                     sources.add(recipe.source);
-                    recipe.steps.forEach(step => work(step.operation, step.phase, step.factor * q[step.per]));
+                    recipe.steps.forEach(step => work(step.operation, step.phase, step.factor * q[step.per], block));
                 });
             }
             else if (line.kind === 'operation')
             {
                 const operation = this._operations.find(o => o.name === line.id)!;
                 const key = quantityOfUnit(operation['work unit']);
-                const amount = key ? line[key] + (key === 'length' ? line.cut_length : 0) : 0;
                 if (!this._rate(line.id)) { noPrice.add(line.id); }
-                work(line.id, String(operation.phase ?? '').trim(), amount);
+                // per component it was added in, so a builder's hours for that component count
+                contexts.get(line.id)!.forEach((q, block) =>
+                {
+                    const amount = key ? q[key] + (key === 'length' ? q.cut_length : 0) : 0;
+                    work(line.id, String(operation.phase ?? '').trim(), amount, block);
+                });
             }
             else
             {
@@ -907,7 +950,19 @@ export class ProductManager
                 // priced per m3 when it has a volume, else per its own unit
                 const scale = !block ? 0 : line.volume ? line.volume / block.volume : (key ? line[key] : 0) / block.size;
                 if (!block || !Number.isFinite(scale)) { noPrice.add(line.id); }
-                else { CATEGORIES.forEach(k => { costs[k] = block.costs[k] * scale; hours[k] = (block.hours?.[k] ?? 0) * scale; }); }
+                else
+                {
+                    const own = this._builderHours.get(line.id);
+                    CATEGORIES.forEach(k =>
+                    {
+                        const norm = block.hours?.[k] ?? 0;
+                        const said = (k === 'material') ? undefined : own?.[k];
+                        if (said === undefined) { costs[k] = block.costs[k] * scale; hours[k] = norm * scale; return; }
+                        // the builder's hours, at the sheet's cost per hour of this phase
+                        hours[k] = said * scale;
+                        costs[k] = (norm > 0 ? block.costs[k] * said / norm : said * this._labourRate) * scale;
+                    });
+                }
             }
             costs.total = CATEGORIES.reduce((sum, k) => sum + costs[k], 0);
             hours.total = CATEGORIES.reduce((sum, k) => sum + hours[k], 0);

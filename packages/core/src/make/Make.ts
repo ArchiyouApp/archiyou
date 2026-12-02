@@ -19,6 +19,7 @@ import { roundTo } from '../utils';
 
 import { collectParts, partSource } from '../modeler/parts';
 import { ProductManager } from './products/ProductManager';
+import type { ComponentSpec } from './products/recipes';
 import { Offer } from './offer/Offer';
 import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
@@ -2634,6 +2635,26 @@ export class Make
         const db = this.db(version);
         if (!this._catalogs.has(db.version)) { this._catalogs.set(db.version, new Catalog(db)); }
         return this._catalogs.get(db.version)!;
+    }
+
+    private _components = new Map<string, Array<ComponentSpec>>();
+
+    /**
+     *  The representative components of the make database, in the sheet's order: per component
+     *  its id, `unit` and representative `size`, `info` (name, group, building part) and the
+     *  `costs` (excluding margins) and `hours` of the representative component by phase.
+     *
+     *      wall = make.components().find(c => c.id === 'timber_frame_wall')
+     *      wall.hours.assembly        // hours of assembly for its 8.1 m2
+     */
+    components(version: string = 'latest'): Array<ComponentSpec>
+    {
+        const db = this.db(version);
+        if (!this._components.has(db.version))
+        {
+            this._components.set(db.version, [...new ProductManager(() => this.archiyou).fromDb(db).componentSpecs().values()]);
+        }
+        return this._components.get(db.version)!;
     }
 
     /**
