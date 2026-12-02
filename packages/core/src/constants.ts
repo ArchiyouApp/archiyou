@@ -37,7 +37,7 @@ export const MODELER_METHODS_INTO_GLOBAL = [
  *  types them with the kernel-neutral AnyKernelShape; the editor's autocomplete, the API
  *  reference (scripts/generate-api.ts) and so the docs site need the concrete class.
  *  Keep in step with the return types in src/modeler/Modeler.ts. Factories that throw in
- *  mesh mode (cone, spiral, helix, basePlane) are deliberately absent. */
+ *  mesh mode (cone, spiral, basePlane) are deliberately absent. */
 export const FACTORY_RETURN_TYPES: Record<string, string> = {
     // 3D shapes
     box:          'Solid',
@@ -53,6 +53,7 @@ export const FACTORY_RETURN_TYPES: Record<string, string> = {
     rect:         'Curve',
     rectBetween:  'Curve',
     circle:       'Curve',
+    helix:        'Curve',
     // planar faces
     plane:        'Polygon',
     planeBetween: 'Polygon',

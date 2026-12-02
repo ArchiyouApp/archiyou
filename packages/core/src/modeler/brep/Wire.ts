@@ -1223,10 +1223,13 @@ export class Wire extends Shape
     }
 
     /** Sweep a profile Wire or Face ( see Face.ts implementation: splitting inner and outerwires) along a path to create a Shell or Solid  
+     *  The profile is carried rigidly (WithContact = false), so it need not stand perpendicular to the path.
+     *  @param up  A fixed direction every frame is built from (OCC's binormal mode). Give the axis of a
+     *             helix path to keep a thread profile in its axial plane. Left out: corrected Frenet.
      *  TODO: holes in profile from Face
     */
-    @checkInput(['LinearShape',['Boolean', WIRE_SWEEPED_SOLID],[Boolean, WIRE_SWEEPED_AUTOROTATE],['Alignment', null]],['auto','auto','auto','auto'])
-    _sweeped(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:Alignment):IFace|Shell|Solid
+    @checkInput(['LinearShape',['Boolean', WIRE_SWEEPED_SOLID],[Boolean, WIRE_SWEEPED_AUTOROTATE],['Alignment', null],['PointLike', null]],['auto','auto','auto','auto','Vector'])
+    _sweeped(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:Alignment, up?:PointLike):IFace|Shell|Solid
     {
         // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_offset_a_p_i___make_pipe_shell.html
         let holes = []; // TODO: holes
@@ -1247,18 +1250,12 @@ export class Wire extends Shape
         {
             let builder = new this._oc.BRepOffsetAPI_MakePipeShell(pathWire._ocShape);
 
-            /* NOTES
-
-                All these modes don't really seem to work:
-
-                builder.SetMode_1(true) // IsFrenet
-                builder.SetMode_2( new this._oc.gp_Ax2_3(new Vector(50,0,0)._toOcPoint(), new Vector(1,0,0)._toOcDir()));
-                builder.SetMode_3( new Vector(0,1,1)._toOcDir() );
-                builder.SetMode_4(profileWire._ocShape) // AuxiliarySpine, 	CurvilinearEquivalence, KeepContact
-                builder.SetMode_5(pathWire._ocShape, false, this._oc.BRepFill_TypeOfContact.BRepFill_NoContact) // AuxiliarySpine, 	CurvilinearEquivalence, KeepContact ==> Crash
-
-                builder.SetDiscreteMode() // does not do anything
-            */
+            // Frenet (SetMode_1(true)) and binormal (SetMode_3) both work on a helix; the default
+            // (corrected Frenet) lets the profile twist along it. The other modes are untested.
+            if(up)
+            {
+                builder.SetMode_3((up as Vector)._toOcDir());
+            }
 
             /* What do the corners look like: 
                     - BRepBuilderAPI_Transformed = Profile remains the same location 
@@ -1296,10 +1293,10 @@ export class Wire extends Shape
 
 
     /** Sweep a profile Wire or Face ( see Face.ts implementation: splitting inner and outerwires) along a path to create a Shell or Solid  */
-    @checkInput(['LinearShape',['Boolean', WIRE_SWEEPED_SOLID],[Boolean, WIRE_SWEEPED_AUTOROTATE],['Alignment', null]],['auto','auto','auto','auto'])
-    sweep(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:Alignment):IFace|Shell|Solid
+    @checkInput(['LinearShape',['Boolean', WIRE_SWEEPED_SOLID],[Boolean, WIRE_SWEEPED_AUTOROTATE],['Alignment', null],['PointLike', null]],['auto','auto','auto','auto','Vector'])
+    sweep(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:Alignment, up?:PointLike):IFace|Shell|Solid
     {
-        let sweepedShape = this._sweeped(path,solid,autoRotate);
+        let sweepedShape = this._sweeped(path, solid, autoRotate, alignToPath, up);
         this.replaceShape(sweepedShape);
         return sweepedShape;
     }

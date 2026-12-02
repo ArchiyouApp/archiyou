@@ -63,7 +63,7 @@ describe('Modeler — brep mode', () =>
             expect((m.plane(100, 50) as any).type).toBe('Face')
         })
 
-        it('helix() and spiral() are brep-only and build Wires', () =>
+        it('helix() and spiral() build Wires', () =>
         {
             expect((m.helix(20, 100, 720) as any).type).toBe('Wire')
             expect((m.spiral(10, 40, 720) as any).type).toBe('Wire')
@@ -73,7 +73,55 @@ describe('Modeler — brep mode', () =>
         {
             const mesh = new Modeler('mesh')
             expect(() => mesh.cone()).toThrow(/only available in brep mode/)
-            expect(() => mesh.helix()).toThrow(/only available in brep mode/)
+            expect(() => mesh.spiral()).toThrow(/only available in brep mode/)
+        })
+    })
+
+    describe('sweep along a helix', () =>
+    {
+        const tooth = (mm: Modeler) => (mm as any).polyline([4.1, 0, -0.7], [5, 0, 0], [4.1, 0, 0.7], [4.1, 0, -0.7])
+        // Pappus with an axial profile: area 0.63 at radius 4.4, ten turns
+        const exact = 0.63 * 2 * Math.PI * 4.4 * 10
+
+        it('with up = the axis gives a valid thread whose profile stays axial', () =>
+        {
+            const thread = tooth(m).sweep(m.helix(5, 15, 3600), true, false, null, [0, 0, 1]) as any
+            expect(thread.type).toBe('Solid')
+            expect(thread.valid()).toBe(true)
+            expect(thread.volume()).toBeCloseTo(exact, 1)
+            expect(thread.bbox().minZ()).toBeCloseTo(-0.7, 3)
+            expect(thread.bbox().maxZ()).toBeCloseTo(15.7, 3)
+        })
+
+        it('without up the profile twists along the helix (why up exists)', () =>
+        {
+            const thread = tooth(m).sweep(m.helix(5, 15, 3600), true, false) as any
+            expect(Math.abs(thread.volume() - exact)).toBeGreaterThan(10)
+        })
+
+        it('alignToPath reaches the sweep', () =>
+        {
+            const square = (m as any).polyline([10, 10, 0], [12, 10, 0], [12, 12, 0], [10, 12, 0], [10, 10, 0])
+            const swept = square.sweep(m.line([0, 0, 0], [0, 0, 5]), true, false, 'center') as any
+            expect(swept.bbox().center().distance([0, 0, 2.5])).toBeLessThan(1e-6)
+        })
+
+        it('starts and ends where the mesh helix does, about any axis and on a cone', () =>
+        {
+            const mesh = new Modeler('mesh')
+            const cases: Array<[number, number, number, number[], number[], boolean, number?]> = [
+                [5, 15, 3600, [0, 0, 0], [0, 0, 1], false],
+                [2, 4, 270, [1, 1, 1], [1, 0, 0], false],
+                [3, 6, 450, [0, 0, 0], [1, 2, 3], true],
+                [5, 15, 720, [0, 0, 0], [0, 0, 1], false, 10],
+            ]
+            cases.forEach(c =>
+            {
+                const b = (m.helix as any)(...c)
+                const h = (mesh.helix as any)(...c)
+                expect(b.start().distance(h.start().toArray())).toBeLessThan(1e-6)
+                expect(b.end().distance(h.end().toArray())).toBeLessThan(1e-6)
+            })
         })
     })
 

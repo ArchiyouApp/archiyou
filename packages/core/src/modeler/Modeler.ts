@@ -237,7 +237,7 @@ export class Modeler
         return shape;
     }
 
-    /** Guard for primitives only the brep kernel provides (spiral, helix, cone, basePlane). */
+    /** Guard for primitives only the brep kernel provides (spiral, cone, basePlane). */
     private _requireBrep(method: string): void
     {
         if (this._mode !== 'brep')
@@ -588,13 +588,20 @@ export class Modeler
         return this._adopt(new (this._brep().Wire)().makeSpiral(firstRadius, secondRadius, angle, lefthand))
     }
 
-    /** Makes a Helix. brep only — meshup has no helix primitive yet. */
+    /** Makes a Helix about `direction` through `pivot`: `radius`, rising `height` over `angle`
+     *  degrees (right hand, or left with `lefthand`). With `coneSemiAngle` (degrees) it runs on a
+     *  cone and ends `height·cos α` high. Sweep a thread profile along it with
+     *  `profile.sweep(helix, true, false, null, direction)` to keep the profile axial.
+     *  brep: an exact curve; mesh: a 3D polyline through the same points. */
     helix(radius: number = 50, height: number = 100, angle: number = 360, pivot?: PointLike,
           direction?: PointLike, lefthand: boolean = false, coneSemiAngle?: number): AnyKernelShape
     {
-        this._requireBrep('helix');
-        return this._adopt(new (this._brep().Wire)().makeHelix(
-            radius, height, angle, pivot as any, direction as any, lefthand, coneSemiAngle))
+        if (this._mode === 'brep')
+        {
+            return this._adopt(new (this._brep().Wire)().makeHelix(
+                radius, height, angle, pivot as any, direction as any, lefthand, coneSemiAngle))
+        }
+        return this._adopt(meshup.Curve.Helix(radius, height, angle, pivot, direction, lefthand, coneSemiAngle))
     }
 
     //// CLOSED 2D SHAPES ////

@@ -11,6 +11,8 @@ simplestep                 40 solids    36 procedural  90%    4 baked   0 unreco
                           4 × cutoffBy() kept one piece of a side that fell apart
 slidercabinet              18 solids    18 procedural 100%    0 baked   0 unrecorded
 strawwall                  48 solids    48 procedural 100%    0 baked   0 unrecorded
+threadedrod                 3 solids     0 procedural   0%    1 baked   2 unrecorded
+                          1 × tool was not recorded
 timberfloor                10 solids    10 procedural 100%    0 baked   0 unrecorded
 timberwall                 16 solids    16 procedural 100%    0 baked   0 unrecorded
 timberwallopenings         40 solids    31 procedural  78%    9 baked   0 unrecorded
@@ -21,4 +23,4 @@ ur_house_sketch            26 solids    24 procedural  92%    1 baked   1 unreco
                           1 × extrude of a surface with # faces
 workbench                  23 solids    23 procedural 100%    0 baked   0 unrecorded
 
-corpus                    347 solids   325 procedural  94%
+corpus                    350 solids   325 procedural  93%

@@ -37,6 +37,7 @@ slidercabinet        success    32   18    18   18    0     14      0
                              … 11 more only on mesh
 strawwall            success    56   55    55   55    0      1      0  
                              only mesh: Scene/studgrid/gridline [Curve]
+threadedrod          success     5    5     5    5    0      0      0  
 timberfloor          success    11   11    11   11    0      0      0  
 timberwall           error     709    2     2    2    0    707      0  
                              brep: Make: the make module (walls, boarding, part lists, sheet packing) is only available in mesh mode — it builds 
@@ -53,7 +54,7 @@ timberwallopenings   error      56    0     0    0    0     56      0
 tomy                 success    13   13    13    6    7      0      0  Scene/cuts/flatLeg: bbox.width mesh=102.1603 brep=100.498
                              off: Scene/cuts/layFlatFaceTop mesh=[868.9199,-313.1557,-1.6838,970.0539,302.9829,0] brep=[869.751,-302.985,-99.504,969.264,312.886,-99.504] (bbox.width,bbox.height,bbox.min.x,bbox.max.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z,bbox.diagonal)
                              off: Scene/cuts/cutBackPlane mesh=[870.5727,292.81,-99.49,971.0801,313.1557,0] brep=[869.755,293.084,-99.504,970.249,312.886,0] (bbox.depth,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.diagonal)
-                             off: Scene/cuts/cutBackPrimaryLine mesh=[870.5727,292.81,-0.0141,970.0539,302.9829,1.73e-18] brep=[869.755,302.985,-99.504,969.264,312.886,-99.504] (bbox.depth,bbox.height,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z)
+                             off: Scene/cuts/cutBackPrimaryLine mesh=[870.5727,292.81,-0.0141,970.0539,302.9829,3.47e-18] brep=[869.755,302.985,-99.504,969.264,312.886,-99.504] (bbox.depth,bbox.height,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z)
                              … 3 more off
 ur_house_sketch      success    53   53    51   50    1      2      2  Scene/walls/wallsCombined: volume mesh=12486011371.1993 brep=12975763250
                              only mesh: Scene/roof/Solid [Solid]
@@ -62,4 +63,4 @@ ur_house_sketch      success    53   53    51   50    1      2      2  Scene/wal
                              only brep: Scene/walls/Wire:Planar [Wire]
 workbench            success    24   24    24   24    0      0      0  
 
-corpus: 13/17 scripts run on brep, 346 shapes matched, 25 off, 840 on one kernel only
+corpus: 14/18 scripts run on brep, 351 shapes matched, 25 off, 840 on one kernel only

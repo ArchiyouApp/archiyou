@@ -2347,13 +2347,13 @@ export class Shape
     }
 
     /** Create a new Shape by sweeping a the Shape's Wire representation through a Wire Path */
-    @checkInput([ 'LinearShape', [Boolean,SHAPE_SWEEP_DEFAULT_SOLID ], [Boolean, SHAPE_SWEEP_DEFAULT_AUTOROTATE],[String, null]], ['Wire', Boolean, Boolean, String ] )
-    _sweeped(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:string):Face|Shell|Solid 
+    @checkInput([ 'LinearShape', [Boolean,SHAPE_SWEEP_DEFAULT_SOLID ], [Boolean, SHAPE_SWEEP_DEFAULT_AUTOROTATE],[String, null],['PointLike', null]], ['Wire', Boolean, Boolean, String, 'Vector' ] )
+    _sweeped(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:string, up?:PointLike):Face|Shell|Solid 
     {
         // TODO: add holes
         path = path as Wire;
         let sweepWire = this._toWire(); // works on Edge, Face...
-        return sweepWire._sweeped(path, solid, autoRotate, alignToPath);        
+        return sweepWire._sweeped(path, solid, autoRotate, alignToPath, up);        
     }
 
 
@@ -4634,10 +4634,10 @@ export class Shape
         written against either kernel now call the same thing. */
 
     /** Sweep this Shape along a path in place. */
-    @checkInput(['LinearShape', ['Boolean', null], ['Boolean', null], [String, null]], ['auto','auto','auto','auto'])
-    sweep(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:string):AnyShape
+    @checkInput(['LinearShape', ['Boolean', null], ['Boolean', null], [String, null], ['PointLike', null]], ['auto','auto','auto','auto','auto'])
+    sweep(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:string, up?:PointLike):AnyShape
     {
-        const newShape = this._sweeped(path, solid, autoRotate, alignToPath);
+        const newShape = this._sweeped(path, solid, autoRotate, alignToPath, up);
         this.replaceShape(newShape);
         return newShape;
     }
