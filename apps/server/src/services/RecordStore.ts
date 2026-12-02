@@ -18,7 +18,7 @@
 
 import { and, desc, eq, max, sql } from 'drizzle-orm';
 
-import type { DatasetData, RecordData } from '@archiyou/types';
+import type { DatasetData, RecordData, RecordSummary } from '@archiyou/types';
 import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
 import { uuid4 } from '@archiyou/core/src/utils';
 
@@ -121,8 +121,32 @@ export class RecordStore
     }));
   }
 
+  /** The current record of every owner and key of a dataset, withdrawn ones too, for the
+   *  operator: who published what and when. Not the values: a private record stays its owner's. */
+  async overview(keeper: string, dataset: string): Promise<RecordSummary[]>
+  {
+    return (await this.latest(keeper, dataset)).map((r) => ({
+      id: r.id,
+      owner: r.owner,
+      key: r.key,
+      rev: r.rev,
+      version: r.scriptVersion,
+      fulfillment: r.fulfillment,
+      visibility: r.visibility,
+      withdrawn: r.withdrawn,
+      tables: Object.keys(r.data ?? {}),
+      created: r.created.toISOString(),
+    }));
+  }
+
   /** The current, not withdrawn record of every (owner, key) of a dataset. */
   private async current(keeper: string, dataset: string): Promise<RecordRow[]>
+  {
+    return (await this.latest(keeper, dataset)).filter((r) => !r.withdrawn);
+  }
+
+  /** The newest revision of every (owner, key) of a dataset, in the order they came. */
+  private async latest(keeper: string, dataset: string): Promise<RecordRow[]>
   {
     const rows = await db.select().from(records)
       .where(and(eq(records.keeper, keeper.toLowerCase()), eq(records.dataset, dataset)))
@@ -133,7 +157,7 @@ export class RecordStore
       const id = `${row.owner}\u0000${row.key}`;
       return found.has(id) ? found : found.set(id, row);
     }, new Map<string, RecordRow>());
-    return [...latest.values()].filter((r) => !r.withdrawn).sort((a, b) => a.seq - b.seq);
+    return [...latest.values()].sort((a, b) => a.seq - b.seq);
   }
 
   private async currentOf(keeper: string, dataset: string, owner: string, key: string): Promise<RecordRow | null>

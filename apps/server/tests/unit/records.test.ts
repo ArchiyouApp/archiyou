@@ -83,10 +83,17 @@ beforeAll(async () =>
     catch { reply.code(401).send({ success: false, error: 'Unauthorized' }); }
   });
   app.decorate('requireVerified', async () => {});
+  app.decorate('requireAdmin', async (request: FastifyRequest, reply: FastifyReply) =>
+  {
+    try { await request.jwtVerify(); }
+    catch { return reply.code(401).send({ success: false, error: 'Unauthorized' }); }
+    if (request.user.sub !== 'root') reply.code(403).send({ success: false, error: 'Admin only', code: 'not_admin' });
+  });
   const { setupErrorHandling } = await import('../../src/plugin');
   setupErrorHandling(app);
   await app.register((await import('../../src/routes/records')).registerRecordRoutes);
   await app.register((await import('../../src/routes/scripts')).registerScriptRoutes);
+  await app.register((await import('../../src/routes/admin')).registerAdminRoutes);
   await app.ready();
 });
 
@@ -215,5 +222,28 @@ describe('withdrawing a record', () =>
     const back: RecordData = (await publish('vera')).json().data;
     expect(back).toMatchObject({ key: 'wall', rev: 4 });
     expect((await dataset()).records.some((r) => r.owner === 'vera' && r.key === 'wall')).toBe(true);
+  });
+});
+
+describe('/admin/records', () =>
+{
+  it('is for operators', async () =>
+  {
+    expect((await app.inject({ method: 'GET', url: '/admin/records' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/admin/records', headers: auth('maker') })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/admin/records/maker/builder_times', headers: auth('vera') })).statusCode).toBe(403);
+  });
+
+  it('lists the datasets, and of one who published what, without what it says', async () =>
+  {
+    const datasets = (await app.inject({ method: 'GET', url: '/admin/records', headers: auth('root') })).json().data;
+    expect(datasets.find((d: any) => d.dataset === 'builder_times')).toMatchObject({ keeper: 'maker', owners: 2 });
+
+    const rows = (await app.inject({ method: 'GET', url: '/admin/records/maker/builder_times', headers: auth('root') })).json().data;
+    const roof = rows.find((r: any) => r.owner === 'vera' && r.key === 'roof');
+    // Vera's private record is listed, its values and rows are not
+    expect(roof).toMatchObject({ visibility: 'private', withdrawn: false, version: '1.0.0', tables: ['times'] });
+    expect(roof.values).toBeUndefined();
+    expect(roof.data).toBeUndefined();
   });
 });

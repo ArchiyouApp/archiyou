@@ -72,3 +72,21 @@ export interface DatasetSummary
   /** ISO */
   updated: string | null;
 }
+
+/** One current record in the operator's view of a dataset (GET /admin/records/:keeper/:dataset):
+ *  who published what and when, not what it says. */
+export interface RecordSummary
+{
+  id: string;
+  owner: string;
+  key: string;
+  rev: number;
+  version: string | null;
+  fulfillment: string;
+  visibility: RecordVisibilityName;
+  withdrawn: boolean;
+  /** The names of the tables it holds. */
+  tables: string[];
+  /** ISO */
+  created: string;
+}

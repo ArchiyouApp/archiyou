@@ -9,6 +9,8 @@
  *   DELETE /admin/feedback/:id
  *   GET  /admin/signals                    what went wrong, per problem (?range, ?q, ?type, ?source,
  *                                          ?severity, ?sort, ?limit, ?offset)
+ *   GET  /admin/records                    every dataset: its size and when it last changed
+ *   GET  /admin/records/:keeper/:dataset   who published what and when (not the values)
  *
  * Its one power is `published.validated`, which clears a specific published version to
  * run SERVER-SIDE — unsandboxed, in the execution worker's Node process, for callers who
@@ -31,6 +33,7 @@ import { Type } from 'typebox';
 
 import { scriptStore } from '../services/ScriptStore';
 import { feedbackStore, type FeedbackSort } from '../services/FeedbackStore';
+import { recordStore } from '../services/RecordStore';
 import { signalStore } from '../signals/SignalStore';
 import {
   SIGNAL_RANGES, SIGNAL_SEVERITIES, SIGNAL_SORTS, SIGNAL_SOURCES, SIGNAL_TYPES,
@@ -193,6 +196,14 @@ export async function registerAdminRoutes(fastify: FastifyInstance): Promise<voi
     const list = await signalStore.list({ ...filter, q: query.q?.slice(0, 200), limit, offset });
     return { success: true, limit, offset, data: list };
   });
+
+  /** Records (routes/records.ts): the datasets there are. */
+  fastify.get('/admin/records', adminOnly, async () => ({ success: true, data: await recordStore.datasets() }));
+
+  /** One dataset: the current record of every owner and key, without what it says. A record
+   *  an owner kept private is not the operator's to read here. */
+  fastify.get<{ Params: { keeper: string; dataset: string } }>('/admin/records/:keeper/:dataset', adminOnly, async (request) =>
+    ({ success: true, data: await recordStore.overview(request.params.keeper, request.params.dataset) }));
 
   fastify.put<{ Params: { id: string } }>('/admin/feedback/:id/starred', adminOnly, async (request) => {
     const { starred } = parse(SetStarredSchema, request.body);

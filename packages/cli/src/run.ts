@@ -15,6 +15,7 @@ import { Resvg } from '@resvg/resvg-js';
 
 import { type Args, DATA, columns, fail, out, paramValues, quiet, round, userPath } from './common';
 import { suggestNames } from './lookup';
+import { type PublishSpec, apiBase, parsePublish, publishRecord, recordFulfillment, recordsContent, recordTablePaths, tablesOf } from './records';
 
 //// TYPES ////
 
@@ -69,6 +70,8 @@ interface RunOptions
     modules: Array<string>;  // directories with script modules, for $module()
     makedb?: string;         // a snapshot of the make database (makedb-<version>.json), for make.db()
     components?: Array<string>; // folders whose .js files are the components $component('./name') finds
+    api?: string;            // the Archiyou server: the datasets of calc.records(), and --publish
+    publish?: PublishSpec;   // publish the run as a record through this record fulfillment
     verbose: boolean;
 }
 
@@ -92,6 +95,8 @@ interface RunResult
     files: Record<string, string>;
     clashes?: Array<Clash>;
     check?: CheckResult;
+    /** --publish: the record the server made of the run */
+    published?: { dataset: string; owner: string; key: string; rev: number; visibility: string; tables: Array<string> };
     overlays?: Array<OverlayResult>;
     expect?: { size: Vec3; ok: boolean };
 }
@@ -278,6 +283,9 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     const name = basename(o.file, extname(o.file));
     linkComponents(r, [...(o.components ?? []), dirname(o.file)].reverse());
     const started = performance.now();
+    // --publish: the record fulfillment and its tables, asked of the run with the rest
+    const record = o.publish ? recordFulfillment(o.stored, o.publish.fulfillment) : null;
+    const tables = record ? recordTablePaths(record) : [];
     const execute = (content: Record<string, any>) => quiet(o.verbose, () => r.execute({
         kernel: o.kernel,
         script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code },
@@ -285,18 +293,21 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         modules: catalog,
         content,
         outputs: o.outDir
-            ? ['default/model/glb', 'default/metrics/*/json', ...o.pipelines.flatMap(p => p.formats.map(f => pipelinePath(p.name, f)))]
-            : ['default/metrics/*/json'],
+            ? ['default/model/glb', 'default/metrics/*/json', ...o.pipelines.flatMap(p => p.formats.map(f => pipelinePath(p.name, f))), ...tables]
+            : ['default/metrics/*/json', ...tables],
         messages: ['user', 'warn'],
     }));
     // The public Google Sheets the script reads, as the server does: those its code names before
     // the run, and when it still stops for one (named some other way), that one and the run again
-    let content = { ...await publicSheets(core.scanContentNeeds(o.code).filter((n: any) => n.kind === 'google-sheet').map((n: any) => n.id)), ...makeDbContent(o.makedb) };
+    // and the datasets of calc.records(), from the server given with --api
+    const ids = (needs: Array<any>, kind: string) => needs.filter((n: any) => n.kind === kind).map((n: any) => n.id as string);
+    const named = core.scanContentNeeds(o.code);
+    let content = { ...await publicSheets(ids(named, 'google-sheet')), ...await recordsContent(o.api, ids(named, 'records')), ...makeDbContent(o.makedb) };
     let res: any = await execute(content);
-    const missing = (res.needs?.content ?? []).filter((n: any) => n.kind === 'google-sheet' && !content[`google-sheet:${n.id}`]).map((n: any) => n.id);
+    const missing = (res.needs?.content ?? []).filter((n: any) => !content[`${n.kind}:${n.id}`]);
     if (missing.length)
     {
-        const more = await publicSheets(missing);
+        const more = { ...await publicSheets(ids(missing, 'google-sheet')), ...await recordsContent(o.api, ids(missing, 'records')) };
         if (Object.keys(more).length)
         {
             content = { ...content, ...more };
@@ -308,6 +319,13 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     if (res.status !== 'success')
     {
         const e = res.errors?.[0] ?? {};
+        // a dataset the run still misses: say where it would come from
+        const dataset = (res.needs?.content ?? []).find((n: any) => n.kind === 'records' && !content[`records:${n.id}`]);
+        if (dataset)
+        {
+            const why = o.api ? `the server ${o.api} did not give it` : 'give the server it is on with --api <url> (or ARCHIYOU_API)';
+            return { ...base, ok: false, units: 'mm', error: { message: `calc.records('${dataset.id}'): ${why}`, excerpt: [] } };
+        }
         return { ...base, ok: false, units: 'mm', error: { line: e.lineStart, message: errorMessage(e.message), excerpt: excerpt(o.code, e.lineStart) } };
     }
 
@@ -337,6 +355,17 @@ async function runOnce(o: RunOptions): Promise<RunResult>
             .flatMap(op => Object.values(op.output ?? {}) as Array<any>)
             .map(m => [m.label ?? m.name, { value: m.data, unit: m.options?.unit }])),
     };
+
+    if (record && o.publish)
+    {
+        const values = Object.fromEntries(result.params.map(p => [p.name, p.value]));
+        const data = tablesOf(outputs);
+        const missing = tables.map(path => path.split('/')[2]).filter(name => !name.includes('*') && !(name in data));
+        if (missing.length) { throw new Error(`--publish: the run made no table ${missing.map(n => `'${n}'`).join(', ')}, which the fulfillment "${record.name}" keeps`); }
+        const made = await publishRecord(o.api, o.stored as Record<string, any>, record, o.publish.visibility, values, data);
+        const dataset = String(record.dataset?.trim() || o.stored?.name || name).trim().toLowerCase().replace(/\s+/g, '_');
+        result.published = { dataset: `${String(o.stored?.author ?? '').toLowerCase()}/${dataset}`, owner: made.owner, key: made.key, rev: made.rev, visibility: made.visibility, tables: Object.keys(data) };
+    }
 
     if (o.outDir)
     {
@@ -853,6 +882,7 @@ function printRun(r: RunResult, allParts: boolean): void
     Object.entries(r.metrics).forEach(([name, m]) => out(`metric ${name}: ${fmtValue(m.value)}${m.unit ? ' ' + m.unit : ''}`));
     printChecks(r);
     if (Object.keys(r.files).length > 0) { out(`files ${Object.values(r.files).join('  ')}`); }
+    if (r.published) { out(`published ${r.published.dataset}: ${r.published.owner}${r.published.key ? ` / ${r.published.key}` : ''}, revision ${r.published.rev}, ${r.published.visibility}${r.published.tables.length ? `, tables ${r.published.tables.join(', ')}` : ''}`); }
 }
 
 function printChecks(r: RunResult): void
@@ -923,6 +953,8 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
         outDir,
         modules: moduleDirs(args),
         makedb: args.values.makedb?.[0] ? userPath(args.values.makedb[0]) : undefined,
+        api: apiBase(args),
+        publish: parsePublish(args.values.publish?.[0]),
         components: (args.values.components ?? []).map(userPath),
         verbose: args.bools.has('verbose'),
     };

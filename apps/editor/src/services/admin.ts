@@ -12,7 +12,9 @@
 
 import type { ScriptData } from '@archiyou/core/src/execution/types';
 
-import type { AdminSignalList, SignalRange, SignalSeverity, SignalSort, SignalSource, SignalType } from '@archiyou/types';
+import type {
+  AdminSignalList, DatasetSummary, RecordSummary, SignalRange, SignalSeverity, SignalSort, SignalSource, SignalType,
+} from '@archiyou/types';
 
 import { api } from './api.js';
 
@@ -169,4 +171,18 @@ export async function fetchAdminSignals(filter: AdminSignalFilter = {}): Promise
   const res = await api.get<Envelope<AdminSignalList>>(`/admin/signals${query ? `?${query}` : ''}`);
   if (!res.data) throw new Error(res.error ?? 'The server did not return the signals.');
   return res.data;
+}
+
+//// RECORDS ////
+
+/** Every dataset there is (server: GET /admin/records). */
+export async function fetchAdminDatasets(): Promise<DatasetSummary[]>
+{
+  return (await api.get<Envelope<DatasetSummary[]>>('/admin/records')).data ?? [];
+}
+
+/** One dataset: who published what and when, not what it says. */
+export async function fetchAdminDataset(keeper: string, dataset: string): Promise<RecordSummary[]>
+{
+  return (await api.get<Envelope<RecordSummary[]>>(`/admin/records/${encodeURIComponent(keeper)}/${encodeURIComponent(dataset)}`)).data ?? [];
 }

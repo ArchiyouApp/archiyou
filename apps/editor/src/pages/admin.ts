@@ -22,6 +22,7 @@ import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import '@awesome.me/webawesome/dist/components/tab-group/tab-group.js';
 import '@archiyou/ui/admin/admin-configurators.js';
 import '@archiyou/ui/admin/admin-feedback.js';
+import '@archiyou/ui/admin/admin-records.js';
 import '@archiyou/ui/admin/admin-signals.js';
 
 import { userState } from '../state/workspace';
@@ -104,6 +105,13 @@ export class PageAdmin extends SignalWatcher(LitElement)
         label: msg('Signals'),
         lede: msg('What went wrong: failed runs and outputs in configurators, crashes of the app, server errors. One row per problem, counted.'),
         render: () => html`<admin-signals></admin-signals>`,
+      },
+      {
+        id: 'records',
+        icon: 'database',
+        label: msg('Records'),
+        lede: msg('What signed-in visitors published through a configurator, per dataset: who, about what and when. What a record says is its owner’s to share, so it is not shown here.'),
+        render: () => html`<admin-records></admin-records>`,
       },
     ];
   }
