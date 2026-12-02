@@ -32,8 +32,10 @@
 	#                  account (apps/editor/src/services/secret-manager.ts)
 	#   sheets.googleapis.com     writing a script's inputs into a copy of a sheet the
 	#                  user made from the editor (cloudcalc's copy(), same file)
+	#   frame-src      the sandbox: the page scripts of other people run on, in a hidden
+	#                  frame (the sandbox site below; VITE_SANDBOX_ORIGIN in the build)
 	# Vendoring those three CDNs would let script-src/font-src drop to 'self'.
-	Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://www.gstatic.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://www.gstatic.com https://docs.google.com https://*.googleusercontent.com https://oauth2.googleapis.com https://www.googleapis.com https://sheets.googleapis.com; frame-ancestors {args[0]}; base-uri 'self'; object-src 'none'"
+	Content-Security-Policy "default-src 'self'; frame-src 'self' {$SANDBOX_ORIGIN:'self'}; script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://www.gstatic.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://www.gstatic.com https://docs.google.com https://*.googleusercontent.com https://oauth2.googleapis.com https://www.googleapis.com https://sheets.googleapis.com; frame-ancestors {args[0]}; base-uri 'self'; object-src 'none'"
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -117,3 +119,42 @@ next.archiyou.com {
 	}
 }
 
+# ─────────────────────────────────────────────────────────────────────────────
+# The sandbox: where scripts of other people run (plans/SAFE_EXEC.md).
+#
+# A second origin that serves the sandbox page and the build's static files and nothing
+# else: no API, no proxy, no login. Its policy lets the page run code and load its own
+# files, and make no request anywhere else; what a run has to fetch it asks the editor
+# (apps/editor/src/sandbox/bridge.ts). Any site may frame it: a configurator is embedded
+# on other sites and every page above the frame has to be allowed. It has nothing to
+# protect.
+#
+# To switch it on: point DNS for the name at this host, uncomment the block and set
+# SANDBOX_ORIGIN=https://run.next.archiyou.com in .env. docker-compose.yml hands it to
+# Caddy (the editor's frame-src above) and to the editor build (VITE_SANDBOX_ORIGIN).
+# Until then scripts of other people run in the editor's own worker, without the
+# visitor's login.
+#
+# A subdomain is a different origin, which is what keeps the login out of reach. A name
+# under another registered domain would also put the sandbox in a process of its own in
+# every browser; moving there later changes these names and nothing else.
+# ─────────────────────────────────────────────────────────────────────────────
+# run.next.archiyou.com {
+# 	encode zstd gzip
+#
+# 	@sandbox path /sandbox.html /assets/*
+# 	handle @sandbox {
+# 		root * /srv/app
+# 		file_server
+# 	}
+# 	handle {
+# 		respond 404
+# 	}
+#
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+# 		X-Content-Type-Options "nosniff"
+# 		Referrer-Policy "no-referrer"
+# 		Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; frame-ancestors *; base-uri 'none'; form-action 'none'"
+# 	}
+# }

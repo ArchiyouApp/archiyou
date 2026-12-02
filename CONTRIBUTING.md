@@ -67,8 +67,8 @@ why in the body; if you fixed a bug, say what the wrong behaviour was.
 ## Things to know before touching certain areas
 
 **Script execution.** `packages/core/src/runner/Runner.ts` compiles user scripts
-with `new AsyncFunction`. In the browser that is contained by the Web Worker
-boundary; on the server it is not. Anything that moves script-derived code or
+with `new AsyncFunction`. In the browser a script of someone else is contained by
+the sandbox origin (`apps/editor/src/sandbox`); on the server it is not contained. Anything that moves script-derived code or
 data toward the main thread, or that widens what the server will execute, is a
 security change — please flag it explicitly in the PR. See
 [SECURITY.md](SECURITY.md).

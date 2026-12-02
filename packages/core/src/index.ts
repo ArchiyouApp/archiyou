@@ -22,6 +22,8 @@ export { RunnerWorker, ArchiyouCoreLoadError } from './runner/worker/RunnerWorke
 export type { RunOptions, RunnerWorkerOptions } from './runner/worker/RunnerWorker';
 export { getOutput, unwrapOutput } from './runner/worker/output';
 export type { OutputData } from './runner/worker/output';
+export type { RunnerBridge, BridgeFetchRequest, BridgeFetchResponse } from './runner/bridge';
+export { validateResult, ResultRejected } from './execution/ResultValidator';
 
 // Parameter sweeps: the GLBs of a run per frame merged into one animated GLB
 export { mergeParamFrameGlbs } from './GLTFBuilder';

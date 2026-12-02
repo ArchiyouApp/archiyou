@@ -1,10 +1,68 @@
 /** Rebuild a script function the viewer got as source text (a handle's mapping, a dimension's
  *  remap), with the values the script passed along (`vars`) as its variables. The function
- *  runs outside the script: detachFunction() in core made sure it needs nothing else. */
+ *  runs outside the script: detachFunction() in core made sure it needs nothing else.
+ *
+ *  This is `new Function` on source a script wrote. Call it only where that script may
+ *  run: through callScriptFunction(), never directly from a page. */
 export function rebuildFunction<T = (...args: any[]) => any>(src: string, vars?: Record<string, any> | null): T
 {
   const names = Object.keys(vars ?? {});
   return new Function(...names, `return (${src});`)(...names.map(name => vars![name])) as T;
+}
+
+//// CALLING A SCRIPT FUNCTION ////
+
+/** One call of a script function, as plain data so it can be made elsewhere. */
+export interface ScriptFunctionCall
+{
+  src: string;
+  vars?: Record<string, any> | null;
+  /** The arguments, plain data only */
+  args: any[];
+  /** Index of the argument that is a handle drag (HandleDrag in core). Its `position`
+   *  goes along as a list and is a function again where the call is made. */
+  handleArg?: number;
+}
+
+/** What a call gave: what it returned, and its arguments as it left them (a map function
+ *  may change the value it is given instead of returning one). */
+export interface ScriptFunctionOutcome
+{
+  returned: any;
+  args: any[];
+}
+
+/** Makes a call somewhere a script's code may run. Rejects when it cannot or the function throws. */
+export type ScriptFunctionEvaluator = (call: ScriptFunctionCall) => Promise<ScriptFunctionOutcome>;
+
+/** Make the call right here. For the place that is allowed to: the user's own script on
+ *  the page, or the sandbox (see apps/editor/src/sandbox). */
+export function runScriptFunctionHere(call: ScriptFunctionCall): ScriptFunctionOutcome
+{
+  const args = call.args.map((arg, i) =>
+  {
+    if (i !== call.handleArg || !arg || !Array.isArray(arg.position)) return arg;
+    const position = arg.position as number[];
+    return { ...arg, position: () => [...position] };
+  });
+  const returned = rebuildFunction(call.src, call.vars)(...args);
+  const left = args.map((arg, i) => (i === call.handleArg) ? call.args[i] : arg);
+  return { returned, args: left };
+}
+
+let evaluator: ScriptFunctionEvaluator = async (call) => runScriptFunctionHere(call);
+
+/** Decide where script functions are called. The editor points this at its sandbox for
+ *  scripts of other people; left alone, calls are made on the page. */
+export function setScriptFunctionEvaluator(next: ScriptFunctionEvaluator): void
+{
+  evaluator = next;
+}
+
+/** Call a script function the viewer got as source text. */
+export function callScriptFunction(call: ScriptFunctionCall): Promise<ScriptFunctionOutcome>
+{
+  return evaluator(call);
 }
 
 /** What a map FUNCTION's result means. An object or list value may be changed in place,

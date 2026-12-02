@@ -23,8 +23,27 @@ The script Runner compiles user script source with `new AsyncFunction`
 (`packages/core/src/runner/Runner.ts`). There is no `vm`, no isolate, and no
 separate process.
 
-- **In the browser** this runs inside a Web Worker. That worker cannot reach
-  `document` or `localStorage`, which is the boundary the editor relies on.
+- **In the browser** this runs inside a Web Worker. What that is worth depends on whose
+  script it is:
+  - *Your own script* runs in a worker of the editor's origin, with your login token in
+    its request (it needs it for gated modules). It is your code.
+  - *Someone else's script* (a published configurator, a shared link) never gets the
+    token. When the instance has a sandbox origin (`SANDBOX_ORIGIN`, see the sandbox site
+    in the `Caddyfile`) it runs in a worker on that origin, in a hidden frame: a page
+    with no login whose Content-Security-Policy lets no request leave. What the run has
+    to fetch it asks the editor, which allows reading shared components, the asset proxy
+    and module bundles and nothing else (`apps/editor/src/sandbox/bridge.ts`). Its result
+    is checked before use, and the functions it leaves for the viewer (handle mappings)
+    are called in the sandbox too.
+  - *Without a sandbox origin* someone else's script runs in the editor's own worker,
+    still without the token, and its viewer functions are not called at all. A worker
+    cannot read `localStorage`, but it can make requests to the editor's origin as an
+    anonymous visitor. Set a sandbox origin on any instance that shows scripts of people
+    you do not trust.
+
+  `pnpm -C apps/editor test:escape` runs scripts that try to get out, in a real browser.
+  The sandbox does not hide anything from a script that it is given: its own code and
+  the parameter values of the run can be sent out through the asset proxy.
 - **On the server** there is no such boundary. A script executed by the worker
   process gets full Node capability: `fs`, `child_process`, network,
   `process.env`.

@@ -25,8 +25,12 @@ import type { ViewerLabelsOverlay, OverlayLabel, OverlayLabelPos, DimensionParam
 import { handleDefFromData } from './gltf-handles.js';
 import type { HandleDef } from './gltf-handles.js';
 import type { ManagedHandlesData } from '@archiyou/core/src/interaction/types';
-import { mapFunctionResult, parseParamRef, rebuildFunction, snapClampChanged } from './handle-param.js';
+import { callScriptFunction, mapFunctionResult, parseParamRef, snapClampChanged } from './handle-param.js';
 import type { HandleDrag } from '@archiyou/core/src/interaction/types';
+
+/** A handle drag as plain data: `position` is a list here, and the function a script
+ *  expects where its function is called (runScriptFunctionHere). */
+type HandleDragData = Omit<HandleDrag, 'position'> & { position: [number, number, number] };
 import type { ParamEntryRef } from '@archiyou/editor/src/state/types';
 import './viewer-handles-overlay.js';
 import type { ViewerHandlesOverlay, HandleOverlay, HandleOverlayPos, HandleDragEventDetail } from './viewer-handles-overlay.js';
@@ -2638,7 +2642,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
    *  against its JSON schema, and only commit it on success — silent
    *  drops on invalid input per the design (mid-typing values can fail
    *  min/multipleOf, that's fine). */
-  private _onDimParamChange = (e: Event) =>
+  private _onDimParamChange = async (e: Event) =>
   {
     const detail = (e as CustomEvent<DimensionParamChangeDetail>).detail;
     if (!detail?.param) return;
@@ -2656,7 +2660,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     // The dimension is measured in model units; the param need not be (a model in
     // mm dimensioning a param in cm). The script's remap bridges the two.
     let next = detail.remapSrc
-      ? this._applyDimRemap(detail.remapSrc, detail.remapVars, coerced, param)
+      ? await this._applyDimRemap(detail.remapSrc, detail.remapVars, coerced, param)
       : coerced;
     if (next === undefined) return;
 
@@ -2693,31 +2697,21 @@ export class ModelViewer extends SignalWatcher(LitElement)
     scheduleExecution();
   }
 
-  /** Rebuild the script's remap function from source and map the edited dimension
-   *  value to a parameter value. The function crossed the worker boundary as text,
-   *  so it only ever sees its own arguments — `(value, currentParamValue)`.
-   *  Returns undefined when it can't be rebuilt or throws (the edit is then dropped). */
-  private _applyDimRemap(src: string, vars: Record<string, any> | null | undefined, value: unknown, param: any): unknown
+  /** Map the edited dimension value to a parameter value with the script's remap function.
+   *  The function crossed the worker boundary as text, so it only ever sees its own
+   *  arguments — `(value, currentParamValue)` — and it is called where the script may run
+   *  (callScriptFunction), not here.
+   *  Returns undefined when it can't be called or throws (the edit is then dropped). */
+  private async _applyDimRemap(src: string, vars: Record<string, any> | null | undefined, value: unknown, param: any): Promise<unknown>
   {
-    let fn: ((v: unknown, current: unknown) => unknown) | null = null;
     try
     {
-      fn = rebuildFunction(src, vars);
+      const { returned } = await callScriptFunction({ src, vars, args: [value, this._paramValueOf(param)] });
+      return returned;
     }
     catch (err)
     {
-      console.error(`Dimension remap function for param "${param.name}" could not be reconstructed:`, err);
-      return undefined;
-    }
-
-    try
-    {
-      const out = fn!(value, this._paramValueOf(param));
-      return out === undefined ? undefined : out;
-    }
-    catch (err)
-    {
-      console.error(`Dimension remap function for param "${param.name}" threw:`, err);
+      console.error(`Dimension remap function for param "${param.name}" failed:`, err);
       return undefined;
     }
   }
@@ -3585,7 +3579,9 @@ export class ModelViewer extends SignalWatcher(LitElement)
     const [maxU, maxV] = is2D ? handle.rangeMax as [number, number] : [handle.rangeMax as number, 0];
     const fraction = (value: number, min: number, max: number) => (max === min) ? 0 : (value - min) / (max - min);
     const position: [number, number, number] = [handle.anchorLocal.x, handle.anchorLocal.y, handle.anchorLocal.z];
-    const handleObj: HandleDrag = {
+    // Plain data: the functions are called elsewhere (callScriptFunction), where
+    // `position` becomes the function a script expects
+    const handleObj: HandleDragData = {
       u:        handle.anchorLocal.dot(handle.plane.uAxis),
       v:        handle.anchorLocal.dot(handle.plane.vAxis),
       du:       moved.dot(handle.plane.uAxis),
@@ -3593,7 +3589,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
       tu:       fraction(uClamped, minU, maxU),
       tv:       is2D ? fraction(vClamped, minV, maxV) : 0,
       range:    [handle.rangeMin, handle.rangeMax],
-      position: () => [...position],
+      position,
     };
 
     const { paramMin, paramMax } = await import('@archiyou/editor/src/state/types')
@@ -3603,25 +3599,18 @@ export class ModelViewer extends SignalWatcher(LitElement)
     // ── Multi-param path (.params(fn)) ────────────────────────────────────────
     if (handle.paramsFnSrc)
     {
-      let fn: ((params: Record<string, any>, handle: HandleDrag) => void) | null = null;
-      try
-      {
-        fn = rebuildFunction(handle.paramsFnSrc, handle.fnVars);
-      }
-      catch (err)
-      {
-        console.error(`Handle params function could not be reconstructed:`, err);
-        return;
-      }
-
       // Build snapshot of all current param values: { PARAM_NAME: value, ... }
       const allParams = scriptParams.get();
       const before: Record<string, any> = {};
       for (const p of allParams) before[p.name] = paramValue(p);
-      const paramsObj = structuredClone(before);
 
-      try { fn!(paramsObj, handleObj); }
-      catch (err) { console.error(`Handle params function threw:`, err); return; }
+      let paramsObj: Record<string, any>;
+      try
+      {
+        const outcome = await callScriptFunction({ src: handle.paramsFnSrc, vars: handle.fnVars, args: [structuredClone(before), handleObj], handleArg: 1 });
+        paramsObj = outcome.args[0] ?? {};
+      }
+      catch (err) { console.error(`Handle params function failed:`, err); return; }
 
       // Apply each key that was mutated
       const changed: Record<string, any> = {};
@@ -3658,7 +3647,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     // are written property-by-property against their own sub-schema.
     if (ref.index !== null || param.type === 'object')
     {
-      this._applyHandleObjectParam(handle, ref, param, handleObj, paramValue);
+      await this._applyHandleObjectParam(handle, ref, param, handleObj, paramValue);
       return;
     }
 
@@ -3667,26 +3656,14 @@ export class ModelViewer extends SignalWatcher(LitElement)
     if (handle.paramFnSrc)
     {
       // Explicit map function
-      let fn: ((param: any, handle: HandleDrag) => any) | null = null;
       try
       {
-        fn = rebuildFunction(handle.paramFnSrc, handle.fnVars);
+        const outcome = await callScriptFunction({ src: handle.paramFnSrc, vars: handle.fnVars, args: [structuredClone(paramValue(param)), handleObj], handleArg: 1 });
+        next = mapFunctionResult(outcome.args[0], outcome.returned);
       }
       catch (err)
       {
-        console.error(`Handle map function could not be reconstructed:`, err);
-        return;
-      }
-
-      const currentVal = paramValue(param);
-      const copy = structuredClone(currentVal);
-      try
-      {
-        next = mapFunctionResult(copy, fn!(copy, handleObj));
-      }
-      catch (err)
-      {
-        console.error(`Handle map function threw:`, err);
+        console.error(`Handle map function failed:`, err);
         return;
       }
     }
@@ -3738,13 +3715,13 @@ export class ModelViewer extends SignalWatcher(LitElement)
    *  the mapped properties change, each snapped and clamped against its own sub-schema
    *  first. ScriptParam.validateValue() checks the value as a whole, so an unsnapped `left`
    *  would fail the write and the drag would look broken. */
-  private _applyHandleObjectParam(
+  private async _applyHandleObjectParam(
     handle: HandleDef,
     ref: { name: string; index: number | null },
     param: any,
-    handleObj: HandleDrag,
+    handleObj: HandleDragData,
     paramValue: (p: any) => any,
-  ): void
+  ): Promise<void>
   {
     const indexed = ref.index !== null;
 
@@ -3778,17 +3755,15 @@ export class ModelViewer extends SignalWatcher(LitElement)
 
     // Run like the scalar paramFnSrc path: the function changes the copy it is given or
     // returns a new object (see mapFunctionResult)
-    const fn = this._reconstructParamFn(handle.paramFnSrc, handle.fnVars, handle.id);
-    if (!fn) return;
-    const copy = structuredClone(before);
     let next: Record<string, any>;
     try
     {
-      next = snapClampChanged(before, mapFunctionResult(copy, fn(copy, handleObj)), objectSchema);
+      const outcome = await callScriptFunction({ src: handle.paramFnSrc, vars: handle.fnVars, args: [structuredClone(before), handleObj], handleArg: 1 });
+      next = snapClampChanged(before, mapFunctionResult(outcome.args[0], outcome.returned), objectSchema);
     }
     catch (err)
     {
-      console.error(`Handle "${handle.id}": map function threw:`, err);
+      console.error(`Handle "${handle.id}": map function failed:`, err);
       return;
     }
 
@@ -3807,21 +3782,6 @@ export class ModelViewer extends SignalWatcher(LitElement)
     // plus a full CAD run), so a second drag started before the re-run lands would otherwise
     // measure its delta from the stale origin and add it on top of the value already written.
     handle.plane.origin.copy(handle.anchorLocal);
-  }
-
-  /** Rebuild a map function from its serialized source, as the scalar paramFnSrc path does.
-   *  Script-derived code on the main thread — see CONTRIBUTING.md. */
-  private _reconstructParamFn(src: string, vars: Record<string, any> | null | undefined, handleId: string): ((param: any, handle: HandleDrag) => any) | null
-  {
-    try
-    {
-      return rebuildFunction(src, vars);
-    }
-    catch (err)
-    {
-      console.error(`Handle "${handleId}": map function could not be reconstructed:`, err);
-      return null;
-    }
   }
 
   /** Shared tail for single-param path: prechecks → validate → commit. */

@@ -33,6 +33,7 @@ import type { Script } from '../../Script';
 import type { ModelMode, ModelUnits } from '../../modeler/types';
 import type { ConsoleMessageType } from '../../console/types';
 import type { ParamFramesData, ParamFramesReport } from '../../animator/frames';
+import type { RunnerBridge } from '../bridge';
 import { getOutput, type OutputData } from './output';
 
 /** Default output requested when a caller doesn't specify one. */
@@ -63,6 +64,7 @@ export interface RunnerWorkerOptions
 {
   kernel?: ModelMode;                    // default 'mesh'
   createWorker?: () => Worker;           // override worker creation for custom bundlers/tests
+  bridge?: RunnerBridge;                 // makes the worker hermetic: what it cannot fetch itself it asks here (see ../bridge.ts)
 }
 
 export class ArchiyouCoreLoadError extends Error
@@ -115,6 +117,7 @@ export class RunnerWorker
 {
   private readonly _kernel: ModelMode;
   private readonly _createWorker: () => Worker;
+  private readonly _bridge?: RunnerBridge;
 
   private _worker?: Worker;
   private _proxy?: Comlink.Remote<ArchiyouCoreApi>;
@@ -123,6 +126,7 @@ export class RunnerWorker
   constructor(opts: RunnerWorkerOptions = {})
   {
     this._kernel = opts.kernel ?? 'mesh';
+    this._bridge = opts.bridge;
     this._createWorker = opts.createWorker
       ?? (() => new Worker(new URL('./runner.worker.ts', import.meta.url), { type: 'module' }));
   }
@@ -159,7 +163,7 @@ export class RunnerWorker
 
       try
       {
-        await proxy.init();
+        await proxy.init(this._bridge ? Comlink.proxy(this._bridge) : undefined);
       }
       catch (err)
       {

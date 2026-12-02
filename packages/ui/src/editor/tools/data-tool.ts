@@ -13,6 +13,8 @@ import type { ComputedFooterRow, CellStyle, TableStyle } from '@archiyou/core/sr
 import { formatNumber } from '@archiyou/core/src/calc/numfmt';
 import { cellStyleOf } from '@archiyou/core/src/calc/style';
 
+import { inertPage } from '../../utils/inert-page.js';
+
 type DataRow = Record<string, any>;
 /** A table of the run: the model's ('default') or the picked pipeline's */
 type TableData = { pipeline: string; name: string; rows: DataRow[]; footer: ComputedFooterRow[]; style?: TableStyle };
@@ -279,7 +281,7 @@ export class EditorDataTool extends SignalWatcher(LitElement)
         const why = result?.errors?.[0]?.message ?? 'the run gave no page';
         throw new Error(why);
       }
-      const url = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
+      const url = URL.createObjectURL(new Blob([inertPage(page)], { type: 'text/html;charset=utf-8' }));
       tab.location.href = url;
       // the tab has loaded it by then; it keeps the page when the address is revoked
       setTimeout(() => URL.revokeObjectURL(url), 60_000);

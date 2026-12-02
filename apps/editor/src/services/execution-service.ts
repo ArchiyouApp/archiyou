@@ -34,10 +34,18 @@
  * runs again. Keys are only ever used for the user's own script (secret-manager.ts),
  * and the worker is replaced when a run's ownership differs from the last one's, so
  * nothing one script was given lingers for another.
+ *
+ * TRUST (plans/SAFE_EXEC.md). A script that is not the user's own runs without their
+ * login token and, when the build has a sandbox origin, in a worker on that origin
+ * (src/sandbox): a page with no login whose CSP lets no request leave. What it has to
+ * fetch it asks the editor (sandbox/bridge.ts), its result is checked before use, and
+ * the functions it left for the viewer (handle mappings) are called in the sandbox too.
  */
 
 import { signal } from '@lit-labs/signals';
 import type { RunnerWorker as RunnerWorkerType, ParamFramesData, ParamFramesReport } from '@archiyou/core';
+import { validateResult } from '@archiyou/core/src/execution/ResultValidator';
+import { runScriptFunctionHere, setScriptFunctionEvaluator } from '@archiyou/ui/viewer/handle-param.js';
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult } from '@archiyou/core/src/runner/types';
 import type { ConsoleMessage } from '@archiyou/core/src/console/types';
 
@@ -50,6 +58,10 @@ import { secretManager, type ContentProblem, type RunTrust } from './secret-mana
 import { scriptDataOf, isOwnScript, knownNeeds, rememberNeeds } from './content-needs.js';
 import { knownCopies, resolveCopies } from './cloud-copies.js';
 import { sendSignal } from './signals.js';
+import { sandboxOrigin } from '../sandbox/sandbox-frame.js';
+import { createSandboxedWorker } from '../sandbox/sandboxed-worker.js';
+import { createForeignBridge } from '../sandbox/bridge.js';
+import { callInSandbox } from '../sandbox/sandbox-functions.js';
 
 // Base URL of the backend. Same value api.ts/auth-service.ts use; '' → root-relative.
 // Feeds two core lookups that have to reach the server on their own: the $import()
@@ -126,11 +138,36 @@ export function setPublishedScript(ref: string | null): void
 // the kernel chunks.
 let workerPromise: Promise<RunnerWorkerType> | null = null;
 
-async function getWorker(): Promise<RunnerWorkerType>
+/** Where the worker lives: in the editor ('own'), or on the sandbox origin ('sandbox'). */
+type WorkerPlace = 'own' | 'sandbox';
+let workerPlace: WorkerPlace | null = null;
+
+/** Where a run belongs. Someone else's script goes to the sandbox when there is one. */
+function placeFor(own: boolean): WorkerPlace
 {
+  return (!own && sandboxOrigin()) ? 'sandbox' : 'own';
+}
+
+/** The API base as the sandbox has to name it: absolute, because a relative address
+ *  would mean the sandbox's own origin there. */
+function absoluteApiBase(): string
+{
+  return new URL(API_BASE_URL || '/', location.href).href.replace(/\/+$/, '');
+}
+
+async function getWorker(place: WorkerPlace = workerPlace ?? 'own'): Promise<RunnerWorkerType>
+{
+  if (workerPromise && workerPlace !== place) resetWorker();
   if (!workerPromise)
   {
-    workerPromise = import('@archiyou/core').then(({ RunnerWorker }) => new RunnerWorker());
+    workerPlace = place;
+    const sandbox = (place === 'sandbox') ? sandboxOrigin() : null;
+    workerPromise = import('@archiyou/core').then(({ RunnerWorker }) => sandbox
+      ? new RunnerWorker({
+        createWorker: () => createSandboxedWorker(sandbox),
+        bridge: createForeignBridge({ apiBase: absoluteApiBase(), pageOrigin: location.origin }),
+      })
+      : new RunnerWorker());
   }
   return workerPromise;
 }
@@ -140,8 +177,25 @@ function resetWorker(): void
 {
   const previous = workerPromise;
   workerPromise = null;
+  workerPlace = null;
   previous?.then((w) => w.terminate()).catch(() => { /* never started */ });
 }
+
+//// SCRIPT FUNCTIONS ////
+
+/** Whether the result on screen is of the user's own script. Null until a run was made. */
+let shownRunOwn: boolean | null = null;
+
+// A handle's mapping or a dimension's remap reaches the viewer as source text. The user's
+// own is called on the page, as it always was. Someone else's is called in the sandbox,
+// and not at all when there is none: on the page it would run with the login in reach.
+setScriptFunctionEvaluator(async (call) =>
+{
+  if (shownRunOwn) return runScriptFunctionHere(call);
+  const sandbox = sandboxOrigin();
+  if (!sandbox) throw new Error('Functions of a script that is not yours are not run here: this site has no sandbox for them.');
+  return callInSandbox(sandbox, call);
+});
 
 //// STOPPING ////
 
@@ -185,10 +239,26 @@ let lastRunOwn: boolean | null = null;
  * what lets them keep a loaded workbook or engine), so a foreign script run after the
  * user's own could read what the user's run was given. A fresh worker cannot.
  */
-function separateTrust(trust: RunTrust): void
+function separateTrust(trust: RunTrust, d: Partial<ScriptData>): void
 {
-  if (lastRunOwn !== null && lastRunOwn !== trust.own) resetWorker();
+  // Other people's scripts are kept apart from each other too, by author: what one left
+  // in the worker (a global, a patched prototype) could bend the result of the next.
+  const from = trust.own ? null : (d.author ?? '');
+  if (lastRunOwn !== null && (lastRunOwn !== trust.own || lastRunFrom !== from)) resetWorker();
   lastRunOwn = trust.own;
+  lastRunFrom = from;
+}
+
+/** Whose script the last local run was of, when not the user's own (see separateTrust). */
+let lastRunFrom: string | null = null;
+
+/** A sandboxed run names our server in full: a relative address would mean the sandbox. */
+function addressForSandbox(request: RunnerScriptExecutionRequest): void
+{
+  const absolute = (base: string | undefined) => new URL(base || '/', location.href).href.replace(/\/+$/, '');
+  request.assetProxyUrl = absolute(request.assetProxyUrl);
+  request.componentLibraryUrl = absolute(request.componentLibraryUrl);
+  request.moduleApiUrl = absolute(request.moduleApiUrl);
 }
 
 /** Put what could not be fetched in front of the error, so the user reads the fix. */
@@ -214,7 +284,8 @@ async function runLocalWithContent(request: RunnerScriptExecutionRequest): Promi
 {
   const d = scriptDataOf(request);
   const trust: RunTrust = { own: isOwnScript(d) };
-  separateTrust(trust);
+  separateTrust(trust, d);
+  if (placeFor(trust.own) === 'sandbox') addressForSandbox(request);
 
   const started = performance.now();
   const known = knownNeeds(d);
@@ -234,9 +305,12 @@ async function runLocalWithContent(request: RunnerScriptExecutionRequest): Promi
 async function runAgainForNeeds(request: RunnerScriptExecutionRequest, d: Partial<ScriptData>, trust: RunTrust, triesLeft: number, steps: string[]): Promise<RunnerScriptExecutionResult>
 {
   const stopped = stopSignal; // the one of this run: a stop makes a new one
-  const worker = await getWorker();
+  const place = placeFor(trust.own);
+  const worker = await getWorker(place);
   const ran = performance.now();
-  const result = await Promise.race([worker.run(request), stopped]);
+  const raw = await Promise.race([worker.run(request), stopped]);
+  // What a sandboxed run hands back was made by the script: checked before it is used
+  const result = (place === 'sandbox') ? validateResult(raw, request) : raw;
   const needs = result?.needs?.content ?? [];
   steps.push(`run ${ms(ran)}${needs.length ? ` (stopped for ${[...new Set(needs.map((n) => n.kind))].join(', ')})` : ''}`);
   if (!needs.length) return result;
@@ -403,9 +477,14 @@ export interface RunScriptOptions
    *  server the clock covers the whole request; locally it starts once the kernel is
    *  loaded, so a first download on a slow line is not counted. A local run that times
    *  out takes the worker down with it, as stopExecution() does: a script running
-   *  synchronously cannot be interrupted any other way. Unset: no limit (the editor). */
+   *  synchronously cannot be interrupted any other way. Unset: no limit for the user's
+   *  own script (the editor), FOREIGN_RUN_TIMEOUT_MS for someone else's. */
   timeoutMs?: number;
 }
+
+/** How long a script that is not the user's own may run when the caller set no limit: it
+ *  starts on opening a link, and nobody chose to wait for it. */
+export const FOREIGN_RUN_TIMEOUT_MS = 60_000;
 
 /** A run that took longer than RunScriptOptions.timeoutMs */
 export class RunTimedOut extends Error
@@ -438,6 +517,8 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
     foregroundRuns++;
     lastForegroundRunAt = Date.now();
   }
+  const own = isOwnScript(scriptDataOf(request));
+  const timeoutMs = options.timeoutMs ?? (own ? undefined : FOREIGN_RUN_TIMEOUT_MS);
   try
   {
     const target = serverTarget.get();
@@ -446,9 +527,10 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
       try
       {
         const started = performance.now();
-        const result = await withTimeout(runOnServer(target, request), options.timeoutMs);
+        const result = await withTimeout(runOnServer(target, request), timeoutMs);
         if (!options.background)
         {
+          shownRunOwn = own;
           lastServerRun.set({ at: Date.now(), totalMs: performance.now() - started, computeMs: result.duration ?? 0 });
         }
         return result;
@@ -498,14 +580,19 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
       // the server re-checks entitlement on every such request regardless.
       request.modules ??= await ensureModuleCatalog();
       request.moduleApiUrl ??= API_BASE_URL;
-      request.authToken ??= (await authService.getToken()) ?? undefined;
+      // The login token goes along with the user's own script only. A run can read its
+      // request, so someone else's script would have the visitor's login for the taking.
+      if (own) request.authToken ??= (await authService.getToken()) ?? undefined;
+      else delete request.authToken;
       if (publishedScript) request.publishedScript ??= publishedScript;
 
       // The viewer needs the full result (scenegraph/annotations/handles), so use run().
       // The kernel first, outside the time limit (getWorker() is shared, so the run below
       // finds it ready).
-      if (options.timeoutMs) await getWorker();
-      return await withTimeout(runLocalWithContent(request), options.timeoutMs);
+      if (timeoutMs) await (await getWorker(placeFor(own))).init();
+      const result = await withTimeout(runLocalWithContent(request), timeoutMs);
+      if (!options.background) shownRunOwn = own;
+      return result;
     }
     catch (error)
     {
@@ -555,6 +642,8 @@ export async function warmupWorker(): Promise<void>
   // on it. Deliberately not awaited together with a failure path: a missing
   // catalog is not an error (see module-service).
   void ensureModuleCatalog();
-  const worker = await getWorker();
+  // A page that shows a published script (a configurator) will run someone else's, as far
+  // as can be told before the script is here: warm up where that run will be.
+  const worker = await getWorker(workerPlace ?? placeFor(lastRunOwn ?? !publishedScript));
   await worker.init();
 }

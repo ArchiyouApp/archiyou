@@ -9,6 +9,14 @@ import { readFileSync } from 'node:fs';
 const pkg = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf8')) as { version: string };
 const appVersion = process.env['VITE_APP_VERSION'] || pkg.version;
 
+// What the sandbox page and its workers may do (plans/SAFE_EXEC.md §4): run code, start
+// their own workers, load their own files, and make no request anywhere else. In
+// production the server sets this for the whole sandbox site (Caddyfile); here the dev
+// server sets it on the sandbox page and on its worker scripts (a worker takes its
+// policy from its own script's response).
+const SANDBOX_CSP_DEV = "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; "
+  + "style-src 'unsafe-inline'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'";
+
 export default defineConfig(() => {
   // APP env var selects a single app for dev/build:
   //   APP=workspace pnpm build
@@ -21,9 +29,12 @@ export default defineConfig(() => {
 
   const allInputs: Record<string, string> = {
     workspace: 'index.html',
+    // The page scripts of other people run on, served from its own origin (src/sandbox)
+    sandbox: 'sandbox.html',
   };
 
-  const inputs = app ? { [app]: allInputs[app] } : allInputs;
+  // The sandbox belongs to the workspace app: it is built whenever that is
+  const inputs = (app && app !== 'workspace') ? { [app]: allInputs[app] } : allInputs;
 
   return {
     // The repository's one .env, at the root, which also holds the server's secrets.
@@ -71,6 +82,20 @@ export default defineConfig(() => {
     },
 
     plugins: [
+      {
+        name: 'archiyou-sandbox-csp',
+        configureServer(server)
+        {
+          server.middlewares.use((req, res, next) =>
+          {
+            const url = req.url ?? '';
+            const sandboxFile = url.startsWith('/sandbox.html')
+              || (url.startsWith('/src/sandbox/') && url.includes('worker_file'));
+            if (sandboxFile) res.setHeader('Content-Security-Policy', SANDBOX_CSP_DEV);
+            next();
+          });
+        },
+      },
       // Help content (help/ at the repository root, see src/state/help.ts) lies outside
       // this app, where the dev server does not look for new files. Watch it, so a new
       // tutorial or image shows up without restarting.
@@ -89,6 +114,9 @@ export default defineConfig(() => {
     },
 
     server: {
+      // By address, so the dev server answers on both `localhost` and `127.0.0.1`: two
+      // origins to a browser, one of which is the editor's sandbox (src/sandbox)
+      host: '127.0.0.1',
       port: 5173,
       // Backend calls go directly to apps/server via SERVER_API_BASE_URL (see the
       // root .env). The server enables CORS for local origins, so no dev proxy is needed.

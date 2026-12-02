@@ -14,6 +14,7 @@
     "build:workspace": "APP=workspace vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:escape": "node tests/escape/run.mjs",
     "typecheck": "tsc --noEmit",
     "typecheck:own": "node ../../scripts/typecheck-own.mjs apps/editor",
     "localize:extract": "lit-localize extract",
@@ -52,6 +53,7 @@
     "@lit/localize-tools": "^0.7.2",
     "@types/node": "^25.5.0",
     "@types/three": "^0.171.0",
+    "playwright-core": "^1.65.2",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^4.1.4"

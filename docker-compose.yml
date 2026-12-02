@@ -20,6 +20,10 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      # The origin scripts of other people run on (see the sandbox site in the Caddyfile).
+      # Empty: no sandbox, and the editor's pages may frame only themselves.
+      - SANDBOX_ORIGIN=${SANDBOX_ORIGIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/data:/data
@@ -110,6 +114,10 @@ services:
       # matches the prefix caddy strips in the Caddyfile; set an absolute URL
       # only if you split the editor and API across hostnames.
       - SERVER_API_BASE_URL=${SERVER_API_BASE_URL:-/api}
+      # Also inlined at build time: the origin scripts of other people run on in the
+      # visitor's browser (apps/editor/src/sandbox). Empty: they run in the editor's own
+      # worker, without the visitor's login.
+      - VITE_SANDBOX_ORIGIN=${SANDBOX_ORIGIN:-}
       # Where the WORKER reaches this API, stamped into every execution job so a
       # server-side run can resolve $$import() assets, $$component('./name') from the
       # author's shared library, and gated module bundles. A service name on the
