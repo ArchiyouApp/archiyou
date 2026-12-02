@@ -487,6 +487,8 @@ export class ProductManager
     /** A builder's own hours: per component, the hours by phase for the component at its
      *  representative size (builderHours()). Laid over the sheet's in compute(). */
     private _builderHours = new Map<string, Partial<Record<CostCategory, number>>>();
+    /** Components whose scripts say all of their work: their rows in the components tab are not read (scripted()). */
+    private _scripted = new Set<string>();
     /** Published component records, laid over the components tab (componentRecords()). */
     private _componentRecords: Map<string, ComponentRecord> | null = null;
     /** Per line of the last compute(), whose recipe gave its labour. */
@@ -661,6 +663,21 @@ export class ProductManager
      *  Its products and element work stay the tab's while the tab has them (complete(), the order
      *  list). A component only the records have is known from then on. Call it after fromDb().
      */
+    /**
+     *  Components whose scripts say all of their work: the products, the work that depends on
+     *  their use, and the work on the element (make.component(id, { scripted: true })). The rows of
+     *  their block in the components tab are then not read for the recipes of their products;
+     *  the recipes table is. Their block still prices a mass of them (shape.component()).
+     */
+    scripted(components: Iterable<string>): this
+    {
+        this._scripted = new Set(components);
+        this._recipes.clear();
+        this._costs = null;
+        this._hours = null;
+        return this;
+    }
+
     componentRecords(rows: Array<Record<string, unknown>>): this
     {
         const { records, problems } = readComponentRecords(rows);
@@ -1573,7 +1590,9 @@ export class ProductManager
 
         // told to follow another product's recipe, where it has no row of its own in the block
         const like = this._products.find(p => p.id === this._recipeOf.get(product.id) && p.id !== product.id);
-        const ownRow = data.blocks.get(block)?.products.some(r => r.id === product.id);
+        // a component whose script says all of its work has no rows of its own here
+        const own = this._scripted.has(block) ? undefined : data.blocks.get(block)?.products;
+        const ownRow = own?.some(r => r.id === product.id);
         if (like && !ownRow)
         {
             const followed = this._recipe(like, block, data);
@@ -1599,11 +1618,13 @@ export class ProductManager
             })
             .find(c => c.exact || c.steps.length > 0);
         // the component knows the use: its own row, or one like it there, laid over the recipe
-        const own = data.blocks.get(block)?.products;
         const inBlock = own ? pick(scope(own, `${block}/`)) : undefined;
         // else the recipe of the group; else one like it anywhere (a sheet without recipes)
         const found = inBlock ? { ...inBlock, steps: always ? overRecipe(always.steps!, inBlock.steps) : inBlock.steps }
             : always ? { steps: always.steps!, source: `recipes/${always.key}`, exact: false, like: [product.id] }
+            // a component whose script says all of its work: a product without a recipe has no work
+            // of its own (tape: the script adds the taping), not the use of it in another component
+            : this._scripted.has(block) ? { steps: [], source: `${block} (scripted)`, exact: false, like: [product.id] }
             : pick(scope([...data.blocks.values()].flatMap(b => b.products), ''));
 
         const recipe = found ? { steps: found.steps, source: found.source, like: [...new Set(found.like)] } : null;

@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
+import { linkWorkspace } from './workspace'
 import { buildSCAD } from '../../src/exporters/SCADExporter'
 import { renderPart, compareWithShape, type SCADBackend } from '../unit/modeler/scad.render'
 
@@ -29,7 +30,7 @@ describe('OpenSCAD round trip of the cadscripts', () =>
 
     beforeAll(async () =>
     {
-        const runner = await new Runner().load()
+        const runner = linkWorkspace(await new Runner().load())
         for (const filename of SCRIPTS)
         {
             const script = filename.replace('.js', '')

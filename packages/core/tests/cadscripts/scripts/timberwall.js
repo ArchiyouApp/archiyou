@@ -21,9 +21,10 @@ $PARAMS.define('ROOF_RIDGE_CENTER', 'number', { label: "Ridge at %", group: "roo
 
 STUD_THICKNESS = 38;
 GRID = 600;                      // studs center to center
-// the component of MAKE_DATABASE this wall is, when it runs none of its presets (below): its parts,
-// adds and completes are reckoned as parts of it, also in a model that uses this wall
-make.component('timber_frame_wall');
+// the component of MAKE_DATABASE this wall is, when it runs none of its presets (below): its parts
+// and adds are reckoned as parts of it, also in a model that uses this wall. Scripted: this script
+// says all of its work (below, WORK), so no rows of the make database's components tab are read for it
+make.component('timber_frame_wall', { scripted: true });
 
 // The layers, by the product of the core sheet they are. Everything else about them (thickness,
 // λ, density, CO2, price) comes from the sheet through the product's material.
@@ -199,8 +200,8 @@ spec = doc
 //// PRODUCTS ////
 // What the parts are, as products of the make database (MAKE_DATABASE), in its component
 // timber_frame_wall: its rows give their recipes. A model using this wall reckons with them in make.estimate().
-// The wall draws all of its layers and screws; complete() only adds the work on the element as a
-// whole (squaring, handling, mounting) and what a layer left out would have had.
+// The wall draws all of its layers and screws; the work on each product comes from its recipe in
+// the make database (fetch, cut, position, ...), and what depends on its use is added below (WORK).
 
 // finger-jointed only where longer than SLS comes
 frame.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates' });
@@ -214,7 +215,7 @@ if(membrane) { membrane.product(membraneSpec.product, { label: 'vapor control me
 if(lining) { lining.product(liningSpec.product, { label: 'lining' }); }
 
 // Tape: the seams of the outside boards (lying, in rows) taped in the workshop, and the edges
-// of the element taped on site
+// of the element sealed on site
 wallAreaM2 = ($WIDTH*$HEIGHT + $WIDTH*$ROOF_HEIGHT/2 - (($OPENING) ? $OPENING_WIDTH*$OPENING_HEIGHT : 0)) * 1e-6;
 if(sheathing)
 {
@@ -223,13 +224,19 @@ if(sheathing)
     const seams = (rows - 1) * $WIDTH + rows * (Math.ceil($WIDTH / boardLength) - 1) * boardHeight;
     const edges = 2 * ($WIDTH + $HEIGHT);
     make.add(TAPE, { length: (seams + edges) / 1000 }, { label: 'board seams and element edges' });
+    make.add('tape', { length: seams / 1000 }, { label: 'board seams' });
+    make.add('seal_joints', { length: edges / 1000 }, { label: 'element edges' });
 }
 
-// what this wall leaves out or replaces, so complete() does not add the block's own
-BLOCK_SHEATHING = SHEATHINGS.woodfiber16.product;
-leftOut = [
-    ...(sheathing ? [] : [SCREWS.sheathing.product, TAPE]),
-    ...(sheathingSpec?.product === BLOCK_SHEATHING ? [] : [BLOCK_SHEATHING]),
-    ...(lining ? [] : ['plasterboard-12.5-1200', SCREWS.lining.product]),
-];
-make.complete({ area: wallAreaM2 }, { except: leftOut });
+//// WORK ////
+// What the recipes of the products do not say, because it depends on how they are used here
+
+// the stud positions marked out on the plates
+make.add('mark_out', { length: wall.plates.reduce((sum, plate) => sum + plate.bbox().maxSize(), 0) / 1000 }, { label: 'stud positions on the plates' });
+// the ESB boards filled at their joints, as the make database had it for timber_frame_wall_esb (to check)
+if($SHEATHING === 'esb15') { make.add('fill_joints', { area: wallAreaM2 }, { label: 'ESB joints' }); }
+// the work on the element as a whole: squared, handled and mounted as one, finished on site
+make.add('square_up', { pcs: 1 }, { label: 'element' });
+make.add('handle', { pcs: 1 }, { label: 'element' });
+make.add('install_wall', { pcs: 1 }, { label: 'element' });
+make.add('finish_on_site', { area: wallAreaM2 }, { label: 'element' });

@@ -16,6 +16,7 @@ import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
+import { linkWorkspace } from './workspace'
 import { recipeOf, resolveRecipe, verifyRecipe, explainRecipe, type RecipeNode } from '../../src/modeler/Recipe'
 
 const SCRIPTS = fs.readdirSync('./tests/cadscripts/scripts').filter(f => f.endsWith('.js')).sort()
@@ -87,7 +88,7 @@ describe('recipe coverage of the cadscripts', () =>
 
     beforeAll(async () =>
     {
-        const runner = await new Runner().load()
+        const runner = linkWorkspace(await new Runner().load())
         for (const filename of SCRIPTS)
         {
             const code = fs.readFileSync('./tests/cadscripts/scripts/' + filename, 'utf8')

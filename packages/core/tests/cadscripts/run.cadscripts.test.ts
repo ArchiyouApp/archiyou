@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 
 import type { RunnerScriptExecutionRequest } from '../../src/runner/types'
 import { Runner } from '../../src/runner/Runner'
+import { linkWorkspace } from './workspace'
 
 import { save } from '@archiyou/meshup/src/utils';
 
@@ -39,7 +40,7 @@ describe('cadscripts - mesh mode', () =>
 
     beforeAll(async () =>
     {
-        runner = await new Runner().load()
+        runner = linkWorkspace(await new Runner().load())
     })
 
 

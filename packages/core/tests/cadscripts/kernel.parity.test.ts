@@ -24,6 +24,7 @@ import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
+import { linkWorkspace } from './workspace'
 import { EXACT, TESSELATED, familyOf, familyOfTypeLabel, mismatches, round,
     type Family, type Mismatch } from '../../tests/unit/modeler/kernels/parity-measure'
 
@@ -288,7 +289,7 @@ describe('mesh ↔ brep parity of the cadscripts', () =>
 
     beforeAll(async () =>
     {
-        const runner = await new Runner().load()
+        const runner = linkWorkspace(await new Runner().load())
         for (const filename of SCRIPTS)
         {
             const script = filename.replace('.js', '')

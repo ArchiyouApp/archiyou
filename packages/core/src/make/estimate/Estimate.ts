@@ -204,6 +204,8 @@ export class Estimate
         });
         // the run's own, when none of its shapes carries it (it gave no shape a product)
         if (own && (own.adds.length || own.completes.length) && !shares.has(own) && own.shapes === 0) { shares.set(own, 1); }
+        // the components whose scripts say all of them: no rows of the components tab for those
+        [...shares.keys(), ...(own ? [own] : [])].forEach(extras => (extras.scripted ?? []).forEach(id => this._scripted.add(this._english(id, ['component'], 'make.component()') ?? id)));
         const scaled = (q: Record<string, number>, share: number) => Object.fromEntries(Object.entries(q).map(([k, v]) => [k, Number(v) * share]));
         // a complete() per use of a component: a wall used twice is two elements to square and mount
         shares.forEach((share, extras) =>
@@ -395,6 +397,7 @@ export class Estimate
         const known = this._cache.get(id);
         if (known) { return known; }
         const pm = new ProductManager(this.modules).fromDb(this.db);
+        if (this._scripted.size) { pm.scripted(this._scripted); }
         const records = this.options.components;
         if (records) { pm.componentRecords((Array.isArray(records) ? records : records.toData()) as Array<Record<string, unknown>>); }
         const own = this._builderHours();
@@ -461,6 +464,8 @@ export class Estimate
     }
 
     private _own: Map<string, Partial<Record<CostCategory, number>>> | null = null;
+    /** The components whose scripts say all of their work (make.component(id, { scripted: true })) */
+    private readonly _scripted = new Set<string>();
 
     /** The screws make.fasten() drew: one per head, by product and component */
     private _fastenings(pm: ProductManager, group: { key: EstimateKey, value: string } | null): void

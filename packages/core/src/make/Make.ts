@@ -324,8 +324,9 @@ export class Make
         (this as any).stats = undefined;
         this._issues = [];
         this._strict = false;
-        this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues };
+        this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues, scripted: [] };
         this._component = null;
+        this._scripted = false;
         this._componentRecords = null;
         this._components.clear();
     }
@@ -2629,7 +2630,7 @@ export class Make
     private _catalogs = new Map<string, Catalog>();
     private _strict = false;
     private _issues: Array<MakeIssue> = [];
-    private _extras: MakeExtras = { shapes: 0, adds: [], completes: [], issues: this._issues };
+    private _extras: MakeExtras = { shapes: 0, adds: [], completes: [], issues: this._issues, scripted: [] };
 
     /** The products of the make database, found by name: see make/catalog/Catalog.ts */
     catalog(version: string = 'latest'): Catalog
@@ -2840,6 +2841,8 @@ export class Make
     }
 
     private _component: string | null = null;
+    /** make.component(id, { scripted: true }): the script says all of its component's work */
+    private _scripted = false;
 
     /**
      *  The component of the make database this run is, for the parts it gives a product, what it
@@ -2851,16 +2854,32 @@ export class Make
      *      or the script ('timberwall'), when the make database has it.
      *  It travels with the shapes: a model using the component reckons them as parts of it.
      *
+     *  `scripted: true` says the script draws and adds all of the component: its products, the
+     *  work that depends on how they are used (taping seams, marking out) and the work on the
+     *  element as a whole. The estimate then reads no rows of the make database's components tab
+     *  for it, only the recipes of its products, so nothing is counted twice while the tab still
+     *  has the component (for the builders' sheets). make.complete() is then not needed.
+     *
      *      make.component('timber_frame_wall')     // this script is that component
+     *      make.component('timber_frame_wall', { scripted: true })
      *      make.component()                        // which one it is now, or null
      */
-    component(id?: string): string | null
+    component(id?: string, options: { scripted?: boolean } = {}): string | null
     {
+        if (options.scripted !== undefined) { this._scripted = options.scripted === true; }
         if (id !== undefined)
         {
             this._component = String(id).trim() || null;
             return this._component;
         }
+        const found = this._resolveComponent();
+        // which components this run says all of, as it gives them parts
+        if (found && this._scripted && !this._extras.scripted!.includes(found)) { this._extras.scripted!.push(found); }
+        return found;
+    }
+
+    private _resolveComponent(): string | null
+    {
         const scope: any = (this._modules as any)?.runner?.getActiveScope?.();
         const params = scope?._paramManager;
         const preset: string | null = params?.activePreset?.() ?? null;
@@ -3162,6 +3181,8 @@ export interface MakeExtras
     completes: Array<{ component: string, quantities: Record<string, number>, options: { label?: string, except?: Array<string> } }>;
     /** The problems of the run (its make.check()), so a model using the component hears of them */
     issues: Array<MakeIssue>;
+    /** The components the run says all of (make.component(id, { scripted: true })) */
+    scripted?: Array<string>;
 }
 
 /** A problem make.check() lists */

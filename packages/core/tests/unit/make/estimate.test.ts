@@ -542,6 +542,34 @@ describe('make.components(records): component prices published by their scripts'
     })
 })
 
+describe('make.component(id, { scripted: true }): the script says all of its work', () =>
+{
+    const english = { snapshot: englishSnapshot() }
+    const STUDS = `studs = collection(box(38, 140, 2400), box(38, 140, 2400).move(600)).product('stud');`
+
+    it('reads no rows of the components tab for it: only what the script adds', async () =>
+    {
+        // the tab's own row: 2 crosscuts per stud. Scripted, the studs have no work of their own
+        // (this sheet has no recipes table), and the script says its crosscuts and the mounting
+        const tab = await run(`make.component('timber_frame_wall'); ${STUDS} TIME = make.estimate().time();`, english)
+        const bare = await run(`make.component('timber_frame_wall', { scripted: true }); ${STUDS} est = make.estimate(); TIME = est.time(); CHECK = est.check();`, english)
+        const said = await run(`make.component('timber_frame_wall', { scripted: true }); ${STUDS}
+            make.add('crosscut', { pcs: 4 }); make.add('install_wall', { pcs: 1 }); TIME = make.estimate().time();`, english)
+        expect(close(tab.scope.TIME.preparation)).toBe(0.15)
+        expect([bare.scope.TIME.preparation, bare.scope.TIME.installation].map(close)).toEqual([0, 0])
+        expect(bare.scope.CHECK).toEqual([])
+        expect([said.scope.TIME.preparation, said.scope.TIME.installation].map(close)).toEqual([0.15, 3.75])
+    })
+
+    it('goes with the shapes into a model that uses the component', async () =>
+    {
+        const WALL = `make.component('timber_frame_wall', { scripted: true }); ${STUDS} make.add('crosscut', { pcs: 4 });`
+        const { result, scope } = await run(`wall = $component('wall').model(); TIME = make.estimate().time();`, { ...english, components: { wall: WALL } })
+        expect(result.errors ?? []).toEqual([])
+        expect(close(scope.TIME.preparation)).toBe(0.15)
+    })
+})
+
 describe('builder_times: the script a builder publishes hours with', () =>
 {
     const SCRIPT = readFileSync(new URL('../../../src/make/products/scripts/builder_times.js', import.meta.url), 'utf8')
