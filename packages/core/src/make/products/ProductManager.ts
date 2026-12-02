@@ -57,7 +57,7 @@ import type { MakeDb } from '../db';
 import { english, englishQuantities, outputsToEnglish, renamedNote, rowsToEnglish, settingName, tableName, toEnglish } from '../db/english';
 import type { VocabularyKind } from '../db/vocabulary';
 import { offerPageData, renderOfferHtml, type OfferPageOptions, type OfferSource } from './offer-html';
-import { combineRows, materialPrice, mergeRecipes, overRecipe, quantityOfUnit, readComponents, readRecipes, type ComponentSpec, type ComponentSpecProduct, type CostCategory, type RecipeStep } from './recipes';
+import { combineRows, materialPrice, mergeRecipes, overRecipe, overRecords, quantityOfUnit, readComponentRecords, readComponents, readRecipes, type ComponentRecord, type ComponentSpec, type ComponentSpecProduct, type CostCategory, type RecipeStep } from './recipes';
 import { toProduct, partQuantities, productLabel,
     type Product, type ProductMeasure, type ProductRow, type ProductQuantities } from '../catalog/products';
 
@@ -487,6 +487,8 @@ export class ProductManager
     /** A builder's own hours: per component, the hours by phase for the component at its
      *  representative size (builderHours()). Laid over the sheet's in compute(). */
     private _builderHours = new Map<string, Partial<Record<CostCategory, number>>>();
+    /** Published component records, laid over the components tab (componentRecords()). */
+    private _componentRecords: Map<string, ComponentRecord> | null = null;
     /** Per line of the last compute(), whose recipe gave its labour. */
     private _labour: Array<string | null> | null = null;
     /** The sheet's outputs, for the components' prices and the margins. */
@@ -643,6 +645,33 @@ export class ProductManager
     builderHours(hours: Map<string, Partial<Record<CostCategory, number>>>): this
     {
         this._builderHours = new Map(hours);
+        this._costs = null;
+        this._hours = null;
+        return this;
+    }
+
+    /**
+     *  Lay published component records over the components tab: rows of a record dataset made
+     *  by the components' own scripts (see readComponentRecords() for the columns), as
+     *
+     *      pm.fromDb(db).componentRecords(calc.records('archiyou/components', { table: 'components' }).toData())
+     *
+     *  A recorded component is priced by its record: its costs and hours per unit by phase, its
+     *  CO2, names and Rc, for a mass (shape.component()), the price list and the builder's hours.
+     *  Its products and element work stay the tab's while the tab has them (complete(), the order
+     *  list). A component only the records have is known from then on. Call it after fromDb().
+     */
+    componentRecords(rows: Array<Record<string, unknown>>): this
+    {
+        const { records, problems } = readComponentRecords(rows);
+        problems.forEach(p => console.warn(`ProductManager.componentRecords(): ${p}`));
+        this._componentRecords = records;
+        records.forEach(r =>
+        {
+            if (this._components.some(c => c.id === r.id)) { return; }
+            this._components.push({ id: r.id, unit: r.unit, row: { component: r.id, unit: r.unit } as ComponentRow });
+        });
+        this._costData = null;
         this._costs = null;
         this._hours = null;
         return this;
@@ -1489,7 +1518,10 @@ export class ProductManager
             throw new Error(`ProductManager.${method}(): needs the sheet: fromDb(make.db())`);
         }
         const name = this._sheet.components;
-        const blocks = wb.tables().some(t => t.name === name) ? readComponents(wb.table(name)) : null;
+        const tab = wb.tables().some(t => t.name === name) ? readComponents(wb.table(name)) : null;
+        const recorded = this._componentRecords ? overRecords(tab ?? new Map(), this._componentRecords) : null;
+        recorded?.problems.forEach(p => console.warn(`ProductManager.${method}(): ${p}`));
+        const blocks = recorded?.blocks ?? tab;
         if (!blocks)
         {
             throw new Error(`ProductManager.${method}(): the sheet has no recipes: a named range tables.${name} with the columns operation, phase, product, per, factor`);
@@ -1685,12 +1717,13 @@ export class ProductManager
         const outputs = { ...this._sheetOutputs(method) };
         // a sheet without the components table has its components in its outputs only
         const name = this._sheet.components;
-        if (!this._workbook!.tables().some(t => t.name === name)) { return outputs; }
+        if (!this._workbook!.tables().some(t => t.name === name) && !this._componentRecords) { return outputs; }
         const data = this._loadCostData(method);
         const margins = data.margins;
         data.blocks.forEach(b =>
         {
-            if (b.layout !== 'table' || outputs[b.id]?.name) { return; }
+            // a record goes over what the sheet's outputs say of the component
+            if (!b.record && (b.layout !== 'table' || outputs[b.id]?.name)) { return; }
             const per = b.size > 0 ? 1 / b.size : 0;
             const onMaterial = (1 + margins.material / 100) * (1 + margins.general / 100);
             const onLabour = (1 + margins.labor / 100) * (1 + margins.general / 100);
@@ -1699,7 +1732,7 @@ export class ProductManager
                 costs: CATEGORIES.map(k => b.costs[k] * per * (k === 'material' ? onMaterial : onLabour)),
                 gwp: b.gwp.map(v => v * per),
                 rc: b.info.rc,
-                products: [...new Set(b.products.filter(p => !['fasteners', 'airtightness'].includes(p.category ?? '')).map(p => p.id))].join(', '),
+                products: b.record?.products || [...new Set(b.products.filter(p => !['fasteners', 'airtightness'].includes(p.category ?? '')).map(p => p.id))].join(', '),
             };
         });
         return outputs;

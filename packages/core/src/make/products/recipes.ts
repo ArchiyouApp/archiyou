@@ -103,6 +103,9 @@ export interface ComponentSpec
     /** The layout it was read from: a block of rows under its id ('block'), or a table with the
      *  id on every row ('table'). */
     layout: 'block' | 'table';
+    /** Set when its prices come from a published component record (readComponentRecords()):
+     *  its products as the record lists them, and the make database version it was made with. */
+    record?: { products: string, makeDb: string };
 }
 
 const text = (value: unknown): string => String(value ?? '').trim();
@@ -337,4 +340,109 @@ export function materialPrice(row: Record<string, unknown>, q: Record<QuantityKe
     }
     if (q.pcs) { return q.pcs * number(row['price per base unit']); }
     return q.volume * number(row['price per m3']);
+}
+
+const PHASES: ReadonlyArray<CostCategory> = ['material', 'onsite', 'preparation', 'assembly', 'installation', 'finishing'];
+
+/** A published component: what one unit of it costs and takes, as a row of the record dataset
+ *  `components` (the components pipeline of ur_house_sketch makes it from component scripts). */
+export interface ComponentRecord
+{
+    id: string;
+    unit: string;
+    /** The size of the run it was made from, in `unit`. */
+    size: number;
+    /** m3 per unit, for a mass priced by its volume; 0 when the record has none. */
+    volume: number;
+    info: Partial<ComponentSpecInfo>;
+    /** Per unit, excluding margins. */
+    costs: Record<CostCategory, number>;
+    hours: Record<CostCategory, number>;
+    gwp: [number, number, number];
+    products: string;
+    makeDb: string;
+}
+
+/**
+ *  The rows of a component record dataset, by component: columns `component, unit, size`, the
+ *  costs per unit by phase (`material, onsite, preparation, assembly, installation, finishing`,
+ *  excluding margins), the hours per unit (`hours onsite`, ...), and optionally `volume` (m3 per
+ *  unit), `name, group, building_part, rc, gwp a1-a3, gwp a4-c4, gwp d, products, source, make db`.
+ *  A row without a component, unit or size is left out and said in `problems`.
+ */
+export function readComponentRecords(rows: Array<Record<string, unknown>>): { records: Map<string, ComponentRecord>, problems: Array<string> }
+{
+    const problems: Array<string> = [];
+    const records = new Map<string, ComponentRecord>();
+    rows.forEach((row, i) =>
+    {
+        const id = text(row['component']);
+        const unit = text(row['unit']);
+        const size = number(row['size']);
+        if (!id || !unit || !(size > 0))
+        {
+            problems.push(`component record row ${i + 1}${id ? ` (${id})` : ''}: needs a component, a unit and a size`);
+            return;
+        }
+        if (records.has(id)) { problems.push(`component record '${id}' is there twice: the first counts`); return; }
+        const rc = rcOf({ 'Rc (m2K/W)': row['rc'] });
+        records.set(id, {
+            id, unit, size,
+            volume: number(row['volume']),
+            info: Object.fromEntries(Object.entries({
+                name: text(row['name']), group: text(row['group']), building_part: text(row['building_part']),
+                source: text(row['source']), rc: rc ?? undefined,
+            }).filter(([, v]) => v !== '' && v !== undefined)) as Partial<ComponentSpecInfo>,
+            costs: Object.fromEntries(PHASES.map(p => [p, number(row[p])])) as Record<CostCategory, number>,
+            hours: Object.fromEntries(PHASES.map(p => [p, p === 'material' ? 0 : number(row[`hours ${p}`])])) as Record<CostCategory, number>,
+            gwp: [number(row['gwp a1-a3']), number(row['gwp a4-c4']), number(row['gwp d'])],
+            products: text(row['products']),
+            makeDb: text(row['make db']),
+        });
+    });
+    return { records, problems };
+}
+
+/**
+ *  The components with the published records laid over them: a record gives a component its
+ *  costs, hours, CO2 and names, scaled to the component's representative size; what the record
+ *  does not have (its products and the work on the element, which complete() and the order list
+ *  read) stays the components tab's. A record of a component the tab does not have is one of its
+ *  own, sized as the record. A record whose unit differs from the tab's is left out (`problems`).
+ */
+export function overRecords(blocks: Map<string, ComponentSpec>, records: Map<string, ComponentRecord>): { blocks: Map<string, ComponentSpec>, problems: Array<string> }
+{
+    const problems: Array<string> = [];
+    const out = new Map(blocks);
+    records.forEach(r =>
+    {
+        const tab = blocks.get(r.id);
+        if (tab && tab.unit !== r.unit)
+        {
+            problems.push(`component record '${r.id}' is in ${r.unit}, the make database has it in ${tab.unit}: the record is left out`);
+            return;
+        }
+        const size = tab?.size ?? r.size;
+        const scaled = <T extends Record<string, number>>(values: T): T =>
+            Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v * size])) as T;
+        out.set(r.id, {
+            id: r.id,
+            unit: r.unit,
+            size,
+            volume: tab?.volume ?? r.volume * size,
+            info: {
+                building_part: '', group: '', name: r.id, variantOf: '', rc: null, source: '',
+                ...(tab?.info ?? {}),
+                ...r.info,
+            },
+            products: tab?.products ?? [],
+            element: tab?.element ?? [],
+            costs: scaled(r.costs),
+            hours: scaled(r.hours),
+            gwp: r.gwp.map(v => v * size) as [number, number, number],
+            layout: tab?.layout ?? 'table',
+            record: { products: r.products, makeDb: r.makeDb },
+        });
+    });
+    return { blocks: out, problems };
 }

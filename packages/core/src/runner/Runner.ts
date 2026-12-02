@@ -1554,6 +1554,8 @@ ${contextLines.join('\n')}
         scope.$PARAMS = scope._paramManager;
         // the script's own name ('timberwall'), as a component run and as the main script: make.component() defaults to it
         scope._scriptName = String(request.script?.name ?? '').trim();
+        // the preset the run was asked to be ($component(...).preset(name)): $PARAMS.activePreset() gives it
+        scope._paramManager._requestedPreset = (request as any).preset ?? null;
         
         // Reset some modules
         scope._archiyou.modeler.reset(); // reset before we begin
@@ -2782,6 +2784,8 @@ ${contextLines.join('\n')}
 
         // Param definitions, for RunnerComponentImporter.info()
         result.params = (scope._paramManager?.getParams?.() ?? []).map((p:any) => p.toData?.() ?? p);
+        // The presets its code declares ($PARAMS.preset()), for RunnerComponentImporter.preset()
+        (result as any).presets = scope._paramManager?.getDefinedPresets?.() ?? {};
 
         // Outputs
         if(request.outputs)

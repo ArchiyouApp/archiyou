@@ -729,6 +729,64 @@ $pipeline('offercopy', function(scope)
     return makeOffer(scope).wb.cloudcopy({ title: `URHOUSE offerte ${scope.WIDTH}x${scope.DEPTH}`, share: 'writer' }).url;
 });
 
+//// COMPONENTS ////
+// Admin: the components this sketch masses and prices with, made by their own scripts, as one
+// table: per component its unit, its reference size, and what one unit costs (excl. margins: the
+// estimate adds them) and takes in hours, per phase. Published as the record dataset `components`
+// (a `record` fulfillment on this pipeline's table), and a script reads it with
+// make.components(calc.records('archiyou/components', { table: 'components' })): its estimates then
+// price these components by their records. A component without a script here still comes from
+// the make database's components tab.
+//
+// Each runs as the preset that is the component, at its defaults: the reference size.
+
+COMPONENT_SCRIPTS = [
+    // the component script (named in the call, so the run finds it), its presets and the component
+    // each is, its unit and the size of one run in it
+    { script: 'timberwall', model: (preset) => $component('timberwall').preset(preset).model(), unit: 'm2', size: 3000 * 2700 / 1e6,
+      presets: [['standard', 'timber_frame_wall'], ['esb', 'timber_frame_wall_esb'], ['140', 'timber_frame_wall_140']] },
+];
+COMPONENT_PHASES = ['material', 'onsite', 'preparation', 'assembly', 'installation', 'finishing'];
+
+function componentRow(def, preset, id)
+{
+    const model = def.model(preset);
+    const est = make.estimate(model);
+    const per = (v) => Math.round(v / def.size * 1e4) / 1e4;
+    // costs excl. margins, as the lines have them; hours by phase
+    const costs = Object.fromEntries(COMPONENT_PHASES.map(p => [p, per(est.lines().reduce((s, l) => s + (l.costs?.[p] ?? 0), 0))]));
+    const time = est.time();
+    // what the make database says of it that the estimate does not reckon yet: its name and group, CO2, Rc
+    const db = make.db();
+    const out = (k) => db.setting(`outputs.${id}.${k}`);
+    const gwp = (out('gwp')?.[0] ?? []).map(Number);
+    return {
+        component: id,
+        name: out('name') ?? id,
+        group: out('group') ?? '',
+        building_part: out('building_part') ?? '',
+        unit: def.unit,
+        size: def.size,
+        // m3 per unit: its bounding box, as the make database has a component's volume, for a mass priced by its volume
+        volume: per(model.bbox().width() * model.bbox().depth() * model.bbox().height() / 1e9),
+        ...costs,
+        total: per(COMPONENT_PHASES.reduce((s, p) => s + costs[p] * def.size, 0)),
+        hours: per(time.total),
+        ...Object.fromEntries(COMPONENT_PHASES.slice(1).map(p => [`hours ${p}`, per(time[p] ?? 0)])),
+        'gwp a1-a3': gwp[0] ?? '', 'gwp a4-c4': gwp[1] ?? '', 'gwp d': gwp[2] ?? '',
+        rc: out('rc') ?? '',
+        products: [...new Set(est.lines().filter(l => l.kind === 'product').map(l => l.id))].join(', '),
+        source: `${def.script} ${preset}`,
+        'make db': db.version,
+    };
+}
+
+$pipeline('components', function(scope)
+{
+    const rows = COMPONENT_SCRIPTS.flatMap(def => def.presets.map(([preset, id]) => componentRow(def, preset, id)));
+    return { components: calc.table('components', rows.map(r => Object.values(r)), Object.keys(rows[0])) };
+});
+
 //// COST OVERVIEW DOCUMENT ////
 // One page: the costs per component group, a column per scenario
 

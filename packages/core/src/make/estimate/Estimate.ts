@@ -59,6 +59,12 @@ export interface EstimateOptions
     times?: Table | Array<Record<string, unknown>>;
     /** Whose rows of `times` to take (their `owner`). Needed when `times` has more than one. */
     builder?: string;
+    /**
+     *  Published component records, laid over the make database's components tab: what one
+     *  unit of a component costs and takes, made by the component's own script. A Table or its
+     *  rows. make.components(records) gives them to every estimate of the run.
+     */
+    components?: Table | Array<Record<string, unknown>>;
 }
 
 export interface EstimateLine extends ProductLine
@@ -389,6 +395,8 @@ export class Estimate
         const known = this._cache.get(id);
         if (known) { return known; }
         const pm = new ProductManager(this.modules).fromDb(this.db);
+        const records = this.options.components;
+        if (records) { pm.componentRecords((Array.isArray(records) ? records : records.toData()) as Array<Record<string, unknown>>); }
         const own = this._builderHours();
         if (own.size) { pm.builderHours(own); }
         this._placed.filter(p => !group || this._keyOf(p, group.key) === group.value).forEach(p =>

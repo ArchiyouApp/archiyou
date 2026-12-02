@@ -326,6 +326,8 @@ export class Make
         this._strict = false;
         this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues };
         this._component = null;
+        this._componentRecords = null;
+        this._components.clear();
     }
 
     /** Shared BinPacker WASM instance, or null until loaded. */
@@ -2638,6 +2640,8 @@ export class Make
     }
 
     private _components = new Map<string, Array<ComponentSpec>>();
+    /** The published component records of this run (make.components(records)) */
+    private _componentRecords: Array<Record<string, unknown>> | null = null;
 
     /**
      *  The representative components of the make database, in the sheet's order: per component
@@ -2646,15 +2650,55 @@ export class Make
      *
      *      wall = make.components().find(c => c.id === 'timber_frame_wall')
      *      wall.hours.assembly        // hours of assembly for its 8.1 m2
+     *
+     *  Given published component records (a table made by the components' own scripts), they
+     *  are the components from then on in this run: shape.component() knows them, and every
+     *  make.estimate() prices a component by its record, over the make database's components
+     *  tab. Its products and the work on the element stay the tab's while the tab has them.
+     *
+     *      make.components(calc.records('archiyou/components', { table: 'components' }))
+     *
+     *  @param source - the version of the make database (default 'latest'), or the records
      */
-    components(version: string = 'latest'): Array<ComponentSpec>
+    components(source: string | Table | Array<Record<string, unknown>> = 'latest'): Array<ComponentSpec>
     {
-        const db = this.db(version);
+        if (typeof source !== 'string')
+        {
+            this._componentRecords = (Array.isArray(source) ? source : source.toData()) as Array<Record<string, unknown>>;
+            this._components.clear();
+            const specs = this.components();
+            this._checkRecordVersions(this.db().version);
+            return specs;
+        }
+        const db = this.db(source);
         if (!this._components.has(db.version))
         {
-            this._components.set(db.version, [...new ProductManager(() => this.archiyou).fromDb(db).componentSpecs().values()]);
+            const pm = new ProductManager(() => this.archiyou).fromDb(db);
+            if (this._componentRecords) { pm.componentRecords(this._componentRecords); }
+            this._components.set(db.version, [...pm.componentSpecs().values()]);
         }
         return this._components.get(db.version)!;
+    }
+
+    /** Say it when a component record was made with an older make database than this run reads:
+     *  its prices are of then, until the components are published again */
+    private _checkRecordVersions(version: string): void
+    {
+        const order = (v: string) => v.split(/[-.]/).map(Number);
+        const older = (a: string, b: string) =>
+        {
+            const [x, y] = [order(a), order(b)];
+            const i = x.findIndex((n, k) => n !== y[k]);
+            return i !== -1 && x[i]! < (y[i] ?? 0);
+        };
+        const stale = (this._componentRecords ?? [])
+            .filter(r => String(r['make db'] ?? '').trim() && older(String(r['make db']).trim(), version))
+            .map(r => `${String(r['component'])} (${String(r['make db']).trim()})`);
+        if (stale.length)
+        {
+            this._issue({ level: 'warning', where: 'make.components()', name: 'components',
+                message: `${stale.length} component record(s) were made with an older make database than ${version}: ${stale.join(', ')}. Their prices are of then: publish the components again` });
+        }
     }
 
     /**
@@ -2697,6 +2741,7 @@ export class Make
     {
         const db = this.db(options.db);
         this._materialsFrom(db);
+        if (this._componentRecords && !('components' in options)) { options = { ...options, components: this._componentRecords }; }
         return new Estimate(db, shapes ?? this.modeler.all(), options, () => this.archiyou,
             issue => this._issue({ ...issue }), this._extras);
     }
@@ -2881,7 +2926,8 @@ export class Make
             asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', component: id, db: null }));
             return;
         }
-        const known = catalog.components();
+        // and those only the published records have (make.components(records))
+        const known = [...catalog.components(), ...(this._componentRecords ?? []).map(r => String(r['component'] ?? '').trim()).filter(Boolean)];
         const where = `${describe(shapes)}.component('${id}')`;
         // a component of the sheet when it was Dutch ('hsbwand'): its English id, said once
         const en = english('component', id);

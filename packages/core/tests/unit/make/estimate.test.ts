@@ -316,6 +316,27 @@ describe('make.estimate() of components', () =>
         expect(of(own.scope.L, 'sls-38x140').labour).toBe('timber_frame_wall/sls-38x140')
     })
 
+    it('runs a component as one of the presets its code declares, with params over the preset', async () =>
+    {
+        // the default is no preset; .preset('wall') gives KIND 'wall' and so the component
+        const WALL = `
+            $PARAMS.define('WIDTH', 'number', { min: 100, max: 5000, default: 1000 });
+            $PARAMS.define('KIND', 'options', { options: ['wall', 'other'], default: 'other' });
+            $PARAMS.preset('wall', { KIND: 'wall', WIDTH: 600 }, { component: 'timber_frame_wall' });
+            studs = collection(box(38, 140, 2400), box(38, 140, 2400).move($WIDTH)).product('stud');
+        `
+        const of = (lines: any[], id: string) => lines.find(l => l.id === id)
+        const plain = await run(`w = $component('./wall').model(); est = make.estimate(); L = est.lines();`, { components: { wall: WALL } })
+        expect(of(plain.scope.L, 'sls-38x140').labour).toBe('sls-38x140')
+        const preset = await run(`w = $component('./wall').preset('wall').params({ WIDTH: 2000 }).model(); B = w.bbox().width(); est = make.estimate(); L = est.lines();`,
+            { components: { wall: WALL } })
+        expect(preset.result.errors ?? []).toEqual([])
+        expect(of(preset.scope.L, 'sls-38x140').labour).toBe('timber_frame_wall/sls-38x140')
+        expect(preset.scope.B).toBeCloseTo(2038)    // WIDTH from params, over the preset's 600
+        const unknown = await run(`w = $component('./wall').preset('nope').model();`, { components: { wall: WALL } })
+        expect(String(unknown.result.errors?.[0]?.message)).toMatch(/no preset "nope"; it has: wall/)
+    })
+
     it('brings what a component adds with its shapes: used twice, twice', async () =>
     {
         const once = await run(`p = $component('./part').model(); est = make.estimate(); L = est.lines();`, { components: { part: PART } })
@@ -446,6 +467,78 @@ describe('make.estimate() with a builder\'s own hours', () =>
             }, outputs: [] } as any)
         expect(result.errors ?? []).toEqual([])
         expect(close((r.getScope('default') as any).TIME.installation)).toBe(3)
+    })
+})
+
+describe('make.components(records): component prices published by their scripts', () =>
+{
+    /** What the components pipeline publishes: per unit (m2), excluding margins. The wall is the
+     *  make database's (its tab: 2 m2, 0.2 m3); the roof only the records have. */
+    const RECORDS = `[
+        { component: 'timber_frame_wall', name: 'Timber frame wall', group: 'walls', unit: 'm2', size: 8.1, volume: 0.1,
+          material: 20, onsite: 0, preparation: 3, assembly: 0, installation: 60, finishing: 0,
+          'hours preparation': 0.1, 'hours installation': 1.5, 'gwp a1-a3': -30, products: 'sls-38x140', source: 'timberwall standard', 'make db': '2026-11-24.1' },
+        { component: 'roof', name: 'Roof', group: 'roofs', unit: 'm2', size: 10, volume: 0.3,
+          material: 50, onsite: 0, preparation: 0, assembly: 10, installation: 20, finishing: 0, 'hours assembly': 0.5, 'hours installation': 1, 'make db': '2026-11-24.1' },
+    ]`
+    const english = { snapshot: englishSnapshot() }
+
+    it('prices a component as a mass by its record, at the size of the make database\'s', async () =>
+    {
+        const { result, scope } = await run(`make.components(${RECORDS});
+            mass = box(1000, 100, 2000).component('timber_frame_wall');
+            est = make.estimate(); LINE = est.lines()[0]; TIME = est.time(); CHECK = est.check();
+            WALL = make.components().find(c => c.id === 'timber_frame_wall');`, english)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.CHECK).toEqual([])
+        // the tab's wall: 2 m2 in 0.2 m3, so this mass is 2 m2 of the record
+        expect([scope.LINE.costs.material, scope.LINE.costs.preparation, scope.LINE.costs.installation].map(close)).toEqual([40, 6, 120])
+        expect([scope.TIME.preparation, scope.TIME.installation].map(close)).toEqual([0.2, 3])
+        // the spec: the record's prices, the tab's products and element work
+        expect(scope.WALL.record).toEqual({ products: 'sls-38x140', makeDb: '2026-11-24.1' })
+        expect(scope.WALL.info.source).toBe('timberwall standard')
+        expect(scope.WALL.products.map((p: any) => p.id)).toEqual(['sls-38x140'])
+        expect(scope.WALL.element.map((w: any) => w.operation)).toEqual(['install_wall'])
+        expect(close(scope.WALL.gwp[0])).toBe(-60)
+    })
+
+    it('knows a component only the records have, sized by its record', async () =>
+    {
+        const { result, scope } = await run(`make.components(${RECORDS});
+            mass = box(1000, 300, 2000).component('roof');
+            est = make.estimate(); LINE = est.lines()[0]; TIME = est.time(); CHECK = [...est.check(), ...make.check()];`, english)
+        expect(result.errors ?? []).toEqual([])
+        // its weight comes from products, which a record does not have (yet)
+        expect(scope.CHECK.map((i: any) => i.message)).toEqual(['no density or mass in the sheet, so no weight, for: roof'])
+        // 0.6 m3 of a roof of 0.3 m3 per m2: 2 m2
+        expect([scope.LINE.costs.material, scope.LINE.costs.assembly, scope.LINE.costs.installation].map(close)).toEqual([100, 20, 40])
+        expect([scope.TIME.assembly, scope.TIME.installation].map(close)).toEqual([1, 2])
+    })
+
+    it('without records the make database prices it, and a record of an older make database is said', async () =>
+    {
+        const none = await run(`mass = box(1000, 100, 2000).component('timber_frame_wall'); LINE = make.estimate().lines()[0];`, english)
+        expect([none.scope.LINE.costs.material, none.scope.LINE.costs.installation].map(close)).toEqual([30, 150])
+
+        const old = await run(`make.components(${RECORDS}.map(r => ({ ...r, 'make db': '2026-11-01.3' }))); CHECK = make.check();`, english)
+        expect(old.scope.CHECK.map((i: any) => [i.level, i.message])).toEqual([['warning', expect.stringMatching(/2 component record\(s\) were made with an older make database than 2026-11-24.1: timber_frame_wall \(2026-11-01.3\), roof/)]])
+    })
+
+    it('reads them from the record dataset the components pipeline publishes', async () =>
+    {
+        const rows = [{ component: 'timber_frame_wall', unit: 'm2', size: 8.1, material: 20, installation: 60, 'hours installation': 1.5 }]
+        const dataset = { revision: 1, records: [{ owner: 'archiyou', key: 'components', rev: 1, version: '1.0.0', visibility: 'public', created: '2026-12-02T10:00:00Z',
+            values: {}, data: { components: rows } }] }
+        const r = await new Runner().load()
+        const result: any = await r.execute({
+            script: { code: `make.components(calc.records('archiyou/components', { table: 'components' }));
+                mass = box(1000, 100, 2000).component('timber_frame_wall'); LINE = make.estimate().lines()[0];` },
+            content: {
+                'make-db:latest': item(englishSnapshot()),
+                'records:archiyou/components': { kind: 'records', id: 'archiyou/components', bytes: new TextEncoder().encode(JSON.stringify(dataset)).buffer, version: '1', via: 'public' },
+            }, outputs: [] } as any)
+        expect(result.errors ?? []).toEqual([])
+        expect([(r.getScope('default') as any).LINE.costs.material, (r.getScope('default') as any).LINE.costs.installation].map(close)).toEqual([40, 120])
     })
 })
 

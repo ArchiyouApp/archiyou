@@ -627,10 +627,12 @@ export class ParamManager
         const curVal = ((param.type as string) === 'number-ranges')
             ? ScriptParam.fitRanges(param.schema as Record<string, any>, prevVal) ?? prevVal
             : prevVal;
-        if (curVal !== undefined && param.validateValue(curVal))
+        const fits = curVal !== undefined && param.validateValue(curVal);
+        if (fits)
         {
             param._value = curVal;
         }
+        this._warnRange(param, (typeof nameOrParam === 'string') ? options : undefined, (fits || curVal === undefined) ? undefined : curVal);
 
         this.addParam(param);
 
@@ -640,6 +642,32 @@ export class ParamManager
         this.setParamGlobal(upper, param._value ?? param.default);
 
         return this;
+    }
+
+    /** Say it when a number param's range keeps values out. Without `min` and `max` a number
+     *  param ranges 0 to 100, so a default outside that range works in the script itself, but
+     *  every value given from outside (a parent's .params(), a preset, the menu) is refused. And
+     *  say it when a value given to this run was refused: the run then goes on with the default. */
+    _warnRange(param: ScriptParam, options: ScriptParamDefineOptions | undefined, refused: unknown): void
+    {
+        const s = param.schema as Record<string, any>;
+        if (s?.type !== 'number') { return; }
+        const o = (options ?? {}) as Record<string, any>;
+        const missing = options === undefined ? [] : [['min', 'minimum'], ['max', 'maximum']]
+            .filter(([alias, keyword]) => o[alias] === undefined && o[keyword] === undefined)
+            .map(([alias]) => alias);
+        const range = `${s.minimum ?? '-∞'} to ${s.maximum ?? '∞'}`;
+        const implicit = missing.length ? ` (no ${missing.join(' or ')} given, so it ranges ${range})` : ` (it ranges ${range})`;
+        const warn = (message: string) => (this.parent?.console?.warn ?? console.warn).call(this.parent?.console ?? console, message);
+        if (missing.length && param.default !== undefined && !param.validateValue(param.default))
+        {
+            warn(`$PARAMS.define('${param.name}'): its default ${JSON.stringify(param.default)} is outside its range${implicit}: a value given from outside, by a parent's .params(), a preset or the menu, is not taken. Give it min and max`);
+        }
+        if (refused !== undefined)
+        {
+            const why = ScriptParam._getSchemaErrors(param.schema, refused).join('; ').toLowerCase();
+            warn(`$PARAMS.define('${param.name}'): the value ${JSON.stringify(refused)} given to this run is not taken${why ? `, ${why}` : ''}${implicit}: it goes on with ${JSON.stringify(param.default)}`);
+        }
     }
 
     /** Maps define() options onto a canonical ScriptParamData.
@@ -749,6 +777,9 @@ export class ParamManager
     /** Programmatically declare a preset (named set of param values) from the script.
      *  @example $PARAMS.preset('SMALL', { WIDTH: 80, MODE: 'a' }, { description: 'Compact version' })
      */
+    /** The preset a run was asked to be by name (set by the Runner), see activePreset() */
+    _requestedPreset: string | null = null;
+
     preset(name: string, values: Record<string, any>, options?: PresetOptions): this
     {
         if (!name) { throw new Error(`ParamManager::preset(): Please supply a name for the preset!`); }
@@ -784,10 +815,13 @@ export class ParamManager
      *  params have now. A preset names only what makes it this variant ({ DEPTH: 140 }); the
      *  params it does not name may have any value (a wall of 4200 wide is still the 140 wall).
      *  When several match, the one that names the most values; when two of those tie, none.
+     *  A run asked to be a preset by name ($component(...).preset(name)) is that preset.
      *  Null when none matches, or before the script declared its presets.
      */
     activePreset(): string | null
     {
+        // asked for by name ($component(...).preset(name)): that one, whatever params go over it
+        if (this._requestedPreset && this._definedPresets[this._requestedPreset]) { return this._requestedPreset; }
         const params = this.getParamsMap();
         const now = (name: string) => { const p: any = params[name]; return p ? (p._value ?? p.default) : undefined; };
         const matching = Object.keys(this._definedPresets)

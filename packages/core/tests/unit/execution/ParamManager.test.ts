@@ -132,6 +132,22 @@ describe('ParamManager.define() — preserves the current value', () =>
         expect(p._value ?? p.default).toBe(100)
     })
 
+    it('warns when a request value is not taken, and when a number without min and max has its default outside 0 to 100', () =>
+    {
+        const warnings: Array<string> = []
+        const pm = new ParamManager().setParent({ console: { warn: (m: string) => warnings.push(m) } })
+        pm._requestValues = { WIDTH: 4000, DEPTH: 2000, HEIGHT: 50 }
+        pm.define('WIDTH', 'number', { default: 3000 })
+        pm.define('DEPTH', 'number', { min: 100, max: 1000, default: 500 })
+        pm.define('HEIGHT', 'number', { min: 0, max: 200, default: 100 })
+
+        expect(warnings).toHaveLength(3)
+        expect(warnings[0]).toMatch(/'WIDTH'.*default 3000 is outside its range \(no min or max given, so it ranges 0 to 100\)/)
+        expect(warnings[1]).toMatch(/'WIDTH'.*4000 given to this run is not taken.*goes on with 3000/)
+        expect(warnings[2]).toMatch(/'DEPTH'.*2000 given to this run is not taken.*\(it ranges 100 to 1000\)/)
+        expect(pm.getParamsMap()['HEIGHT']._value).toBe(50)
+    })
+
     it('prefers the stored value over the request value', () =>
     {
         const incoming = {
