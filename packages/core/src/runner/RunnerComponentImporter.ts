@@ -126,6 +126,7 @@ import { ImportComponentResult, ImportComponentResultPipelines } from './types';
 import { SceneNode } from '@archiyou/meshup';
 import type { ComponentGraphNode } from '@archiyou/meshup';
 import type { Document } from '../docs/Document';
+import { COMPONENT_DATA_TABLE, componentDataCode, type ComponentData } from '../make/parts/component';
 
 
 /** What `$component()` returns: another script, used as a part of this one. Set its
@@ -349,6 +350,44 @@ export class RunnerComponentImporter
         }
 
         return this.get(`${this._pipeline}/docs/${name ?? '*'}`) as Document|Array<Document>;
+    }
+
+    /**
+     *  The component's parts, as the table every component publishes (see make.parts()): what it
+     *  is made of and the work it takes, for the element it was made at. Scale them to what you
+     *  need with fit(), amount() or times(), and price them, group them, add them to a house:
+     *
+     *      wall = $component('@archiyou/timberwall').preset('esb').parts()
+     *      wall.products(); wall.weight(); wall.info().measures       // the element it was made at
+     *      south = wall.fit(southWallShape)                           // fitted to a shape, one element
+     *      walls = wall.amount({ area: 42.5, elements: 5 })
+     *
+     *  An authored component ('@author/name[:version]') published them with its version: they are
+     *  read, nothing runs. Otherwise (a script of yours, ':dev', other params()) the component runs.
+     */
+    parts(): any
+    {
+        const make = (this._scope as any)?.make ?? (this._runner as any).getActiveScope?.()?.make;
+        if(!make?.componentParts){ throw new Error(`$component("${this.label}")::parts(): needs the make module`); }
+        const preset = this._preset ?? '';
+        const published = Object.keys(this._params).length ? null : this._runner.getPublishedParts(this.ref);
+        const row = published?.find((r:any) => (r.preset ?? '') === preset);
+        if(row)
+        {
+            const data:ComponentData = { format: 1, component: row.component, preset: row.preset || null, label: row.label ?? '', variantOf: row.variantOf ?? '',
+                unit: row.unit, measures: row.measures, makeDb: row.makeDb, parts: row.parts, summary: row.summary, presets: {} };
+            return make.componentParts(data, 'published');
+        }
+        // not published (yet): run it, with what makes it hand over its parts
+        const script = this._getComponentScript();
+        if(!script){ throw new Error(`$component("${this.label}")::parts(): Cannot find the component script. Make sure it is loaded and available.`); }
+        const withData = Script.fromData({ ...script.toData(), code: componentDataCode(script.code ?? '') }) as Script;
+        const r = this._executeRaw(withData, [`default/tables/internal`]);
+        const tables = (r.outputs ?? []).find(o => o.path?.category === 'tables')?.output as any;
+        const cell = tables?.table?.(COMPONENT_DATA_TABLE)?.toData?.()?.[0]?.data;
+        if(typeof cell !== 'string'){ throw new Error(`$component("${this.label}")::parts(): the component handed over no parts`); }
+        const note = published ? `published no parts for preset '${preset || '(none)'}'` : (this.ref.trim().startsWith('@') && !this.ref.includes(':dev') ? 'has no published parts' : '');
+        return make.componentParts(JSON.parse(cell) as ComponentData, 'run', note ? `$component('${this.ref}') ${note}: they were made by running it` : undefined);
     }
 
     /** Shortcut method for getting everything of single/default pipeline */
@@ -747,6 +786,7 @@ export class RunnerComponentImporter
         copy._nameInherited = shape._nameInherited;
         copy._material = shape._material;
         copy._product = shape._product; // what it is as a part (shape.product()): a cached wall's studs stay studs
+        if (shape._fastening) { copy._fastening = shape._fastening; } // a screw of make.fasten(): counted by make.parts()
         copy._scene = shape._node?.root?.() ?? shape._scene;
 
         if (shape.style && typeof copy.style?.merge === 'function')

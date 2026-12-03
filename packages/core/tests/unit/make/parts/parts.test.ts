@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { snapshotFromTables, type MakeDbSnapshot } from '../../../../src/make/db'
 import { Script } from '../../../../src/Script'
 import { Runner } from '../../../../src/runner/Runner'
@@ -352,5 +352,100 @@ describe('what a component publishes', () =>
             params: { WIDTH: 1200 }, preset: 'short', outputs: [COMPONENT_DATA_OUTPUT] } as any)
         const own = readComponentData(short.outputs)!
         expect([own.component, own.preset, own.label, close(own.measures.area)]).toEqual(['short_wall', 'short', 'Short wall', 2.4])
+    })
+})
+
+describe('a component\'s parts, scaled', () =>
+{
+    const qOf = (rows: any[], id: string) => rows.filter(r => (r.product || r.operation) === id && (id !== 'sls-38x140' || true))
+    const sum = (rows: any[], key: string) => Math.round(rows.reduce((t, r) => t + r.quantities[key], 0) * 1000) / 1000
+    const studs = (rows: any[]) => rows.filter(r => r.per === 'length')
+    const plates = (rows: any[]) => rows.filter(r => r.per === 'element' && r.kind === 'part')
+
+    it('runs a component that published none, and says so only for an authored one', async () =>
+    {
+        const { result, scope } = await run(`
+            wall = $component('wallscript').parts();
+            INFO = wall.info(); ROWS = wall.rows(); CHECK = make.check();
+        `, { wallscript: COMPONENT })
+        expect(result.errors ?? []).toEqual([])
+        expect([scope.INFO.component, scope.INFO.unit, scope.INFO.source, close(scope.INFO.measures.area)]).toEqual(['test_wall', 'm2', 'run', 4.8])
+        expect(studs(scope.ROWS)).toHaveLength(5)
+        expect(scope.CHECK).toEqual([])
+    })
+
+    it('fits it to shapes: studs as many as the wall is long, plates once per element as long as it', async () =>
+    {
+        const { result, scope } = await run(`
+            wall = $component('wallscript').parts();
+            long = wall.fit(box(4800, 140, 2000).hide());
+            ROWS = long.rows(); ONE = wall.rows();
+        `, { wallscript: COMPONENT })
+        expect(result.errors ?? []).toEqual([])
+        expect(sum(studs(scope.ROWS), 'pcs')).toBe(10)
+        expect(sum(studs(scope.ROWS), 'length')).toBe(close(sum(studs(scope.ONE), 'length') * 2, 3))
+        expect(sum(plates(scope.ROWS), 'pcs')).toBe(2)
+        expect(sum(plates(scope.ROWS), 'length')).toBe(9.6)
+        expect(sum(qOf(scope.ROWS, 'install_wall'), 'pcs')).toBe(1)
+    })
+
+    it('takes an amount with the number of elements; without it, says why it needs it', async () =>
+    {
+        const { scope } = await run(`
+            wall = $component('wallscript').parts();
+            TWO = wall.amount({ area: 9.6, elements: 2 }).rows();
+            TIMES = wall.times(3).rows();
+            try { wall.amount({ area: 9.6 }) } catch(e) { ERROR = e.message }
+            try { wall.fit(box(4800, 140, 2000).hide()).cuts() } catch(e) { CUTS = e.message }
+        `, { wallscript: COMPONENT })
+        expect(sum(qOf(scope.TWO, 'install_wall'), 'pcs')).toBe(2)
+        expect(sum(plates(scope.TWO), 'pcs')).toBe(4)
+        expect(sum(studs(scope.TIMES), 'pcs')).toBe(15)
+        expect(scope.ERROR).toContain('test_wall has work per element (sls-38x140, install_wall): it is done once for each element, whatever its size')
+        expect(scope.ERROR).toContain('.amount({ area: 9.6, elements: 3 })')
+        expect(scope.CUTS).toContain('scaled from a component')
+    })
+
+    it('a shape that stands for a component brings its parts, fitted to it, in its own group', async () =>
+    {
+        const { result, scope } = await run(`
+            layer('walls');
+            south = box(4800, 140, 2000).name('south').component($component('wallscript'));
+            house = make.parts();
+            GROUPS = [...new Set(house.rows().map(r => r.group.join('/')))];
+            STUDS = house.rows().filter(r => r.per === 'length').reduce((t, r) => t + r.quantities.pcs, 0);
+        `, { wallscript: COMPONENT })
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.GROUPS).toEqual(['walls/frame', 'walls'])
+        expect(scope.STUDS).toBe(10)
+    })
+})
+
+describe('published parts', () =>
+{
+    afterEach(() => { vi.unstubAllGlobals() })
+
+    it('are read for the version of an authored component the run has: nothing runs', async () =>
+    {
+        // what the server has: the script shared at 1.0.0, and its parts per preset
+        const r0 = await new Runner().load()
+        const made: any = await r0.execute({ script: { code: componentDataCode(COMPONENT) }, content: { 'make-db:latest': item(snapshot()) }, outputs: [COMPONENT_DATA_OUTPUT] } as any)
+        const data = readComponentData(made.outputs)!
+        const calls: Array<string> = []
+        vi.stubGlobal('fetch', async (url: string) =>
+        {
+            calls.push(url)
+            const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body })
+            if (url.includes('/scripts/shared/maker/wallscript')) { return json({ success: true, data: { name: 'wallscript', author: 'maker', version: '1.0.0', code: 'throw new Error("ran")' } }) }
+            if (url.includes('/components/maker/wallscript:1.0.0')) { return json({ success: true, data: [{ preset: '', component: 'test_wall', label: 'Test wall', variantOf: '', unit: 'm2', measures: data.measures, makeDb: data.makeDb, parts: data.parts, summary: data.summary }] }) }
+            return { ok: false, status: 404, json: async () => ({}) }
+        })
+        const r = await new Runner().load()
+        const result: any = await r.execute({ script: { code: `wall = $component('@maker/wallscript').parts(); INFO = wall.info(); N = wall.rows().length;`, author: 'maker' },
+            componentLibraryUrl: 'http://lib', content: { 'make-db:latest': item(snapshot()) }, outputs: [] } as any)
+        const scope: any = r.getScope('default')
+        expect(result.errors ?? []).toEqual([])
+        expect([scope.INFO.source, scope.INFO.label, scope.N]).toEqual(['published', 'Test wall', data.parts.rows.length])
+        expect(calls.some(c => c.includes('/components/maker/wallscript:1.0.0'))).toBe(true)
     })
 })

@@ -33,6 +33,7 @@ import type { MakeExtras } from '../Make';
 import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsData } from './types';
 import type { Pricing } from '../pricing/Pricing';
 import { materialPrice } from '../products/recipes';
+import { shapeMeasures, type ComponentData, type ComponentMeasures, type ComponentUnit } from './component';
 
 export interface PartsContext
 {
@@ -51,6 +52,37 @@ export interface PartsOptions
     /** The width of a saw cut (mm), for cuts() and order(). Default 4. */
     kerf?: number;
 }
+
+/** What a component's parts are for: what it is and the element they make */
+export interface PartsComponent
+{
+    component: string;
+    preset: string | null;
+    label: string;
+    variantOf: string;
+    unit: ComponentUnit;
+    /** The element its parts make, in m, m2, m3 */
+    measures: ComponentMeasures;
+    /** Where the parts came from: published with a version, or made by running the component */
+    source: 'published' | 'run';
+}
+
+/** How much of a component: a measure of the element (in its unit: area for m2, length for m,
+ *  volume for m3, pcs) and how many elements that is. Other measures let parts that grow with
+ *  them (studs with the length) grow right. */
+export interface ComponentAmount
+{
+    area?: number;
+    length?: number;
+    height?: number;
+    thickness?: number;
+    volume?: number;
+    pcs?: number;
+    elements?: number;
+}
+
+const UNIT_KEY: Record<ComponentUnit, keyof ComponentMeasures> = { pcs: 'pcs', m: 'length', m2: 'area', m3: 'volume' };
+const AMOUNT_KEYS = ['area', 'length', 'height', 'thickness', 'volume', 'pcs', 'elements'];
 
 /** What a filter of where() can say per column: the value, one of several, a pattern or a test */
 export type PartMatch = string | number | RegExp | Array<string> | ((value: any, row: PartRow) => boolean);
@@ -141,6 +173,10 @@ export class PartManager
     private _tags: Record<string, string> = {};
     private readonly _issues: Array<PartIssue>;
     private readonly _loose: Array<any>;
+    /** Of a component's parts: what it is and the element they make */
+    private _component: PartsComponent | null = null;
+    /** Scaled from a component's element (fit(), amount(), times()): no real lengths to saw */
+    private _scaled: string | null = null;
 
     private constructor(ctx: PartsContext, options: PartsOptions, own: Array<LiveRow> | null, children: Array<PartManager>,
         parent: PartManager | null = null, filter: PartManager['_filter'] = null, by: PartManager['_by'] = null,
@@ -183,6 +219,146 @@ export class PartManager
         const pm = new PartManager(ctx, options, data.rows.map(row => ({ ...row, group: [...row.group], tags: { ...row.tags } })), [], null, null, null, issues);
         pm._name = data.name;
         return pm;
+    }
+
+    /** A component's parts, as it published them for a preset (make.componentData()) */
+    static fromComponent(ctx: PartsContext, data: ComponentData, source: PartsComponent['source'], options: PartsOptions = {}): PartManager
+    {
+        const pm = PartManager.fromJSON(ctx, { ...data.parts, name: null }, options);
+        pm._component = { component: data.component ?? '', preset: data.preset, label: data.label, variantOf: data.variantOf, unit: data.unit, measures: data.measures, source };
+        return pm;
+    }
+
+    //// COMPONENTS ////
+
+    /** What these are the parts of, when they are a component's: its id, preset, label, unit and
+     *  the element they make (its measures in m, m2, m3); null for the parts of a model */
+    info(): PartsComponent | null
+    {
+        return this._component ? { ...this._component, measures: { ...this._component.measures } } : (this._parent?.info() ?? null);
+    }
+
+    /**
+     *  The component fitted to shapes: each shape one element, its parts scaled from the element
+     *  they were made for to the shape's size (its area for a component in m2, its length in m, its
+     *  volume in m3). A part grows with what it says (`per`): studs with the length, plates once per
+     *  element, the rest with the unit.
+     *
+     *      walls = $component('@archiyou/timberwall').preset('esb').parts().fit(wallShapes)
+     */
+    fit(shapes: any): PartManager
+    {
+        const list = toList(shapes);
+        const targets = list.map(shape =>
+        {
+            const m = shapeMeasures(shape);
+            if (!m) { throw new Error(`${this._where('fit')}: '${nameOfShape(shape)}' is no solid to fit the component to`); }
+            return { measures: m as Partial<ComponentMeasures>, elements: 1 };
+        });
+        if (!targets.length) { throw new Error(`${this._where('fit')}: give the shapes the component stands for`); }
+        return this._scale(targets, `fitted to ${list.length} shape(s)`);
+    }
+
+    /**
+     *  So much of the component: its parts scaled from the element they were made for. Give the
+     *  measure of its unit (area for m2, length for m, volume for m3, pcs) and how many elements
+     *  that is; other measures (length and height of a wall) make what grows with them right.
+     *
+     *      wall.amount({ area: 12.4, elements: 3 })
+     *      wall.amount({ area: 12.4, length: 4.6, elements: 1 })
+     *
+     *  A component with work per element (handling, installing it as a whole) needs `elements`:
+     *  that work is done once for each, whatever its size.
+     */
+    amount(amount: ComponentAmount): PartManager
+    {
+        const info = this._needComponent('amount');
+        if (!amount || typeof amount !== 'object') { throw new Error(`${this._where('amount')}: give how much, like { ${UNIT_KEY[info.unit]}: 12.4, elements: 3 }`); }
+        const unknown = Object.keys(amount).filter(k => !AMOUNT_KEYS.includes(k));
+        if (unknown.length) { throw new Error(`${this._where('amount')}: '${unknown.join("', '")}' is no measure; give ${AMOUNT_KEYS.join(', ')}`); }
+        const key = UNIT_KEY[info.unit];
+        const elements = amount.elements ?? (info.unit === 'pcs' ? amount.pcs : undefined);
+        if (amount[key] === undefined && !(info.unit === 'pcs' && elements !== undefined))
+        {
+            throw new Error(`${this._where('amount')}: ${info.component} is counted in ${info.unit}: give its ${key}, like { ${key}: ${round(info.measures[key])}${this._perElement().length ? ', elements: 1' : ''} }`);
+        }
+        const perElement = this._perElement();
+        if (elements === undefined && perElement.length)
+        {
+            throw new Error(`${this._where('amount')}: ${info.component} has work per element (${perElement.join(', ')}): it is done once for each `
+                + `element, whatever its size, so what ${amount[key]} ${info.unit} of it costs depends on how many elements that is. Say it: `
+                + `.amount({ ${key}: ${amount[key]}, elements: 3 }); or fit the component to the shapes it stands for, one element each: .fit(shapes)`);
+        }
+        const measures = Object.fromEntries(Object.entries(amount).filter(([k]) => k !== 'elements')) as Partial<ComponentMeasures>;
+        if (info.unit === 'pcs' && measures.pcs === undefined) { measures.pcs = elements; }
+        return this._scale([{ measures, elements: elements ?? 1 }], `${amount[key] ?? elements} ${info.unit}`);
+    }
+
+    /** `n` elements of the component as it was made: its parts n times */
+    times(n: number): PartManager
+    {
+        const info = this._needComponent('times');
+        if (!Number.isInteger(n) || n < 1) { throw new Error(`${this._where('times')}: give how many whole elements, 1 or more, not ${n}`); }
+        return this._scale(Array.from({ length: n }, () => ({ measures: { ...info.measures }, elements: 1 })), `${n} x`);
+    }
+
+    /** The parts scaled for each target (an element of its measures, or `elements` of them) */
+    private _scale(targets: Array<{ measures: Partial<ComponentMeasures>, elements: number }>, how: string): PartManager
+    {
+        const info = this._needComponent('scale');
+        const ref = info.measures;
+        const unitKey = UNIT_KEY[info.unit];
+        const notes = new Set<string>();
+        const rows = this.rows().flatMap(row => targets.map(t =>
+        {
+            const ratio = (key: keyof ComponentMeasures): number | undefined =>
+                (t.measures[key] !== undefined && ref[key] > 0) ? Number(t.measures[key]) / ref[key] : undefined;
+            const byUnit = ratio(unitKey) ?? (info.unit === 'pcs' ? t.elements : 1);
+            const by = (key: keyof ComponentMeasures): number =>
+            {
+                const v = ratio(key);
+                if (v === undefined) { notes.add(key); return byUnit; }
+                return v;
+            };
+            const count = row.per === 'element' ? t.elements : row.per === 'unit' ? byUnit : by(row.per as keyof ComponentMeasures);
+            // a beam's own length grows with the side of the element it runs along
+            const linear = this._ctx.tables.products.get(row.product)?.measure === 'linear';
+            const along = row.along as keyof ComponentMeasures | '' | undefined;
+            const size = linear && along && along !== row.per && ['length', 'height', 'element'].includes(row.per) ? (ratio(along) ?? 1) : 1;
+            const q = row.quantities;
+            const { shape: _shape, ...rest } = row as LiveRow;
+            return {
+                ...rest,
+                volume: row.volume * count * size,
+                quantities: { pcs: q.pcs * count, length: q.length * count * size, area: q.area * count, volume: q.volume * count * size, cut_length: q.cut_length * count },
+            } as LiveRow;
+        }));
+        const issues: Array<PartIssue> = [...notes].map(key => ({ level: 'warning' as const, where: this._where('amount'), name: key,
+            message: `parts that grow with the ${key} of the element were scaled by its ${unitKey} instead: give the ${key} too for them` }));
+        issues.forEach(i => this._ctx.issue(i));
+        const pm = new PartManager(this._ctx, this._options, rows, [], null, null, null, issues);
+        pm._component = { ...info };
+        pm._scaled = how;
+        return pm;
+    }
+
+    /** The work and parts that are once per element: what amount() needs `elements` for */
+    private _perElement(): Array<string>
+    {
+        return [...new Set(this.rows().filter(r => r.per === 'element').map(r => r.operation || r.product || r.name))];
+    }
+
+    private _needComponent(method: string): PartsComponent
+    {
+        const info = this.info();
+        if (!info) { throw new Error(`${this._where(method)}: these are no component's parts: take them with $component('...').parts()`); }
+        return info;
+    }
+
+    private _where(method: string): string
+    {
+        const info = this._component ?? this._parent?.info();
+        return `${info?.component || this._name || 'parts'}.${method}()`;
     }
 
     //// NAME ////
@@ -523,6 +699,7 @@ export class PartManager
      */
     cuts(options: { byComponent?: boolean } = {}): Table
     {
+        this._real('cuts');
         const kerf = this._options.kerf ?? DEFAULT_KERF;
         const groups = new Map<string, { component: string, product: Product, parts: Array<{ length: number, label: string }> }>();
         this.rows().forEach(row =>
@@ -569,6 +746,7 @@ export class PartManager
     /** The order list as lines (see order()) */
     orderLines(options: { byComponent?: boolean } = {}): Array<OrderLine>
     {
+        this._real('order');
         const kerf = this._options.kerf ?? DEFAULT_KERF;
         const needs = new Map<string, { component: string, product: Product, parts: Array<number>, added: PartQuantities, waste: number }>();
         this.rows().forEach(row =>
@@ -613,6 +791,21 @@ export class PartManager
         if (noRecipe.length) { note(`no recipe, so no work of their own (fine when the script adds their work): ${noRecipe.join(', ')}`); }
         if (weightless.length) { note(`no density or mass in the make database, so no weight: ${weightless.join(', ')}`); }
         return issues;
+    }
+
+    /** Whether its parts were scaled from a component's element: then they are no real lengths to saw */
+    scaled(): boolean
+    {
+        return !!this._scaled || this._children.some(c => c.scaled()) || !!this._parent?.scaled();
+    }
+
+    private _real(method: string): void
+    {
+        if (this.scaled())
+        {
+            throw new Error(`parts.${method}(): these parts were scaled from a component's element (fit(), amount(), times()), so their lengths are averages, `
+                + 'not parts to saw or buy by the piece. For a real one run the component at its size: $component(...).params({ ... }).model(), and make.parts() of that');
+        }
     }
 
     /** The shapes that have no product, so are not reckoned with */
@@ -782,6 +975,17 @@ function matches(row: PartRow, dim: string, want: PartMatch): boolean
 /** A group or layer is the same as itself and what is in it */
 const same = (dim: string, value: string, want: string): boolean =>
     value === want || ((dim === 'group' || dim === 'layer') && value.startsWith(`${want}/`));
+
+const round = (v: number): number => Math.round(v * 100) / 100;
+
+/** Shapes, a collection or an array of them, as a list */
+function toList(shapes: any): Array<any>
+{
+    const list = Array.isArray(shapes) ? shapes : (typeof shapes?.toArray === 'function' ? shapes.toArray() : (shapes ? [shapes] : []));
+    return list.flatMap((s: any) => (s && typeof s.toArray === 'function' && s !== shapes && (s.isShapeCollection?.() === true) ? toList(s) : [s]));
+}
+
+const nameOfShape = (shape: any): string => (typeof shape?.name === 'function' ? shape.name() : shape?._name) || 'shape';
 
 /** Is it a part manager (made by make.parts())? */
 export const isPartManager = (value: unknown): value is PartManager => (value as any)?.isPartManager === true;

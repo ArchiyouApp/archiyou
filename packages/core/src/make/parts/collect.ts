@@ -141,6 +141,13 @@ export function collectRows(sources: Array<any>, ctx: CollectContext): Collected
         const layers = layersOf(shape);
         const path = [...layers, ...(group && group !== 'main' && !layers.includes(group) ? [group] : [])];
         const label = text(made.label) || (group && group !== 'main' ? group : '');
+        if (made.componentOf)
+        {
+            // a shape that stands for a component: its parts, fitted to the shape
+            const fitted = made.componentOf.parts().fit(shape);
+            rows.push(...fitted.rows().map((row: LiveRow) => ({ ...row, group: [...path, ...row.group], layer: layers.join('/'), name: `${where}/${row.name}` })));
+            return;
+        }
         const base = {
             name: where, group: path, layer: layers.join('/'), component: made.block ? english(made.block, ['component'], where) : '',
             kind: 'part' as const, operation: '', per: per(made.per, `${where}.product()`, issue), waste: made.waste ?? null,

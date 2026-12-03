@@ -238,6 +238,11 @@ export class Runner
      *  uses the same component four times (and the double prefetch on execute) must not
      *  cause four fetches — and a miss must be remembered as a miss. */
     private _sharedComponentFetches: Record<string, Promise<Script|null>> = {};
+    /** What authored components published per preset ($component('@a/n').preset(p).parts()), by
+     *  the reference the script gives: fetched with the component's script, for the version it is */
+    private _publishedParts: Record<string, Array<any>|null> = {};
+    /** Which version each of those is of ('archiyou/timberwall:0.31'): fetched again when it changes */
+    private _publishedPartsOf: Record<string, string> = {};
     /** Same memo for the rename fallback (_getRenamedComponentScript), keyed by old name.
      *  Holds the server's ScriptData rather than a Script: linked scripts are re-linked
      *  every run, so the matching working copy is looked up again each time. Cleared per run:
@@ -1895,6 +1900,9 @@ ${contextLines.join('\n')}
 
             // Add component to cache (_componentScripts)
             this.addComponentScriptToCache(name, componentScript);
+
+            // the parts it published for that version, when this script asks for parts
+            if(/\.parts\(/.test(scriptCode)){ await this._fetchPublishedParts(visitKey, componentScript); }
         };
 
         // Now walk into what those components reference themselves.
@@ -2338,6 +2346,41 @@ ${contextLines.join('\n')}
 
         this._sharedComponentFetches[cacheKey] = fetching;
         return fetching;
+    }
+
+    /** Fetch what an authored component ('@author/name[:version]') published per preset, for the
+     *  version of it this run has (GET /components/...). Nothing for others: a local or linked
+     *  script and ':dev' have no published parts, $component(...).parts() runs them instead. */
+    async _fetchPublishedParts(ref:string, script:Script):Promise<void>
+    {
+        const authored = parseAuthoredComponentRef(ref);
+        const lib = this._componentLibrary;
+        if(!authored || authored.version === DEV_COMPONENT_VERSION || !lib || !script.version){ return; }
+        const key = `${authored.author}/${script.name}:${script.version}`;
+        if(this._publishedParts[ref] !== undefined && this._publishedPartsOf[ref] === key){ return; }
+        this._publishedPartsOf[ref] = key;
+        this._publishedParts[ref] = await (async () =>
+        {
+            try
+            {
+                const url = `${lib.url}/components/${encodeURIComponent(authored.author)}/${encodeURIComponent(script.name ?? authored.name)}:${encodeURIComponent(script.version!)}`;
+                const res = await fetch(url, lib.authToken ? { headers: { Authorization: `Bearer ${lib.authToken}` } } : undefined);
+                if(!res.ok){ return null; }
+                const body = await res.json();
+                return Array.isArray(body?.data) ? body.data : null;
+            }
+            catch(e)
+            {
+                console.warn(`$component('${ref}'): could not fetch its published parts (${key}): ${(e as Error)?.message ?? e}`);
+                return null;
+            }
+        })();
+    }
+
+    /** What an authored component published per preset (see _fetchPublishedParts()), or null */
+    getPublishedParts(ref:string):Array<any>|null
+    {
+        return this._publishedParts[ref.replaceAll(/\\/g,'')] ?? null;
     }
 
     /** Get component from cache in componentScripts 

@@ -329,6 +329,7 @@ export class Make
         this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues, scripted: [] };
         this._component = null;
         this._componentUnit = null;
+        this._componentSize = null;
         this._scripted = false;
         this._componentRecords = null;
         this._components.clear();
@@ -2768,14 +2769,7 @@ export class Make
     parts(...sources: Array<any>): PartManager
     {
         const options: PartsOptions = (sources.length >= 1 && isOptions(sources[sources.length - 1])) ? sources.pop() : {};
-        const db = this.db();
-        this._materialsFrom(db);
-        const ctx = {
-            tables: MakeTables.of(db),
-            modules: () => this.archiyou,
-            issue: (issue: MakeIssue) => this._issue({ ...issue }),
-            pricing: () => this.pricing(),
-        };
+        const ctx = this._partsContext();
         const managers = sources.filter(isPartManager);
         const shapes = sources.filter(s => s != null && !isPartManager(s));
         if (!managers.length)
@@ -2784,6 +2778,27 @@ export class Make
         }
         const own = shapes.length ? [PartManager.fromShapes(ctx, shapes, this._extras, options)] : [];
         return PartManager.combine(ctx, [...own, ...managers], options);
+    }
+
+    /** What parts are reckoned with: the run's make database, modules, pricing and problems */
+    private _partsContext()
+    {
+        const db = this.db();
+        this._materialsFrom(db);
+        return {
+            tables: MakeTables.of(db),
+            modules: () => this.archiyou,
+            issue: (issue: MakeIssue) => this._issue({ ...issue }),
+            pricing: () => this.pricing(),
+        };
+    }
+
+    /** A component's parts from what it published (see $component(...).parts()); `note` is said
+     *  in make.check() (they were made by running it) */
+    componentParts(data: ComponentData, source: 'published' | 'run', note?: string): PartManager
+    {
+        if (note) { this._issue({ level: 'warning', where: '$component().parts()', name: data.component ?? '', message: note }); }
+        return PartManager.fromComponent(this._partsContext(), data, source);
     }
 
     /** What make.settings() was given in this run, in order */
@@ -2868,7 +2883,7 @@ export class Make
             label: String(options.label ?? ''),
             variantOf: String(options.variantOf ?? ''),
             unit: this._componentUnit ?? 'pcs',
-            measures: referenceMeasures(shapes),
+            measures: referenceMeasures(shapes, this._componentSize ?? undefined),
             makeDb: this.db().version,
             parts: data,
             summary: {
@@ -2975,6 +2990,8 @@ export class Make
     private _component: string | null = null;
     /** make.component(id, { unit }): what the component is counted in */
     private _componentUnit: ComponentUnit | null = null;
+    /** make.component(id, { size }): the element's nominal sides (mm), over what is drawn */
+    private _componentSize: { length?: number, height?: number, thickness?: number } | null = null;
     /** make.component(id, { scripted: true }): the script says all of its component's work */
     private _scripted = false;
 
@@ -2998,14 +3015,18 @@ export class Make
      *  door; the default). Its parts are published per that unit's measure of the element as
      *  modelled (see make.componentData()), and scaled from it.
      *
-     *      make.component('timber_frame_wall', { unit: 'm2' })
+     *  `size` gives its nominal sides (mm) where what is drawn differs: the end studs of a wall
+     *  of 3000 stand half outside it. Its parts are scaled from these.
+     *
+     *      make.component('timber_frame_wall', { unit: 'm2', size: { length: $WIDTH, height: $HEIGHT } })
      *      make.component('timber_frame_wall')     // this script is that component
      *      make.component('timber_frame_wall', { scripted: true })
      *      make.component()                        // which one it is now, or null
      */
-    component(id?: string, options: { scripted?: boolean, unit?: ComponentUnit } = {}): string | null
+    component(id?: string, options: { scripted?: boolean, unit?: ComponentUnit, size?: { length?: number, height?: number, thickness?: number } } = {}): string | null
     {
         if (options.scripted !== undefined) { this._scripted = options.scripted === true; }
+        if (options.size !== undefined) { this._componentSize = { ...options.size }; }
         if (options.unit !== undefined)
         {
             if (!COMPONENT_UNITS.includes(options.unit)) { throw new Error(`make.component(): unit '${options.unit}' is none of ${COMPONENT_UNITS.join(', ')}`); }
@@ -3075,10 +3096,24 @@ export class Make
     }
 
     /**
-     *  Make shapes a mass of a component of the make database (shape.component()): priced by
-     *  the component's rows, per m3 of the shapes or per its unit.
+     *  Make shapes stand for a component: a component script, whose parts make.parts() fits to
+     *  each shape (`wall.component($component('@archiyou/timberwall').preset('esb'))`); or (until
+     *  the components tab of the make database goes) a mass of a component of the make database
+     *  ('timber_frame_wall'), priced by its rows per m3 of the shapes or per its unit.
      */
-    componentFor(shapes: any, id: string): void
+    componentFor(shapes: any, id: string | { parts: () => PartManager, ref?: string }): void
+    {
+        // a component script ($component(...)): make.parts() fits its parts to each shape
+        if (id && typeof id === 'object' && typeof (id as any).parts === 'function')
+        {
+            asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', componentOf: id, db: null }));
+            return;
+        }
+        this._componentOfSheet(shapes, String(id));
+    }
+
+    /** A mass of a component of the make database's components tab */
+    private _componentOfSheet(shapes: any, id: string): void
     {
         let catalog: Catalog;
         try { catalog = this.catalog(); }
@@ -3114,6 +3149,7 @@ export class Make
         // shape._product: what meshup carries to a copy, so a copied stud is still a stud
         const made = shape?._product;
         if (made?.kind !== 'make') { return undefined; }
+        if (made.componentOf) { return { kind: 'component', id: String(made.componentOf.ref ?? ''), db: null }; }
         if (made.component) { return { kind: 'component', id: made.component, db: made.db }; }
         if (made.partOf) { return { kind: 'part of', id: made.partOf, db: made.db }; }
         if (made.pending) { return { kind: 'product', id: '', name: made.said, pending: true, db: null }; }

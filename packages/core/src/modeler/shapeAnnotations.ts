@@ -235,8 +235,10 @@ ShapeProto.product = function (this: any, name?: string, options?: any) {
     return this
 }
 
-/** Make this shape a mass of a component of the make database ('timber_frame_wall'); without an id: what it is. */
-ShapeProto.component = function (this: any, id?: string) {
+/** Make this shape stand for a component: a component script, whose parts make.parts() fits to it
+ *  (`wall.component($component('@archiyou/timberwall').preset('esb'))`), or a mass of a component
+ *  of the make database ('timber_frame_wall'); without one: what it is. */
+ShapeProto.component = function (this: any, id?: any) {
     const make = makeOf(this, 'component')
     if (id === undefined) return make?.productOf(this)
     make?.componentFor(this, id)
@@ -267,7 +269,7 @@ CollectionProto.product = function (this: any, name?: string, options?: any) {
 }
 
 /** Every shape in the collection a mass of a component; without an id: what each shape is. */
-CollectionProto.component = function (this: any, id?: string) {
+CollectionProto.component = function (this: any, id?: any) {
     const shapes = this.toArray()
     const make = makeOf(this, 'component')
     if (id === undefined) return shapes.map((s: any) => make?.productOf(s))

@@ -103,14 +103,15 @@ export function alongOf(shapes: Array<any>): (shape: any) => 'length' | 'height'
 }
 
 /** The measures of shapes taken together, as one element: their box, its sides sorted (model units mm) */
-export function referenceMeasures(shapes: Array<any>): ComponentMeasures
+export function referenceMeasures(shapes: Array<any>, size: { length?: number, height?: number, thickness?: number } = {}): ComponentMeasures
 {
     const boxes = shapes.map(s => (typeof s?.bbox === 'function' ? s.bbox() : null)).filter(Boolean);
-    if (!boxes.length) { return { area: 0, length: 0, height: 0, thickness: 0, volume: 0, pcs: 1 }; }
-    const min = [0, 1, 2].map(i => Math.min(...boxes.map((b: any) => coord(b.min(), i))));
-    const max = [0, 1, 2].map(i => Math.max(...boxes.map((b: any) => coord(b.max(), i))));
+    const min = [0, 1, 2].map(i => boxes.length ? Math.min(...boxes.map((b: any) => coord(b.min(), i))) : 0);
+    const max = [0, 1, 2].map(i => boxes.length ? Math.max(...boxes.map((b: any) => coord(b.max(), i))) : 0);
     const [thickness, height, length] = max.map((v, i) => v - min[i]!).sort((a, b) => a - b) as [number, number, number];
-    return measuresOf(thickness, height, length);
+    // the sides the component says (its nominal size) over what is drawn
+    const n = (v: unknown, drawn: number) => (Number(v) > 0 ? Number(v) : drawn);
+    return measuresOf(n(size.thickness, thickness), n(size.height, height), n(size.length, length));
 }
 
 /** The measures of one shape as an element (its oriented box), for fitting a component to it */

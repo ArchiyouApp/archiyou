@@ -24,7 +24,8 @@ GRID = 600;                      // studs center to center
 // the component of MAKE_DATABASE this wall is, when it runs none of its presets (below): its parts
 // and adds are reckoned as parts of it, also in a model that uses this wall. Scripted: this script
 // says all of its work (below, WORK), so no rows of the make database's components tab are read for it
-make.component('timber_frame_wall', { scripted: true, unit: 'm2' });
+// counted in m2, as long and high as its params say (its end studs stand half outside it)
+make.component('timber_frame_wall', { scripted: true, unit: 'm2', size: { length: $WIDTH, height: $HEIGHT } });
 
 // The layers, by the product of the core sheet they are. Everything else about them (thickness,
 // λ, density, CO2, price) comes from the sheet through the product's material.
