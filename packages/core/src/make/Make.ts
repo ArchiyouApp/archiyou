@@ -26,6 +26,7 @@ import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/eng
 import { Catalog, type Resolution } from './catalog';
 import { Estimate, type EstimateOptions } from './estimate/Estimate';
 import { PartManager, MakeTables, isPartManager, type PartsOptions, type PartPer } from './parts';
+import { Pricing, applySettings, settingsOfDb, type MakeSettings, type SettingsInput } from './pricing';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
 import type { BinPacker, CuttingNode, Instance, Part } from '@archiyou/gdrr2bp-wasm';
 import type { Packer3D } from '@archiyou/pack3d-wasm';
@@ -330,6 +331,7 @@ export class Make
         this._scripted = false;
         this._componentRecords = null;
         this._components.clear();
+        this._settings = [];
     }
 
     /** Shared BinPacker WASM instance, or null until loaded. */
@@ -2771,6 +2773,7 @@ export class Make
             tables: MakeTables.of(db),
             modules: () => this.archiyou,
             issue: (issue: MakeIssue) => this._issue({ ...issue }),
+            pricing: () => this.pricing(),
         };
         const managers = sources.filter(isPartManager);
         const shapes = sources.filter(s => s != null && !isPartManager(s));
@@ -2780,6 +2783,59 @@ export class Make
         }
         const own = shapes.length ? [PartManager.fromShapes(ctx, shapes, this._extras, options)] : [];
         return PartManager.combine(ctx, [...own, ...managers], options);
+    }
+
+    /** What make.settings() was given in this run, in order */
+    private _settings: Array<SettingsInput> = [];
+
+    /**
+     *  What prices are reckoned with besides the products and the work: the hourly rate, the
+     *  labour factor, margins, surcharges, VAT and waste. The defaults are the make database's
+     *  (for its locality); a run sets its own, which hold for every price it asks after.
+     *
+     *  | setting | default (NL) | |
+     *  |---|---|---|
+     *  | currency | 'EUR' | all prices are in it |
+     *  | locality | 'NL' | where the defaults hold |
+     *  | rate | 40 | what an hour of work costs, excl. VAT |
+     *  | labor_factor | 1.5 | paid hours per hour of an operation's norm time (fetching, setting up, checking) |
+     *  | margins | { material: 10, labor: 10, general: 0 } | % on material, on labour, and on both |
+     *  | surcharges | { overhead: 5, profit: 8, project: 2, risk: 3, site: 2 } | each % of the subtotal, added up |
+     *  | vat | 21 | % on the total |
+     *  | waste | { beam: 0.1, board: 0.1, ... } | material waste per form, as a fraction |
+     *
+     *      make.settings()                                      // what holds now
+     *      make.settings({ rate: 45, margins: { labor: 15 } })  // this run's own; the rest stays
+     *
+     *  A builder's own (their rate, times, prices) are laid over these per pricing:
+     *  make.pricing().with(...).
+     *  @returns the settings that hold now
+     */
+    settings(input?: SettingsInput): MakeSettings
+    {
+        if (input !== undefined)
+        {
+            // checked now, so a wrong key stops at the call that has it
+            const { settings, sources } = settingsOfDb(this.db());
+            applySettings(settings, sources, input, 'settings', 'make.settings()');
+            this._settings.push(input);
+        }
+        return this.pricing().settings();
+    }
+
+    /**
+     *  How parts are priced: the make database's prices and norm times with make.settings(); and
+     *  laid over them with with(), a builder's own rate, times and prices. See make/pricing/Pricing.ts.
+     *
+     *      house.prices(make.pricing())
+     *      house.by('group').offer(make.pricing().with({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } } }))
+     */
+    pricing(): Pricing
+    {
+        const db = this.db();
+        const base = settingsOfDb(db);
+        const own = this._settings.reduce((acc, input) => applySettings(acc.settings, acc.sources, input, 'settings', 'make.settings()'), base);
+        return new Pricing(MakeTables.of(db), own.settings, own.sources);
     }
 
     /** Say a problem: kept and logged, so the model still runs (a shape that could not be given

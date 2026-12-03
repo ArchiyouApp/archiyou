@@ -223,3 +223,94 @@ describe('make.parts()', () =>
         expect(scope.ORDER.map((l: any) => [l.product, l.quantity, l.unit])).toEqual([['sls-38x140', 1, 'pcs'], ['woodfiber-16', 2, 'pcs']])
     })
 })
+
+describe('prices of parts', () =>
+{
+    // the wall: 4.8 m of stud at 2 / m, 1.44 m2 of board at 8 / m2, 4.8 m of tape at 0.5 / m;
+    // waste: beam 10 %, board 5 %, roll none
+    const MATERIAL = 4.8 * 2 * 1.1 + 1.44 * 8 * 1.05 + 4.8 * 0.5
+    const HOURS = (4 * 90 + 2 * 60 + 1.44 * 120 + 4.8 * 30 + 9000) / 3600 * 1.5
+
+    it('prices material with its waste and labour at the rate, with margins, surcharges added up and VAT on the whole', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            house = make.parts(); C = house.cost(); S = make.settings();
+            P = house.prices().toData();
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.S.rate).toBe(40)
+        expect(scope.S.surcharges).toEqual({ overhead: 5, profit: 8, project: 2, risk: 3, site: 2 })
+        expect(close(scope.C.material)).toBe(close(MATERIAL))
+        expect(close(scope.C.hours)).toBe(close(HOURS))
+        expect(close(scope.C.labor)).toBe(close(HOURS * 40))
+        const subtotal = MATERIAL * 1.1 + HOURS * 40 * 1.1
+        expect(close(scope.C.subtotal)).toBe(close(subtotal))
+        expect(close(scope.C.surcharges.profit)).toBe(close(subtotal * 0.08))
+        expect(close(scope.C.excl_vat)).toBe(close(subtotal * 1.2))
+        expect(close(scope.C.total)).toBe(close(subtotal * 1.2 * 1.21))
+        const stud = scope.P.find((l: any) => l.id === 'sls-38x140')
+        expect([stud.kind, stud.quantity, stud.unit, stud['cost (EUR)'], stud.source]).toEqual(['product', 4.8, 'm', 10.56, 'catalog'])
+        const install = scope.P.find((l: any) => l.id === 'install_wall')
+        expect([install.hours, install['cost (EUR)'], install['price (EUR)'], install.source]).toEqual([3.75, 150, 165, 'time: catalog, rate: make db 2026-12-03.1'])
+    })
+
+    it('the cost per unit of work in the make database is its time x the labour factor x the rate', () =>
+    {
+        const s = snapshot()
+        const rate = Number(s.settings['settings.rate_labor']), factor = Number(s.settings['settings.labor_factor'])
+        s.tables.operations.forEach(op => expect(close(Number(op['cost (EUR per work unit)']))).toBe(close(Number(op['time (seconds)']) / 3600 * factor * rate)))
+    })
+
+    it('takes the run\'s own settings, and says what is no setting', async () =>
+    {
+        const own = await run(WALL + `
+            make.settings({ rate: 50, margins: { labor: 0, material: 0 }, surcharges: { profit: 0 } });
+            house = make.parts(); C = house.cost(); SOURCE = make.pricing().sourceOf('rate');
+        `)
+        expect(close(own.scope.C.labor)).toBe(close(HOURS * 50))
+        expect(close(own.scope.C.subtotal)).toBe(close(MATERIAL + HOURS * 50))
+        expect(close(own.scope.C.excl_vat)).toBe(close((MATERIAL + HOURS * 50) * 1.12))
+        expect(own.scope.SOURCE).toBe('settings')
+        const wrong = await run(`make.settings({ hourly: 50 })`)
+        expect(wrong.result.errors[0].message).toContain("'hourly' is no setting. There are: currency, locality, rate, labor_factor, margins, surcharges, vat, waste")
+        const group = await run(`make.settings({ margins: { labour: 5 } })`)
+        expect(group.result.errors[0].message).toContain("'margins.labour' is no setting. margins has: material, labor, general")
+    })
+
+    it('lays a builder\'s own over the defaults, and says which numbers are theirs', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            vera = make.pricing().with({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } }, products: [{ product: 'sls-38x140', price: 3 }] });
+            house = make.parts();
+            P = house.prices(vera).toData(); C = house.cost(vera); D = house.cost();
+        `)
+        expect(result.errors ?? []).toEqual([])
+        const stud = P(scope, 'sls-38x140'), install = P(scope, 'install_wall'), crosscut = P(scope, 'crosscut')
+        expect([stud['cost (EUR)'], stud.source]).toEqual([close(4.8 * 3 * 1.1, 2), 'vera'])
+        expect([install.hours, install['cost (EUR)'], install.source]).toEqual([0.75, 39, 'time: vera, rate: vera'])
+        expect(crosscut.source).toBe('time: catalog, rate: vera')
+        // what vera did not say stays the make database's
+        expect(close(scope.D.material - scope.C.material)).toBe(close(4.8 * 2 * 1.1 - 4.8 * 3 * 1.1))
+    })
+
+    it('makes an offer per group, whose groups add up to the total', async () =>
+    {
+        const { scope } = await run(WALL + `
+            layer('roof');
+            rafters = collection(box(38, 140, 3000), box(38, 140, 3000).move(600)).product('stud');
+            house = make.parts();
+            O = house.by('group').offer(); ROWS = O.toData(); FOOT = O.computeFooterRows().map(f => f.values);
+            C = house.cost();
+            GROUPS = ['frame', 'sheathing', 'roof', '(none)'].map(g => house.where(r => (r.group[0] ?? '(none)') === g).cost().subtotal);
+        `)
+        expect(scope.ROWS.map((r: any) => [r.group, r.description])).toEqual([['frame', 'Frame'], ['sheathing', 'Sheathing'], ['roof', 'Roof'], ['(none)', 'House']])
+        expect(close(scope.GROUPS.reduce((a: number, b: number) => a + b, 0))).toBe(close(scope.C.subtotal))
+        const foot = Object.fromEntries(scope.FOOT.map((v: any) => [v.description, v['price (EUR)']]))
+        expect(foot['Subtotal']).toBe(close(scope.C.subtotal, 2))
+        expect(foot['Overhead (5 %)']).toBe(close(scope.C.surcharges.overhead, 2))
+        expect(foot['VAT (21 %)']).toBe(close(scope.C.vat, 2))
+        expect(foot['Total incl. VAT']).toBe(close(scope.C.total, 2))
+    })
+})
+
+const P = (scope: any, id: string) => scope.P.find((l: any) => l.id === id)

@@ -31,6 +31,8 @@ import type { MakeTables } from './tables';
 import { productLabel, type Product } from '../catalog/products';
 import type { MakeExtras } from '../Make';
 import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsData } from './types';
+import type { Pricing } from '../pricing/Pricing';
+import { materialPrice } from '../products/recipes';
 
 export interface PartsContext
 {
@@ -38,8 +40,8 @@ export interface PartsContext
     /** The run's modules (calc for tables, materials for CO2 and Rc), or null */
     modules: (() => any) | null;
     issue: (issue: PartIssue) => void;
-    /** Hours paid per hour of an operation's time; default the make database's settings.labor_factor */
-    laborFactor?: () => number;
+    /** The run's pricing: the make database and make.settings() */
+    pricing: () => Pricing;
 }
 
 export interface PartsOptions
@@ -64,6 +66,48 @@ export interface PartWork
     hours: number;
     /** Where it came from: the recipe ('recipes/SLS'), or 'added' */
     source: string;
+    /** Who gave its norm time: 'catalog', or an override of the pricing */
+    timeSource: string;
+}
+
+/** What parts cost, by a pricing (see PartManager.cost()). Money in the settings' currency. */
+export interface PartCosts
+{
+    currency: string;
+    /** Material with its waste, excl. margins */
+    material: number;
+    /** Labour, excl. margins */
+    labor: number;
+    /** Paid hours */
+    hours: number;
+    /** Material and labour by phase, excl. margins */
+    phases: Record<string, number>;
+    /** What the margins add */
+    margins: number;
+    /** Material and labour with their margins: what the line prices add up to */
+    subtotal: number;
+    /** Each a % of the subtotal */
+    surcharges: Record<string, number>;
+    excl_vat: number;
+    vat: number;
+    total: number;
+}
+
+/** A line of prices(): a product, or an operation */
+interface PriceLine
+{
+    keys: Record<string, string>;
+    kind: 'product' | 'operation';
+    id: string;
+    phase: string;
+    quantity: number;
+    unit: string;
+    hours: number;
+    /** excl. margins */
+    cost: number;
+    /** incl. margins */
+    price: number;
+    sources: Set<string>;
 }
 
 const PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing'];
@@ -269,7 +313,7 @@ export class PartManager
         const rows = lines.map(l =>
         {
             const product = this._ctx.tables.products.get(l.id);
-            const waste = this._wasteOf(l.rows[0]!, product);
+            const waste = this._wasteOf(l.rows[0]!, product, this._ctx.pricing());
             return {
                 ...l.keys, product: l.id, description: product ? productLabel(product) : '', form: product?.form ?? '',
                 pcs: r(l.value.q.pcs, 3), m: r(l.value.q.length, 3), m2: r(l.value.q.area, 3), m3: r(l.value.q.volume, 4), 'cut m': r(l.value.q.cut_length, 3),
@@ -283,7 +327,8 @@ export class PartManager
      *  in its work unit and the hours it takes (the norm x the labour factor) */
     operations(): Table
     {
-        const work = this.rows().flatMap(row => this._work(row).map(w => ({ row, w })));
+        const pricing = this._ctx.pricing();
+        const work = this.rows().flatMap(row => this._work(row, pricing).map(w => ({ row, w })));
         const keyed = new Map<string, { keys: Record<string, string>, operation: string, phase: string, amount: number, hours: number, sources: Set<string> }>();
         work.forEach(({ row, w }) =>
         {
@@ -319,10 +364,11 @@ export class PartManager
         return sum(this.rows().map(row => row.volume));
     }
 
-    /** Paid hours of work: every operation's norm time x the labour factor */
-    hours(): number
+    /** Paid hours of work: every operation's norm time x the labour factor (of `pricing`, default the run's) */
+    hours(pricing?: Pricing): number
     {
-        return sum(this.rows().flatMap(row => this._work(row).map(w => w.hours)));
+        const p = pricing ?? this._ctx.pricing();
+        return sum(this.rows().flatMap(row => this._work(row, p).map(w => w.hours)));
     }
 
     /** kg CO2e of making the materials (A1-A3), by their weight and the materials' LCA */
@@ -347,6 +393,125 @@ export class PartManager
         if (!materials) { throw new Error('parts.rc(): needs the run\'s materials'); }
         if (!shapes.length) { throw new Error('parts.rc(): needs the shapes of the parts: these have none (published parts carry their Rc in their summary)'); }
         return materials.rc(shapes).rc;
+    }
+
+    //// PRICES ////
+
+    /**
+     *  What the parts cost, a line per product (its material) and per operation (its labour):
+     *  the quantity, the hours, the cost excl. margins, the price incl. margins, and where the
+     *  numbers came from. By `pricing`, default the run's: the make database and make.settings().
+     *
+     *      house.prices()
+     *      house.by('group').prices(make.pricing().with({ label: 'vera', settings: { rate: 52 } }))
+     */
+    prices(pricing?: Pricing): Table
+    {
+        const p = pricing ?? this._ctx.pricing();
+        const currency = p.settings().currency;
+        const rows = this._grouped(this._priceLines(p), l => l.keys).map(l => ({
+            ...l.keys, kind: l.kind, id: l.id, phase: l.phase, quantity: r(l.quantity, 3), unit: l.unit, hours: r(l.hours, 2),
+            [`cost (${currency})`]: r(l.cost), [`price (${currency})`]: r(l.price), source: [...l.sources].join(', '),
+        }));
+        const columns = [...this._keyColumns(), 'kind', 'id', 'phase', 'quantity', 'unit', 'hours', `cost (${currency})`, `price (${currency})`, 'source'];
+        return this._table('prices', rows, columns, ['hours', `cost (${currency})`, `price (${currency})`]);
+    }
+
+    /**
+     *  What the parts cost in total, by `pricing` (default the run's): material and labour, the
+     *  margins on them, the surcharges on that subtotal, VAT on the whole.
+     *
+     *      house.cost().total                       // incl. VAT
+     *      house.cost(make.pricing().with(builder)).excl_vat
+     */
+    cost(pricing?: Pricing): PartCosts
+    {
+        const p = pricing ?? this._ctx.pricing();
+        return costsOf(this._priceLines(p), p);
+    }
+
+    /**
+     *  The parts as an offer: a line per group (by()) with its hours, material, labour and price
+     *  incl. margins; under it the subtotal, each surcharge, the total excl. VAT, VAT and the total.
+     *  Without by() one line for all.
+     *
+     *      house.by('group').offer()                // walls, roof, floors, ...
+     *      house.by('group').offer(make.pricing().with(vera))
+     */
+    offer(pricing?: Pricing): Table
+    {
+        const p = pricing ?? this._ctx.pricing();
+        const s = p.settings();
+        const lines = this._priceLines(p);
+        const groups = new Map<string, { keys: Record<string, string>, lines: Array<PriceLine> }>();
+        lines.forEach(l =>
+        {
+            const key = Object.values(l.keys).join('|');
+            groups.set(key, { keys: l.keys, lines: [...(groups.get(key)?.lines ?? []), l] });
+        });
+        const totals = costsOf(lines, p);
+        const money = (v: number) => r(v);
+        const rows = [...groups.values()].map(g =>
+        {
+            const c = costsOf(g.lines, p);
+            const last = Object.values(g.keys).map(k => k.split('/').pop() ?? k).pop();
+            return { ...g.keys, description: words(last && last !== '(none)' ? last : this.label()), hours: r(c.hours, 1), material: money(c.material), labor: money(c.labor), price: money(c.subtotal) };
+        });
+        const price = `price (${s.currency})`;
+        const columns = [...this._keyColumns(), 'description', 'hours', 'material', 'labor', price];
+        const table = this._table('offer', rows.map(row => ({ ...row, [price]: row.price })), columns);
+        const line = (label: string, value: number) => table.footer({ description: label, [price]: () => money(value) }, { line: false, bold: false });
+        table.footer({ description: 'Subtotal', hours: () => r(totals.hours, 1), material: () => money(totals.material), labor: () => money(totals.labor), [price]: () => money(totals.subtotal) });
+        Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) => line(`${words(k)} (${v} %)`, totals.surcharges[k] ?? 0));
+        table.footer({ description: 'Total excl. VAT', [price]: () => money(totals.excl_vat) });
+        line(`VAT (${s.vat} %)`, totals.vat);
+        return table.footer({ description: 'Total incl. VAT', [price]: () => money(totals.total) });
+    }
+
+    /** The price lines: per product (and group) its material, per operation its labour */
+    private _priceLines(pricing: Pricing): Array<PriceLine>
+    {
+        const s = pricing.settings();
+        const onMaterial = (1 + s.margins.material / 100) * (1 + s.margins.general / 100);
+        const onLabor = (1 + s.margins.labor / 100) * (1 + s.margins.general / 100);
+        const tables = this._ctx.tables;
+        const lines = new Map<string, PriceLine>();
+        const line = (keys: Record<string, string>, kind: PriceLine['kind'], id: string, phase: string, unit: string) =>
+        {
+            const key = `${Object.values(keys).join('|')}|${kind}|${id}`;
+            if (!lines.has(key)) { lines.set(key, { keys, kind, id, phase, quantity: 0, unit, hours: 0, cost: 0, price: 0, sources: new Set() }); }
+            return lines.get(key)!;
+        };
+        this.rows().forEach(row =>
+        {
+            const keys = this._keys(row);
+            const product = tables.products.get(row.product);
+            if (product)
+            {
+                const own = pricing.product(product.id)!;
+                const waste = this._wasteOf(row, product, pricing);
+                const q = row.quantities;
+                const [quantity, unit] = q.area ? [q.area, 'm2'] : q.length ? [q.length, 'm'] : q.pcs ? [q.pcs, 'pcs'] : [q.volume, 'm3'];
+                const cost = materialPrice(own.row, q) * (1 + waste);
+                const l = line(keys, 'product', product.id, 'material', unit);
+                l.quantity += quantity;
+                l.cost += cost;
+                l.price += cost * onMaterial;
+                l.sources.add(own.source);
+            }
+            this._work(row, pricing).forEach(w =>
+            {
+                const cost = w.hours * s.rate;
+                const l = line(keys, 'operation', w.operation, w.phase, text(tables.operations.get(w.operation)?.['work unit']));
+                l.quantity += w.amount;
+                l.hours += w.hours;
+                l.cost += cost;
+                l.price += cost * onLabor;
+                l.sources.add(`time: ${w.timeSource}`);
+                l.sources.add(`rate: ${pricing.sourceOf('rate')}`);
+            });
+        });
+        return [...lines.values()];
     }
 
     //// MAKING ////
@@ -412,7 +577,7 @@ export class PartManager
             if (!product) { return; }
             const component = options.byComponent ? row.component : '';
             const key = `${component}|${product.id}`;
-            if (!needs.has(key)) { needs.set(key, { component, product, parts: [], added: noQuantities(), waste: this._wasteOf(row, product) }); }
+            if (!needs.has(key)) { needs.set(key, { component, product, parts: [], added: noQuantities(), waste: this._wasteOf(row, product, this._ctx.pricing()) }); }
             const need = needs.get(key)!;
             if (row.kind === 'part' && product.measure === 'linear' && row.size) { need.parts.push(row.size.length); }
             else { QUANTITY_KEYS.forEach(k => { need.added[k] += row.quantities[k]; }); }
@@ -473,24 +638,24 @@ export class PartManager
 
     /** The work a part takes: its product's recipe (factor x the quantity it is per), or itself
      *  when it is added work */
-    _work(row: PartRow): Array<PartWork>
+    _work(row: PartRow, pricing: Pricing): Array<PartWork>
     {
         const tables = this._ctx.tables;
-        const factor = this._ctx.laborFactor?.() ?? tables.setting('settings.labor_factor', 1);
-        const hours = (operation: string, amount: number) => amount * tables.seconds(operation) / 3600 * factor;
+        const factor = pricing.settings().labor_factor;
+        const work = (operation: string, phase: string, amount: number, source: string): PartWork =>
+        {
+            const time = pricing.seconds(operation);
+            return { operation, phase, amount, hours: amount * time.seconds / 3600 * factor, source, timeSource: time.source };
+        };
         if (row.operation)
         {
             const key = tables.unitOf(row.operation);
             const amount = key ? row.quantities[key] + (key === 'length' ? row.quantities.cut_length : 0) : 0;
-            return [{ operation: row.operation, phase: tables.phase(row.operation), amount, hours: hours(row.operation, amount), source: 'added' }];
+            return [work(row.operation, tables.phase(row.operation), amount, 'added')];
         }
         const product = tables.products.get(row.product);
         const recipe = product ? tables.recipe(product, row.recipe) : null;
-        return (recipe?.steps ?? []).map(step =>
-        {
-            const amount = step.factor * row.quantities[step.per];
-            return { operation: step.operation, phase: step.phase || tables.phase(step.operation), amount, hours: hours(step.operation, amount), source: recipe!.source };
-        });
+        return (recipe?.steps ?? []).map(step => work(step.operation, step.phase || tables.phase(step.operation), step.factor * row.quantities[step.per], recipe!.source));
     }
 
     private _weightOf(row: PartRow): number
@@ -500,9 +665,9 @@ export class PartManager
         return row.kind === 'part' && row.material ? this._ctx.tables.materialWeight(row.material, row.volume) : 0;
     }
 
-    private _wasteOf(row: PartRow, product?: Product): number
+    private _wasteOf(row: PartRow, product: Product | undefined, pricing: Pricing): number
     {
-        return row.waste ?? this._ctx.tables.waste(product?.form ?? row.form);
+        return row.waste ?? pricing.waste(product?.form ?? row.form);
     }
 
     /** The component all its parts are of, else '' */
@@ -577,6 +742,24 @@ export class PartManager
         if (this._by) { table.footer(spec('subtotal'), { groupBy: this._by.dims[0] }); }
         return table.footer(spec('Total'));
     }
+}
+
+/** The totals of price lines, by the pricing's margins, surcharges and VAT */
+function costsOf(lines: Array<PriceLine>, pricing: Pricing): PartCosts
+{
+    const s = pricing.settings();
+    const material = sum(lines.filter(l => l.kind === 'product').map(l => l.cost));
+    const labor = sum(lines.filter(l => l.kind === 'operation').map(l => l.cost));
+    const phases: Record<string, number> = { material };
+    lines.filter(l => l.kind === 'operation').forEach(l => { phases[l.phase || 'other'] = (phases[l.phase || 'other'] ?? 0) + l.cost; });
+    const subtotal = sum(lines.map(l => l.price));
+    const surcharges = Object.fromEntries(Object.entries(s.surcharges).map(([k, v]) => [k, subtotal * v / 100]));
+    const exclVat = subtotal + sum(Object.values(surcharges));
+    const vat = exclVat * s.vat / 100;
+    return {
+        currency: s.currency, material, labor, hours: sum(lines.map(l => l.hours)), phases,
+        margins: subtotal - material - labor, subtotal, surcharges, excl_vat: exclVat, vat, total: exclVat + vat,
+    };
 }
 
 /** The value of a dimension of a part: a column, the group path cut at `depth`, or a tag */
