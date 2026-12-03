@@ -391,6 +391,12 @@ export class Runner
                         {
                             (value as any).name(key);
                         }
+                        else if ((value as any)?.isPartManager === true && (value as any).name() === null)
+                        {
+                            // parts are grouped by the names of the part managers they came through
+                            // (make.parts(southWall, northWall)): `southWall = make.parts(...)`
+                            (value as any).name(key);
+                        }
                     } catch { /* never let naming break assignment */ }
                 }
 

@@ -1,0 +1,604 @@
+/**
+ *  make/parts/PartManager.ts — the parts of a model or a component, and what they come to.
+ *
+ *  A part is a row: a shape with its product, material and quantities, or something a script
+ *  added without a shape (make.add()). The make database says the rest: which work a product
+ *  takes (its recipe), how long that takes, what a material weighs.
+ *
+ *      house = make.parts()                       // every shape of the scene, and what was added
+ *      walls = make.parts(southWall, northWall)   // parts of parts: grouped by their names
+ *
+ *      house.parts()  house.materials()  house.products()  house.operations()   // tables
+ *      house.weight() house.volume() house.hours() house.gwp() house.rc()      // numbers
+ *      house.where({ material: 'woodfiber' }).volume()
+ *      house.by('group').products()               // per group: walls/southWall, roof, ...
+ *      house.cuts()   house.order()               // what to saw and to buy
+ *      house.check()                              // what it could not reckon with, and why
+ *
+ *  A part manager is named after the variable it is assigned to (`southWall = make.parts(...)`),
+ *  as shapes are. Combined into another (`walls = make.parts(southWall, northWall)`), its parts
+ *  are in the group of its name: a stud of the south wall is in 'walls/southWall' of the house.
+ *  Shapes are in the groups of their layers and collection groups.
+ *
+ *  Each view is a table of the run, shown in the data panel and printed with `.print()`:
+ *  'southWall products'. Asking again replaces it.
+ */
+
+import type { Table } from '../../calc/Table';
+import { cutPlan, orderOf, noQuantities, DEFAULT_KERF, type OrderLine } from './order';
+import { collectRows, type CollectContext } from './collect';
+import type { MakeTables } from './tables';
+import { productLabel, type Product } from '../catalog/products';
+import type { MakeExtras } from '../Make';
+import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsData } from './types';
+
+export interface PartsContext
+{
+    tables: MakeTables;
+    /** The run's modules (calc for tables, materials for CO2 and Rc), or null */
+    modules: (() => any) | null;
+    issue: (issue: PartIssue) => void;
+    /** Hours paid per hour of an operation's time; default the make database's settings.labor_factor */
+    laborFactor?: () => number;
+}
+
+export interface PartsOptions
+{
+    /** Include hidden shapes. Default false: a hidden shape is not part of what is built. */
+    hidden?: boolean;
+    /** The width of a saw cut (mm), for cuts() and order(). Default 4. */
+    kerf?: number;
+}
+
+/** What a filter of where() can say per column: the value, one of several, a pattern or a test */
+export type PartMatch = string | number | RegExp | Array<string> | ((value: any, row: PartRow) => boolean);
+
+/** An operation a part takes: from its product's recipe, or added as work */
+export interface PartWork
+{
+    operation: string;
+    phase: string;
+    /** Units of work, in the operation's work unit */
+    amount: number;
+    /** Paid hours: the norm time x the labour factor */
+    hours: number;
+    /** Where it came from: the recipe ('recipes/SLS'), or 'added' */
+    source: string;
+}
+
+const PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing'];
+const QUANTITY_KEYS = ['pcs', 'length', 'area', 'volume', 'cut_length'] as const;
+const text = (v: unknown): string => String(v ?? '').trim();
+const r = (v: number, d = 2): number => Math.round(v * 10 ** d) / 10 ** d;
+const sum = (values: Array<number>): number => values.reduce((a, b) => a + b, 0);
+
+/** A name as words: 'southWall' → 'South wall', 'timber_frame_wall' → 'Timber frame wall' */
+export function words(name: string): string
+{
+    const spaced = text(name).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
+    return spaced ? spaced[0]!.toUpperCase() + spaced.slice(1) : '';
+}
+
+export class PartManager
+{
+    /** How the Runner and make.parts() know one */
+    readonly isPartManager = true;
+
+    private readonly _ctx: PartsContext;
+    private readonly _options: PartsOptions;
+    private _name: string | null = null;
+    /** Its own rows (from shapes, or read back); null when it is made of others */
+    private readonly _own: Array<LiveRow> | null;
+    private readonly _children: Array<PartManager>;
+    /** A view of another: where() and by() */
+    private readonly _parent: PartManager | null;
+    private readonly _filter: ((row: LiveRow) => boolean) | null;
+    private readonly _by: { dims: Array<PartDimension>, depth: number } | null;
+    private _tags: Record<string, string> = {};
+    private readonly _issues: Array<PartIssue>;
+    private readonly _loose: Array<any>;
+
+    private constructor(ctx: PartsContext, options: PartsOptions, own: Array<LiveRow> | null, children: Array<PartManager>,
+        parent: PartManager | null = null, filter: PartManager['_filter'] = null, by: PartManager['_by'] = null,
+        issues: Array<PartIssue> = [], loose: Array<any> = [])
+    {
+        this._ctx = ctx;
+        this._options = options;
+        this._own = own;
+        this._children = children;
+        this._parent = parent;
+        this._filter = filter;
+        this._by = by;
+        this._issues = issues;
+        this._loose = loose;
+    }
+
+    /** The parts of shapes, collections and scene nodes, with what their scripts added */
+    static fromShapes(ctx: PartsContext, sources: Array<any>, own: MakeExtras | null, options: PartsOptions = {}): PartManager
+    {
+        const issues: Array<PartIssue> = [];
+        const report = (issue: PartIssue) => { issues.push(issue); ctx.issue(issue); };
+        const collectContext: CollectContext = { tables: ctx.tables, issue: report, own, hidden: options.hidden };
+        const { rows, loose } = collectRows(sources, collectContext);
+        return new PartManager(ctx, options, rows, [], null, null, null, issues, loose);
+    }
+
+    /** Parts of parts: each in the group of its name */
+    static combine(ctx: PartsContext, managers: Array<PartManager>, options: PartsOptions = {}): PartManager
+    {
+        return new PartManager(ctx, options, null, managers);
+    }
+
+    /** Parts as toJSON() gave them: a published component's */
+    static fromJSON(ctx: PartsContext, data: PartsData, options: PartsOptions = {}): PartManager
+    {
+        if (data?.format !== 1 || !Array.isArray(data.rows)) { throw new Error('PartManager.fromJSON(): not parts of format 1'); }
+        const issues: Array<PartIssue> = data.makeDb && data.makeDb !== ctx.tables.db.version
+            ? [{ level: 'warning', where: 'parts', name: data.name ?? '', message: `these parts were made with make database ${data.makeDb}; they are reckoned with ${ctx.tables.db.version}` }]
+            : [];
+        const pm = new PartManager(ctx, options, data.rows.map(row => ({ ...row, group: [...row.group], tags: { ...row.tags } })), [], null, null, null, issues);
+        pm._name = data.name;
+        return pm;
+    }
+
+    //// NAME ////
+
+    /**
+     *  Its name: the variable it was first assigned to, unless one was given. A combined part
+     *  manager puts its parts in the group of this name.
+     *
+     *      wall = make.parts(frame).name('South wall')
+     */
+    name(): string | null;
+    name(name: string): this;
+    name(name?: string): string | null | this
+    {
+        if (name === undefined) { return this._name; }
+        this._name = text(name) || null;
+        return this;
+    }
+
+    /** Its name as words, for tables and offers: 'southWall' → 'South wall' */
+    label(): string
+    {
+        return words(this._name ?? this._parent?.label() ?? 'parts');
+    }
+
+    //// ROWS ////
+
+    /** The parts, each a row (see PartRow) */
+    rows(): Array<LiveRow>
+    {
+        const own = this._own
+            ?? (this._parent ? this._parent.rows()
+                : this._children.flatMap(child =>
+                {
+                    const prefix = child._name ?? child._onlyComponent();
+                    return child.rows().map(row => (prefix ? { ...row, group: [prefix, ...row.group] } : row));
+                }));
+        const tagged = Object.keys(this._tags).length ? own.map(row => ({ ...row, tags: { ...row.tags, ...this._tags } })) : own;
+        return this._filter ? tagged.filter(this._filter) : tagged;
+    }
+
+    /**
+     *  Only the parts that match: per column a value, one of several values, a pattern or a test.
+     *  A group or layer matches itself and what is in it.
+     *
+     *      house.where({ material: 'woodfiber' })
+     *      house.where({ group: 'walls' })            // walls/southWall, walls/northWall, ...
+     *      house.where({ form: ['board', 'batt'] })
+     *      house.where(row => row.volume > 0.01)
+     */
+    where(filter: Record<string, PartMatch> | ((row: PartRow) => boolean)): PartManager
+    {
+        const test = typeof filter === 'function' ? filter
+            : (row: LiveRow) => Object.entries(filter).every(([dim, want]) => matches(row, dim, want));
+        return new PartManager(this._ctx, this._options, null, [], this, test as (row: LiveRow) => boolean, this._by);
+    }
+
+    /** Only the parts of a component: `house.component('timber_frame_wall_esb')` */
+    component(id: string): PartManager
+    {
+        return this.where({ component: id });
+    }
+
+    /** Only the parts in a layer and the layers in it: `house.layer('walls')` */
+    layer(path: string): PartManager
+    {
+        return this.where({ layer: path });
+    }
+
+    /** Give its parts a dimension of their own, to filter and group by: `stage2.tag('phase', 'stage 2')` */
+    tag(dimension: string, value: string): this
+    {
+        this._tags = { ...this._tags, [text(dimension)]: text(value) };
+        return this;
+    }
+
+    /**
+     *  The views per group of a dimension, with a subtotal per group: group (the names it was
+     *  combined from, its layers), layer, component, material, product, operation, form, name, or
+     *  a tag. A group path is cut at `depth` (default 1: 'walls', not 'walls/southWall').
+     *
+     *      house.by('group').products()
+     *      house.by('group', { depth: 2 }).operations()
+     */
+    by(dimension: PartDimension, options: { depth?: number } = {}): PartManager
+    {
+        return new PartManager(this._ctx, this._options, null, [], this, null, { dims: [dimension], depth: Math.max(1, options.depth ?? 1) });
+    }
+
+    //// VIEWS ////
+
+    /** The parts, a row each: where they are, what they are, their size and quantities */
+    parts(): Table
+    {
+        const rows = this._grouped(this.rows(), row => this._keys(row)).map(row => ({
+            ...this._keys(row),
+            group: row.group.join('/'), name: row.name, product: row.product || row.operation, material: row.material, form: row.form,
+            size: row.size ? [row.size.thickness, row.size.width, row.size.length].map(v => Math.round(v)).join(' x ') : '',
+            pcs: r(row.quantities.pcs, 3), m: r(row.quantities.length, 3), m2: r(row.quantities.area, 3), m3: r(row.quantities.volume, 4),
+            per: row.per, component: row.component,
+        }));
+        return this._table('parts', rows, [...this._keyColumns(), 'group', 'name', 'product', 'material', 'form', 'size', 'pcs', 'm', 'm2', 'm3', 'per', 'component']);
+    }
+
+    /** Per material: how many parts, their volume and weight */
+    materials(): Table
+    {
+        const lines = this._aggregate(row => row.material, (row, line: { parts: number, volume: number, weight: number }) =>
+        {
+            line.parts += row.kind === 'part' ? 1 : 0;
+            line.volume += row.volume;
+            line.weight += this._weightOf(row);
+        }, () => ({ parts: 0, volume: 0, weight: 0 }), row => !!row.material);
+        const rows = lines.map(l => ({ ...l.keys, material: l.id, parts: l.value.parts, 'm3': r(l.value.volume, 4), 'weight (kg)': r(l.value.weight, 1) }));
+        return this._table('materials', rows, [...this._keyColumns(), 'material', 'parts', 'm3', 'weight (kg)'], ['m3', 'weight (kg)']);
+    }
+
+    /** Per product: its quantities, net, the waste on them and the weight */
+    products(): Table
+    {
+        const lines = this._aggregate(row => row.product, (row, line: { q: PartQuantities, weight: number, labels: Set<string> }) =>
+        {
+            QUANTITY_KEYS.forEach(k => { line.q[k] += row.quantities[k]; });
+            line.weight += this._weightOf(row);
+            const label = row.label || row.group[row.group.length - 1] || '';
+            if (label) { line.labels.add(label); }
+        }, () => ({ q: noQuantities(), weight: 0, labels: new Set<string>() }), row => !!row.product);
+        const rows = lines.map(l =>
+        {
+            const product = this._ctx.tables.products.get(l.id);
+            const waste = this._wasteOf(l.rows[0]!, product);
+            return {
+                ...l.keys, product: l.id, description: product ? productLabel(product) : '', form: product?.form ?? '',
+                pcs: r(l.value.q.pcs, 3), m: r(l.value.q.length, 3), m2: r(l.value.q.area, 3), m3: r(l.value.q.volume, 4), 'cut m': r(l.value.q.cut_length, 3),
+                waste: r(waste, 3), 'weight (kg)': r(l.value.weight, 1), for: [...l.value.labels].join(', '),
+            };
+        });
+        return this._table('products', rows, [...this._keyColumns(), 'product', 'description', 'form', 'pcs', 'm', 'm2', 'm3', 'cut m', 'waste', 'weight (kg)', 'for'], ['m3', 'weight (kg)']);
+    }
+
+    /** Per operation: the work the products' recipes give and the work that was added, its amount
+     *  in its work unit and the hours it takes (the norm x the labour factor) */
+    operations(): Table
+    {
+        const work = this.rows().flatMap(row => this._work(row).map(w => ({ row, w })));
+        const keyed = new Map<string, { keys: Record<string, string>, operation: string, phase: string, amount: number, hours: number, sources: Set<string> }>();
+        work.forEach(({ row, w }) =>
+        {
+            const keys = this._keys(row);
+            const id = `${Object.values(keys).join('|')}|${w.operation}`;
+            const line = keyed.get(id) ?? { keys, operation: w.operation, phase: w.phase, amount: 0, hours: 0, sources: new Set<string>() };
+            line.amount += w.amount;
+            line.hours += w.hours;
+            line.sources.add(w.source);
+            keyed.set(id, line);
+        });
+        const order = (phase: string) => { const i = PHASES.indexOf(phase); return i < 0 ? PHASES.length : i; };
+        const sorted = [...keyed.values()].map((l, i) => ({ l, i })).sort((a, b) => order(a.l.phase) - order(b.l.phase) || a.i - b.i).map(({ l }) => l);
+        const rows = this._grouped(sorted, l => l.keys)
+            .map(l => ({
+                ...l.keys, operation: l.operation, phase: l.phase, unit: text(this._ctx.tables.operations.get(l.operation)?.['work unit']),
+                amount: r(l.amount, 3), hours: r(l.hours, 2), from: [...l.sources].join(', '),
+            }));
+        return this._table('operations', rows, [...this._keyColumns(), 'operation', 'phase', 'unit', 'amount', 'hours', 'from'], ['hours']);
+    }
+
+    //// NUMBERS ////
+
+    /** kg, net: the parts as modelled, without waste */
+    weight(): number
+    {
+        return sum(this.rows().map(row => this._weightOf(row)));
+    }
+
+    /** m3, net: the parts as modelled and the volume of what was added */
+    volume(): number
+    {
+        return sum(this.rows().map(row => row.volume));
+    }
+
+    /** Paid hours of work: every operation's norm time x the labour factor */
+    hours(): number
+    {
+        return sum(this.rows().flatMap(row => this._work(row).map(w => w.hours)));
+    }
+
+    /** kg CO2e of making the materials (A1-A3), by their weight and the materials' LCA */
+    gwp(): number
+    {
+        const materials = this._ctx.modules?.()?.materials;
+        if (!materials) { throw new Error('parts.gwp(): needs the run\'s materials'); }
+        return sum(this.rows().map(row =>
+        {
+            const material = row.material ? materials.get(row.material) : null;
+            const perKg = material ? materials.carbonIntensityOf(material, 'embodied') : undefined;
+            return perKg === undefined ? 0 : this._weightOf(row) * perKg;
+        }));
+    }
+
+    /** The thermal resistance (m2K/W) of the parts as a build-up, ISO 6946 (see materials.rc()):
+     *  of the shapes, so of live parts only */
+    rc(): number
+    {
+        const materials = this._ctx.modules?.()?.materials;
+        const shapes = this.rows().map(row => row.shape).filter(Boolean);
+        if (!materials) { throw new Error('parts.rc(): needs the run\'s materials'); }
+        if (!shapes.length) { throw new Error('parts.rc(): needs the shapes of the parts: these have none (published parts carry their Rc in their summary)'); }
+        return materials.rc(shapes).rc;
+    }
+
+    //// MAKING ////
+
+    /**
+     *  What to saw: per length of stock of a beam, the parts cut from it, longest first, with a saw
+     *  cut between two. Of the shapes, so of live parts only.
+     *  @param options.byComponent - Separate lengths of stock per component
+     */
+    cuts(options: { byComponent?: boolean } = {}): Table
+    {
+        const kerf = this._options.kerf ?? DEFAULT_KERF;
+        const groups = new Map<string, { component: string, product: Product, parts: Array<{ length: number, label: string }> }>();
+        this.rows().forEach(row =>
+        {
+            const product = this._ctx.tables.products.get(row.product);
+            if (!product || product.measure !== 'linear' || !row.size || row.kind !== 'part') { return; }
+            const component = options.byComponent ? row.component : '';
+            const key = `${component}|${product.id}`;
+            if (!groups.has(key)) { groups.set(key, { component, product, parts: [] }); }
+            groups.get(key)!.parts.push({ length: row.size.length, label: row.name });
+        });
+        const rows = [...groups.values()].flatMap(g =>
+        {
+            const [stock] = g.product.stock as [number];
+            if (stock === Infinity) { return []; }
+            return cutPlan(g.parts, stock, kerf).map(bar => ({
+                ...(options.byComponent ? { component: g.component } : {}), product: g.product.id, description: productLabel(g.product),
+                'stock (mm)': Math.round(stock), 'parts (mm)': bar.parts.map(p => Math.round(p.length)).join(' + '), 'rest (mm)': Math.round(bar.rest),
+            }));
+        });
+        return this._table('cuts', rows, [...(options.byComponent ? ['component'] : []), 'product', 'description', 'stock (mm)', 'parts (mm)', 'rest (mm)']);
+    }
+
+    /**
+     *  What to buy: per product, in the stock it is sold in. Beams in lengths of stock with the
+     *  parts cut from them; sheets in pieces by their area with the waste; the rest per m, m2 or
+     *  piece. Priced by the make database, excluding margins and VAT: the purchase.
+     *  @param options.byComponent - A list per component
+     */
+    order(options: { byComponent?: boolean } = {}): Table
+    {
+        const lines = this.orderLines(options);
+        const rows = lines.map(l => ({
+            ...(options.byComponent ? { component: l.component } : {}), product: l.product, description: l.description,
+            'stock (mm)': l.stock.map(Math.round).join(' x '), quantity: r(l.quantity), unit: l.unit, net: `${r(l.net)} ${l.netUnit}`,
+            'price per unit': r(l.price), price: r(l.total),
+        }));
+        const table = this._table('order', rows, [...(options.byComponent ? ['component'] : []), 'product', 'description', 'stock (mm)', 'quantity', 'unit', 'net', 'price per unit', 'price']);
+        const total = (values: Array<unknown>) => r(values.reduce<number>((t, v) => t + (Number(v) || 0), 0));
+        if (options.byComponent) { table.footer({ product: 'subtotal', price: total }, { groupBy: 'component' }); }
+        return table.footer({ product: 'Total', description: 'excl. margins and VAT', price: total });
+    }
+
+    /** The order list as lines (see order()) */
+    orderLines(options: { byComponent?: boolean } = {}): Array<OrderLine>
+    {
+        const kerf = this._options.kerf ?? DEFAULT_KERF;
+        const needs = new Map<string, { component: string, product: Product, parts: Array<number>, added: PartQuantities, waste: number }>();
+        this.rows().forEach(row =>
+        {
+            const product = this._ctx.tables.products.get(row.product);
+            if (!product) { return; }
+            const component = options.byComponent ? row.component : '';
+            const key = `${component}|${product.id}`;
+            if (!needs.has(key)) { needs.set(key, { component, product, parts: [], added: noQuantities(), waste: this._wasteOf(row, product) }); }
+            const need = needs.get(key)!;
+            if (row.kind === 'part' && product.measure === 'linear' && row.size) { need.parts.push(row.size.length); }
+            else { QUANTITY_KEYS.forEach(k => { need.added[k] += row.quantities[k]; }); }
+        });
+        const components = [...new Set([...needs.values()].map(n => n.component))];
+        const measures = ['linear', 'sheet', 'piece'];
+        return [...needs.values()]
+            .map(n => ({ n, label: productLabel(n.product) }))
+            .sort((a, b) => components.indexOf(a.n.component) - components.indexOf(b.n.component)
+                || measures.indexOf(a.n.product.measure) - measures.indexOf(b.n.product.measure)
+                || a.label.localeCompare(b.label) || a.n.product.id.localeCompare(b.n.product.id))
+            .map(({ n, label }) =>
+            {
+                const order = orderOf(n.product, n.parts, n.added, n.waste, kerf);
+                const description = n.product.measure === 'piece' && n.product.dims.length ? `${label} ${n.product.dims.join('x')}` : label;
+                return { component: n.component, product: n.product.id, description, ...order, total: order.quantity * order.price };
+            })
+            .filter(l => l.quantity > 0);
+    }
+
+    //// CHECKS ////
+
+    /** What it could not reckon with: shapes without a product, products without a recipe, weight or price */
+    check(): Array<PartIssue>
+    {
+        const rows = this.rows();
+        const products = [...new Set(rows.filter(row => row.product).map(row => row.product))];
+        const tables = this._ctx.tables;
+        const noRecipe = products.filter(id => { const p = tables.products.get(id); return p && !tables.recipe(p, rows.find(row => row.product === id)?.recipe); });
+        const weightless = products.filter(id => sum(rows.filter(row => row.product === id).map(row => this._weightOf(row))) === 0);
+        const issues = [...this._allIssues()];
+        const note = (message: string) => issues.push({ level: 'warning', where: 'make.parts()', name: '', message });
+        if (noRecipe.length) { note(`no recipe, so no work of their own (fine when the script adds their work): ${noRecipe.join(', ')}`); }
+        if (weightless.length) { note(`no density or mass in the make database, so no weight: ${weightless.join(', ')}`); }
+        return issues;
+    }
+
+    /** The shapes that have no product, so are not reckoned with */
+    loose(): Array<any>
+    {
+        return [...this._loose, ...this._children.flatMap(c => c.loose()), ...(this._parent ? this._parent.loose() : [])];
+    }
+
+    //// PUBLISHING ////
+
+    /** The parts as data, without their shapes: what a component publishes */
+    toJSON(): PartsData
+    {
+        return {
+            format: 1,
+            name: this._name,
+            makeDb: this._ctx.tables.db.version,
+            rows: this.rows().map(({ shape: _shape, ...row }) => row),
+        };
+    }
+
+    //// INSIDE ////
+
+    /** The work a part takes: its product's recipe (factor x the quantity it is per), or itself
+     *  when it is added work */
+    _work(row: PartRow): Array<PartWork>
+    {
+        const tables = this._ctx.tables;
+        const factor = this._ctx.laborFactor?.() ?? tables.setting('settings.labor_factor', 1);
+        const hours = (operation: string, amount: number) => amount * tables.seconds(operation) / 3600 * factor;
+        if (row.operation)
+        {
+            const key = tables.unitOf(row.operation);
+            const amount = key ? row.quantities[key] + (key === 'length' ? row.quantities.cut_length : 0) : 0;
+            return [{ operation: row.operation, phase: tables.phase(row.operation), amount, hours: hours(row.operation, amount), source: 'added' }];
+        }
+        const product = tables.products.get(row.product);
+        const recipe = product ? tables.recipe(product, row.recipe) : null;
+        return (recipe?.steps ?? []).map(step =>
+        {
+            const amount = step.factor * row.quantities[step.per];
+            return { operation: step.operation, phase: step.phase || tables.phase(step.operation), amount, hours: hours(step.operation, amount), source: recipe!.source };
+        });
+    }
+
+    private _weightOf(row: PartRow): number
+    {
+        const product = this._ctx.tables.products.get(row.product);
+        if (product) { return this._ctx.tables.weightOf(product, row.quantities); }
+        return row.kind === 'part' && row.material ? this._ctx.tables.materialWeight(row.material, row.volume) : 0;
+    }
+
+    private _wasteOf(row: PartRow, product?: Product): number
+    {
+        return row.waste ?? this._ctx.tables.waste(product?.form ?? row.form);
+    }
+
+    /** The component all its parts are of, else '' */
+    private _onlyComponent(): string
+    {
+        const components = new Set(this.rows().map(row => row.component));
+        return components.size === 1 ? [...components][0]! : '';
+    }
+
+    private _allIssues(): Array<PartIssue>
+    {
+        const own = [...this._issues, ...this._children.flatMap(c => c._allIssues()), ...(this._parent ? this._parent._allIssues() : [])];
+        return own.filter((issue, i) => own.findIndex(o => o.where === issue.where && o.message === issue.message) === i);
+    }
+
+    private _keyColumns(): Array<string>
+    {
+        return this._by ? this._by.dims.map(String) : [];
+    }
+
+    /** The values of the dimensions it is grouped by, for a part */
+    private _keys(row: PartRow): Record<string, string>
+    {
+        if (!this._by) { return {}; }
+        const depth = this._by.depth;
+        return Object.fromEntries(this._by.dims.map(dim => [dim, valueOf(row, dim, depth) || '(none)']));
+    }
+
+    /** Lines per value of `idOf` (and per group, when grouped), in the order first seen */
+    private _aggregate<V>(idOf: (row: LiveRow) => string, add: (row: LiveRow, value: V) => void, start: () => V, keep: (row: LiveRow) => boolean = () => true)
+        : Array<{ id: string, keys: Record<string, string>, value: V, rows: Array<LiveRow> }>
+    {
+        const lines = new Map<string, { id: string, keys: Record<string, string>, value: V, rows: Array<LiveRow> }>();
+        this.rows().filter(keep).forEach(row =>
+        {
+            const keys = this._keys(row);
+            const id = idOf(row);
+            const key = `${Object.values(keys).join('|')}|${id}`;
+            const line = lines.get(key) ?? { id, keys, value: start(), rows: [] };
+            add(row, line.value);
+            line.rows.push(row);
+            lines.set(key, line);
+        });
+        return this._grouped([...lines.values()], line => line.keys);
+    }
+
+    /** Lines with the lines of a group together, groups in the order first seen */
+    private _grouped<L>(lines: Array<L>, keysOf: (line: L) => Record<string, string>): Array<L>
+    {
+        if (!this._by) { return lines; }
+        const order: Array<string> = [];
+        const key = (line: L) => Object.values(keysOf(line)).join('|');
+        lines.forEach(line => { if (!order.includes(key(line))) { order.push(key(line)); } });
+        return lines.map((line, i) => ({ line, i })).sort((a, b) => order.indexOf(key(a.line)) - order.indexOf(key(b.line)) || a.i - b.i).map(x => x.line);
+    }
+
+    /** A view as a table of the run: '<name> <view>', replacing one asked before. With footers
+     *  per group and in total for the columns that add up. */
+    private _table(view: string, rows: Array<Record<string, unknown>>, columns: Array<string>, totals: Array<string> = []): Table
+    {
+        const calc = this._ctx.modules?.()?.calc;
+        if (!calc) { throw new Error(`parts.${view}(): tables are only available inside a run`); }
+        const by = this._by ? ` by ${this._by.dims.join(', ')}` : '';
+        const name = `${this._name ?? this._parent?.name() ?? 'parts'} ${view}${by}`;
+        const data = rows.map(row => columns.map(c => (row[c] ?? '') as any));
+        const table = calc.table(name, data, columns, { replace: true }) as Table;
+        if (!rows.length || !totals.length) { return table; }
+        const add = (values: Array<unknown>) => r(values.reduce<number>((t, v) => t + (Number(v) || 0), 0), 4);
+        // the label in the first column after those it is grouped by (which a subtotal fills itself)
+        const labelColumn = columns[this._by ? this._by.dims.length : 0]!;
+        const spec = (label: string) => ({ [labelColumn]: label, ...Object.fromEntries(totals.map(c => [c, add])) });
+        if (this._by) { table.footer(spec('subtotal'), { groupBy: this._by.dims[0] }); }
+        return table.footer(spec('Total'));
+    }
+}
+
+/** The value of a dimension of a part: a column, the group path cut at `depth`, or a tag */
+function valueOf(row: PartRow, dim: string, depth = Infinity): string
+{
+    if (dim === 'group') { return row.group.slice(0, depth).join('/'); }
+    if (dim in row && dim !== 'tags') { return text((row as any)[dim]); }
+    return text(row.tags?.[dim]);
+}
+
+function matches(row: PartRow, dim: string, want: PartMatch): boolean
+{
+    const value = dim === 'group' ? row.group.join('/') : valueOf(row, dim);
+    if (typeof want === 'function') { return want(dim in row ? (row as any)[dim] : row.tags?.[dim], row) === true; }
+    if (want instanceof RegExp) { return want.test(value); }
+    if (Array.isArray(want)) { return want.map(String).some(w => same(dim, value, w)); }
+    return same(dim, value, String(want));
+}
+
+/** A group or layer is the same as itself and what is in it */
+const same = (dim: string, value: string, want: string): boolean =>
+    value === want || ((dim === 'group' || dim === 'layer') && value.startsWith(`${want}/`));
+
+/** Is it a part manager (made by make.parts())? */
+export const isPartManager = (value: unknown): value is PartManager => (value as any)?.isPartManager === true;

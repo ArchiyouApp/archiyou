@@ -1,0 +1,225 @@
+import { describe, it, expect } from 'vitest'
+import { snapshotFromTables, type MakeDbSnapshot } from '../../../../src/make/db'
+import { Script } from '../../../../src/Script'
+import { Runner } from '../../../../src/runner/Runner'
+
+/**
+ *  make.parts(): the parts of a model as a table, and its views. A small make database: studs,
+ *  a sheathing board, tape; a recipe for studs (crosscut twice, position once) and for boards
+ *  (fasten 10 per m2); a labour factor of 1.5.
+ */
+function snapshot(): MakeDbSnapshot
+{
+    return snapshotFromTables({
+        version: '2026-12-03.1',
+        date: new Date('2026-12-03T10:00:00Z'),
+        source: { sheet: 'test', title: 'TEST' },
+        tables: {
+            materials: [
+                ['material_id', 'name', 'application', 'density (kg/m3)', 'thermal conductivity λ (W/(m·K))'],
+                ['softwood_structural', 'Spruce C24', 'structural_timber', 450, 0.13],
+                ['woodfiber', 'Wood fibre', 'insulation', 250, 0.048],
+            ],
+            products: [
+                ['product_group', 'product_id', 'term', 'type', 'form', 'material', 'thickness', 'width', 'height', 'length', 'price', 'price unit', 'price per base unit', 'price per m2'],
+                ['SLS', 'sls-38x140', 'Structural stud C24 38x140', 'Structural stud', 'beam', 'softwood_structural', '', 38, 140, 5400, 2, 'm', 10.8, ''],
+                ['SHEATHING', 'woodfiber-16', 'Wood fibre board 16', 'Wood fibre board', 'board', 'woodfiber', 16, 600, '', 2500, '', '', 12, 8],
+                ['TAPE', 'tape-60', 'Tape 60 mm', 'Tape', 'roll', '', '', 60, '', 25000, 0.5, 'm', 12.5, ''],
+            ],
+            operations: [
+                ['name', 'phase', 'work unit', 'time (seconds)', 'cost (EUR per work unit)'],
+                ['crosscut', 'preparation', 'pcs', 90, 1.5],
+                ['position', 'assembly', 'pcs', 60, 1],
+                ['fasten', 'assembly', 'm2', 120, 2],
+                ['tape', 'finishing', 'm', 30, 0.5],
+                ['install_wall', 'installation', 'pcs', 9000, 150],
+            ],
+            // required by the snapshot until the components tab goes (plans/PARTS.md step 6)
+            components: [
+                ['component', 'phase', 'product', 'operation', 'per', 'factor'],
+                ['timber_frame_wall', 'material', 'sls-38x140', '', '', ''],
+            ],
+            recipes: [
+                ['product_group', 'operation', 'phase', 'per', 'factor'],
+                ['SLS', 'crosscut', '', 'pcs', 2],
+                ['SLS', 'position', '', 'pcs', 1],
+                ['SHEATHING', 'fasten', '', 'area', 1],
+                ['roll', 'tape', '', 'length', 1],
+            ],
+        },
+        settings: { 'settings.rate_labor': 40, 'settings.labor_factor': 1.5, 'outputs.margins.material': 10, 'outputs.margins.labor': 10, 'outputs.margins.general': 0,
+            'outputs.waste': [['beam', 0.1], ['board', 0.05]] },
+    })
+}
+
+const item = (s: MakeDbSnapshot) => ({ kind: 'make-db', id: 'latest', bytes: new TextEncoder().encode(JSON.stringify(s)).buffer, version: s.version, via: 'public' })
+async function run(code: string, components: Record<string, string> = {})
+{
+    const r = await new Runner().load()
+    r.linkComponentScripts(Object.entries(components).map(([name, code]) => Script.fromData({ name, code }) as Script))
+    const result: any = await r.execute({ script: { code }, content: { 'make-db:latest': item(snapshot()) }, outputs: [] } as any)
+    return { result, scope: r.getScope('default') as any, runner: r }
+}
+const close = (v: number, d = 4) => Math.round(v * 10 ** d) / 10 ** d
+const rowsOf = (table: any) => table.toData()
+
+/** A wall of 2 studs and a board, and the work on it as a whole */
+const WALL = `
+    layer('frame');
+    studs = collection(box(38, 140, 2400), box(38, 140, 2400).move(600)).product('stud');
+    layer('sheathing');
+    board = box(16, 600, 2400).move(300, 100).product('woodfiber-16');
+    make.add('tape-60', { length: 4.8 });
+    make.add('install_wall', { pcs: 1 }, { per: 'element' });
+`
+
+describe('make.parts()', () =>
+{
+    it('has a row per part and per addition, with the product, material and quantities', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            house = make.parts(); ROWS = house.rows(); CHECK = house.check();
+        `)
+        expect(result.errors ?? []).toEqual([])
+        const rows = scope.ROWS.map((r: any) => [r.kind, r.product || r.operation, r.material, r.group.join('/'), r.per])
+        expect(rows).toEqual([
+            ['part', 'sls-38x140', 'softwood_structural', 'frame', 'unit'],
+            ['part', 'sls-38x140', 'softwood_structural', 'frame', 'unit'],
+            ['part', 'woodfiber-16', 'woodfiber', 'sheathing', 'unit'],
+            ['added', 'tape-60', '', '', 'unit'],
+            ['added', 'install_wall', '', '', 'element'],
+        ])
+        expect(scope.ROWS[0].quantities).toEqual({ pcs: 1, length: 2.4, area: 0, volume: close(0.038 * 0.14 * 2.4, 9), cut_length: 0 })
+        expect(scope.ROWS[0].shape).toBeTruthy()
+        // the tape has no density
+        expect(scope.CHECK.map((i: any) => i.message)).toEqual(['no density or mass in the make database, so no weight: tape-60'])
+    })
+
+    it('weighs the parts and adds up the work their recipes give, at the labour factor', async () =>
+    {
+        const { scope } = await run(WALL + `
+            house = make.parts(); W = house.weight(); V = house.volume(); H = house.hours();
+            OPS = house.operations().toData(); PRODUCTS = house.products().toData(); MATERIALS = house.materials().toData();
+        `)
+        const studs = 2 * 0.038 * 0.14 * 2.4
+        const board = 0.016 * 0.6 * 2.4
+        expect(close(scope.W)).toBe(close(studs * 450 + board * 250))
+        expect(close(scope.V)).toBe(close(studs + board))
+        // crosscut 2 x 2 studs x 90 s, position 2 x 60 s, fasten 1.44 m2 x 120 s, tape 4.8 m x 30 s (its form's recipe), install_wall 9000 s; x 1.5
+        const hours = (4 * 90 + 2 * 60 + 1.44 * 120 + 4.8 * 30 + 9000) / 3600 * 1.5
+        expect(close(scope.H)).toBe(close(hours))
+        expect(scope.OPS.map((o: any) => [o.operation, o.phase, o.amount, o.from])).toEqual([
+            ['crosscut', 'preparation', 4, 'recipes/SLS'],
+            ['position', 'assembly', 2, 'recipes/SLS'],
+            ['fasten', 'assembly', 1.44, 'recipes/SHEATHING'],
+            ['install_wall', 'installation', 1, 'added'],
+            ['tape', 'finishing', 4.8, 'recipes/roll'],
+        ])
+        expect(scope.PRODUCTS.map((p: any) => [p.product, p.pcs, p.m, p.m2, p.waste])).toEqual([
+            ['sls-38x140', 2, 4.8, 0, 0.1],
+            ['woodfiber-16', 1, 0, 1.44, 0.05],
+            ['tape-60', 0, 4.8, 0, 0],
+        ])
+        expect(scope.MATERIALS.map((m: any) => [m.material, m.parts])).toEqual([['softwood_structural', 2], ['woodfiber', 1]])
+    })
+
+    it('takes the recipe of a product\'s form when neither it nor its groups have one', async () =>
+    {
+        const { scope } = await run(`
+            post = box(38, 140, 2400).product('stud', { recipe: 'tape-60' });
+            OPS = make.parts().operations().toData().map(o => [o.operation, o.from]);
+        `)
+        // the tape has no recipe of its own, nor its group: its form's ('roll')
+        expect(scope.OPS).toEqual([['tape', 'recipes/roll']])
+    })
+
+    it('names part managers after their variables, and groups combined parts by those names', async () =>
+    {
+        const { scope } = await run(`
+            layer('south');
+            s = box(38, 140, 2400).product('stud');
+            layer('north');
+            n = collection(box(38, 140, 2400), box(38, 140, 2400).move(600)).product('stud');
+            southWall = make.parts(s);
+            northWall = make.parts(n);
+            walls = make.parts(southWall, northWall);
+            house = make.parts(walls);
+            NAMES = [southWall.name(), walls.name(), walls.label(), southWall.label()];
+            GROUPS = house.rows().map(r => r.group.join('/'));
+            BY = house.by('group').products().toData();
+            BY2 = house.by('group', { depth: 2 }).products().toData();
+            TABLES = calc.tables();
+            NAMED = make.parts(s).name('Front').name();
+        `)
+        expect(scope.NAMES).toEqual(['southWall', 'walls', 'Walls', 'South wall'])
+        expect(scope.GROUPS).toEqual(['walls/southWall/south', 'walls/northWall/north', 'walls/northWall/north'])
+        expect(scope.BY.map((p: any) => [p.group, p.product, p.pcs])).toEqual([['walls', 'sls-38x140', 3]])
+        expect(scope.BY2.map((p: any) => [p.group, p.pcs])).toEqual([['walls/southWall', 1], ['walls/northWall', 2]])
+        expect(scope.TABLES).toEqual(expect.arrayContaining(['house products by group']))
+        expect(scope.NAMED).toBe('Front')
+    })
+
+    it('filters by a column, a group and a tag; a view asked again replaces its table', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            house = make.parts();
+            timber = house.where({ material: 'softwood_structural' });
+            T = timber.rows().length;
+            F = house.layer('sheathing').rows().map(r => r.product);
+            FORMS = house.where({ form: ['board', 'roll'] }).rows().map(r => r.product);
+            house.tag('stage', '1');
+            TAGGED = house.by('stage').products().toData().map(p => p.stage);
+            house.products(); house.products();
+            JSON1 = house.toJSON();
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.T).toBe(2)
+        expect(scope.F).toEqual(['woodfiber-16'])
+        expect(scope.FORMS).toEqual(['woodfiber-16', 'tape-60'])
+        expect(new Set(scope.TAGGED)).toEqual(new Set(['1']))
+        expect(scope.JSON1.format).toBe(1)
+        expect(scope.JSON1.makeDb).toBe('2026-12-03.1')
+        expect(scope.JSON1.rows[0].shape).toBeUndefined()
+        expect(JSON.parse(JSON.stringify(scope.JSON1)).rows).toHaveLength(5)
+    })
+
+    it('takes what a component script added with its shapes: a component used twice brings it twice', async () =>
+    {
+        const WALLSCRIPT = `
+            make.component('timber_frame_wall', { scripted: true });
+            studs = collection(box(38, 140, 2400), box(38, 140, 2400).move(600)).product('stud');
+            make.add('install_wall', { pcs: 1 }, { per: 'element' });
+        `
+        const { result, scope } = await run(`
+            a = $component('wallscript').model();
+            b = $component('wallscript').model().moveX(3000);
+            house = make.parts();
+            OPS = house.operations().toData();
+            COMPONENTS = [...new Set(house.rows().map(r => r.component))];
+        `, { wallscript: WALLSCRIPT })
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.OPS.find((o: any) => o.operation === 'install_wall').amount).toBe(2)
+        expect(scope.COMPONENTS).toEqual(['timber_frame_wall'])
+    })
+
+    it('keeps the shapes of a collection that are in none of its groups', async () =>
+    {
+        const { scope } = await run(`
+            all = collection(box(38, 140, 2400).product('stud'), box(38, 140, 2400).move(600).product('stud'));
+            all.addGroup('left', all.first());
+            N = make.parts(all).rows().map(r => r.group.join('/'));
+        `)
+        expect(scope.N).toEqual(['left', ''])
+    })
+
+    it('says what to saw and to buy', async () =>
+    {
+        const { scope } = await run(WALL + `
+            house = make.parts(); CUTS = house.cuts().toData(); ORDER = house.orderLines();
+        `)
+        expect(scope.CUTS).toEqual([{ product: 'sls-38x140', description: 'Structural stud 38x140', 'stock (mm)': 5400, 'parts (mm)': '2400 + 2400', 'rest (mm)': 596 }])
+        // 1.44 m2 of board + 5 % waste is more than one board of 1.5 m2. A roll added by length is
+        // not in the order list (as before: orderOf() counts a roll by its area)
+        expect(scope.ORDER.map((l: any) => [l.product, l.quantity, l.unit])).toEqual([['sls-38x140', 1, 'pcs'], ['woodfiber-16', 2, 'pcs']])
+    })
+})

@@ -25,6 +25,7 @@ import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
 import { Estimate, type EstimateOptions } from './estimate/Estimate';
+import { PartManager, MakeTables, isPartManager, type PartsOptions, type PartPer } from './parts';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
 import type { BinPacker, CuttingNode, Instance, Part } from '@archiyou/gdrr2bp-wasm';
 import type { Packer3D } from '@archiyou/pack3d-wasm';
@@ -2747,6 +2748,40 @@ export class Make
             issue => this._issue({ ...issue }), this._extras);
     }
 
+    /**
+     *  The parts of shapes, and of other parts: a table of what they are made of, with views of
+     *  their materials, products and the work they take, and what they weigh. See
+     *  make/parts/PartManager.ts.
+     *
+     *      house = make.parts()                          // every shape of the scene, and what was added
+     *      walls = make.parts(southWall, northWall)      // parts of parts, in the groups of their names
+     *      house.products(); house.operations(); house.weight(); house.by('group').materials()
+     *
+     *  Problems (a shape without a product, an id that is no product) go to make.check() as well,
+     *  and stop the run when make.strict().
+     *
+     *  @param sources - shapes, collections, scene nodes or part managers; default every shape of the scene
+     */
+    parts(...sources: Array<any>): PartManager
+    {
+        const options: PartsOptions = (sources.length >= 1 && isOptions(sources[sources.length - 1])) ? sources.pop() : {};
+        const db = this.db();
+        this._materialsFrom(db);
+        const ctx = {
+            tables: MakeTables.of(db),
+            modules: () => this.archiyou,
+            issue: (issue: MakeIssue) => this._issue({ ...issue }),
+        };
+        const managers = sources.filter(isPartManager);
+        const shapes = sources.filter(s => s != null && !isPartManager(s));
+        if (!managers.length)
+        {
+            return PartManager.fromShapes(ctx, shapes.length ? shapes : [this.modeler.all()], this._extras, options);
+        }
+        const own = shapes.length ? [PartManager.fromShapes(ctx, shapes, this._extras, options)] : [];
+        return PartManager.combine(ctx, [...own, ...managers], options);
+    }
+
     /** Say a problem: kept and logged, so the model still runs (a shape that could not be given
      *  a product has none, and check() lists it); when strict, it stops the run */
     private _issue(issue: MakeIssue): void
@@ -2781,7 +2816,7 @@ export class Make
             // Without the make database (a run not signed in, a test) the shapes keep the name and
             // their size, and make.estimate() finds the product: a component needs nothing to run
             if (!(e instanceof ContentNeededError)) { throw e; }
-            const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, block: options.component ?? this.component() ?? undefined, waste: options.waste, db: options.db ?? null };
+            const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, block: options.component ?? this.component() ?? undefined, waste: options.waste, per: options.per, db: options.db ?? null };
             if (!parts.length) { asArray(shapes).forEach(shape => this._carry(shape, { ...pending, measure: null })); }
             parts.forEach(part => part.shapes.forEach(shape => this._carry(shape, { ...pending, measure: part.measure })));
             return [];
@@ -2991,7 +3026,7 @@ export class Make
         const material = String(r.product.row['material'] ?? '').trim();
         shapes.forEach(shape =>
         {
-            this._carry(shape, { kind: 'make', product: r.product!.id, name, how: r.how, measure: r.measure, recipe: options.recipe, label: options.label, block: options.component, waste: options.waste, db });
+            this._carry(shape, { kind: 'make', product: r.product!.id, name, how: r.how, measure: r.measure, recipe: options.recipe, label: options.label, block: options.component, waste: options.waste, per: options.per, db });
             if (material && !shape._material && typeof shape.material === 'function') { shape.material(material); }
         });
     }
@@ -3168,6 +3203,10 @@ export interface ProductForOptions
     /** The component of the sheet the part is in ('timber_frame_wall'): its rows give the part's recipe
      *  (the work on a stud of a wall), and make.estimate().by('component') groups by it */
     component?: string;
+    /** What the part grows with when its component is scaled to another size: 'unit' (the
+     *  component's unit, default), 'area', 'length', 'height' or 'element'. Studs of a wall grow
+     *  with its length: `{ per: 'length' }`. See PartManager. */
+    per?: PartPer;
 }
 
 /** What a script adds to what its shapes are, for an estimate: make.add() and make.complete(). Shared
@@ -3177,7 +3216,7 @@ export interface MakeExtras
 {
     /** How many shapes share it */
     shapes: number;
-    adds: Array<{ id: string, quantities: Record<string, number>, options: { label?: string, component?: string, waste?: number, recipe?: string } }>;
+    adds: Array<{ id: string, quantities: Record<string, number>, options: { label?: string, component?: string, waste?: number, recipe?: string, per?: PartPer } }>;
     completes: Array<{ component: string, quantities: Record<string, number>, options: { label?: string, except?: Array<string> } }>;
     /** The problems of the run (its make.check()), so a model using the component hears of them */
     issues: Array<MakeIssue>;
@@ -3215,6 +3254,9 @@ export interface ShapeProduct
     /** Named, but not found yet: the run had no make database; make.estimate() finds it */
     pending?: boolean;
 }
+
+/** The options make.parts() takes last: a plain object, not a shape or a part manager */
+const isOptions = (v: any): boolean => v != null && typeof v === 'object' && v.constructor === Object && !isPartManager(v);
 
 /** The shapes, collections within collections flattened */
 const asArray = (shapes: any): Array<any> =>

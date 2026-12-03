@@ -104,8 +104,8 @@
      *  legs = [1, 2, 3, 4].map(i => box(60, 60, 720).moveX(i * 300))
      *  calc.table('parts', legs.map((leg, i) => ({ name: `leg ${i + 1}`, volume: Math.round(leg.volume()) })))
      */
-    table(name:string, data?:DataRows, columns?:Array<string>):Calc|Table
-    {   
+    table(name:string, data?:DataRows, columns?:Array<string>, options:{ replace?:boolean } = {}):Calc|Table
+    {
 
         if(!name){ throw new Error(`Calc::table: Please supply a table name`); }
 
@@ -121,7 +121,8 @@
             }
         }
 
-        if(this.tables().includes(name)){ throw new Error(`Calc::table: Table name "${name}" already exists! Please use an unique name`); }
+        // a view asked for again (make.parts().products()) replaces its table: options.replace
+        if(this.tables().includes(name) && !options.replace){ throw new Error(`Calc::table: Table name "${name}" already exists! Please use an unique name`); }
         if(!isDataRows(data)){ throw new Error(`Calc::table: Please supply data in format [{ col1: val1, col2: val2}] or [val1,val2] and supply column names as third parameter!`); }
         
         const newTable = new Table(data);

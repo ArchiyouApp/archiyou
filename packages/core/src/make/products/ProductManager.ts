@@ -58,10 +58,12 @@ import { english, englishQuantities, outputsToEnglish, renamedNote, rowsToEnglis
 import type { VocabularyKind } from '../db/vocabulary';
 import { offerPageData, renderOfferHtml, type OfferPageOptions, type OfferSource } from './offer-html';
 import { combineRows, materialPrice, mergeRecipes, overRecipe, overRecords, quantityOfUnit, readComponentRecords, readComponents, readRecipes, type ComponentRecord, type ComponentSpec, type ComponentSpecProduct, type CostCategory, type RecipeStep } from './recipes';
+import { cutLengths, cutPlan, noQuantities, orderOf, DEFAULT_KERF, type OrderLine } from '../parts/order';
 import { toProduct, partQuantities, productLabel,
     type Product, type ProductMeasure, type ProductRow, type ProductQuantities } from '../catalog/products';
 
 export { toProduct, type Product, type ProductMeasure, type ProductRow, type ProductQuantities };
+export { cutLengths, cutPlan, type OrderLine };
 
 //// TYPES ////
 
@@ -263,32 +265,6 @@ export interface ProductOverview extends ProductCosts
     noPrice: Array<string>;
 }
 
-/** A line of the order list: a product to buy for one component, in the stock it is sold in. */
-export interface OrderLine
-{
-    /** The component of the sheet it is for ('timber_frame_wall'), with `byComponent`; else, and when the
-     *  model did not say, ''. */
-    component: string;
-    product: string;
-    /** The product as a specification names it: 'SLS stud 38x235'. */
-    description: string;
-    /** The stock it is bought in (mm): [length] of a beam, [width, length] of a sheet; empty
-     *  for what is sold per m, per m2 or per piece. */
-    stock: Array<number>;
-    /** How many to buy, in `unit`. */
-    quantity: number;
-    /** pcs (pieces of stock, or pieces), m or m2 */
-    unit: 'pcs' | 'm' | 'm2';
-    /** What the model needs, net, in `netUnit`. */
-    net: number;
-    /** m for a beam, m2 for a sheet, pcs for anything else */
-    netUnit: 'pcs' | 'm' | 'm2';
-    /** The price of one `unit`, excluding the sheet's margins and VAT. */
-    price: number;
-    /** quantity x price */
-    total: number;
-}
-
 /** What fromWorkbook() reads, by name. The defaults are those of the make database; a Dutch
  *  name (producten, bewerkingen, componenten) is read as its English one. */
 export interface ProductSheetOptions
@@ -357,73 +333,14 @@ const COST_KEYS = ['material', 'onsite', 'preparation', 'assembly', 'installatio
 const CATEGORIES = COST_KEYS.slice(0, 6) as ReadonlyArray<Exclude<typeof COST_KEYS[number], 'total'>>;
 
 const DEFAULT_TOLERANCE = 1;
-/** The width of a saw cut (mm), between two parts cut from one length. */
-const DEFAULT_KERF = 4;
 const KIND_ORDER: Array<LineKind> = ['product', 'component', 'operation'];
 
 //// PRODUCTS ////
 
 const round = (v: number): number => Math.round(v * 1e6) / 1e6;
 
-/** How many lengths of stock (mm) the parts (mm) are cut from: longest first, each into the
- *  first length it still fits in, with a saw cut of `kerf` between two parts. */
-export function cutLengths(parts: Array<number>, stock: number, kerf: number = DEFAULT_KERF): number
-{
-    return cutPlan(parts.map(length => ({ length, label: '' })), stock, kerf).length;
-}
-
-/** The lengths of stock (mm) the parts are cut from, and which parts each: as cutLengths() */
-export function cutPlan<P extends { length: number }>(parts: Array<P>, stock: number, kerf: number = DEFAULT_KERF): Array<{ parts: Array<P>, rest: number }>
-{
-    const bars: Array<{ parts: Array<P>, rest: number }> = [];
-    [...parts].sort((a, b) => b.length - a.length).forEach(part =>
-    {
-        const bar = bars.find(b => b.rest >= part.length + kerf);
-        if (bar) { bar.rest -= part.length + kerf; bar.parts.push(part); }
-        else { bars.push({ parts: [part], rest: stock - part.length }); }
-    });
-    return bars;
-}
-
-/** The price of a quantity of a product, excluding margins: see materialPrice(). */
-const none = (): Required<ProductQuantities> => ({ pcs: 0, length: 0, area: 0, volume: 0, cut_length: 0 });
-const priceOf = (product: Product, q: ProductQuantities): number =>
-    materialPrice(product.row, { ...none(), ...q });
 const zeroCosts = (): ProductCosts => ({ material: 0, onsite: 0, preparation: 0, assembly: 0, installation: 0, finishing: 0, total: 0 });
-
-/** What to buy of a product for the parts (lengths in mm, beams only) and the quantities
- *  added by size: beams in lengths of stock, cut from them; sheets in pieces of stock by
- *  their area with its waste; what is sold per m or m2 in those, with its waste. */
-function orderOf(product: Product, parts: Array<number>, added: Required<ProductQuantities>, waste: number, kerf: number)
-    : Pick<OrderLine, 'stock' | 'quantity' | 'unit' | 'net' | 'netUnit' | 'price'>
-{
-    const up = (v: number, step: number) => Math.ceil(Math.round(v / step * 1e6) / 1e6) * step;
-    if (product.measure === 'linear')
-    {
-        const [stock] = product.stock as [number];
-        const net = (parts.reduce((sum, l) => sum + l, 0) + added.length * 1000) / 1000;
-        if (stock === Infinity)
-        {
-            return { stock: [], quantity: up(net * (1 + waste), 0.1), unit: 'm', net, netUnit: 'm', price: priceOf(product, { length: 1 }) };
-        }
-        // added by size: lengths of stock with the waste; added in pieces: those
-        const extra = added.length ? up(added.length * 1000 * (1 + waste) / stock, 1) : up(added.pcs, 1);
-        return { stock: [stock], quantity: cutLengths(parts, stock, kerf) + extra, unit: 'pcs', net, netUnit: 'm', price: priceOf(product, { length: stock / 1000 }) };
-    }
-    if (product.measure === 'sheet')
-    {
-        const [a, b] = product.stock as [number, number];
-        const net = added.area;
-        if (b === Infinity)
-        {
-            return { stock: [], quantity: up(net * (1 + waste), 0.1), unit: 'm2', net, netUnit: 'm2', price: priceOf(product, { area: 1 }) };
-        }
-        const area = a * b / 1e6;
-        const quantity = net ? up(net * (1 + waste) / area, 1) : up(added.pcs, 1);
-        return { stock: [a, b], quantity, unit: 'pcs', net, netUnit: 'm2', price: priceOf(product, { area }) || priceOf(product, { pcs: 1 }) };
-    }
-    return { stock: [], quantity: up(added.pcs, 1), unit: 'pcs', net: added.pcs, netUnit: 'pcs', price: priceOf(product, { pcs: 1 }) };
-}
+const none = noQuantities;
 
 /** The shapes' names without their index, as partList() writes them: 'insulation0' → 'insulation'. */
 const baseNames = (shapes: Array<any>): string =>
