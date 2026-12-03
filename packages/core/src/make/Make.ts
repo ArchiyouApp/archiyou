@@ -2851,7 +2851,8 @@ export class Make
         const db = this.db();
         const base = settingsOfDb(db);
         const own = this._settings.reduce((acc, input) => applySettings(acc.settings, acc.sources, input, 'settings', 'make.settings()'), base);
-        return new Pricing(MakeTables.of(db), own.settings, own.sources);
+        const records = (dataset: string, table: string) => ((this.archiyou as any)?.calc?.records(dataset, { table })?.toData() ?? []) as Array<Record<string, unknown>>;
+        return new Pricing(MakeTables.of(db), own.settings, own.sources, [], records);
     }
 
     /**

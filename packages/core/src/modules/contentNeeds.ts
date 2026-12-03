@@ -21,10 +21,14 @@ export function scanContentNeeds(code: string): AyContentNeed[]
     return [...sheets, ...makeDbNeeds(code), ...recordsNeeds(code)];
 }
 
-/** The datasets a script reads: every name written into a calc.records('<keeper>/<dataset>'). */
+/** The datasets a script reads: every name written into a calc.records('<keeper>/<dataset>'), and
+ *  a builder's record laid over a pricing, make.pricing().with('<keeper>/<dataset>', ...). */
 export function recordsNeeds(code: string): AyContentNeed[]
 {
-    const names = [...code.matchAll(/\bcalc\.records\(\s*(['"`])([^'"`]+)\1/g)].map((m) => datasetId(m[2]!));
+    const names = [
+        ...code.matchAll(/\bcalc\.records\(\s*(['"`])([^'"`]+)\1/g),
+        ...code.matchAll(/\.with\(\s*(['"`])([^'"`\s]+\/[^'"`\s]+)\1/g),
+    ].map((m) => datasetId(m[2]!));
     return [...new Set(names)].filter((id): id is string => id !== null)
         .map((id) => ({ kind: 'records', id, reason: 'records' }));
 }
