@@ -14,6 +14,7 @@ slidercabinet           18 parts  Manifold  18 match  CGAL  18 match  (6 with CG
     CGAL     backplate_2 (csg) matches, warning: EXPORT-WARNING: Exported object may not be a valid 2-manifold and may need repair; WARNING: Object may not be a valid 2-manifold and may need repair!
     CGAL     sliderDoorLeft_2 (csg) matches, warning: EXPORT-WARNING: Exported object may not be a valid 2-manifold and may need repair; WARNING: Object may not be a valid 2-manifold and may need repair!
     CGAL     sliderDoorRight_2 (csg) matches, warning: EXPORT-WARNING: Exported object may not be a valid 2-manifold and may need repair; WARNING: Object may not be a valid 2-manifold and may need repair!
+spacecurve               2 parts  Manifold   2 match  CGAL   2 match
 strawwall               48 parts  Manifold  48 match  CGAL  48 match
 threadedrod              3 parts  Manifold   3 match  CGAL   3 match
 timberfloor             10 parts  Manifold  10 match  CGAL  10 match
@@ -23,4 +24,4 @@ tomy                     4 parts  Manifold   4 match  CGAL   4 match
 ur_house_sketch         26 parts  Manifold  26 match  CGAL  26 match
 workbench               23 parts  Manifold  23 match  CGAL  23 match
 
-corpus                 348 parts  Manifold 348 match  CGAL 348 match
+corpus                 350 parts  Manifold 350 match  CGAL 350 match

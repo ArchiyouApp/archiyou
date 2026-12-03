@@ -10,6 +10,7 @@ sedia                      20 solids    20 procedural 100%    0 baked   0 unreco
 simplestep                 40 solids    36 procedural  90%    4 baked   0 unrecorded
                           4 × cutoffBy() kept one piece of a side that fell apart
 slidercabinet              18 solids    18 procedural 100%    0 baked   0 unrecorded
+spacecurve                  2 solids     0 procedural   0%    0 baked   2 unrecorded
 strawwall                  48 solids    48 procedural 100%    0 baked   0 unrecorded
 threadedrod                 3 solids     0 procedural   0%    1 baked   2 unrecorded
                           1 × tool was not recorded
@@ -19,8 +20,8 @@ timberwallopenings         40 solids    31 procedural  78%    9 baked   0 unreco
                           9 × made by _separateSolids()
 tomy                        4 solids     0 procedural   0%    3 baked   1 unrecorded
                           3 × made by copy()
-ur_house_sketch            26 solids    24 procedural  92%    1 baked   1 unrecorded
+ur_house_sketch            30 solids    28 procedural  93%    1 baked   1 unrecorded
                           1 × extrude of a surface with # faces
 workbench                  23 solids    23 procedural 100%    0 baked   0 unrecorded
 
-corpus                    350 solids   325 procedural  93%
+corpus                    356 solids   329 procedural  92%

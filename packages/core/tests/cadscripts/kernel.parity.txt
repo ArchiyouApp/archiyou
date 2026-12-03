@@ -35,6 +35,7 @@ slidercabinet        success    32   18    18   18    0     14      0
                              only mesh: Scene/sliderdoors/kerfSub[0] [Solid]
                              only mesh: Scene/sliderdoors/kerfSub[1] [Solid]
                              … 11 more only on mesh
+spacecurve           success     4    4     4    4    0      0      0  
 strawwall            success    56   55    55   55    0      1      0  
                              only mesh: Scene/studgrid/gridline [Curve]
 threadedrod          success     5    5     5    5    0      0      0  
@@ -63,4 +64,4 @@ ur_house_sketch      success    53   53    51   50    1      2      2  Scene/wal
                              only brep: Scene/walls/Wire:Planar [Wire]
 workbench            success    24   24    24   24    0      0      0  
 
-corpus: 14/18 scripts run on brep, 351 shapes matched, 25 off, 840 on one kernel only
+corpus: 15/19 scripts run on brep, 355 shapes matched, 25 off, 840 on one kernel only
