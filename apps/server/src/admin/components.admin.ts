@@ -13,7 +13,13 @@
  *   1  no such script or version
  *   2  usage error
  *
+ * `parts` makes the parts a version of a component script publishes per preset again (what a
+ * publish or share does on the worker, services/ComponentParts.ts), here in this process with the
+ * make database snapshots of this server: for a version published before there were parts, or
+ * when the server could not run it then. It reads and writes the database SERVER_DATABASE_URL names.
+ *
  * Usage (from apps/server):
+ *   pnpm admin:components parts archiyou/timberwall[:0.31]
  *   pnpm admin:components versions archiyou/timberwall
  *   pnpm admin:components export archiyou/timberwall[:0.31] [--out <dir>]
  *     without a version: the latest saved one (its source then says it has none, with its date)
@@ -31,9 +37,9 @@ const [command, ref] = args;
 const outAt = args.indexOf('--out');
 const out = outAt >= 0 ? args[outAt + 1] : '.';
 
-const USAGE = 'usage: pnpm admin:components versions <author>/<name> | export <author>/<name>[:<version>] [--out <dir>]';
+const USAGE = 'usage: pnpm admin:components versions <author>/<name> | export <author>/<name>[:<version>] [--out <dir>] | parts <author>/<name>[:<version>]';
 const match = ref?.match(/^@?([^/\s]+)\/([^:\s]+)(?::(.+))?$/);
-if (!['versions', 'export'].includes(command ?? '') || !match || (outAt >= 0 && !out))
+if (!['versions', 'export', 'parts'].includes(command ?? '') || !match || (outAt >= 0 && !out))
 {
   console.error(USAGE);
   process.exit(2);
@@ -61,6 +67,26 @@ if (!chosen)
   process.exit(1);
 }
 const data = await scriptStore.getVersion(author, fileId, chosen.id);
+
+if (command === 'parts')
+{
+  const { Runner } = await import('@archiyou/core/src/runner/Runner');
+  const { scanContentNeeds } = await import('@archiyou/core/src/modules/contentNeeds');
+  const { makeDbStore } = await import('../services/MakeDbStore');
+  const { publishComponentParts } = await import('../services/ComponentParts');
+  const { closeDb } = await import('../db/client');
+  const { COMPONENT_DATA_OUTPUT } = await import('@archiyou/core/src/make/parts/component');
+  const runner = await new Runner().load();
+  const count = await publishComponentParts(data, async (script, preset, params) =>
+  {
+    const { content, problems } = makeDbStore.resolve(scanContentNeeds(script.code ?? ''));
+    if (problems.length) throw new Error(problems.join('; '));
+    return await runner.execute({ script, params, preset, content, outputs: [COMPONENT_DATA_OUTPUT] } as never);
+  });
+  console.log(`${author}/${name}@${chosen.version ?? 'unversioned'}: ${count} preset(s) published`);
+  await closeDb();
+  process.exit(0);
+}
 const day = new Date(chosen.updated).toISOString().slice(0, 10);
 const source = `${author}/${name}@${chosen.version ?? `unversioned, ${day}`}`;
 const file = path.join(out, `${name}@${chosen.version ?? day}.json`);

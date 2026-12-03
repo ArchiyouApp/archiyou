@@ -25,7 +25,7 @@ import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
 import { Estimate, type EstimateOptions } from './estimate/Estimate';
-import { PartManager, MakeTables, isPartManager, type PartsOptions, type PartPer } from './parts';
+import { PartManager, MakeTables, isPartManager, COMPONENT_UNITS, referenceMeasures, alongOf, type PartsOptions, type PartPer, type ComponentData, type ComponentUnit } from './parts';
 import { Pricing, applySettings, settingsOfDb, type MakeSettings, type SettingsInput } from './pricing';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
 import type { BinPacker, CuttingNode, Instance, Part } from '@archiyou/gdrr2bp-wasm';
@@ -328,6 +328,7 @@ export class Make
         this._strict = false;
         this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues, scripted: [] };
         this._component = null;
+        this._componentUnit = null;
         this._scripted = false;
         this._componentRecords = null;
         this._components.clear();
@@ -2838,6 +2839,46 @@ export class Make
         return new Pricing(MakeTables.of(db), own.settings, own.sources);
     }
 
+    /**
+     *  What this run publishes as a component: its parts, the element they make (its measures in
+     *  m, m2, m3) and what it is (its id, unit, preset and the preset's label). The server keeps it
+     *  per preset of a published component script; $component(...).parts() reads it back. See
+     *  make/parts/component.ts.
+     */
+    componentData(): ComponentData
+    {
+        const scope: any = (this._modules as any)?.runner?.getActiveScope?.();
+        const params = scope?._paramManager;
+        const preset: string | null = params?.activePreset?.() ?? null;
+        const options = (preset ? params.presetOptions(preset) : {}) ?? {};
+        const parts = this.parts();
+        const shapes = parts.rows().map(row => row.shape).filter(Boolean);
+        const tryNumber = (fn: () => number): number | null => { try { const v = fn(); return Number.isFinite(v) ? v : null; } catch { return null; } };
+        const cost = parts.cost();
+        const declared = params?.getDefinedPresets?.() ?? {};
+        // the side of the element each part's length runs along: what its length grows with
+        const along = alongOf(shapes);
+        const data = parts.toJSON();
+        const rows = parts.rows();
+        data.rows = data.rows.map((row, i) => (rows[i]?.shape ? { ...row, along: along(rows[i]!.shape) } : row));
+        return {
+            format: 1,
+            component: this.component(),
+            preset,
+            label: String(options.label ?? ''),
+            variantOf: String(options.variantOf ?? ''),
+            unit: this._componentUnit ?? 'pcs',
+            measures: referenceMeasures(shapes),
+            makeDb: this.db().version,
+            parts: data,
+            summary: {
+                weight: parts.weight(), volume: parts.volume(), hours: parts.hours(), rc: tryNumber(() => parts.rc()), gwp: tryNumber(() => parts.gwp()),
+                subtotal: cost.subtotal, total: cost.total, currency: cost.currency,
+            },
+            presets: Object.fromEntries(Object.keys(declared).map(name => [name, { values: params.presetValues(name) ?? {}, options: { ...params.presetOptions(name) } }])),
+        };
+    }
+
     /** Say a problem: kept and logged, so the model still runs (a shape that could not be given
      *  a product has none, and check() lists it); when strict, it stops the run */
     private _issue(issue: MakeIssue): void
@@ -2932,6 +2973,8 @@ export class Make
     }
 
     private _component: string | null = null;
+    /** make.component(id, { unit }): what the component is counted in */
+    private _componentUnit: ComponentUnit | null = null;
     /** make.component(id, { scripted: true }): the script says all of its component's work */
     private _scripted = false;
 
@@ -2951,13 +2994,23 @@ export class Make
      *  for it, only the recipes of its products, so nothing is counted twice while the tab still
      *  has the component (for the builders' sheets). make.complete() is then not needed.
      *
+     *  `unit` says what it is counted in: 'm2' (a wall, a floor), 'm' (a beam), 'm3', 'pcs' (a
+     *  door; the default). Its parts are published per that unit's measure of the element as
+     *  modelled (see make.componentData()), and scaled from it.
+     *
+     *      make.component('timber_frame_wall', { unit: 'm2' })
      *      make.component('timber_frame_wall')     // this script is that component
      *      make.component('timber_frame_wall', { scripted: true })
      *      make.component()                        // which one it is now, or null
      */
-    component(id?: string, options: { scripted?: boolean } = {}): string | null
+    component(id?: string, options: { scripted?: boolean, unit?: ComponentUnit } = {}): string | null
     {
         if (options.scripted !== undefined) { this._scripted = options.scripted === true; }
+        if (options.unit !== undefined)
+        {
+            if (!COMPONENT_UNITS.includes(options.unit)) { throw new Error(`make.component(): unit '${options.unit}' is none of ${COMPONENT_UNITS.join(', ')}`); }
+            this._componentUnit = options.unit;
+        }
         if (id !== undefined)
         {
             this._component = String(id).trim() || null;

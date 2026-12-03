@@ -39,6 +39,7 @@ import { registerClientRoutes } from './routes/client';
 import { registerFulfillmentRoutes } from './routes/fulfillments';
 import { registerSignalRoutes } from './routes/signals';
 import { registerRecordRoutes } from './routes/records';
+import { registerComponentRoutes } from './routes/components';
 import { signal, startSignals } from './signals/bus';
 import { moduleHost } from './modules/ModuleHost';
 import { ValidationError } from './validate';
@@ -260,6 +261,7 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerFulfillmentRoutes); // POST /fulfillments (public, rate limited)
   await fastify.register(registerSignalRoutes);   // POST /signals (public, rate limited)
   await fastify.register(registerRecordRoutes);   // /records (signed in), /datasets/:keeper/:dataset (public)
+  await fastify.register(registerComponentRoutes); // /components/:user/:scriptAndVersion (as the script is read)
   await fastify.register(registerAdminRoutes);    // /admin/* (operator only — users.is_admin)
 }
 

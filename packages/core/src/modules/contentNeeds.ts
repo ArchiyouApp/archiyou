@@ -44,6 +44,6 @@ export function makeDbNeeds(code: string): AyContentNeed[]
 {
     const pinned = [...code.matchAll(/\bmake\.db\(\s*(['"`])([0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+|latest)\1\s*\)/g)].map((m) => m[2]!);
     // and the materials: their properties (weight, λ, CO2) come from it too
-    const latest = /\bmake\.db\(\s*\)|\bmake\.components\(\s*\)|\bmake\.estimate\(|\bmake\.(parts|settings|pricing)\(|\.product\(\s*['"`[]|\.component\(\s*['"`]|\.material\(\s*['"`]|\.(weight|carbon|materialTotals)\(\s*\)|\bmaterials\.(rc|get|all|resolve)\(/.test(code) ? ['latest'] : [];
+    const latest = /\bmake\.db\(\s*\)|\bmake\.components\(\s*\)|\bmake\.estimate\(|\bmake\.(parts|settings|pricing|componentData)\(|\.product\(\s*['"`[]|\.component\(\s*['"`]|\.material\(\s*['"`]|\.(weight|carbon|materialTotals)\(\s*\)|\bmaterials\.(rc|get|all|resolve)\(/.test(code) ? ['latest'] : [];
     return [...new Set([...pinned, ...latest])].map((id) => ({ kind: 'make-db', id, reason: 'make.db' }));
 }

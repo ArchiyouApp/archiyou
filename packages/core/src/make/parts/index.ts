@@ -2,3 +2,5 @@ export { PartManager, isPartManager, words, type PartsContext, type PartsOptions
 export { MakeTables, type PartRecipe } from './tables';
 export { cutLengths, cutPlan, orderOf, DEFAULT_KERF, type OrderLine } from './order';
 export * from './types';
+export { COMPONENT_DATA_TABLE, COMPONENT_DATA_OUTPUT, COMPONENT_UNITS, componentDataCode, readComponentData, referenceMeasures, shapeMeasures, alongOf,
+    type ComponentData, type ComponentMeasures, type ComponentUnit } from './component';

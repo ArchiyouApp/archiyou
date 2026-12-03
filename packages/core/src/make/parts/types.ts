@@ -56,6 +56,10 @@ export interface PartRow
     /** In the make database's units: pcs, length (m), area (m2), volume (m3), cut_length (m sawn); net */
     quantities: PartQuantities;
     per: PartPer;
+    /** Of a part of a component: the side of the element its own length runs along ('height' for a
+     *  stud of a wall, 'length' for a plate), so its length grows with that side when the component
+     *  is scaled; '' when it does not (a board, a screw). Set when a component publishes its parts. */
+    along?: 'length' | 'height' | 'thickness' | '';
     /** Material waste as a fraction, or null for the setting of its form */
     waste: number | null;
     /** The product whose recipe it follows, or '' for its own */

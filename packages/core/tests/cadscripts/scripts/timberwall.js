@@ -24,7 +24,7 @@ GRID = 600;                      // studs center to center
 // the component of MAKE_DATABASE this wall is, when it runs none of its presets (below): its parts
 // and adds are reckoned as parts of it, also in a model that uses this wall. Scripted: this script
 // says all of its work (below, WORK), so no rows of the make database's components tab are read for it
-make.component('timber_frame_wall', { scripted: true });
+make.component('timber_frame_wall', { scripted: true, unit: 'm2' });
 
 // The layers, by the product of the core sheet they are. Everything else about them (thickness,
 // λ, density, CO2, price) comes from the sheet through the product's material.
@@ -203,8 +203,10 @@ spec = doc
 // The wall draws all of its layers and screws; the work on each product comes from its recipe in
 // the make database (fetch, cut, position, ...), and what depends on its use is added below (WORK).
 
-// finger-jointed only where longer than SLS comes
-frame.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates' });
+// finger-jointed only where longer than SLS comes. A wall of another size has a stud every GRID
+// (as many as it is long) and two or three plates (as many as it has elements): `per`
+verticals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'length' });
+horizontals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'element' });
 if(INSULATION_PRODUCTS[$INSULATION])
 {
     // by a group, a mat of 240 fills a cavity of 235
@@ -232,11 +234,12 @@ if(sheathing)
 // What the recipes of the products do not say, because it depends on how they are used here
 
 // the stud positions marked out on the plates
-make.add('mark_out', { length: wall.plates.reduce((sum, plate) => sum + plate.bbox().maxSize(), 0) / 1000 }, { label: 'stud positions on the plates' });
+make.add('mark_out', { length: wall.plates.reduce((sum, plate) => sum + plate.bbox().maxSize(), 0) / 1000 }, { label: 'stud positions on the plates', per: 'length' });
 // the ESB boards filled at their joints, as the make database had it for timber_frame_wall_esb (to check)
 if($SHEATHING === 'esb15') { make.add('fill_joints', { area: wallAreaM2 }, { label: 'ESB joints' }); }
-// the work on the element as a whole: squared, handled and mounted as one, finished on site
-make.add('square_up', { pcs: 1 }, { label: 'element' });
-make.add('handle', { pcs: 1 }, { label: 'element' });
-make.add('install_wall', { pcs: 1 }, { label: 'element' });
+// the work on the element as a whole: squared, handled and mounted as one (once per element,
+// whatever its size), finished on site
+make.add('square_up', { pcs: 1 }, { label: 'element', per: 'element' });
+make.add('handle', { pcs: 1 }, { label: 'element', per: 'element' });
+make.add('install_wall', { pcs: 1 }, { label: 'element', per: 'element' });
 make.add('finish_on_site', { area: wallAreaM2 }, { label: 'element' });

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { snapshotFromTables, type MakeDbSnapshot } from '../../../../src/make/db'
 import { Script } from '../../../../src/Script'
 import { Runner } from '../../../../src/runner/Runner'
+import { componentDataCode, readComponentData, COMPONENT_DATA_OUTPUT } from '../../../../src/make/parts'
 
 /**
  *  make.parts(): the parts of a model as a table, and its views. A small make database: studs,
@@ -314,3 +315,42 @@ describe('prices of parts', () =>
 })
 
 const P = (scope: any, id: string) => scope.P.find((l: any) => l.id === id)
+
+/** A component script: a wall of 2400 x 2000 with two plates and studs every 600, its work per element */
+const COMPONENT = `
+    $PARAMS.define('WIDTH', 'number', { default: 2400, min: 600, max: 6000 });
+    $PARAMS.preset('short', { WIDTH: 1200 }, { label: 'Short wall', component: 'short_wall' });
+    make.component('test_wall', { unit: 'm2' });
+    layer('frame');
+    plates = collection(box($WIDTH, 140, 38).move($WIDTH / 2, 0, 19), box($WIDTH, 140, 38).move($WIDTH / 2, 0, 2000 - 19));
+    studs = collection(...Array.from({ length: Math.floor($WIDTH / 600) + 1 }, (_, i) => box(38, 140, 2000 - 76).move(19 + i * ($WIDTH - 38) / Math.floor($WIDTH / 600), 0, 1000)));
+    plates.product('stud', { per: 'element' });
+    studs.product('stud', { per: 'length' });
+    make.add('install_wall', { pcs: 1 }, { per: 'element' });
+`
+
+describe('what a component publishes', () =>
+{
+    it('its parts, the measures of the element and what it is, per preset, handed over as a table of one cell', async () =>
+    {
+        const r = await new Runner().load()
+        const result: any = await r.execute({ script: { code: componentDataCode(COMPONENT) }, content: { 'make-db:latest': item(snapshot()) }, outputs: [COMPONENT_DATA_OUTPUT] } as any)
+        expect(result.errors ?? []).toEqual([])
+        const data = readComponentData(result.outputs)!
+        expect(data).not.toBeNull()
+        expect([data.component, data.preset, data.unit, data.makeDb]).toEqual(['test_wall', null, 'm2', '2026-12-03.1'])
+        expect([data.measures.length, data.measures.height, data.measures.thickness].map(v => close(v, 3))).toEqual([2.4, 2, 0.14])
+        expect(close(data.measures.area)).toBe(4.8)
+        const rows = data.parts.rows
+        expect(rows.filter(r => r.per === 'element' && r.kind === 'part').map(r => r.along)).toEqual(['length', 'length'])
+        expect(new Set(rows.filter(r => r.per === 'length').map(r => r.along))).toEqual(new Set(['height']))
+        expect(rows.find(r => r.operation === 'install_wall')!.per).toBe('element')
+        expect(data.presets).toEqual({ short: { values: { WIDTH: 1200 }, options: { label: 'Short wall', component: 'short_wall' } } })
+        expect(data.summary.weight).toBeGreaterThan(0)
+        // and as its preset: by name, with the preset's values
+        const short: any = await (await new Runner().load()).execute({ script: { code: componentDataCode(COMPONENT) }, content: { 'make-db:latest': item(snapshot()) },
+            params: { WIDTH: 1200 }, preset: 'short', outputs: [COMPONENT_DATA_OUTPUT] } as any)
+        const own = readComponentData(short.outputs)!
+        expect([own.component, own.preset, own.label, close(own.measures.area)]).toEqual(['short_wall', 'short', 'Short wall', 2.4])
+    })
+})

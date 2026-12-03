@@ -406,3 +406,40 @@ export const records = pgTable('records', {
 ]);
 
 export type RecordRow = typeof records.$inferSelect;
+
+/**
+ * Components (services/ComponentStore): what a component script publishes per preset when a
+ * version of it is published or shared — its parts (core's PartsData), the measures of the
+ * element they make, its unit and its label — made by running each preset once on the server
+ * (services/ComponentParts). One row per (`version_id`, `preset`); `preset` '' when the script
+ * runs as none. Read by runs through $component('@author/name').preset(p).parts()
+ * (GET /components/:user/:scriptAndVersion). The make database the products were found in
+ * is `make_db`: prices are always reckoned with the run's own.
+ */
+export const components = pgTable('components', {
+  id: text('id').primaryKey(),
+  author: text('author').notNull(),
+  fileId: text('file_id').notNull(),
+  versionId: text('version_id').notNull(),
+  /** The script's semver ('1.2.0') */
+  version: text('version'),
+  /** The script's name */
+  script: text('script').notNull(),
+  preset: text('preset').notNull().default(''),
+  /** The component id ('timber_frame_wall_esb') */
+  component: text('component').notNull(),
+  label: text('label').notNull().default(''),
+  variantOf: text('variant_of').notNull().default(''),
+  unit: text('unit').notNull(),
+  measures: jsonb('measures').$type<Record<string, number>>().notNull(),
+  parts: jsonb('parts').$type<Record<string, unknown>>().notNull(),
+  summary: jsonb('summary').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  makeDb: text('make_db').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('components_version_preset').on(t.versionId, t.preset),
+  index('components_by_author').on(t.author, t.script),
+  index('components_by_component').on(t.component),
+]);
+
+export type ComponentRow = typeof components.$inferSelect;

@@ -12,6 +12,7 @@ import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/type
 
 import { eventStore } from '../services/EventStore';
 import { scriptStore } from '../services/ScriptStore';
+import { queueComponentParts } from '../services/ComponentParts';
 import { thumbnailStore } from '../services/ThumbnailStore';
 import { translationQueue } from '../translation/TranslationQueue';
 import { configuratorUrl } from './scriptUrl';
@@ -252,7 +253,10 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
       reply.code(201);
       // The preview follows separately (PUT …/versions/:versionId/thumbnail) once the
       // editor has rendered it, so a share never waits on — or fails over — a picture.
-      return await scriptStore.share(request.user.sub, request.params.fileId, request.body);
+      const stored = await scriptStore.share(request.user.sub, request.params.fileId, request.body);
+      // A component script publishes its parts per preset, after the share (services/ComponentParts)
+      queueComponentParts(fastify, stored);
+      return stored;
     },
   );
 
@@ -277,6 +281,8 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
       void translationQueue.enqueue({
         author: request.user.sub, versionId: stored.id as string, fileId: request.params.fileId,
       }).catch(() => undefined);
+      // And a component script its parts per preset, the same way (services/ComponentParts)
+      queueComponentParts(fastify, stored);
       return stored;
     },
   );
