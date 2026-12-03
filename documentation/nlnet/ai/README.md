@@ -163,3 +163,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-11-24 | [Viewer: labels and handles behind the model fade](./records/2026-11-24-occluded-annotations.md) | Claude Opus 5.5 | develop | 2 |
 | 2026-12-01 | [Records and datasets](./records/2026-12-01-records.md) | Claude Fable 5.2 | records, develop | 4 |
 | 2026-12-02 | [A native 3D space curve in meshup's Rust core](./records/2026-12-02-space-curve.md) | Claude Fable 5.2 | develop (+ meshup develop) | 2 (1 in meshup) |
+| 2026-12-03 | [A smaller meshup kernel and package](./records/2026-12-03-wasm-size.md) | Claude Opus 5.5 | develop (+ meshup develop) | 3 (2 in meshup) |
