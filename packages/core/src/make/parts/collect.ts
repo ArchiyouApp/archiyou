@@ -234,7 +234,7 @@ export function collectRows(sources: Array<any>, ctx: CollectContext, entries: A
         });
     }
 
-    fastenings(sources, ctx, (id, count, component, labels) => added(id, { pcs: count }, { label: labels, ...(component ? { component } : {}) }, 1));
+    fastenings(sources, ctx, (id, count, component, labels, per) => added(id, { pcs: count }, { label: labels, ...(component ? { component } : {}), ...(per ? { per } : {}) }, 1));
 
     // the parts given as rows
     entries.forEach(entry =>
@@ -255,10 +255,10 @@ export function collectRows(sources: Array<any>, ctx: CollectContext, entries: A
 
 const sizeOf = (m: PartMeasure) => ({ kind: m.kind, thickness: m.thickness, width: m.width, length: m.length });
 
-/** The screws make.fasten() drew: one per head, by product and component */
-function fastenings(sources: Array<any>, ctx: CollectContext, add: (id: string, count: number, component: string | undefined, labels: string) => void): void
+/** The screws make.fasten() drew: one per head, by product, component and what they grow with */
+function fastenings(sources: Array<any>, ctx: CollectContext, add: (id: string, count: number, component: string | undefined, labels: string, per: string | undefined) => void): void
 {
-    const counts = new Map<string, { id: string, component?: string, count: number, labels: Set<string> }>();
+    const counts = new Map<string, { id: string, component?: string, per?: string, count: number, labels: Set<string> }>();
     const seen = new Set<any>();
     const walk = (s: any): void =>
     {
@@ -268,8 +268,8 @@ function fastenings(sources: Array<any>, ctx: CollectContext, add: (id: string, 
         const f = s._fastening;
         if (f?.head && f.product && (ctx.hidden === true || s?.style?.visible !== false))
         {
-            const key = `${f.product}|${f.component ?? ''}`;
-            const entry = counts.get(key) ?? { id: f.product, component: f.component ?? undefined, count: 0, labels: new Set<string>() };
+            const key = `${f.product}|${f.component ?? ''}|${f.per ?? ''}`;
+            const entry = counts.get(key) ?? { id: f.product, component: f.component ?? undefined, per: f.per ?? undefined, count: 0, labels: new Set<string>() };
             entry.count++;
             entry.labels.add(f.label ?? 'fastening');
             counts.set(key, entry);
@@ -282,5 +282,5 @@ function fastenings(sources: Array<any>, ctx: CollectContext, add: (id: string, 
         }
     };
     sources.forEach(walk);
-    counts.forEach(({ id, component, count, labels }) => add(id, count, component, [...labels].join(', ')));
+    counts.forEach(({ id, component, per, count, labels }) => add(id, count, component, [...labels].join(', '), per));
 }

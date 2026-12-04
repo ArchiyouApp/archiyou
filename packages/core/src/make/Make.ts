@@ -2483,7 +2483,9 @@ export class Make
      *                  - pitch: distance in a row, default 150 mm
      *                  - count: screws per contact for 'end', default 2
      *                  - edge: distance from the ends of a contact, default 3 × the diameter (at least 10 mm)
-     *                  - component: the component of the products sheet they belong to ('timber_frame_wall')
+     *                  - component: the component they belong to ('timber_frame_wall')
+     *                  - per: what they grow with when the component is scaled: 'length' for screws
+     *                    into each stud, 'element' (default: the component's unit)
      *  @returns A group 'fastening' with the circles and lines. `.screws` lists each screw: its head,
      *           tip, direction, and how far it goes into the second part (`penetration`).
      *
@@ -2534,7 +2536,7 @@ export class Make
         }
 
         // the drawing: a circle of the head (twice the diameter) on the work face, a line to the tip
-        const data = { product: options.product ?? null, diameter: diameter!, length: length!, component: options.component ?? this.component() ?? null, label: options.label ?? null };
+        const data = { product: options.product ?? null, diameter: diameter!, length: length!, component: options.component ?? this.component() ?? null, label: options.label ?? null, per: options.per ?? null };
         const curves = screws.flatMap(screw =>
         {
             const axis = screw.direction.findIndex(v => v !== 0);

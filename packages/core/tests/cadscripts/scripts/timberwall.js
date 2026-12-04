@@ -41,8 +41,8 @@ INSULATION_PRODUCTS = { woodwool: WOODWOOL_MATS[$DEPTH] ?? 'WOODFIBER-FLEX', hem
 
 // The screws: what goes where, as the block of timber_frame_wall describes it
 SCREWS = {
-    frame: { product: 'screw-stainless-6x100', pattern: 'end', count: 2, label: 'plates on the studs' },        // 2 through a plate into each stud end
-    double: { product: 'screw-stainless-5x60', pitch: 400, label: 'double top plate' },                       // the double top plate: 60 mm, so it stays in the plate below
+    frame: { product: 'screw-stainless-6x100', pattern: 'end', count: 2, label: 'plates on the studs', per: 'length' }, // 2 through a plate into each stud end: as many as studs
+    double: { product: 'screw-stainless-5x60', pitch: 400, label: 'double top plate', per: 'length' },               // the double top plate: 60 mm, so it stays in the plate below
     sheathing: { product: 'screw-stainless-4.5x50', pitch: 150, label: 'sheathing on the frame' },                   // the outside board on studs and plates
     lining: { product: 'screw-galvanized-4x40', pitch: 200, label: 'lining on the frame' },                   // gypsum: about 12 a m2
 };
@@ -154,8 +154,11 @@ lining = liningSpec ? panel(liningSpec.thickness, $DEPTH/2 + (membraneSpec?.thic
 screws = [
     make.fasten(horizontals, verticals, SCREWS.frame),
     topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), SCREWS.double) : null,
-    sheathing ? make.fasten(sheathing, frame, SCREWS.sheathing) : null,
-    lining ? make.fasten(lining, frame, SCREWS.lining) : null,
+    // the boards on the studs (as many as the wall is large) and on the plates (as long as it is)
+    ...[[sheathing, SCREWS.sheathing], [lining, SCREWS.lining]].filter(([board]) => board).flatMap(([board, spec]) => [
+        make.fasten(board, verticals, spec),
+        make.fasten(board, horizontals, { ...spec, per: 'length' }),
+    ]),
 ].filter(Boolean);
 
 //// CAM PIPELINE ////

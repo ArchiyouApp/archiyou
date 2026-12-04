@@ -52,11 +52,13 @@ export interface FastenOptions
     /** Distance from the ends of a contact to the first and last screw. Default 3 × the
      *  diameter, at least 10 mm. */
     edge?: number;
-    /** The component of the products sheet the screws belong to ('timber_frame_wall'), so its labour
-     *  recipe prices them and complete() knows the model has them. */
+    /** The component the screws belong to ('timber_frame_wall'). */
     component?: string;
     /** What they fasten, for the product list: 'sheathing on the frame'. */
     label?: string;
+    /** What they grow with when the component is scaled (see shape.product()): 'length' for the
+     *  screws into each stud, 'element' for those of a part once per element. Default: the unit. */
+    per?: 'unit' | 'area' | 'length' | 'height' | 'element';
 }
 
 export interface Screw
