@@ -32,7 +32,7 @@ import { productLabel, type Product } from '../catalog/products';
 import type { MakeExtras } from '../Make';
 import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsData } from './types';
 import type { Pricing } from '../pricing/Pricing';
-import { materialPrice } from '../products/recipes';
+import { materialPrice } from './recipes';
 import { shapeMeasures, type ComponentData, type ComponentMeasures, type ComponentUnit } from './component';
 
 export interface PartsContext

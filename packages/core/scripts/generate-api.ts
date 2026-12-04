@@ -43,8 +43,8 @@ const ENTRY_POINTS = [
     'src/calc/Calc.ts',
     'src/make/Make.ts',
     'src/materials/MaterialManager.ts',
-    'src/make/estimate/Estimate.ts',
-    'src/make/offer/Offer.ts',
+    'src/make/parts/PartManager.ts',
+    'src/make/pricing/Pricing.ts',
     'src/execution/ParamManager.ts',
     'src/interaction/Handle.ts',
     'src/animator/Animator.ts',
@@ -57,7 +57,7 @@ const ENTRY_POINTS = [
 const CLASSES = [
     'Solid', 'Curve', 'Polygon', 'ShapeCollection', 'SceneNode', 'Sketch',
     'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox',
-    'Docs', 'Document', 'Calc', 'Make', 'Estimate', 'Offer', 'MaterialManager',
+    'Docs', 'Document', 'Calc', 'Make', 'PartManager', 'Pricing', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
     'Animator', 'Animation', 'Styler',
 ]

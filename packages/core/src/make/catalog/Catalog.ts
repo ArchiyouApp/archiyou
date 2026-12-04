@@ -240,9 +240,4 @@ export class Catalog
             .map(x => x.k);
     }
 
-    /** The components of the sheet by id: their first rows */
-    components(): Array<string>
-    {
-        return [...new Set(this.db.table('components').map(r => String(r['component'] ?? '').trim()).filter(Boolean))];
-    }
 }

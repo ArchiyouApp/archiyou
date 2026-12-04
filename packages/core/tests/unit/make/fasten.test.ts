@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Modeler } from '../../../src/modeler/Modeler'
 import { contact, layOut, screwSize } from '../../../src/make/build/fasten'
-import { Estimate } from '../../../src/make/estimate/Estimate'
+import { PartManager, MakeTables } from '../../../src/make/parts'
+import { Pricing, settingsOfDb } from '../../../src/make/pricing'
 import { MakeDb, snapshotFromTables } from '../../../src/make/db'
 import type { ArchiyouModules } from '../../../src/types'
 
@@ -88,7 +89,7 @@ describe('make.fasten()', () =>
         expect(() => modeler.make.fasten(modeler.box(10, 10, 10), modeler.box(10, 10, 10), { product: 'lijm' })).toThrow(/size of the screw/)
     })
 
-    it('is counted by make.estimate(), by product', () =>
+    it('is counted by make.parts(), by product', () =>
     {
         modeler.reset()
         const plate = modeler.box(1000, 235, 38).move(500, 0, 19)
@@ -101,13 +102,15 @@ describe('make.fasten()', () =>
                 materials: [['material_id', 'name', 'application', 'density (kg/m3)', 'thermal conductivity λ (W/(m·K))'], ['steel', 'Steel', 'fasteners', 7850, 50]],
                 products: [['product_id', 'product_group', 'form', 'material', 'width', 'length', 'base unit'], ['screw-stainless-6x100', 'SCREW', 'piece', 'steel', 6, 100, 'pcs']],
                 operations: [['name', 'phase', 'work unit', 'time (seconds)', 'cost (EUR per work unit)'], ['fasten', 'assembly', 'pcs', 20, 0.33]],
-                components: [['component', 'phase', 'product', 'operation', 'per', 'factor'], ['frame', 'material', 'screw-stainless-6x100', '', '', '']],
             },
             settings: { 'settings.rate_labor': 40, 'settings.labor_factor': 1, 'outputs.margins.material': 0, 'outputs.margins.labor': 0, 'outputs.margins.general': 0 },
         }))
-        const est = new Estimate(db, modeler.all())
-        expect(est.lines().find(l => l.id === 'screw-stainless-6x100')).toMatchObject({ pcs: 6 })
-        expect(est.check().map(i => i.message)).toContain("'schroef-rvs-6x100' is now 'screw-stainless-6x100' (MAKE_DATABASE is English since 2026-12)")
+        const { settings, sources } = settingsOfDb(db)
+        const ctx = { tables: MakeTables.of(db), modules: null, issue: () => {}, pricing: () => new Pricing(MakeTables.of(db), settings, sources) }
+        const parts = PartManager.fromShapes(ctx, [modeler.all()], null)
+        const screws = parts.rows().filter(r => r.product === 'screw-stainless-6x100')
+        expect(screws.reduce((n, r) => n + r.quantities.pcs, 0)).toBe(6)
+        expect(parts.check().map(i => i.message)).toContain("'schroef-rvs-6x100' is now 'screw-stainless-6x100' (MAKE_DATABASE is English since 2026-12)")
     })
 })
 

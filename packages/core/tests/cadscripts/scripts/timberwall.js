@@ -21,11 +21,10 @@ $PARAMS.define('ROOF_RIDGE_CENTER', 'number', { label: "Ridge at %", group: "roo
 
 STUD_THICKNESS = 38;
 GRID = 600;                      // studs center to center
-// the component of MAKE_DATABASE this wall is, when it runs none of its presets (below): its parts
-// and adds are reckoned as parts of it, also in a model that uses this wall. Scripted: this script
-// says all of its work (below, WORK), so no rows of the make database's components tab are read for it
-// counted in m2, as long and high as its params say (its end studs stand half outside it)
-make.component('timber_frame_wall', { scripted: true, unit: 'm2', size: { length: $WIDTH, height: $HEIGHT } });
+// the component this wall is, when it runs none of its presets (below): it draws and adds all of
+// it (its work below, WORK), and publishes its parts per preset when a version is published or
+// shared. Counted in m2, as long and high as its params say (its end studs stand half outside it)
+make.component('timber_frame_wall', { unit: 'm2', size: { length: $WIDTH, height: $HEIGHT } });
 
 // The layers, by the product of the core sheet they are. Everything else about them (thickness,
 // λ, density, CO2, price) comes from the sheet through the product's material.
@@ -199,8 +198,8 @@ spec = doc
     .height(1.0)
 
 //// PRODUCTS ////
-// What the parts are, as products of the make database (MAKE_DATABASE), in its component
-// timber_frame_wall: its rows give their recipes. A model using this wall reckons with them in make.estimate().
+// What the parts are, as products of the make database (MAKE_DATABASE). A model using this wall
+// has them as its parts (make.parts()); $component('timberwall').parts() reads them as published.
 // The wall draws all of its layers and screws; the work on each product comes from its recipe in
 // the make database (fetch, cut, position, ...), and what depends on its use is added below (WORK).
 

@@ -54,15 +54,13 @@ const USAGE = `archiyou <command>
   animate <file.js>         the model as a GLB with one of its animations (--animation name;
                             default the first parameter sweep), a sweep run once per frame
                             and merged into one clip; takes -p, --kernel, --modules, --out file.glb
-  components <file.js|.json>  the variants of a component script (its presets) as rows of its
-                            product sheet's components tab: products, work, costs and Rc; a .json
-                            is a library script (pnpm admin:components export, in apps/server)
+  components <file.js|.json>  what a component script publishes per preset (make.componentData()):
+                            its component, unit and size, parts, weight, hours, Rc and price per unit;
+                            a .json is a library script (pnpm admin:components export, in apps/server)
       --makedb <file.json>    the make database to reckon with (archiyou makedb)
-      --sheet <url>           the sheet to write to; default the one the snapshot was made from
       --components <dir>      component scripts it uses, as for run (repeatable)
       --preset <name>         only this preset (repeatable; default all)
-      --write                 write them to the sheet's tab components, each replacing its rows
-      --json                  everything as JSON
+      --json                  everything as JSON, the parts included
   makedb --sheet <url>      a snapshot of the product sheet for the make database (make.db()):
                             its tables and settings, checked, as makedb-<version>.json in --out
                             (read with GOOGLE_SERVICE_ACCOUNT); exit 1 and no file on errors

@@ -3,7 +3,7 @@
  *  sheets by their area, the rest by the piece. No state, no run.
  */
 
-import { materialPrice } from '../products/recipes';
+import { materialPrice } from './recipes';
 import type { Product, ProductQuantities } from '../catalog/products';
 
 /** The width of a saw cut (mm), between two parts cut from one length. */

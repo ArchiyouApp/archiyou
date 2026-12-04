@@ -2,7 +2,7 @@
  *  `archiyou makedb --sheet <url>`: a snapshot of the product sheet for the make database.
  *
  *  Reads the whole sheet, as computed: every tab as a table (a named range tables.<name> on it
- *  when it has one: materials, products, operations, components; else the tab itself, from
+ *  when it has one: materials, products, operations, recipes; else the tab itself, from
  *  its first row with data as the header, by the tab's name), and every other named range as a
  *  value (settings.*, outputs.*). Not the builders' tabs (SKIPPED): their prices are the builders'
  *  own, for a layer of their own later; nor the tab `translation` (the Dutch names of before
@@ -25,9 +25,9 @@ import { namedValues, serviceAccount, sheetId, spreadsheet, title } from './goog
 
 const USAGE = 'archiyou makedb --sheet <url> [--out <dir>] [--json]';
 /** The tables the core reckons with: they must be there (core's schema checks them) */
-const TABLES = ['materials', 'products', 'operations', 'components'] as const;
+const TABLES = ['materials', 'products', 'operations'] as const;
 /** The same tables in the sheet when it was Dutch */
-const DUTCH_TABLES: Record<typeof TABLES[number], string> = { materials: 'materialen', products: 'producten', operations: 'bewerkingen', components: 'componenten' };
+const DUTCH_TABLES: Record<typeof TABLES[number], string> = { materials: 'materialen', products: 'producten', operations: 'bewerkingen' };
 /** Tabs left out: the builders' own prices (builder_prices, and who they are: builders), which every
  *  signed-in user could read in a snapshot, and get a layer of their own later; and the
  *  vocabulary of the translation to English */

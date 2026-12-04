@@ -6,7 +6,7 @@
 import type { MakeDb } from '../db';
 import { Catalog } from '../catalog/Catalog';
 import { toProduct, type Product, type ProductQuantities } from '../catalog/products';
-import { readRecipes, quantityOfUnit, type QuantityKey, type RecipeStep } from '../products/recipes';
+import { readRecipes, quantityOfUnit, type QuantityKey, type RecipeStep } from './recipes';
 
 const text = (v: unknown): string => String(v ?? '').trim();
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };

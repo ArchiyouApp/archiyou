@@ -16,7 +16,6 @@ $PARAMS.define('OVERHANG_RIGHT', 'number', { label: "Overhang Right", group: 'ro
 $PARAMS.define('OVERHANG_BACK', 'number', { label: "Overhang Back", group: 'roof', units: "mm", order: 0, default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
 $PARAMS.define('MAIN_FACADE', 'options', { label: "Main Facade side", order: 0, default: "Front", options: ["Front","Left","Right","Back"] });
 $PARAMS.define('GENERATE_OPENINGS', 'boolean', { label: "Openings", order: 0, default: true });
-$PARAMS.define('SCENARIO', 'options', { label: "Scenario", group: 'offer', default: "Full Service", options: ["Full Service", "DIY Casco Afbouw", "DIY Bouwpakket", "DIY Full"] });
 
 
 //$PARAMS.define('ENERGY_CALC', 'boolean', { label: "Energy calculation", group: 'energy', default: false });
@@ -50,7 +49,6 @@ HEIGHT = $HEIGHT; // total outside height of house in mm
 DEPTH = $DEPTH; // outside depth of house (excluding overhangs)
 
 
-SCENARIO = $SCENARIO; // what the client takes from the builder: see the offer below
 
 ROOF_TYPE = $ROOF_TYPE;
 ROOF_ANGLE = $ROOF_ANGLE; // angle of left slope
@@ -848,92 +846,6 @@ $pipeline('offer', function(scope)
 
     house = make.parts(foundation, walls, ...upper, roof, facade, windows, doors, wetRooms, kitchen, installations);
     return { offer: house.by('group').offer() };
-});
-
-// The offer as the offer template made it, with the prices the builders published to it, until
-// the template goes (plans/PARTS.md step 6):
-//   offer_template  BOUWKOSTEN and SPECIFICATIES of the chosen scenario, and 'costs' per scenario
-//   offercopy       a copy of the template for the client, filled in; returns its link
-
-OFFER_TEMPLATE = 'https://docs.google.com/spreadsheets/d/1WC2p-zd0MNBiI1MFs4dAdfk3pBupXHaC9NsgSpIEkQo/edit';
-
-// The products and their offer. byVolume: the walls and the roof by the volume of their solids, priced at the component's cost per m3
-function makeOffer(scope, { byVolume = false } = {})
-{
-    $module('cloudcalc');
-
-    const isDoor = (o) => /door/i.test(o.name ?? '');
-    const doors = scope.openings.filter(isDoor);
-    const windows = scope.openings.filter(o => !isDoor(o));
-    const area = (list) => list.reduce((sum, o) => sum + o.width * o.height, 0) * 1e-6; // m2
-    const footprint = scope.WIDTH * scope.DEPTH * 1e-6;
-    const net = (gross) => Math.max(0, gross - area(scope.openings));
-
-    // the house as components of the product sheet, each in its unit (m2 or pieces)
-    const offer = make.offer(OFFER_TEMPLATE);
-    [
-        ['ground_screw_foundation', { area: footprint }], // the foundation with the ground floor on it: one component
-        ['upper_floor', { area: footprint * (scope.NUM_FLOORS - 1) }],
-        ['timber_frame_wall', byVolume ? null : { area: net(scope.areaWalls) }],
-        ['roof', byVolume ? null : { area: scope.areaRoof }],
-        ['facade', { area: net(scope.areaFacade) }],
-        // windows down to the floor are fixed, the others tilt and turn
-        ['fixed_window', { area: area(windows.filter(o => o.sill === 0)) }],
-        ['tilt_turn_window', { area: area(windows.filter(o => o.sill > 0)) }],
-        ['front_door', { pcs: doors.filter(o => o.width < 1800).length }],
-        ['sliding_door', { pcs: doors.filter(o => o.width >= 1800).length }],
-        ['stair', { pcs: (scope.NUM_FLOORS > 1) ? 1 : 0 }],
-        ['toilet', { pcs: 1 }],
-        ['bathroom_small', { pcs: 1 }],
-        ['kitchen', { pcs: 1 }],
-        ['electrical', { area: scope.floorAreaGross }],
-        ['heating', { pcs: 1 }],
-    ]
-        .filter(([, quantity]) => quantity && Object.values(quantity)[0] > 0)
-        .forEach(([component, quantity]) => offer.add(component, quantity));
-    if(byVolume)
-    {
-        offer.add('timber_frame_wall', scope.wallsCombined, { label: 'walls' });
-        offer.add('roof', scope.roofSolids, { label: 'roof' });
-    }
-
-    // the template's kengetallen (sizes in cm), and days of transport by size: Tiny 1 ... Villa 4
-    const wb = offer.compute({
-        scenario: scope.SCENARIO,
-        inputs: {
-            projectid: `URHOUSE ${scope.WIDTH}x${scope.DEPTH}`,
-            width: scope.WIDTH / 10,
-            depth: scope.DEPTH / 10,
-            height: scope.HEIGHT / 10,
-            wallsurface: scope.areaWalls,
-            facadesurface: scope.areaFacade,
-            roofsurface: scope.areaRoof,
-            windowssurface: Math.round(area(windows) * 10) / 10,
-            doors: doors.length,
-            storeys: scope.NUM_FLOORS - 1, // excluding the ground floor
-            floorarea_gross: scope.floorAreaGross,
-            floorarea_net: scope.floorAreaNet,
-            volume_net: scope.volumeNet,
-            gutter_min: scope.gutterHeightMin / 10,
-            gutter_max: scope.gutterHeightMax / 10,
-            logistiek: [50, 90, 130].filter(a => scope.floorAreaNet > a).length + 1,
-        },
-    });
-    return { offer, wb };
-}
-
-$pipeline('offer_template', function(scope)
-{
-    const { offer, wb } = makeOffer(scope);
-    wb.sheet('BOUWKOSTEN').toTable();
-    wb.sheet('SPECIFICATIES').toTable();
-    // what every component group costs the client in every scenario: the costoverview document shows it
-    return { costs: offer.scenarioTable('costs') };
-});
-
-$pipeline('offercopy', function(scope)
-{
-    return makeOffer(scope).wb.cloudcopy({ title: `URHOUSE offerte ${scope.WIDTH}x${scope.DEPTH}`, share: 'writer' }).url;
 });
 
 //// COST OVERVIEW DOCUMENT ////

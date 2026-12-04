@@ -177,17 +177,6 @@ export function collectRows(sources: Array<any>, ctx: CollectContext, entries: A
             kind: 'part' as const, operation: '', per: per(made.per, `${where}.product()`, issue), waste: made.waste ?? null,
             recipe: made.recipe ? english(made.recipe, ['product'], where) : '', label, tags: {}, shape,
         };
-        if (made.component)
-        {
-            // a mass that stands for a component as a whole: priced by its parts, which a later
-            // step gets from the component's published parts
-            const component = english(made.component, ['component'], where);
-            issue({ level: 'warning', where: `${where}.component('${component}')`, name: component,
-                message: 'make.parts() does not price a shape as a whole component; give its parts products, or take the component\'s parts with $component(...).parts()' });
-            rows.push({ ...base, component, size: sizeOf(measured), volume: measured.volume / 1e9, material: text(shape?._material), product: '', form: 'component',
-                quantities: { ...noQuantities(), pcs: 1, volume: measured.volume / 1e9 } });
-            return;
-        }
         let product: Product | undefined;
         let measure: PartMeasure = made.measure ?? measured;
         if (made.pending)
@@ -217,15 +206,7 @@ export function collectRows(sources: Array<any>, ctx: CollectContext, entries: A
     // the run's own, when none of its shapes carries it (it gave no shape a product)
     const own = ctx.own;
     if (own && own.adds.length && !shares.has(own) && own.shapes === 0) { shares.set(own, 1); }
-    shares.forEach((share, extras) =>
-    {
-        extras.adds.forEach(a => added(a.id, a.quantities, a.options, share));
-        if (extras.completes?.length)
-        {
-            once(`complete:${extras.completes[0]!.component}`, `make.complete('${extras.completes[0]!.component}')`,
-                'make.parts() does not complete a component from the make database\'s components tab: let the script add what the model does not show (make.add())');
-        }
-    });
+    shares.forEach((share, extras) => extras.adds.forEach(a => added(a.id, a.quantities, a.options, share)));
 
     function added(id: string, quantities: Record<string, number>, options: Record<string, any>, share: number): void
     {

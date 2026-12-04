@@ -608,8 +608,8 @@ export class Table
     /**
      * Attach a ready-made HTML page to this table. toHtml() — and with it the
      * `<pipeline>/tables/<name>/html` output — then delivers this page instead
-     * of one generated from the rows. An offer page, for instance
-     * (`make.offer().page()`), whose rows are the offer's lines.
+     * of one generated from the rows: a page laid out for a client, say, whose
+     * rows are its lines.
      */
     html(page:string):this
     {

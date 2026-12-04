@@ -95,7 +95,6 @@ describe('make/catalog: a product by what a script calls it', () =>
         expect(c.resolve('regelhout', null).issues[0]!.message).toMatch(/is no product of the sheet; did you mean: .*regel/)
         expect(c.resolve('OSB-RK', measure('plate', 18, 1220, 2440))).toMatchObject({ product: { id: 'osb-18-se-1220x2440' },
             issues: [{ level: 'warning', message: "'OSB-RK' is now 'OSB-SE' (MAKE_DATABASE is English since 2026-12)" }] })
-        expect(c.components()).toEqual(['timber_frame_wall'])
     })
 })
 
@@ -115,13 +114,9 @@ describe('shape.product() in a run', () =>
             stud = box(38, 235, 2700).product('SLS');
             copy = stud.copy().move(600);
             frame = collection(box(38, 140, 2700), box(38, 140, 2700).move(600)).product('regel');
-            wall = box(3000, 263, 2700).component('timber_frame_wall');
-            old = box(3000, 263, 2700).move(0, 1000).component('hsbwand');
             ID = stud.product().id; HOW = stud.product().how; DB = stud.product().db; FORM = stud.product().form;
-            OLD = old.component().id;
             COPY = [copy.product().id, copy.material().name];
             FRAME = frame.product().map(p => p.id);
-            WALL = wall.component();
             NONE = box(10, 10, 10).product();
             OWN = box(38, 140, 2400).material('osb').product('SLS')._material;
             CHECK = make.check();
@@ -132,12 +127,9 @@ describe('shape.product() in a run', () =>
         expect(scope.COPY[0]).toBe('sls-38x235')
         expect(scope.COPY[1]).toBe('softwood_structural')
         expect(scope.FRAME).toEqual(['sls-38x140', 'sls-38x140'])
-        expect(scope.WALL).toEqual({ kind: 'component', id: 'timber_frame_wall', db: '2026-11-24.1' })
         expect(scope.NONE).toBeUndefined()
         expect(scope.OWN).toBe('osb')   // a material the shape was given itself stays
-        // a component of the sheet when it was Dutch: its English one, said
-        expect(scope.OLD).toBe('timber_frame_wall')
-        expect(scope.CHECK.map((i: any) => i.message)).toEqual(["'hsbwand' is now 'timber_frame_wall' (MAKE_DATABASE is English since 2026-12)"])
+        expect(scope.CHECK).toEqual([])
     })
 
     it('collects what it could not choose as warnings, and throws when strict', async () =>
@@ -145,10 +137,12 @@ describe('shape.product() in a run', () =>
         const { scope } = await run(`
             box(18, 1220, 2440).product('OSB');
             box(10, 10, 10).product('banana');
-            box(1, 1, 1).component('vloer');
             CHECK = make.check().map(i => i.level + ' ' + i.where);
         `)
-        expect(scope.CHECK).toEqual(["warning shape.product('OSB')", "error shape.product('banana')", "error shape.component('vloer')"])
+        expect(scope.CHECK).toEqual(["warning shape.product('OSB')", "error shape.product('banana')"])
+        // a component of the make database's components tab is no more: it says what a component is now
+        const gone = await run(`box(1, 1, 1).component('timber_frame_wall');`)
+        expect(gone.result.errors[0].message).toContain("a component is a component script now")
 
         const r = await new Runner().load()
         const strict = await run(`make.strict(); box(10, 10, 10).product('banana');`, r)

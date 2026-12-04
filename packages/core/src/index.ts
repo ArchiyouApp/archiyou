@@ -64,6 +64,10 @@ export { isMeshSolid } from './modeler/typeguards';
 // keeps them, the CLI makes them; both check them with the same schema.
 export { MakeDb, validateSnapshot, snapshotFromTables, nextVersion, compareVersions, MAKE_DB_FORMAT, MAKE_DB_TABLES, toEnglishSnapshot, english, toEnglish } from './make/db';
 export type { MakeDbSnapshot, MakeDbIssue, MakeDbTableName } from './make/db';
+// What a component script publishes per preset (make.componentData()), and how a run hands it over:
+// the server's publishing job and `archiyou components` run a script with componentDataCode()
+export { componentDataCode, readComponentData, COMPONENT_DATA_OUTPUT, COMPONENT_DATA_TABLE } from './make/parts/component';
+export type { ComponentData, ComponentMeasures, ComponentUnit } from './make/parts/component';
 
 // Key public types
 export type {

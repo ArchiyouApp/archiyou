@@ -107,7 +107,7 @@ describe('make/db: which snapshot a script needs', () =>
         expect(makeDbNeeds("db = make.db('2026-11-24.1')")).toEqual([{ kind: 'make-db', id: '2026-11-24.1', reason: 'make.db' }])
         expect(makeDbNeeds('db = make.db()').map(n => n.id)).toEqual(['latest'])
         expect(makeDbNeeds("stud = box(38, 235, 2700).product('SLS')").map(n => n.id)).toEqual(['latest'])
-        expect(makeDbNeeds('est = make.estimate(all())').map(n => n.id)).toEqual(['latest'])
+        expect(makeDbNeeds('house = make.parts(all())').map(n => n.id)).toEqual(['latest'])
         // the materials' properties come from it too
         expect(makeDbNeeds("w = box(10, 10, 10).material('osb').weight()").map(n => n.id)).toEqual(['latest'])
         expect(makeDbNeeds('rc = materials.rc(all())').map(n => n.id)).toEqual(['latest'])

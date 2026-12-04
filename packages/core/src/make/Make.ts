@@ -18,13 +18,9 @@ import { Table } from '../calc/Table';
 import { roundTo } from '../utils';
 
 import { collectParts, partSource } from '../modeler/parts';
-import { ProductManager } from './products/ProductManager';
-import type { ComponentSpec } from './products/recipes';
-import { Offer } from './offer/Offer';
 import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
-import { Estimate, type EstimateOptions } from './estimate/Estimate';
 import { PartManager, MakeTables, isPartManager, isPartEntry, COMPONENT_UNITS, referenceMeasures, alongOf, type PartsOptions, type PartPer, type ComponentData, type ComponentUnit } from './parts';
 import { Pricing, applySettings, settingsOfDb, type MakeSettings, type SettingsInput } from './pricing';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
@@ -326,13 +322,10 @@ export class Make
         (this as any).stats = undefined;
         this._issues = [];
         this._strict = false;
-        this._extras = { shapes: 0, adds: [], completes: [], issues: this._issues, scripted: [] };
+        this._extras = { shapes: 0, adds: [], issues: this._issues };
         this._component = null;
         this._componentUnit = null;
         this._componentSize = null;
-        this._scripted = false;
-        this._componentRecords = null;
-        this._components.clear();
         this._settings = [];
     }
 
@@ -2572,22 +2565,11 @@ export class Make
         return group;
     }
 
-    /**
-     *  An offer for a client, made with the offer template: the prices builders published to it, per
-     *  builder and scenario. The template is a Google Sheet, opened with cloudcalc; see
-     *  make/offer/Offer.ts.
-     *
-     *      offer = make.offer(OFFER_TEMPLATE)
-     *      offer.add('timber_frame_wall', { area: 48 }).add('roof', { area: 40 })
-     *      offer.compute({ bouwer: 'URBUILD', scenario: 'DIY Bouwpakket' })
-     *      offer.outputs().bouwkosten
-     *
-     *  @param template - the template's URL, or its workbook opened with cloudcalc
-     *  @param options - `key`: the name of the Google key in Keys, for a private template
-     */
-    offer(template: any, options: { key?: string } = {}): Offer
+    /** Gone with the offer template (2026-12): an offer is a pipeline over the parts of a model. */
+    offer(..._args: Array<any>): never
     {
-        return new Offer(new ProductManager(() => this.archiyou).fromOffer(template, options));
+        throw new Error('make.offer() is gone: an offer is a pipeline over the parts, priced: '
+            + "make.parts(...).by('group').offer(make.pricing()) (see plans/PARTS.md)");
     }
 
     /** The make databases this Make read, by the version of their content: parsed once each. */
@@ -2635,7 +2617,7 @@ export class Make
     private _catalogs = new Map<string, Catalog>();
     private _strict = false;
     private _issues: Array<MakeIssue> = [];
-    private _extras: MakeExtras = { shapes: 0, adds: [], completes: [], issues: this._issues, scripted: [] };
+    private _extras: MakeExtras = { shapes: 0, adds: [], issues: this._issues };
 
     /** The products of the make database, found by name: see make/catalog/Catalog.ts */
     catalog(version: string = 'latest'): Catalog
@@ -2645,66 +2627,11 @@ export class Make
         return this._catalogs.get(db.version)!;
     }
 
-    private _components = new Map<string, Array<ComponentSpec>>();
-    /** The published component records of this run (make.components(records)) */
-    private _componentRecords: Array<Record<string, unknown>> | null = null;
-
-    /**
-     *  The representative components of the make database, in the sheet's order: per component
-     *  its id, `unit` and representative `size`, `info` (name, group, building part) and the
-     *  `costs` (excluding margins) and `hours` of the representative component by phase.
-     *
-     *      wall = make.components().find(c => c.id === 'timber_frame_wall')
-     *      wall.hours.assembly        // hours of assembly for its 8.1 m2
-     *
-     *  Given published component records (a table made by the components' own scripts), they
-     *  are the components from then on in this run: shape.component() knows them, and every
-     *  make.estimate() prices a component by its record, over the make database's components
-     *  tab. Its products and the work on the element stay the tab's while the tab has them.
-     *
-     *      make.components(calc.records('archiyou/components', { table: 'components' }))
-     *
-     *  @param source - the version of the make database (default 'latest'), or the records
-     */
-    components(source: string | Table | Array<Record<string, unknown>> = 'latest'): Array<ComponentSpec>
+    /** Gone with the make database's components tab (2026-12): a component is a component script. */
+    components(..._args: Array<any>): never
     {
-        if (typeof source !== 'string')
-        {
-            this._componentRecords = (Array.isArray(source) ? source : source.toData()) as Array<Record<string, unknown>>;
-            this._components.clear();
-            const specs = this.components();
-            this._checkRecordVersions(this.db().version);
-            return specs;
-        }
-        const db = this.db(source);
-        if (!this._components.has(db.version))
-        {
-            const pm = new ProductManager(() => this.archiyou).fromDb(db);
-            if (this._componentRecords) { pm.componentRecords(this._componentRecords); }
-            this._components.set(db.version, [...pm.componentSpecs().values()]);
-        }
-        return this._components.get(db.version)!;
-    }
-
-    /** Say it when a component record was made with an older make database than this run reads:
-     *  its prices are of then, until the components are published again */
-    private _checkRecordVersions(version: string): void
-    {
-        const order = (v: string) => v.split(/[-.]/).map(Number);
-        const older = (a: string, b: string) =>
-        {
-            const [x, y] = [order(a), order(b)];
-            const i = x.findIndex((n, k) => n !== y[k]);
-            return i !== -1 && x[i]! < (y[i] ?? 0);
-        };
-        const stale = (this._componentRecords ?? [])
-            .filter(r => String(r['make db'] ?? '').trim() && older(String(r['make db']).trim(), version))
-            .map(r => `${String(r['component'])} (${String(r['make db']).trim()})`);
-        if (stale.length)
-        {
-            this._issue({ level: 'warning', where: 'make.components()', name: 'components',
-                message: `${stale.length} component record(s) were made with an older make database than ${version}: ${stale.join(', ')}. Their prices are of then: publish the components again` });
-        }
+        throw new Error("make.components() is gone with the make database's components tab: a component is a script that "
+            + "publishes its parts per preset; read them with $component('@author/name').preset('...').parts()");
     }
 
     /**
@@ -2730,26 +2657,11 @@ export class Make
         return [...this._issues];
     }
 
-    /**
-     *  What the shapes weigh, cost and take to make, from what they are (shape.product(),
-     *  shape.component()) and the make database: see make/estimate/Estimate.ts.
-     *
-     *      est = make.estimate()          // every shape of the scene
-     *      est.weight(); est.cost(); est.time(); est.by('component'); est.order(); est.cuts(); est.check()
-     *
-     *  Problems (a shape without a product, a product without a recipe) go to make.check() as well,
-     *  and stop the run when make.strict(). The make database is English since 2026-12: an id or
-     *  quantity a script still writes in Dutch is taken as its English one, with a warning once.
-     *
-     *  @param shapes - default: every shape of the scene
-     */
-    estimate(shapes?: any, options: EstimateOptions = {}): Estimate
+    /** Gone (2026-12): make.parts() has the parts, and what they weigh, cost and take to make. */
+    estimate(..._args: Array<any>): never
     {
-        const db = this.db(options.db);
-        this._materialsFrom(db);
-        if (this._componentRecords && !('components' in options)) { options = { ...options, components: this._componentRecords }; }
-        return new Estimate(db, shapes ?? this.modeler.all(), options, () => this.archiyou,
-            issue => this._issue({ ...issue }), this._extras);
+        throw new Error('make.estimate() is gone: make.parts() has the parts, with products(), operations(), weight(), hours(), '
+            + 'prices(), cost(), cuts() and order(); see make/parts/PartManager.ts');
     }
 
     /**
@@ -2932,7 +2844,7 @@ export class Make
         catch (e)
         {
             // Without the make database (a run not signed in, a test) the shapes keep the name and
-            // their size, and make.estimate() finds the product: a component needs nothing to run
+            // their size, and make.parts() finds the product: a component needs nothing to run
             if (!(e instanceof ContentNeededError)) { throw e; }
             const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, block: options.component ?? this.component() ?? undefined, waste: options.waste, per: options.per, db: options.db ?? null };
             if (!parts.length) { asArray(shapes).forEach(shape => this._carry(shape, { ...pending, measure: null })); }
@@ -2959,7 +2871,7 @@ export class Make
     }
 
     /**
-     *  Add what the model does not show, for make.estimate(): `make.add('tape-universal-60',
+     *  Add what the model does not show, for make.parts(): `make.add('tape-universal-60',
      *  { length: 12 }, { component: 'timber_frame_wall', label: 'board joints' })`, quantities in the
      *  sheet's units (pcs, length m, area m2, volume m3, cut_length m). In a component it goes with
      *  the shapes it gave a product: a model that uses the component twice gets it twice.
@@ -2973,24 +2885,11 @@ export class Make
         return this;
     }
 
-    /**
-     *  Add what a component of the sheet has that the model does not draw, for make.estimate(): its
-     *  rows scaled to `quantities` (`{ area: 8.1 }` for a wall), except the products the model
-     *  has as shapes, and those in `except`. Goes with the shapes, as add(). Without a component:
-     *  the one this run is, `make.complete({ area: 8.1 })` (see make.component()).
-     */
-    complete(component: string | Record<string, number>, quantities?: Record<string, number> | MakeExtras['completes'][number]['options'], options: MakeExtras['completes'][number]['options'] = {}): this
+    /** Gone with the make database's components tab (2026-12): a script adds what its model does not show itself. */
+    complete(..._args: Array<any>): never
     {
-        if (typeof component !== 'string')
-        {
-            options = (quantities ?? {}) as MakeExtras['completes'][number]['options'];
-            quantities = component;
-            const own = this.component();
-            if (!own) { throw new Error('make.complete(): which component? This run is none: give it, make.complete(\'timber_frame_wall\', { area: 8.1 }), or say make.component(\'timber_frame_wall\')'); }
-            component = own;
-        }
-        this._extras.completes.push({ component, quantities: this._quantities(quantities as Record<string, number>, `make.complete('${component}')`), options });
-        return this;
+        throw new Error("make.complete() is gone with the make database's components tab: add what the model does not show "
+            + "with make.add(), or take a component's parts with $component('@author/name').parts()");
     }
 
     private _component: string | null = null;
@@ -2998,24 +2897,16 @@ export class Make
     private _componentUnit: ComponentUnit | null = null;
     /** make.component(id, { size }): the element's nominal sides (mm), over what is drawn */
     private _componentSize: { length?: number, height?: number, thickness?: number } | null = null;
-    /** make.component(id, { scripted: true }): the script says all of its component's work */
-    private _scripted = false;
 
     /**
-     *  The component of the make database this run is, for the parts it gives a product, what it
-     *  adds and completes (`{ component }` on a call still says otherwise):
+     *  The component this run is: a script that draws and adds all of something that is built
+     *  (a wall: its studs, boards, screws, the work on them) and publishes its parts per preset
+     *  when a version of it is published or shared (see make.componentData()). Its id is the
+     *  preset's when the preset says one, else what the script says:
      *   1. the component of the preset it runs ($PARAMS.activePreset()), as the preset's options
      *      say: `$PARAMS.preset('esb', { SHEATHING: 'esb15' }, { component: 'timber_frame_wall_esb' })`;
-     *   2. else what the script says: `make.component('timber_frame_wall')`;
-     *   3. else a component named after the script and its preset ('timberwall_esb'), the preset,
-     *      or the script ('timberwall'), when the make database has it.
-     *  It travels with the shapes: a model using the component reckons them as parts of it.
-     *
-     *  `scripted: true` says the script draws and adds all of the component: its products, the
-     *  work that depends on how they are used (taping seams, marking out) and the work on the
-     *  element as a whole. The estimate then reads no rows of the make database's components tab
-     *  for it, only the recipes of its products, so nothing is counted twice while the tab still
-     *  has the component (for the builders' sheets). make.complete() is then not needed.
+     *   2. else what the script says: `make.component('timber_frame_wall')`.
+     *  It travels with the shapes: a model using the component has them as parts of it.
      *
      *  `unit` says what it is counted in: 'm2' (a wall, a floor), 'm' (a beam), 'm3', 'pcs' (a
      *  door; the default). Its parts are published per that unit's measure of the element as
@@ -3026,12 +2917,10 @@ export class Make
      *
      *      make.component('timber_frame_wall', { unit: 'm2', size: { length: $WIDTH, height: $HEIGHT } })
      *      make.component('timber_frame_wall')     // this script is that component
-     *      make.component('timber_frame_wall', { scripted: true })
      *      make.component()                        // which one it is now, or null
      */
-    component(id?: string, options: { scripted?: boolean, unit?: ComponentUnit, size?: { length?: number, height?: number, thickness?: number } } = {}): string | null
+    component(id?: string, options: { unit?: ComponentUnit, size?: { length?: number, height?: number, thickness?: number } } = {}): string | null
     {
-        if (options.scripted !== undefined) { this._scripted = options.scripted === true; }
         if (options.size !== undefined) { this._componentSize = { ...options.size }; }
         if (options.unit !== undefined)
         {
@@ -3043,10 +2932,7 @@ export class Make
             this._component = String(id).trim() || null;
             return this._component;
         }
-        const found = this._resolveComponent();
-        // which components this run says all of, as it gives them parts
-        if (found && this._scripted && !this._extras.scripted!.includes(found)) { this._extras.scripted!.push(found); }
-        return found;
+        return this._resolveComponent();
     }
 
     private _resolveComponent(): string | null
@@ -3056,14 +2942,7 @@ export class Make
         const preset: string | null = params?.activePreset?.() ?? null;
         const ofPreset = preset ? params.presetOptions(preset)?.component : undefined;
         if (ofPreset) { return String(ofPreset); }
-        if (this._component) { return this._component; }
-        const script = String(scope?._scriptName ?? '').trim();
-        const names = [preset && script ? `${script}_${preset}` : '', preset ?? '', script].filter(Boolean);
-        if (!names.length) { return null; }
-        let known: Array<string> = [];
-        try { known = this.catalog().components(); }
-        catch { return null; }   // without the make database it cannot say which exist
-        return names.find(n => known.includes(n)) ?? null;
+        return this._component;
     }
 
     /** Quantities by their English keys: a Dutch key of before 2026-12 is renamed, and said once */
@@ -3075,10 +2954,9 @@ export class Make
     }
 
     /**
-     *  Say that shapes are drawn but reckoned as part of something else (shape.partOf()): the roof's
-     *  layers in the rows of its component ('roof', by its area with make.complete()), the head plate
-     *  in the product of the pile it is on. make.estimate() then neither counts them nor lists them as
-     *  having no product.
+     *  Say that shapes are drawn but reckoned as part of something else (shape.partOf()): the head
+     *  plate in the product of the pile it is on. make.parts() then neither counts them nor lists
+     *  them as having no product.
      *  @param what - a component or product id, or the shape it is part of
      */
     partOfFor(shapes: any, what: any): void
@@ -3088,13 +2966,13 @@ export class Make
         asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', partOf: of || 'another shape', db: null }));
     }
 
-    /** What this run added with add() and complete() */
+    /** What this run added with add() */
     extras(): MakeExtras
     {
         return this._extras;
     }
 
-    /** Let the shapes carry this run's add() and complete(), each a share */
+    /** Let the shapes carry this run's add(), each a share */
     private _carry(shape: any, mark: Record<string, unknown>): void
     {
         if (shape._product?.extras !== this._extras) { this._extras.shapes++; }
@@ -3103,9 +2981,7 @@ export class Make
 
     /**
      *  Make shapes stand for a component: a component script, whose parts make.parts() fits to
-     *  each shape (`wall.component($component('@archiyou/timberwall').preset('esb'))`); or (until
-     *  the components tab of the make database goes) a mass of a component of the make database
-     *  ('timber_frame_wall'), priced by its rows per m3 of the shapes or per its unit.
+     *  each shape (`wall.component($component('@archiyou/timberwall').preset('esb'))`).
      */
     componentFor(shapes: any, id: string | { parts: () => PartManager, ref?: string }): void
     {
@@ -3115,38 +2991,8 @@ export class Make
             asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', componentOf: id, db: null }));
             return;
         }
-        this._componentOfSheet(shapes, String(id));
-    }
-
-    /** A mass of a component of the make database's components tab */
-    private _componentOfSheet(shapes: any, id: string): void
-    {
-        let catalog: Catalog;
-        try { catalog = this.catalog(); }
-        catch (e)
-        {
-            // without the make database: make.estimate() checks the id
-            if (!(e instanceof ContentNeededError)) { throw e; }
-            asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', component: id, db: null }));
-            return;
-        }
-        // and those only the published records have (make.components(records))
-        const known = [...catalog.components(), ...(this._componentRecords ?? []).map(r => String(r['component'] ?? '').trim()).filter(Boolean)];
-        const where = `${describe(shapes)}.component('${id}')`;
-        // a component of the sheet when it was Dutch ('hsbwand'): its English id, said once
-        const en = english('component', id);
-        if (!known.includes(id) && en && known.includes(en))
-        {
-            this._issue({ level: 'warning', where, name: id, message: renamedNote(id, en) });
-            id = en;
-        }
-        if (!known.includes(id))
-        {
-            const close = known.filter(k => k.includes(id) || id.includes(k)).slice(0, 5);
-            this._issue({ level: 'error', where, name: id, message: `'${id}' is no component of the sheet` + (close.length ? `; did you mean: ${close.join(', ')}?` : '') });
-            return;
-        }
-        asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', component: id, db: catalog.db.version }));
+        throw new Error(`${describe(shapes)}.component('${id}'): a component is a component script now (the make database's components tab is gone): `
+            + `${describe(shapes)}.component($component('@author/name').preset('...')) fits its parts to the shape`);
     }
 
     /** What a shape is, as shape.product() and shape.component() said: undefined when nothing */
@@ -3156,7 +3002,6 @@ export class Make
         const made = shape?._product;
         if (made?.kind !== 'make') { return undefined; }
         if (made.componentOf) { return { kind: 'component', id: String(made.componentOf.ref ?? ''), db: null }; }
-        if (made.component) { return { kind: 'component', id: made.component, db: made.db }; }
         if (made.partOf) { return { kind: 'part of', id: made.partOf, db: made.db }; }
         if (made.pending) { return { kind: 'product', id: '', name: made.said, pending: true, db: null }; }
         const product = this.catalog(made.db).get(made.product);
@@ -3351,8 +3196,8 @@ export interface ProductForOptions
     db?: string;
     /** Material waste as a fraction (0.15 is 15 %), instead of the sheet's for the product's form */
     waste?: number;
-    /** The component of the sheet the part is in ('timber_frame_wall'): its rows give the part's recipe
-     *  (the work on a stud of a wall), and make.estimate().by('component') groups by it */
+    /** The component the part is in ('timber_frame_wall'), when it is not the one this run is
+     *  (make.component()): make.parts().by('component') groups by it */
     component?: string;
     /** What the part grows with when its component is scaled to another size: 'unit' (the
      *  component's unit, default), 'area', 'length', 'height' or 'element'. Studs of a wall grow
@@ -3360,7 +3205,7 @@ export interface ProductForOptions
     per?: PartPer;
 }
 
-/** What a script adds to what its shapes are, for an estimate: make.add() and make.complete(). Shared
+/** What a script adds to what its shapes are, for make.parts(): make.add(). Shared
  *  by the shapes it gave a product or component: each brings an equal share of it, so a copy of
  *  the whole (a wall used twice) brings all of it again, and a part of it its part. */
 export interface MakeExtras
@@ -3368,11 +3213,8 @@ export interface MakeExtras
     /** How many shapes share it */
     shapes: number;
     adds: Array<{ id: string, quantities: Record<string, number>, options: { label?: string, component?: string, waste?: number, recipe?: string, per?: PartPer } }>;
-    completes: Array<{ component: string, quantities: Record<string, number>, options: { label?: string, except?: Array<string> } }>;
     /** The problems of the run (its make.check()), so a model using the component hears of them */
     issues: Array<MakeIssue>;
-    /** The components the run says all of (make.component(id, { scripted: true })) */
-    scripted?: Array<string>;
 }
 
 /** A problem make.check() lists */
@@ -3402,7 +3244,7 @@ export interface ShapeProduct
     measure?: any;
     /** The version of the make database it came from; null when the run had none */
     db: string | null;
-    /** Named, but not found yet: the run had no make database; make.estimate() finds it */
+    /** Named, but not found yet: the run had no make database; make.parts() finds it */
     pending?: boolean;
 }
 

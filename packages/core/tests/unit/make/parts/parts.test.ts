@@ -35,11 +35,6 @@ function snapshot(): MakeDbSnapshot
                 ['tape', 'finishing', 'm', 30, 0.5],
                 ['install_wall', 'installation', 'pcs', 9000, 150],
             ],
-            // required by the snapshot until the components tab goes (plans/PARTS.md step 6)
-            components: [
-                ['component', 'phase', 'product', 'operation', 'per', 'factor'],
-                ['timber_frame_wall', 'material', 'sls-38x140', '', '', ''],
-            ],
             recipes: [
                 ['product_group', 'operation', 'phase', 'per', 'factor'],
                 ['SLS', 'crosscut', '', 'pcs', 2],

@@ -1,17 +1,9 @@
 /**
- * components — a component script of the library as a file, to publish its variants to the
- * product sheet from where the Google key is.
+ * components — a component script of the library: its versions, a version as a file, and the
+ * parts it publishes per preset.
  *
- * A component's variants (its presets: timber_frame_wall, timber_frame_wall_esb, ...) become rows of the sheet's
- * components tab with the CLI: `archiyou components <script.json> --makedb <snapshot> --write`.
- * The server keeps no Google key (plans/PROTECTED_CONTENT.md §12.4), so it only hands out the
- * script: its code, params and presets, and which version it is, so every row in the sheet says
- * what made it (source: 'archiyou/timberwall@0.31', source id: the version's id).
- *
- * Exit codes:
- *   0  written, or the listing printed
- *   1  no such script or version
- *   2  usage error
+ * `export` writes a version as a file (its code, params and presets, and which version it is), for
+ * `archiyou components <script.json> --makedb <snapshot>`, which shows what it publishes per preset.
  *
  * `parts` makes the parts a version of a component script publishes per preset again (what a
  * publish or share does on the worker, services/ComponentParts.ts), here in this process with the
