@@ -643,111 +643,12 @@ calc.table(
 //  - The foundation, the walls, the upper floors and the roof are components: their scripts model
 //    them and publish their parts; here they are scaled to this sketch with parts().scaleToArea():
 //    in proportion, as so many elements of the size the component was made at.
-//  - The rest is products, so many per m2 or per piece (from the make database's components tab of
-//    2026-12-01 before it went). The work on them is their recipe in the make database: a window
-//    is installed and sealed, an aircon installed and commissioned.
+//  - The rest is products and how many. The work on them is their recipe in the make database: a
+//    window is installed and sealed, an aircon installed and commissioned.
+//  - The facade is left out for now.
 //
 // Prices are the make database's, with make.settings(); a builder's own over them:
 //   house.by('group').offer(make.pricing().with('archiyou/builders', { owner: 'vera' }))
-
-// the products of what has no component, per m2 or per piece: { product: its quantities }
-PRODUCTS = {
-    // larch cladding on ventilated battens, per m2 of facade
-    facade: {
-        'larch-facade-std-22': { pcs: 2.4691, area: 1, cut_length: 0.716 },
-        'batten-ventilated-28x48': { pcs: 0.7407, length: 2 },
-        'insect-mesh-stainless': { pcs: 0.2469, length: 0.3704 },
-        'screw-stainless-4.5x50': { pcs: 29.6296 },
-        'screw-stainless-6x100': { pcs: 4.4444 },
-    },
-    // fixed window, wood, HR++, with its reveals, per m2 of window
-    fixedWindow: {
-        'window-fixed-1000x2400': { pcs: 0.4167 },
-        'three-ply-12': { pcs: 1.6667, area: 0.425, cut_length: 3.125 },
-        'tape-universal-60': { length: 2.8333 },
-        'screw-galvanized-6x140': { pcs: 5 },
-        'screw-galvanized-4x40': { pcs: 10 },
-    },
-    // tilt-turn window, wood, triple glazing, with its reveals, per m2 of window
-    tiltTurnWindow: {
-        'window-tilt-turn-1000x1400': { pcs: 0.7143 },
-        'three-ply-12': { pcs: 2.8571, area: 0.5143, cut_length: 3.8571 },
-        'tape-universal-60': { length: 3.4286 },
-        'screw-galvanized-6x140': { pcs: 5.7143 },
-        'screw-galvanized-4x40': { pcs: 11.4286 },
-    },
-    // entrance door 1000x2100, per door
-    frontDoor: {
-        'front-door-1000x2100-complete': { pcs: 1 },
-        'three-ply-12': { pcs: 3, area: 0.78, cut_length: 5.5 },
-        'tape-universal-60': { length: 6.2 },
-        'screw-galvanized-6x140': { pcs: 10 },
-        'screw-galvanized-4x40': { pcs: 18 },
-    },
-    // sliding door 2400x2300, per door
-    slidingDoor: {
-        'lift-slide-door-2400x2300': { pcs: 1 },
-        'three-ply-12': { pcs: 3, area: 1.05, cut_length: 7.5 },
-        'tape-universal-60': { length: 9.4 },
-        'screw-galvanized-6x140': { pcs: 16 },
-        'screw-galvanized-4x40': { pcs: 24 },
-    },
-    // straight stair, wood, varnished, per stair
-    stair: {
-        'straight-stair': { pcs: 1 },
-        'varnish-interior-wood': { area: 10 },
-        'screw-galvanized-6x100': { pcs: 16 },
-    },
-    // toilet, tiled, per toilet
-    toilet: {
-        'concealed-cistern': { pcs: 1 },
-        'wall-hung-toilet': { pcs: 1 },
-        'three-ply-12': { pcs: 3, area: 5, cut_length: 10 },
-        'tile-10': { area: 10 },
-        'tile-adhesive-3': { area: 10 },
-        'screw-galvanized-4x40': { pcs: 40 },
-    },
-    // small bathroom, tiled, per bathroom
-    bathroom: {
-        'washbasin': { pcs: 1 },
-        'walk-in-shower-set': { pcs: 1 },
-        'three-ply-12': { pcs: 2, area: 3, cut_length: 6 },
-        'tile-10': { area: 15 },
-        'tile-adhesive-3': { area: 15 },
-        'screw-galvanized-4x40': { pcs: 24 },
-    },
-    // basic kitchen, per kitchen
-    kitchen: {
-        'worktop': { pcs: 1, length: 2.4, cut_length: 2 },
-        'sink-tap': { pcs: 1 },
-        'three-ply-12': { pcs: 8, area: 15, cut_length: 30 },
-        'varnish-interior-wood': { area: 10 },
-        'screw-galvanized-4x40': { pcs: 180 },
-    },
-    // electrical, per m2 of floor (gross)
-    electrical: {
-        'meter-box-enclosure': { pcs: 0.0167 },
-        'consumer-unit-3f': { pcs: 0.0167 },
-        'socket-grounded': { pcs: 0.4 },
-        'fitting-kit': { pcs: 0.4 },
-        'switch-wireless': { pcs: 0.1 },
-        'light-point': { pcs: 0.1 },
-        'wire-3x2.5': { length: 0.5 },
-        'conduit-16': { length: 0.5 },
-    },
-    // air heating (air conditioning), per house
-    heating: {
-        'aircon-3.5kw': { pcs: 1 },
-        'aircon-mounting-kit': { pcs: 1 },
-    },
-};
-
-/** The products of PRODUCTS times so much, as rows of parts */
-function productsOf(perUnit, amount)
-{
-    return Object.entries(perUnit).map(([product, quantities]) =>
-        ({ product, ...Object.fromEntries(Object.entries(quantities).map(([k, v]) => [k, v * amount])) }));
-}
 
 $pipeline('offer', function(scope)
 {
@@ -758,6 +659,7 @@ $pipeline('offer', function(scope)
     const footprint = scope.WIDTH * scope.DEPTH * 1e-6;
     const perimeter = 2 * (scope.WIDTH + scope.DEPTH) * 1e-3;
     const net = (gross) => Math.max(0, gross - area(scope.openings));
+    const floor = scope.floorAreaGross;
 
     // the components: the foundation under the whole house; the walls as long as the house goes
     // round and as high as they are, their area without the openings; the roof by its area
@@ -766,28 +668,53 @@ $pipeline('offer', function(scope)
         .scaleToArea(net(scope.areaWalls), { length: perimeter, height: scope.areaWalls / perimeter });
     roof = $component('ur_roof').parts().scaleToArea(scope.areaRoof);
 
-    // the rest: products, the work on them from their recipes. Windows down to the floor are
-    // fixed, the others tilt and turn; doors wider than 1800 slide
-    facade = make.parts(productsOf(PRODUCTS.facade, net(scope.areaFacade)));
-    windows = make.parts([...productsOf(PRODUCTS.fixedWindow, area(windowList.filter(o => o.sill === 0))),
-        ...productsOf(PRODUCTS.tiltTurnWindow, area(windowList.filter(o => o.sill > 0)))]);
-    doors = make.parts([...productsOf(PRODUCTS.frontDoor, doorList.filter(o => o.width < 1800).length),
-        ...productsOf(PRODUCTS.slidingDoor, doorList.filter(o => o.width >= 1800).length)]);
-    wetRooms = make.parts([...productsOf(PRODUCTS.toilet, 1), ...productsOf(PRODUCTS.bathroom, 1)]);
-    kitchen = make.parts(productsOf(PRODUCTS.kitchen, 1));
-    installations = make.parts([...productsOf(PRODUCTS.electrical, scope.floorAreaGross), ...productsOf(PRODUCTS.heating, 1)]);
+    // windows by their area: down to the floor fixed (1000 x 2400, 2.4 m2 each), the others tilt
+    // and turn (1000 x 1400, 1.4 m2 each); doors wider than 1800 slide
+    windows = make.parts([
+        { product: 'window-fixed-1000x2400', pcs: area(windowList.filter(o => o.sill === 0)) / 2.4 },
+        { product: 'window-tilt-turn-1000x1400', pcs: area(windowList.filter(o => o.sill > 0)) / 1.4 },
+    ]);
+    doors = make.parts([
+        { product: 'front-door-1000x2100-complete', pcs: doorList.filter(o => o.width < 1800).length },
+        { product: 'lift-slide-door-2400x2300', pcs: doorList.filter(o => o.width >= 1800).length },
+    ]);
+    // a toilet, and a bathroom with a walk-in shower, both tiled
+    wetRooms = make.parts([
+        { product: 'wall-hung-toilet', pcs: 1 },
+        { product: 'concealed-cistern', pcs: 1 },
+        { product: 'washbasin', pcs: 1 },
+        { product: 'walk-in-shower-set', pcs: 1 },
+        { product: 'tile-10', area: 25 },
+        { product: 'tile-adhesive-3', area: 25 },
+    ]);
+    // a basic kitchen: its cabinets of three-ply, a worktop and a sink
+    kitchen = make.parts([
+        { product: 'three-ply-12', pcs: 8, area: 15, cut_length: 30 },
+        { product: 'worktop', length: 2.4 },
+        { product: 'sink-tap', pcs: 1 },
+    ]);
+    // electrical by the floor area: a socket per 2.5 m2, a light point and its switch per 10 m2;
+    // heating by an air-to-air heat pump
+    installations = make.parts([
+        { product: 'meter-box-enclosure', pcs: 1 },
+        { product: 'consumer-unit-3f', pcs: 1 },
+        { product: 'socket-grounded', pcs: Math.ceil(floor / 2.5) },
+        { product: 'light-point', pcs: Math.ceil(floor / 10) },
+        { product: 'switch-wireless', pcs: Math.ceil(floor / 10) },
+        { product: 'wire-3x2.5', length: floor / 2 },
+        { product: 'aircon-3.5kw', pcs: 1 },
+    ]);
 
     // the upper floors, by their area; and a stair up
     let upper = [];
     if (scope.NUM_FLOORS > 1)
     {
-        const storeys = scope.NUM_FLOORS - 1;
-        upperFloor = $component('ur_floor').parts().scaleToArea(footprint * storeys);
-        stair = make.parts(productsOf(PRODUCTS.stair, 1));
+        upperFloor = $component('ur_floor').parts().scaleToArea(footprint * (scope.NUM_FLOORS - 1));
+        stair = make.parts([{ product: 'straight-stair', pcs: 1 }]);
         upper = [upperFloor, stair];
     }
 
-    house = make.parts(foundation, walls, ...upper, roof, facade, windows, doors, wetRooms, kitchen, installations);
+    house = make.parts(foundation, walls, ...upper, roof, windows, doors, wetRooms, kitchen, installations);
     return { offer: house.by('group').offer() };
 });
 
