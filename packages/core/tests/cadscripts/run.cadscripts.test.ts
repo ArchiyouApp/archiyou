@@ -31,7 +31,8 @@ const DOCS_KNOWN_BROKEN = ['gardenchair', 'kakpinchedstool', 'sedia', 'simpleste
 /** What this suite does not have: script modules (cloudcalc) and the Google Sheets they read. A
  *  pipeline or document that fails only for that (ur_house_sketch's offer) is not tested here;
  *  the editor and the server give a run both. */
-const NOT_HERE = /no such module|does not have the Google Sheet/
+// content a cadscript run is not given here: a module, a Google Sheet, the make database
+const NOT_HERE = /no such module|does not have the Google Sheet|make database was not given/
 
 
 describe('cadscripts - mesh mode', () =>

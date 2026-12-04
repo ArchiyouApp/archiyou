@@ -26,7 +26,7 @@
 
 import type { Table } from '../../calc/Table';
 import { cutPlan, orderOf, noQuantities, DEFAULT_KERF, type OrderLine } from './order';
-import { collectRows, type CollectContext } from './collect';
+import { collectRows, type CollectContext, type PartEntry } from './collect';
 import type { MakeTables } from './tables';
 import { productLabel, type Product } from '../catalog/products';
 import type { MakeExtras } from '../Make';
@@ -201,6 +201,15 @@ export class PartManager
         const collectContext: CollectContext = { tables: ctx.tables, issue: report, own, hidden: options.hidden };
         const { rows, loose } = collectRows(sources, collectContext);
         return new PartManager(ctx, options, rows, [], null, null, null, issues, loose);
+    }
+
+    /** Parts given as rows: products and work with their quantities (make.parts([...])) */
+    static fromEntries(ctx: PartsContext, entries: Array<PartEntry>, options: PartsOptions = {}): PartManager
+    {
+        const issues: Array<PartIssue> = [];
+        const report = (issue: PartIssue) => { issues.push(issue); ctx.issue(issue); };
+        const { rows } = collectRows([], { tables: ctx.tables, issue: report, own: null }, entries);
+        return new PartManager(ctx, options, rows, [], null, null, null, issues);
     }
 
     /** Parts of parts: each in the group of its name */

@@ -94,7 +94,31 @@ const per = (value: unknown, where: string, issue: CollectContext['issue']): Par
     return 'unit';
 };
 
-export function collectRows(sources: Array<any>, ctx: CollectContext): Collected
+/** A part given as a row (make.parts([...])): a product or an operation and its quantities,
+ *  in the make database's units, and what make.add() takes besides */
+export interface PartEntry
+{
+    product?: string;
+    operation?: string;
+    pcs?: number;
+    length?: number;
+    area?: number;
+    volume?: number;
+    cut_length?: number;
+    label?: string;
+    per?: string;
+    waste?: number;
+    recipe?: string;
+    component?: string;
+}
+
+/** Is it a part given as a row: an object with a product or an operation */
+export const isPartEntry = (v: any): v is PartEntry =>
+    v != null && typeof v === 'object' && !Array.isArray(v) && v.constructor === Object && (typeof v.product === 'string' || typeof v.operation === 'string');
+
+const ENTRY_OPTIONS = ['label', 'per', 'waste', 'recipe', 'component'];
+
+export function collectRows(sources: Array<any>, ctx: CollectContext, entries: Array<PartEntry> = []): Collected
 {
     const { tables, issue } = ctx;
     const db = tables.db;
@@ -230,6 +254,15 @@ export function collectRows(sources: Array<any>, ctx: CollectContext): Collected
     }
 
     fastenings(sources, ctx, (id, count, component, labels) => added(id, { pcs: count }, { label: labels, ...(component ? { component } : {}) }, 1));
+
+    // the parts given as rows
+    entries.forEach(entry =>
+    {
+        const id = String(entry.product ?? entry.operation ?? '');
+        const options = Object.fromEntries(Object.entries(entry).filter(([k]) => ENTRY_OPTIONS.includes(k)));
+        const quantities = Object.fromEntries(Object.entries(entry).filter(([k]) => !ENTRY_OPTIONS.includes(k) && k !== 'product' && k !== 'operation')) as Record<string, number>;
+        added(id, quantities, options, 1);
+    });
 
     if (loose.length)
     {

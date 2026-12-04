@@ -25,7 +25,7 @@ import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
 import { Estimate, type EstimateOptions } from './estimate/Estimate';
-import { PartManager, MakeTables, isPartManager, COMPONENT_UNITS, referenceMeasures, alongOf, type PartsOptions, type PartPer, type ComponentData, type ComponentUnit } from './parts';
+import { PartManager, MakeTables, isPartManager, isPartEntry, COMPONENT_UNITS, referenceMeasures, alongOf, type PartsOptions, type PartPer, type ComponentData, type ComponentUnit } from './parts';
 import { Pricing, applySettings, settingsOfDb, type MakeSettings, type SettingsInput } from './pricing';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
 import type { BinPacker, CuttingNode, Instance, Part } from '@archiyou/gdrr2bp-wasm';
@@ -2759,6 +2759,7 @@ export class Make
      *
      *      house = make.parts()                          // every shape of the scene, and what was added
      *      walls = make.parts(southWall, northWall)      // parts of parts, in the groups of their names
+     *      kitchen = make.parts([{ product: 'worktop', pcs: 1 }, { operation: 'install_furniture', pcs: 1 }])   // parts as rows
      *      house.products(); house.operations(); house.weight(); house.by('group').materials()
      *
      *  Problems (a shape without a product, an id that is no product) go to make.check() as well,
@@ -2770,8 +2771,12 @@ export class Make
     {
         const options: PartsOptions = (sources.length >= 1 && isOptions(sources[sources.length - 1])) ? sources.pop() : {};
         const ctx = this._partsContext();
-        const managers = sources.filter(isPartManager);
-        const shapes = sources.filter(s => s != null && !isPartManager(s));
+        // parts given as rows: make.parts([{ product: 'worktop', pcs: 1 }, { operation: 'install_furniture', pcs: 1 }])
+        const isEntries = (s: any) => Array.isArray(s) && s.length > 0 && s.every(isPartEntry);
+        const entries = sources.filter(isEntries).map(list => PartManager.fromEntries(ctx, list, options));
+        const managers = [...sources.filter(isPartManager), ...entries];
+        const shapes = sources.filter(s => s != null && !isPartManager(s) && !isEntries(s));
+        if (sources.length === 1 && entries.length === 1) { return entries[0]!; }
         if (!managers.length)
         {
             return PartManager.fromShapes(ctx, shapes.length ? shapes : [this.modeler.all()], this._extras, options);

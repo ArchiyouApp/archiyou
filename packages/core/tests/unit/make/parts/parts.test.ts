@@ -481,3 +481,23 @@ describe('a builder\'s record', () =>
         expect(scope.NONE).toContain('ann published nothing in it')
     })
 })
+
+describe('parts given as rows', () =>
+{
+    it('are products and work with their quantities, named and grouped like any parts', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            kitchen = make.parts([{ product: 'sls-38x140', length: 6, label: 'cabinet frame' }, { operation: 'install_wall', pcs: 1, per: 'element' }]);
+            wall = make.parts();
+            house = make.parts(wall, kitchen);
+            K = kitchen.rows().map(r => [r.kind, r.product || r.operation, r.quantities.length || r.quantities.pcs, r.per]);
+            G = house.by('group').offer().toData().map(r => r.group);
+            try { make.parts([{ product: 'nothing-like-it', pcs: 1 }]) } catch(e) { BAD = e.message }
+            CHECK = make.check().map(i => i.message);
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.K).toEqual([['added', 'sls-38x140', 6, 'unit'], ['added', 'install_wall', 1, 'element']])
+        expect(scope.G).toEqual(['wall', 'kitchen'])
+        expect(scope.CHECK.some((m: string) => m.includes("'nothing-like-it' is no product or operation"))).toBe(true)
+    })
+})
