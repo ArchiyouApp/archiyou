@@ -355,12 +355,16 @@ export class RunnerComponentImporter
     /**
      *  The component's parts, as the table every component publishes (see make.parts()): what it
      *  is made of and the work it takes, for the element it was made at. Scale them to what you
-     *  need with fit(), amount() or times(), and price them, group them, add them to a house:
+     *  need with scaleToArea(), scaleToLength(), scaleToVolume() or times(), and price them, group
+     *  them, add them to a house:
      *
      *      wall = $component('@archiyou/timberwall').preset('esb').parts()
      *      wall.products(); wall.weight(); wall.info().measures       // the element it was made at
-     *      south = wall.fit(southWallShape)                           // fitted to a shape, one element
-     *      walls = wall.amount({ area: 42.5, elements: 5 })
+     *      walls = wall.scaleToArea(42.5, { length: 16 })             // in proportion
+     *      doors = $component('door').parts().times(3)                // whole elements
+     *
+     *  A shape that stands for a component (shape.component($component(...))) brings its parts to
+     *  make.parts(), scaled to the shape.
      *
      *  An authored component ('@author/name[:version]') published them with its version: they are
      *  read, nothing runs. Otherwise (a script of yours, ':dev', other params()) the component runs.

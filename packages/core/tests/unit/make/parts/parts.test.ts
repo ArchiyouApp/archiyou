@@ -386,12 +386,12 @@ describe('a component\'s parts, scaled', () =>
         expect(scope.CHECK).toEqual([])
     })
 
-    it('fits it to shapes: studs as many as the wall is long, plates once per element as long as it', async () =>
+    it('fits it to a shape that stands for it: studs as many as the wall is long, plates once per element as long as it', async () =>
     {
         const { result, scope } = await run(`
             wall = $component('wallscript').parts();
-            long = wall.fit(box(4800, 140, 2000).hide());
-            ROWS = long.rows(); ONE = wall.rows();
+            box(4800, 140, 2000).component($component('wallscript'));
+            ROWS = make.parts().rows(); ONE = wall.rows();
         `, { wallscript: COMPONENT })
         expect(result.errors ?? []).toEqual([])
         expect(sum(studs(scope.ROWS), 'pcs')).toBe(10)
@@ -411,7 +411,7 @@ describe('a component\'s parts, scaled', () =>
             ONE = wall.rows();
             TIMES = wall.times(3).rows();
             try { wall.scaleToArea(9.6, { elements: 2 }) } catch(e) { SIDE = e.message }
-            try { wall.fit(box(4800, 140, 2000).hide()).cuts() } catch(e) { CUTS = e.message }
+            try { wall.scaleToArea(9.6).cuts() } catch(e) { CUTS = e.message }
         `, { wallscript: COMPONENT })
         expect(result.errors ?? []).toEqual([])
         // twice the wall: two elements, so their work, plates and studs twice

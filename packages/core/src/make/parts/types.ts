@@ -5,7 +5,7 @@
 import type { ProductQuantities } from '../catalog/products';
 
 /**
- *  What a part grows with when a component is scaled (see PartManager.fit() / scaleToArea()):
+ *  What a part grows with when a component is scaled (see PartManager.scaleToArea(), shape.component()):
  *   - unit: the component's own unit (m2 of a wall, pcs of a door); the default
  *   - area, length, height: that measure of the element (studs grow with a wall's length)
  *   - element: once per element (handling, installing a wall as a whole)

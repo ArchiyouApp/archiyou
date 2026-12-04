@@ -172,7 +172,7 @@ export class PartManager
     private readonly _loose: Array<any>;
     /** Of a component's parts: what it is and the element they make */
     private _component: PartsComponent | null = null;
-    /** Scaled from a component's element (fit(), scaleToArea(), times()): no real lengths to saw */
+    /** Scaled from a component's element (scaleToArea(), times(), shape.component()): no real lengths to saw */
     private _scaled: string | null = null;
 
     private constructor(ctx: PartsContext, options: PartsOptions, own: Array<LiveRow> | null, children: Array<PartManager>,
@@ -245,23 +245,21 @@ export class PartManager
     }
 
     /**
-     *  The component fitted to shapes: each shape one element, its parts scaled from the element
-     *  they were made for to the shape's size (its area for a component in m2, its length in m, its
-     *  volume in m3). A part grows with what it says (`per`): studs with the length, plates once per
-     *  element, the rest with the unit.
-     *
-     *      walls = $component('@archiyou/timberwall').preset('esb').parts().fit(wallShapes)
+     *  @internal The component fitted to shapes, for make.parts() of a shape that stands for a
+     *  component (shape.component()): each shape one element, its parts scaled from the element
+     *  they were made for to the shape's own sides. A part grows with what it says (`per`): studs
+     *  with the length, plates once per element, the rest with the unit.
      */
-    fit(shapes: any): PartManager
+    _fitShapes(shapes: any): PartManager
     {
         const list = toList(shapes);
         const targets = list.map(shape =>
         {
             const m = shapeMeasures(shape);
-            if (!m) { throw new Error(`${this._where('fit')}: '${nameOfShape(shape)}' is no solid to fit the component to`); }
+            if (!m) { throw new Error(`${this._where('component')}: '${nameOfShape(shape)}' is no solid to fit the component to`); }
             return { measures: m as Partial<ComponentMeasures>, elements: 1 };
         });
-        if (!targets.length) { throw new Error(`${this._where('fit')}: give the shapes the component stands for`); }
+        if (!targets.length) { throw new Error(`${this._where('component')}: give the shapes the component stands for`); }
         return this._scale(targets, `fitted to ${list.length} shape(s)`);
     }
 
@@ -274,8 +272,9 @@ export class PartManager
      *      roof = $component('ur_roof').parts().scaleToArea(62)
      *      walls = $component('timberwall').parts().scaleToArea(98.5, { length: 36.4, height: 2.7 })
      *
-     *  For elements of their own sizes, fit() the component to the shapes it stands for; for whole
-     *  elements as they were made, times().
+     *  For elements of their own sizes, mark the shapes they are as the component
+     *  (shape.component($component(...))) and make.parts() brings its parts, scaled to each; for
+     *  whole elements as they were made, times().
      */
     scaleToArea(area: number, sides: ComponentSides = {}): PartManager
     {
@@ -831,7 +830,7 @@ export class PartManager
     {
         if (this.scaled())
         {
-            throw new Error(`parts.${method}(): these parts were scaled from a component's element (fit(), scaleToArea(), times()), so their lengths are averages, `
+            throw new Error(`parts.${method}(): these parts were scaled from a component's element (scaleToArea(), times(), shape.component()), so their lengths are averages, `
                 + 'not parts to saw or buy by the piece. For a real one run the component at its size: $component(...).params({ ... }).model(), and make.parts() of that');
         }
     }

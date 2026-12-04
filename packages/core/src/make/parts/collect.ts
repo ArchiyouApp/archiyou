@@ -168,7 +168,7 @@ export function collectRows(sources: Array<any>, ctx: CollectContext, entries: A
         if (made.componentOf)
         {
             // a shape that stands for a component: its parts, fitted to the shape
-            const fitted = made.componentOf.parts().fit(shape);
+            const fitted = made.componentOf.parts()._fitShapes(shape);
             rows.push(...fitted.rows().map((row: LiveRow) => ({ ...row, group: [...path, ...row.group], layer: layers.join('/'), name: `${where}/${row.name}` })));
             return;
         }
