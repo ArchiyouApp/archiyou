@@ -2985,7 +2985,11 @@ export class Make
      */
     componentFor(shapes: any, id: string | { parts: () => PartManager, ref?: string }): void
     {
-        // a component script ($component(...)): make.parts() fits its parts to each shape
+        if (isPartManager(id))
+        {
+            throw new Error(`${describe(shapes)}.component(): give the component itself, $component('...'), not its parts: the shape gives the size it is scaled to`);
+        }
+        // a component script ($component(...)): make.parts() scales its parts to each shape
         if (id && typeof id === 'object' && typeof (id as any).parts === 'function')
         {
             asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', componentOf: id, db: null }));

@@ -245,22 +245,26 @@ export class PartManager
     }
 
     /**
-     *  @internal The component fitted to shapes, for make.parts() of a shape that stands for a
-     *  component (shape.component()): each shape one element, its parts scaled from the element
-     *  they were made for to the shape's own sides. A part grows with what it says (`per`): studs
-     *  with the length, plates once per element, the rest with the unit.
+     *  @internal The component scaled to shapes, for make.parts() of a shape that stands for a
+     *  component (shape.component()): each shape as scaleToArea() (scaleToLength(), scaleToVolume()
+     *  for a component in m, m3) with the shape's own measures and sides, so a shape and the
+     *  numbers of its size give the same parts. A component counted in pieces is one per shape.
      */
     _fitShapes(shapes: any): PartManager
     {
+        const info = this._needComponent('component');
         const list = toList(shapes);
+        const key = UNIT_KEY[info.unit];
         const targets = list.map(shape =>
         {
             const m = shapeMeasures(shape);
             if (!m) { throw new Error(`${this._where('component')}: '${nameOfShape(shape)}' is no solid to fit the component to`); }
-            return { measures: m as Partial<ComponentMeasures>, elements: 1 };
+            if (key === 'pcs') { return { measures: m as Partial<ComponentMeasures>, elements: 1 }; }
+            const sides = Object.fromEntries((['length', 'height', 'thickness'] as const).filter(k => k !== key).map(k => [k, m[k]]));
+            return this._wholeOf(key as 'area' | 'length' | 'volume', m[key], sides, 'component');
         });
         if (!targets.length) { throw new Error(`${this._where('component')}: give the shapes the component stands for`); }
-        return this._scale(targets, `fitted to ${list.length} shape(s)`);
+        return this._scale(targets, `scaled to ${list.length} shape(s)`);
     }
 
     /**
@@ -297,6 +301,13 @@ export class PartManager
      *  elements of the component's height and thickness, side by side along its length */
     private _scaleTo(key: 'area' | 'length' | 'volume', value: number, sides: ComponentSides, method: string): PartManager
     {
+        const units: Record<string, string> = { area: 'm2', length: 'm', volume: 'm3' };
+        return this._scale([this._wholeOf(key, value, sides, method)], `scaled to ${round(value)} ${units[key]}`);
+    }
+
+    /** What _scaleTo() scales to: the measures of the whole and how many elements it is */
+    private _wholeOf(key: 'area' | 'length' | 'volume', value: number, sides: ComponentSides, method: string): { measures: ComponentMeasures, elements: number }
+    {
         const info = this._needComponent(method);
         const ref = info.measures;
         if (!(typeof value === 'number' && Number.isFinite(value) && value > 0)) { throw new Error(`${this._where(method)}: give a size above 0, not ${value}`); }
@@ -321,8 +332,7 @@ export class PartManager
         // as many elements as fit along the length; without one, in proportion to what is scaled
         const elements = ref.length > 0 ? measures.length / ref.length : value / ref[key];
         measures.pcs = elements * (ref.pcs || 1);
-        const units: Record<string, string> = { area: 'm2', length: 'm', volume: 'm3' };
-        return this._scale([{ measures, elements }], `scaled to ${round(value)} ${units[key]}`);
+        return { measures, elements };
     }
 
     /** `n` elements of the component as it was made: its parts n times */

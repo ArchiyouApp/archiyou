@@ -386,19 +386,25 @@ describe('a component\'s parts, scaled', () =>
         expect(scope.CHECK).toEqual([])
     })
 
-    it('fits it to a shape that stands for it: studs as many as the wall is long, plates once per element as long as it', async () =>
+    it('scales it to a shape that stands for it as to the numbers of its size: the same parts', async () =>
     {
         const { result, scope } = await run(`
             wall = $component('wallscript').parts();
-            box(4800, 140, 2000).component($component('wallscript'));
-            ROWS = make.parts().rows(); ONE = wall.rows();
+            box(4800, 140, 3000).component($component('wallscript'));
+            q = (pm) => pm.rows().map(r => [r.product || r.operation, r.per, ...['pcs', 'length', 'area'].map(k => Math.round(r.quantities[k] * 1e6) / 1e6)]);
+            SHAPE = q(make.parts());
+            AREA = q(wall.scaleToArea(14.4, { length: 4.8, height: 3, thickness: 0.14 }));
+            VOLUME = q(wall.scaleToVolume(2.016, { length: 4.8, height: 3 }));
+            try { box(1000, 140, 2000).component(wall.scaleToArea(2)) } catch(e) { PARTS = e.message }
         `, { wallscript: COMPONENT })
         expect(result.errors ?? []).toEqual([])
-        expect(sum(studs(scope.ROWS), 'pcs')).toBe(10)
-        expect(sum(studs(scope.ROWS), 'length')).toBe(close(sum(studs(scope.ONE), 'length') * 2, 3))
-        expect(sum(plates(scope.ROWS), 'pcs')).toBe(2)
-        expect(sum(plates(scope.ROWS), 'length')).toBe(9.6)
-        expect(sum(qOf(scope.ROWS, 'install_wall'), 'pcs')).toBe(1)
+        expect(scope.AREA).toEqual(scope.SHAPE)
+        expect(scope.VOLUME).toEqual(scope.SHAPE)
+        // 4.8 m of a wall made 2.4 m long: two elements, each with its two plates, studs twice as long
+        const of = (per: string, k: number) => scope.SHAPE.filter((r: any) => r[1] === per).reduce((t: number, r: any) => t + r[k], 0)
+        expect(close(of('element', 2))).toBe(4 + 2)
+        expect(close(of('length', 2))).toBe(10)
+        expect(scope.PARTS).toContain("give the component itself, $component('...'), not its parts")
     })
 
     it('scales to an area in proportion: elements of its own size side by side, or the sides given', async () =>
