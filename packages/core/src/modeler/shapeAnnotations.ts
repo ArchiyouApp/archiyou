@@ -52,9 +52,9 @@ declare module '@archiyou/meshup' {
         /** Give this shape a product of the make database by name ('SLS', 'stud', 'osb 18'); its size
          *  chooses among what the name can mean. Chainable. Without a name: what it is. See make/catalog. */
         product(name?: string | Array<string>, options?: ProductForOptions): any
-        /** Make this shape a mass of a component of the make database ('timber_frame_wall'). Chainable.
-         *  Without an id: what it is. */
-        component(id?: string): any
+        /** Make this shape stand for a component script: make.parts() brings its parts, scaled to
+         *  the shape (`wall.component($component('timberwall'))`). Chainable. Without one: what it is. */
+        component(component?: any): any
         /** Drawn, but reckoned as part of something else: a component ('dak') or the shape it is on.
          *  make.parts() neither counts it nor lists it as having no product. Chainable. */
         partOf(what: any): any
@@ -91,8 +91,8 @@ declare module '@archiyou/meshup' {
         /** Give every solid in it a product of the make database by name: each the product its
          *  size fits. Chainable. Without a name: what each shape is. */
         product(name?: string | Array<string>, options?: ProductForOptions): any
-        /** Make every shape in it a mass of a component of the make database. Chainable. */
-        component(id?: string): any
+        /** Make every shape in it stand for a component script ($component('timberwall')). Chainable. */
+        component(component?: any): any
         /** Every shape in it drawn, but reckoned as part of something else. Chainable. */
         partOf(what: any): any
         /** Export the 2D shapes in this collection (+ linked dimension lines) to DXF. */
@@ -235,9 +235,8 @@ ShapeProto.product = function (this: any, name?: string, options?: any) {
     return this
 }
 
-/** Make this shape stand for a component: a component script, whose parts make.parts() fits to it
- *  (`wall.component($component('@archiyou/timberwall').preset('esb'))`), or a mass of a component
- *  of the make database ('timber_frame_wall'); without one: what it is. */
+/** Make this shape stand for a component script, whose parts make.parts() scales to it
+ *  (`wall.component($component('@archiyou/timberwall').preset('esb'))`); without one: what it is. */
 ShapeProto.component = function (this: any, id?: any) {
     const make = makeOf(this, 'component')
     if (id === undefined) return make?.productOf(this)
@@ -268,7 +267,7 @@ CollectionProto.product = function (this: any, name?: string, options?: any) {
     return this
 }
 
-/** Every shape in the collection a mass of a component; without an id: what each shape is. */
+/** Every shape in the collection stands for a component script; without one: what each shape is. */
 CollectionProto.component = function (this: any, id?: any) {
     const shapes = this.toArray()
     const make = makeOf(this, 'component')

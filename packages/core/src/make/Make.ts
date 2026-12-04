@@ -2980,8 +2980,8 @@ export class Make
     }
 
     /**
-     *  Make shapes stand for a component: a component script, whose parts make.parts() fits to
-     *  each shape (`wall.component($component('@archiyou/timberwall').preset('esb'))`).
+     *  Make shapes stand for a component: a component script, whose parts make.parts() scales to
+     *  each shape as scaleToArea() does (`wall.component($component('@archiyou/timberwall').preset('esb'))`).
      */
     componentFor(shapes: any, id: string | { parts: () => PartManager, ref?: string }): void
     {
@@ -2995,8 +2995,9 @@ export class Make
             asArray(shapes).forEach(shape => this._carry(shape, { kind: 'make', componentOf: id, db: null }));
             return;
         }
-        throw new Error(`${describe(shapes)}.component('${id}'): a component is a component script now (the make database's components tab is gone): `
-            + `${describe(shapes)}.component($component('@author/name').preset('...')) fits its parts to the shape`);
+        // a name alone: the script has to be loaded before the run, and only $component('...') says to
+        throw new Error(`${describe(shapes)}.component('${id}'): give the component script, `
+            + `${describe(shapes)}.component($component('${id}')): make.parts() then scales its parts to the shape`);
     }
 
     /** What a shape is, as shape.product() and shape.component() said: undefined when nothing */

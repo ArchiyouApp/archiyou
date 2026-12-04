@@ -142,7 +142,7 @@ describe('shape.product() in a run', () =>
         expect(scope.CHECK).toEqual(["warning shape.product('OSB')", "error shape.product('banana')"])
         // a component of the make database's components tab is no more: it says what a component is now
         const gone = await run(`box(1, 1, 1).component('timber_frame_wall');`)
-        expect(gone.result.errors[0].message).toContain("a component is a component script now")
+        expect(gone.result.errors[0].message).toContain("give the component script, shape.component($component('timber_frame_wall'))")
 
         const r = await new Runner().load()
         const strict = await run(`make.strict(); box(10, 10, 10).product('banana');`, r)

@@ -396,6 +396,7 @@ describe('a component\'s parts, scaled', () =>
             AREA = q(wall.scaleToArea(14.4, { length: 4.8, height: 3, thickness: 0.14 }));
             VOLUME = q(wall.scaleToVolume(2.016, { length: 4.8, height: 3 }));
             try { box(1000, 140, 2000).component(wall.scaleToArea(2)) } catch(e) { PARTS = e.message }
+            try { box(1000, 140, 2000).component('wallscript') } catch(e) { NAME = e.message }
         `, { wallscript: COMPONENT })
         expect(result.errors ?? []).toEqual([])
         expect(scope.AREA).toEqual(scope.SHAPE)
@@ -405,6 +406,7 @@ describe('a component\'s parts, scaled', () =>
         expect(close(of('element', 2))).toBe(4 + 2)
         expect(close(of('length', 2))).toBe(10)
         expect(scope.PARTS).toContain("give the component itself, $component('...'), not its parts")
+        expect(scope.NAME).toContain(".component($component('wallscript'))")
     })
 
     it('scales to an area in proportion: elements of its own size side by side, or the sides given', async () =>
