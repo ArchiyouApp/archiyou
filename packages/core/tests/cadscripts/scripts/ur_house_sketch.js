@@ -641,7 +641,8 @@ calc.table(
 // The offer for the client: the parts of the house (make.parts()), priced, a line per group. Each
 // group is a part manager named after its variable.
 //  - The foundation, the walls, the upper floors and the roof are components: their scripts model
-//    them and publish their parts; here they are scaled to this sketch with parts().amount().
+//    them and publish their parts; here they are scaled to this sketch with parts().scaleToArea():
+//    in proportion, as so many elements of the size the component was made at.
 //  - The rest is products, so many per m2 or per piece (from the make database's components tab of
 //    2026-12-01 before it went). The work on them is their recipe in the make database: a window
 //    is installed and sealed, an aircon installed and commissioned.
@@ -758,13 +759,12 @@ $pipeline('offer', function(scope)
     const perimeter = 2 * (scope.WIDTH + scope.DEPTH) * 1e-3;
     const net = (gross) => Math.max(0, gross - area(scope.openings));
 
-    // the components: the foundation under the whole house (one element); the walls, four
-    // elements of the timberwall component as long as the house goes round, their area without the
-    // openings; the roof by its area (its panels grow with it)
-    foundation = $component('ur_floor_foundation').parts().amount({ area: footprint, elements: 1 });
+    // the components: the foundation under the whole house; the walls as long as the house goes
+    // round and as high as they are, their area without the openings; the roof by its area
+    foundation = $component('ur_floor_foundation').parts().scaleToArea(footprint);
     walls = $component('timberwall').preset('esb').parts()
-        .amount({ area: net(scope.areaWalls), length: perimeter, height: scope.areaWalls / perimeter, elements: 4 });
-    roof = $component('ur_roof').parts().amount({ area: scope.areaRoof });
+        .scaleToArea(net(scope.areaWalls), { length: perimeter, height: scope.areaWalls / perimeter });
+    roof = $component('ur_roof').parts().scaleToArea(scope.areaRoof);
 
     // the rest: products, the work on them from their recipes. Windows down to the floor are
     // fixed, the others tilt and turn; doors wider than 1800 slide
@@ -777,14 +777,12 @@ $pipeline('offer', function(scope)
     kitchen = make.parts(productsOf(PRODUCTS.kitchen, 1));
     installations = make.parts([...productsOf(PRODUCTS.electrical, scope.floorAreaGross), ...productsOf(PRODUCTS.heating, 1)]);
 
-    // the upper floors: elements of the ur_floor component, its joists spanning the short side,
-    // laid along the long side 2400 wide each; and a stair up
+    // the upper floors, by their area; and a stair up
     let upper = [];
     if (scope.NUM_FLOORS > 1)
     {
         const storeys = scope.NUM_FLOORS - 1;
-        upperFloor = $component('ur_floor').parts()
-            .amount({ area: footprint * storeys, elements: storeys * Math.ceil(Math.max(scope.WIDTH, scope.DEPTH) / 2400) });
+        upperFloor = $component('ur_floor').parts().scaleToArea(footprint * storeys);
         stair = make.parts(productsOf(PRODUCTS.stair, 1));
         upper = [upperFloor, stair];
     }

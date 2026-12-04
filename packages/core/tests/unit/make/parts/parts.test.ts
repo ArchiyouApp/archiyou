@@ -401,20 +401,32 @@ describe('a component\'s parts, scaled', () =>
         expect(sum(qOf(scope.ROWS, 'install_wall'), 'pcs')).toBe(1)
     })
 
-    it('takes an amount with the number of elements; without it, says why it needs it', async () =>
+    it('scales to an area in proportion: elements of its own size side by side, or the sides given', async () =>
     {
-        const { scope } = await run(`
+        const { result, scope } = await run(`
             wall = $component('wallscript').parts();
-            TWO = wall.amount({ area: 9.6, elements: 2 }).rows();
+            TWO = wall.scaleToArea(9.6).rows();
+            SIDES = wall.scaleToArea(9.6, { length: 4.8, height: 2 }).rows();
+            HIGH = wall.scaleToArea(9.6, { height: 4 }).rows();
+            ONE = wall.rows();
             TIMES = wall.times(3).rows();
-            try { wall.amount({ area: 9.6 }) } catch(e) { ERROR = e.message }
+            try { wall.scaleToArea(9.6, { elements: 2 }) } catch(e) { SIDE = e.message }
             try { wall.fit(box(4800, 140, 2000).hide()).cuts() } catch(e) { CUTS = e.message }
         `, { wallscript: COMPONENT })
+        expect(result.errors ?? []).toEqual([])
+        // twice the wall: two elements, so their work, plates and studs twice
         expect(sum(qOf(scope.TWO, 'install_wall'), 'pcs')).toBe(2)
         expect(sum(plates(scope.TWO), 'pcs')).toBe(4)
+        expect(sum(plates(scope.TWO), 'length')).toBe(9.6)
+        expect(sum(studs(scope.TWO), 'pcs')).toBe(10)
+        expect(scope.SIDES.map((r: any) => r.quantities)).toEqual(scope.TWO.map((r: any) => r.quantities))
+        // as high instead: one element as long, its studs twice as long
+        expect(sum(qOf(scope.HIGH, 'install_wall'), 'pcs')).toBe(1)
+        expect(sum(studs(scope.HIGH), 'pcs')).toBe(5)
+        expect(sum(studs(scope.HIGH), 'length')).toBe(close(sum(studs(scope.ONE), 'length') * 2, 3))
+        expect(sum(plates(scope.HIGH), 'length')).toBe(4.8)
         expect(sum(studs(scope.TIMES), 'pcs')).toBe(15)
-        expect(scope.ERROR).toContain('test_wall has work per element (sls-38x140, install_wall): it is done once for each element, whatever its size')
-        expect(scope.ERROR).toContain('.amount({ area: 9.6, elements: 3 })')
+        expect(scope.SIDE).toContain("'elements' is no side")
         expect(scope.CUTS).toContain('scaled from a component')
     })
 

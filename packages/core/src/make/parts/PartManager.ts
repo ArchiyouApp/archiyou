@@ -67,22 +67,19 @@ export interface PartsComponent
     source: 'published' | 'run';
 }
 
-/** How much of a component: a measure of the element (in its unit: area for m2, length for m,
- *  volume for m3, pcs) and how many elements that is. Other measures let parts that grow with
- *  them (studs with the length) grow right. */
-export interface ComponentAmount
+/** The whole a component is scaled to, beyond the measure it is scaled by (scaleToArea(),
+ *  scaleToLength(), scaleToVolume()): its sides, so parts that grow with one side (studs with the
+ *  length of a wall, their own length with its height) grow right. Totals of the whole: the length
+ *  of all walls together, their height. */
+export interface ComponentSides
 {
-    area?: number;
     length?: number;
     height?: number;
     thickness?: number;
-    volume?: number;
-    pcs?: number;
-    elements?: number;
 }
 
 const UNIT_KEY: Record<ComponentUnit, keyof ComponentMeasures> = { pcs: 'pcs', m: 'length', m2: 'area', m3: 'volume' };
-const AMOUNT_KEYS = ['area', 'length', 'height', 'thickness', 'volume', 'pcs', 'elements'];
+const SIDE_KEYS = ['length', 'height', 'thickness'];
 
 /** What a filter of where() can say per column: the value, one of several, a pattern or a test */
 export type PartMatch = string | number | RegExp | Array<string> | ((value: any, row: PartRow) => boolean);
@@ -175,7 +172,7 @@ export class PartManager
     private readonly _loose: Array<any>;
     /** Of a component's parts: what it is and the element they make */
     private _component: PartsComponent | null = null;
-    /** Scaled from a component's element (fit(), amount(), times()): no real lengths to saw */
+    /** Scaled from a component's element (fit(), scaleToArea(), times()): no real lengths to saw */
     private _scaled: string | null = null;
 
     private constructor(ctx: PartsContext, options: PartsOptions, own: Array<LiveRow> | null, children: Array<PartManager>,
@@ -269,38 +266,64 @@ export class PartManager
     }
 
     /**
-     *  So much of the component: its parts scaled from the element they were made for. Give the
-     *  measure of its unit (area for m2, length for m, volume for m3, pcs) and how many elements
-     *  that is; other measures (length and height of a wall) make what grows with them right.
+     *  The component scaled to an area (m2): its parts in proportion, as so many elements of the size
+     *  it was made at, side by side. Work done once per element (handling, installing a wall as a
+     *  whole) grows with them too. Give the sides of the whole when they differ from the
+     *  component's, so studs grow with the length and their own length with the height:
      *
-     *      wall.amount({ area: 12.4, elements: 3 })
-     *      wall.amount({ area: 12.4, length: 4.6, elements: 1 })
+     *      roof = $component('ur_roof').parts().scaleToArea(62)
+     *      walls = $component('timberwall').parts().scaleToArea(98.5, { length: 36.4, height: 2.7 })
      *
-     *  A component with work per element (handling, installing it as a whole) needs `elements`:
-     *  that work is done once for each, whatever its size.
+     *  For elements of their own sizes, fit() the component to the shapes it stands for; for whole
+     *  elements as they were made, times().
      */
-    amount(amount: ComponentAmount): PartManager
+    scaleToArea(area: number, sides: ComponentSides = {}): PartManager
     {
-        const info = this._needComponent('amount');
-        if (!amount || typeof amount !== 'object') { throw new Error(`${this._where('amount')}: give how much, like { ${UNIT_KEY[info.unit]}: 12.4, elements: 3 }`); }
-        const unknown = Object.keys(amount).filter(k => !AMOUNT_KEYS.includes(k));
-        if (unknown.length) { throw new Error(`${this._where('amount')}: '${unknown.join("', '")}' is no measure; give ${AMOUNT_KEYS.join(', ')}`); }
-        const key = UNIT_KEY[info.unit];
-        const elements = amount.elements ?? (info.unit === 'pcs' ? amount.pcs : undefined);
-        if (amount[key] === undefined && !(info.unit === 'pcs' && elements !== undefined))
-        {
-            throw new Error(`${this._where('amount')}: ${info.component} is counted in ${info.unit}: give its ${key}, like { ${key}: ${round(info.measures[key])}${this._perElement().length ? ', elements: 1' : ''} }`);
-        }
-        const perElement = this._perElement();
-        if (elements === undefined && perElement.length)
-        {
-            throw new Error(`${this._where('amount')}: ${info.component} has work per element (${perElement.join(', ')}): it is done once for each `
-                + `element, whatever its size, so what ${amount[key]} ${info.unit} of it costs depends on how many elements that is. Say it: `
-                + `.amount({ ${key}: ${amount[key]}, elements: 3 }); or fit the component to the shapes it stands for, one element each: .fit(shapes)`);
-        }
-        const measures = Object.fromEntries(Object.entries(amount).filter(([k]) => k !== 'elements')) as Partial<ComponentMeasures>;
-        if (info.unit === 'pcs' && measures.pcs === undefined) { measures.pcs = elements; }
-        return this._scale([{ measures, elements: elements ?? 1 }], `${amount[key] ?? elements} ${info.unit}`);
+        return this._scaleTo('area', area, sides, 'scaleToArea');
+    }
+
+    /** The component scaled to a length (m), in proportion: see scaleToArea() */
+    scaleToLength(length: number, sides: Omit<ComponentSides, 'length'> = {}): PartManager
+    {
+        return this._scaleTo('length', length, sides, 'scaleToLength');
+    }
+
+    /** The component scaled to a volume (m3), in proportion: see scaleToArea() */
+    scaleToVolume(volume: number, sides: ComponentSides = {}): PartManager
+    {
+        return this._scaleTo('volume', volume, sides, 'scaleToVolume');
+    }
+
+    /** The whole of `value` (in m, m2, m3), its sides filled in from the component's: a strip of
+     *  elements of the component's height and thickness, side by side along its length */
+    private _scaleTo(key: 'area' | 'length' | 'volume', value: number, sides: ComponentSides, method: string): PartManager
+    {
+        const info = this._needComponent(method);
+        const ref = info.measures;
+        if (!(typeof value === 'number' && Number.isFinite(value) && value > 0)) { throw new Error(`${this._where(method)}: give a size above 0, not ${value}`); }
+        if (!(ref[key] > 0)) { throw new Error(`${this._where(method)}: ${info.component} has no ${key} of its own to scale from (its element: ${JSON.stringify(ref)})`); }
+        const unknown = Object.keys(sides ?? {}).filter(k => !SIDE_KEYS.includes(k) || k === key);
+        if (unknown.length) { throw new Error(`${this._where(method)}: '${unknown.join("', '")}' is no side to give here; give ${SIDE_KEYS.filter(k => k !== key).join(', ')}`); }
+        const given = (k: keyof ComponentSides): number | undefined => (Number(sides?.[k]) > 0 ? Number(sides[k]) : undefined);
+        const thickness = given('thickness') ?? ref.thickness;
+        const area = key === 'area' ? value : key === 'volume' && thickness > 0 ? value / thickness : undefined;
+        let length = key === 'length' ? value : given('length');
+        let height = given('height');
+        if (area !== undefined && length === undefined) { height = height ?? ref.height; length = height > 0 ? area / height : ref.length * value / ref[key]; }
+        else if (area !== undefined && height === undefined) { height = area / length!; }
+        height = height ?? ref.height;
+        length = length ?? ref.length;
+        const measures: ComponentMeasures = {
+            length, height, thickness,
+            area: key === 'area' ? value : length * height,
+            volume: key === 'volume' ? value : (key === 'area' ? value : length * height) * thickness,
+            pcs: 0,
+        };
+        // as many elements as fit along the length; without one, in proportion to what is scaled
+        const elements = ref.length > 0 ? measures.length / ref.length : value / ref[key];
+        measures.pcs = elements * (ref.pcs || 1);
+        const units: Record<string, string> = { area: 'm2', length: 'm', volume: 'm3' };
+        return this._scale([{ measures, elements }], `scaled to ${round(value)} ${units[key]}`);
     }
 
     /** `n` elements of the component as it was made: its parts n times */
@@ -333,7 +356,9 @@ export class PartManager
             // a beam's own length grows with the side of the element it runs along
             const linear = this._ctx.tables.products.get(row.product)?.measure === 'linear';
             const along = row.along as keyof ComponentMeasures | '' | undefined;
-            const size = linear && along && along !== row.per && ['length', 'height', 'element'].includes(row.per) ? (ratio(along) ?? 1) : 1;
+            // (elements lie side by side along the length: one element's length is the length over their number)
+            const size = linear && along && along !== row.per && ['length', 'height', 'element'].includes(row.per)
+                ? (ratio(along) ?? 1) / (row.per === 'element' && along === 'length' ? t.elements : 1) : 1;
             const q = row.quantities;
             const { shape: _shape, ...rest } = row as LiveRow;
             return {
@@ -349,12 +374,6 @@ export class PartManager
         pm._component = { ...info };
         pm._scaled = how;
         return pm;
-    }
-
-    /** The work and parts that are once per element: what amount() needs `elements` for */
-    private _perElement(): Array<string>
-    {
-        return [...new Set(this.rows().filter(r => r.per === 'element').map(r => r.operation || r.product || r.name))];
     }
 
     private _needComponent(method: string): PartsComponent
@@ -812,7 +831,7 @@ export class PartManager
     {
         if (this.scaled())
         {
-            throw new Error(`parts.${method}(): these parts were scaled from a component's element (fit(), amount(), times()), so their lengths are averages, `
+            throw new Error(`parts.${method}(): these parts were scaled from a component's element (fit(), scaleToArea(), times()), so their lengths are averages, `
                 + 'not parts to saw or buy by the piece. For a real one run the component at its size: $component(...).params({ ... }).model(), and make.parts() of that');
         }
     }
