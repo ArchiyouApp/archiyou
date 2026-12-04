@@ -1,0 +1,555 @@
+/*
+  Roof
+
+  We take it that wall plate has priority over the sloped front wall
+  So the front wall is between the two side walls
+
+  origin of the model is outer corner of side wall and front sloped wall
+
+  A gable roof has its ridge at RIDGE_PERC of the span from the left (50: symmetric); both
+  slopes reach HEIGHT there. A shed roof has one slope, from the left wall up to HEIGHT at
+  the right wall.
+
+  Each slope is built up like the timber wall: purlins and their blocking, rafters on the purlins,
+  insulation between the rafters, boarding on the underside of the rafters (between the purlins;
+  off for now, see INNER_BOARDING) and sheathing on top of them, a waterproofing membrane on the
+  sheathing and a lat on that over every rafter, up the slope (the tiles and what carries them are not modelled).
+
+  At the ridge the two slopes meet in one cut: the rafters, the insulation, the sheathing, the
+  waterproofing and the lats of both are made past the ridge and cut along the line from where
+  the rafters' undersides cross to where their tops cross (the bisector of the two slopes): plumb
+  with the ridge in the centre, at an angle with the ridge off the centre.
+*/
+
+//// SETTINGS ////
+
+PURLIN_MAX_LENGTH = 3500; // this is determine the bent positions 
+PURLIN_BENT_BLOCKING_INSET = 30; // down along x axis
+
+
+//// PARAMS ////
+
+$PARAMS.define('SPAN', 'number', { label: 'Size', group: 'main', default: 5000, min: 3000, max: 9000, step: 1 });
+$PARAMS.define('HEIGHT', 'number', { label: 'HEIGHT', group: 'main', order: 1, default: 3000, min: 2000, max: 6000, step: 1 });
+$PARAMS.define('DEPTH', 'number', { label: 'DEPTH', group: 'main', order: 2, default: 5000, min: 2000, max: 12000, step: 1 });
+$PARAMS.define('OVERHANG_SIDE', 'number', { label: 'OVERHANG_LEFT', group: 'main', order: 3, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('OVERHANG_FRONTAL', 'number', { label: 'OVERHANG_FRONT', group: 'main', order: 4, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('ROOF_TYPE', 'options', { label: 'Roof type', group: 'main', default: 'gable', options: ['gable', 'shed'] });
+$PARAMS.define('RIDGE_PERC', 'number', { label: 'Ridge at %', group: 'main', order: 7, default: 50, min: 20, max: 80, step: 1 });
+
+// the component it is: a roof, published per m2 of its slopes (overhangs included; its size is
+// said at the end, when the slopes are made)
+make.component('roof', { unit: 'm2' });
+
+SPAN = $SPAN; // span inside wall-to-wall inside
+HEIGHT = $HEIGHT; // height of ridge of front wall from topplate of side wall
+DEPTH = $DEPTH; // Depth from front wall to back (including wall depth)
+ROOF_TYPE = $ROOF_TYPE; // gable or shed
+RIDGE_PERC = $RIDGE_PERC; // gable: ridge from left, in % of the span
+WALL_DEPTH = 235; // of side and front wall
+OVERHANG_LEFT = $OVERHANG_SIDE; // on x axis
+OVERHANG_RIGHT = $OVERHANG_SIDE;
+OVERHANG_FRONT = $OVERHANG_FRONTAL;
+OVERHANG_BACK = $OVERHANG_FRONTAL;
+
+PURLIN_SECTION_WIDTH = 100; // TODO: standard sizes
+PURLIN_SECTION_HEIGHT = 200;
+PURLIN_CTC_MAX =  1500;  // distance between centerlines of purlines
+
+RAFTER_SECTION_WIDTH = 38;
+RAFTER_SECTION_HEIGHT = 170;
+RAFTER_KEEP_ZOFFSET = 40;
+RAFTER_DISTANCE = 400;
+
+INSULATION_COLOR = '#f2b8c6'; // light, to tell it from the dark waterproofing over it
+INNER_BOARDING = false; // the boarding on the underside of the rafters: left out for now
+BOARDING_INNER_THICKNESS = 12; // on the underside of the rafters, between the purlins
+BOARDING_OUTER_THICKNESS = 18; // sheathing on the rafters
+WATERPROOFING_THICKNESS = 2; // membrane on the sheathing
+TILE_LAT_SECTION_WIDTH = 48; // across the rafter it lies on
+TILE_LAT_SECTION_HEIGHT = 24;
+RIDGE_EXTEND = 1000; // a gable slope's rafters and build-up are made this far past the ridge, then cut where the slopes meet
+
+$PARAMS.RIDGE_PERC.visibleIf(ROOF_TYPE === 'gable');
+
+
+//// CALCULATED PROPERTIES ////
+
+RIDGE_X = (ROOF_TYPE === 'shed') ? SPAN : SPAN * RIDGE_PERC/100;
+
+//// MAIN ////
+
+layer('context').color('red').dashed();
+
+placeContour = rectBetween([0,0,0],[SPAN,DEPTH,0])
+placeContourWallLeft = rectBetween([0,0,0],[-WALL_DEPTH, DEPTH, 0])
+placeContourWallFront = rectBetween([0,0,0],[SPAN,WALL_DEPTH, 0])
+placeContourWallBack = placeContourWallFront.copy().moveY(DEPTH-WALL_DEPTH)
+
+// One slope, rising along x from the left wall: `run` from the outer face of that wall to the
+// ridge (gable) or to the outer face of the high wall (shed). The right slope of a gable is
+// made the same way and mirrored.
+function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, otherRun = run, pastRidge = 0)
+{
+    const shed = (top === 'wall');
+
+    layer(layers.diagram).color('blue');
+
+    // Where to lay it on: from the inside of the low wall to the ridge, or to the inside of the high wall
+    const frontBottomRoofLineSlope = line([WALL_DEPTH,0,0],[shed ? run - WALL_DEPTH : run, 0, HEIGHT]);
+    const topLine = line([frontBottomRoofLineSlope.end().x,0,HEIGHT],[frontBottomRoofLineSlope.end().x,0,0])
+                  .extend(1000, 'start')
+                  .tmp();
+    // where the rafters end: at the ridge, or past the high wall by the overhang
+    const centerline = shed ? line([run + overhangHigh,0,-HEIGHT],[run + overhangHigh,0,2*HEIGHT]).tmp() : topLine;
+
+    // First purlin on inside of wall
+    const purlinWallLeftSection = rectBetween(
+      [0,0,0],
+      [-PURLIN_SECTION_WIDTH, 0, PURLIN_SECTION_HEIGHT]
+    ).move(WALL_DEPTH)
+
+    const purlinLineTop = frontBottomRoofLineSlope
+      .copy()
+      .align(purlinWallLeftSection, 'leftbottom', 'leftfronttop') // TODO: align with start/end
+      .extendTo(topLine)
+
+    // fill in purlinLineTop with purlines using PURLIN_CTC_MAX
+    const numMidPurlins = Math.round(purlinLineTop.length()/PURLIN_CTC_MAX) - 1;
+    const purlinMidOffset = purlinLineTop.length()/(numMidPurlins + 1);
+
+    const purlinsMidSections = collection(new Array(Math.max(0, numMidPurlins)).fill().map((n, p) =>
+        purlinWallLeftSection.copy()
+          .move(purlinLineTop
+          .direction()
+          .normalize()
+          .scale(purlinMidOffset*(p+1)))
+          .name('purlinMidLeftSection' + (p+1))
+    ));
+
+    // top purlin: AKA the ridge, or the one on the inside of the high wall. The right slope of a
+    // gable has none of its own (the left slope's is shared), but its blocks end at it.
+    // The ridge purlin is centred on the ridge and lies like the other purlins: its lower top
+    // corner on the purlin line, so the rafters are notched as deep over it as over the others.
+    // The purlin line is the roof line moved a purlin's width to the outside and its depth up:
+    // at the ridge purlin's corner, half a purlin's width before the ridge, that is the ridge's
+    // height + the purlin's depth + half its width up the slope. With the ridge off the centre the
+    // slopes' lines differ: the shallower slope's sets it, the rafters of that slope run on over it
+    const slopeOf = (r) => HEIGHT/(r - WALL_DEPTH); // of the roof line, from the inside of the wall to the ridge
+    const ridgeTopZ = HEIGHT + PURLIN_SECTION_HEIGHT + PURLIN_SECTION_WIDTH/2 * Math.min(slopeOf(run), slopeOf(otherRun));
+    const ridgeSection = (top !== 'wall')
+        ? purlinWallLeftSection
+                .copy()
+                .align(
+                  [purlinLineTop.end().x, 0, ridgeTopZ],
+                  'frontcentertop',
+                  'center'
+                )
+        : purlinWallLeftSection.copy().move(purlinLineTop.end().x - purlinLineTop.start().x, 0, purlinLineTop.end().z - purlinLineTop.start().z);
+
+    // Rafters diagram
+
+    // Rafter bottom is purlinLineTop with "keep" (=cut) z offset
+    const rafterBottomLineLeft = purlinLineTop
+          .copy()
+          .moveZ(-RAFTER_KEEP_ZOFFSET)
+          .extendTo(
+            line([0,0,0],[0,0,HEIGHT]).tmp()) // extend to outer wall line
+           .extendTo(
+            line([-overhangLow,0,-HEIGHT],[-overhangLow,0,HEIGHT]).tmp()
+           )
+    if(shed){ rafterBottomLineLeft.extendTo(centerline); }
+    const slopeLength = rafterBottomLineLeft.length(); // overhangs included; before connect() makes it the section
+
+    // A gable slope's rafters run on past the ridge and are cut where the slopes meet, once both are made
+    const rafterEnd = pastRidge ? line([run + pastRidge,0,-HEIGHT],[run + pastRidge,0,3*HEIGHT]).tmp() : centerline;
+    if(pastRidge){ rafterBottomLineLeft.extendTo(rafterEnd); }
+
+    const rafterTopLineLeft = rafterBottomLineLeft.copy()
+        .offset(-RAFTER_SECTION_HEIGHT)
+        .extendTo(rafterEnd)
+        .color('red');
+
+    // the lines of the rafters' bottom and top (x and z), before connect() takes them
+    const [rafterBottom, rafterTop] = [rafterBottomLineLeft, rafterTopLineLeft]
+        .map(l => [l.start(), l.end()].map(p => [p.x, p.z]));
+
+    const rafterLongSection = rafterBottomLineLeft
+                        .connect(rafterTopLineLeft)
+                        .close() 
+
+    const purlinSections = collection(
+      purlinWallLeftSection, purlinsMidSections, (top === 'none') ? collection() : ridgeSection)
+
+    //// 3D MODEL ////
+
+    layer(layers.purlins).color('green');
+
+    const totalPurlinLength = DEPTH + OVERHANG_FRONT + OVERHANG_BACK;
+
+    // Based on the purlinLength we place bent lines and split the purlins there
+    // There is also added blocking that is placed on a bent along the roofline (with maybe a offset)
+
+    const numPurlinParts = (Math.ceil(totalPurlinLength / PURLIN_MAX_LENGTH))
+    const purlinPartLength = totalPurlinLength / numPurlinParts;
+
+    // First the bent lines
+    const purlinBentLines = collection(
+      new Array(numPurlinParts - 1).fill()
+                  .map((n,i) => line([0,0,0],[SPAN,0,0]).moveY((i+1)*purlinPartLength-OVERHANG_FRONT)
+                        .name('purlinBentLine' + i)    
+                      )
+    ).name('purlinBentLines').dashed();
+
+    // one purlin (consisting of multiple parts)
+    const purlinBeamPartsFirst = purlinSections.first()
+                      .copy()
+                      .extrude(purlinPartLength)
+                      .name('purlin')
+                      .row(numPurlinParts, 0, [0,1,0])
+                      .tmp();
+
+    const purlinBeams = purlinSections.copy().map((ps,i) => 
+                purlinBeamPartsFirst.copy()
+                    .align(ps.center(), 'front', 'front')
+                    .addToScene()
+                    .moveY(-OVERHANG_FRONT)
+                )
+
+    // the right slope of a gable has no ridge purlin of its own: the left slope's, mirrored into
+    // this slope's coordinates, so its blocks and rafters are cut for the real one
+    const sharedRidgeSection = (top === 'none') ? sharedRidge.copy().mirrorX(SPAN/2).tmp() : null;
+    const sharedRidgeBeam = sharedRidgeSection
+        ? purlinBeamPartsFirst.copy().align(sharedRidgeSection.center(), 'front', 'front').moveY(-OVERHANG_FRONT).tmp()
+        : collection();
+
+    // Blocking under the purlins: a strip as deep as a purlin on the slope, from the inside of
+    // the low wall to the ridge (or to the inside of the high wall), with the purlins taken out of
+    // it. So it runs on under every purlin and carries it, instead of stopping at its sides
+    const blocksTo = shed ? run - WALL_DEPTH : run;
+    const ridgePurlin = shed ? null : (sharedRidgeSection ?? ridgeSection).bbox();
+
+    // what the strip is cut with: every purlin in it, over its full length and a millimetre
+    // higher and lower than it is: a purlin's corners lie exactly on the faces of the strip, and
+    // a boolean with a corner on a face gives nothing. At the ridge the strip stops at the
+    // ridge purlin's side above its underside, so no chip of it is left over the purlin
+    const purlinCutters = collection([
+        ...[...purlinSections.toArray(), ...(sharedRidgeSection ? [sharedRidgeSection] : [])]
+            .map(ps => ps.bbox())
+            .filter(b => b.maxX() > WALL_DEPTH + 1 && b.minX() < blocksTo - 1)
+            .map(b => rectBetween([b.minX(), -OVERHANG_FRONT, b.minZ() - 1], [b.maxX(), -OVERHANG_FRONT, b.maxZ() + 1])
+                        .extrude(totalPurlinLength)),
+        ...(ridgePurlin
+            ? [boxBetween([ridgePurlin.minX(), -OVERHANG_FRONT, ridgePurlin.minZ()], [blocksTo + 1, DEPTH + OVERHANG_BACK, ridgePurlin.maxZ() + 2*HEIGHT])]
+            : [])
+    ]).tmp();
+
+    // the underside of the rafters, plumb over x: the top of the blocking, so the rafters' full
+    // depth is left for the insulation
+    const [[rbx0, rbz0], [rbx1, rbz1]] = rafterBottom;
+    const zRafterBottom = (x) => rbz0 + (x - rbx0) * (rbz1 - rbz0)/(rbx1 - rbx0);
+
+    const blocks = (bottomLine) =>
+    {
+        const [b0, b1] = [bottomLine.start(), bottomLine.end()];
+        const zAt = (x) => b0.z + (x - b0.x) * (b1.z - b0.z)/(b1.x - b0.x);
+        return polyline([WALL_DEPTH,0,zAt(WALL_DEPTH)], [blocksTo,0,zAt(blocksTo)], [blocksTo,0,zRafterBottom(blocksTo)], [WALL_DEPTH,0,zRafterBottom(WALL_DEPTH)])
+                .close()
+                .extrude(PURLIN_SECTION_WIDTH, [0,1,0])
+                .subtract(purlinCutters);
+    }
+
+    const purlinsBlocksFront = blocks(frontBottomRoofLineSlope)
+                          .name('purlinsBlocksFront')
+                          .color('brown')
+
+    const purlinsBlocksBack = purlinsBlocksFront.copy().mirrorY(DEPTH/2);
+
+    // at the bents a little lower down the slope
+    const frontBottomRoofLineSlopeInset = frontBottomRoofLineSlope
+                          .copy()
+                          .offset(PURLIN_BENT_BLOCKING_INSET)
+                          .tmp()
+
+    // one at each bent line, centred on the joint of the purlins (row() would space them by the
+    // gap between them, not by their pitch, and move each further one a block's width off)
+    const purlinBentBlocks = purlinBentLines.toArray().map((l, i) =>
+        blocks(frontBottomRoofLineSlopeInset)
+            .name('purlinsBlocksBent' + (i + 1))
+            .color('red')
+            .moveY(l.center().y - PURLIN_SECTION_WIDTH/2));
+
+    layer(layers.rafters).color('#1b5e20') // dark green: the purlins are green
+
+    const numRafterBeamsDepth = Math.floor((
+      DEPTH-2*RAFTER_SECTION_WIDTH)/(RAFTER_DISTANCE+RAFTER_SECTION_WIDTH)) + 1 // without the overhangs front and back
+
+    const rafterBeams = rafterLongSection
+                    .copy()
+                    .extrude(RAFTER_SECTION_WIDTH, [0,1,0])
+                    .name('rafter')
+                    .moveY(-RAFTER_SECTION_WIDTH) // align to front of purlin
+                    .subtract(purlinBeams)
+                    .subtract(sharedRidgeBeam.copy().tmp()) // the right slope's rafters rest on the left slope's ridge purlin too
+                    .row(numRafterBeamsDepth, RAFTER_DISTANCE, [0,1,0]) // distance to 
+
+    // last front rafter/facia
+    const rafterFaciaFront = rafterBeams.first().copy().moveY(-OVERHANG_FRONT+RAFTER_SECTION_WIDTH);
+    rafterBeams.add(rafterFaciaFront);
+
+    // last back rafter aligned with purlin
+    rafterBeams.add(rafterBeams.first().copy().mirrorY(DEPTH/2)).name('rafterBackFacade')
+    rafterBeams.add(rafterFaciaFront.copy().mirrorY(DEPTH/2)).name('rafterBackFacia')
+
+    // past the ridge the rafters' lines are construction: the diagram shows the rafter as it is
+    // cut where the slopes meet (drawn there)
+    if(pastRidge){ [rafterBottomLineLeft, rafterTopLineLeft, rafterLongSection].forEach(c => c.hide()); }
+
+    //// BUILD-UP ////
+
+    const lineZ = ([[x0, z0], [x1, z1]]) => (x) => z0 + (x - x0) * (z1 - z0) / (x1 - x0);
+    const [zBottom, zTop] = [rafterBottom, rafterTop].map(lineZ);
+    const [[topX0, topZ0], [topX1, topZ1]] = rafterTop;
+    const topLength = Math.hypot(topX1 - topX0, topZ1 - topZ0);
+    const cosA = (topX1 - topX0)/topLength; // of the slope
+    // a layer of thickness d0..d1 square to the slope on the rafters' top, between plumb lines at xa and xb
+    const sheet = (xa, xb, d0, d1) => polyline(
+            [xa, 0, zTop(xa) + d0/cosA], [xb, 0, zTop(xb) + d0/cosA], [xb, 0, zTop(xb) + d1/cosA], [xa, 0, zTop(xa) + d1/cosA])
+        .close();
+
+    // What the purlins and the blocks take out of the insulation and the inner boarding: boxes
+    // around the purlins and the full blocking strips, a millimetre longer than they are, so no
+    // face of a cutter lies in a face of what it cuts. The boxes for the boarding reach up to
+    // the rafters: a purlin's top can be lower than the rafters where it does not notch them (the
+    // ridge purlin with the ridge off the centre), and no boarding goes over a purlin
+    const purlinBoxes = (above) => [...purlinSections.toArray(), ...(sharedRidgeSection ? [sharedRidgeSection] : [])]
+        .map(ps => ps.bbox())
+        .map(b => boxBetween([b.minX(), -OVERHANG_FRONT - 1, b.minZ() - 1], [b.maxX(), DEPTH + OVERHANG_BACK + 1, b.maxZ() + above]));
+    const strip = (bottomLine, y) =>
+    {
+        const [b0, b1] = [bottomLine.start(), bottomLine.end()];
+        const zAt = (x) => b0.z + (x - b0.x) * (b1.z - b0.z)/(b1.x - b0.x);
+        return polyline([WALL_DEPTH,0,zAt(WALL_DEPTH) - 1], [blocksTo + 1,0,zAt(blocksTo + 1) - 1], [blocksTo + 1,0,zRafterBottom(blocksTo + 1) + 1], [WALL_DEPTH,0,zRafterBottom(WALL_DEPTH) + 1])
+                .close()
+                .extrude(PURLIN_SECTION_WIDTH + 2, [0,1,0])
+                .moveY(y - 1);
+    }
+    const blockStrips = !INNER_BOARDING ? [] : [
+        strip(frontBottomRoofLineSlope, 0),
+        strip(frontBottomRoofLineSlope, DEPTH - PURLIN_SECTION_WIDTH),
+        ...purlinBentLines.toArray().map(l => strip(frontBottomRoofLineSlopeInset, l.center().y - PURLIN_SECTION_WIDTH/2))
+    ];
+    // (the blocking is under the rafters, so it leaves the insulation whole)
+    const insulationCutters = collection(purlinBoxes(0)).tmp();
+    const boardingCutters = INNER_BOARDING ? collection([...purlinBoxes(HEIGHT), ...blockStrips]).tmp() : null;
+
+    // Insulation between the rafters, the depth of the rafters, from the outer face of the low
+    // wall to the ridge (or to the outer face of the high wall; or as far as the rafters go past
+    // the ridge); not in the overhangs. Over the wall it stops at the wall's top: on a steep slope
+    // the rafters' underside is lower there
+    layer(layers.insulation).color(INSULATION_COLOR);
+
+    const belowWallTop = boxBetween([-1, -OVERHANG_FRONT - 1, -2*HEIGHT], [WALL_DEPTH, DEPTH + OVERHANG_BACK + 1, 0]).tmp();
+
+    const insulationTo = run + pastRidge;
+    const insulationSection = polyline([0,0,zBottom(0)], [insulationTo,0,zBottom(insulationTo)], [insulationTo,0,zTop(insulationTo)], [0,0,zTop(0)])
+                                .close()
+                                .tmp();
+    const rafterBboxes = rafterBeams.toArray().map(r => r.bbox()).sort((a, b) => a.minY() - b.minY());
+    const insulation = collection(
+        rafterBboxes.slice(1)
+            .map((b, i) => [Math.max(rafterBboxes[i].maxY(), 0), Math.min(b.minY(), DEPTH)])
+            .filter(([y0, y1]) => y1 - y0 > 1)
+            .map(([y0, y1]) => insulationSection.copy().addToScene().extrude(y1 - y0, [0,1,0]).moveY(y0).name('insulation'))
+    ).subtract(insulationCutters).subtract(belowWallTop);
+
+    // Boarding on the underside of the rafters: the ceiling, between the inner faces of the walls
+    // and between the purlins and the blocks
+    if(INNER_BOARDING){ layer(layers.boardingInner).color('wheat'); }
+
+    const boardingInner = !INNER_BOARDING ? null : polyline(
+            [WALL_DEPTH,0,zBottom(WALL_DEPTH) - BOARDING_INNER_THICKNESS/cosA], [blocksTo,0,zBottom(blocksTo) - BOARDING_INNER_THICKNESS/cosA],
+            [blocksTo,0,zBottom(blocksTo)], [WALL_DEPTH,0,zBottom(WALL_DEPTH)])
+        .close()
+        .extrude(DEPTH, [0,1,0])
+        .subtract(boardingCutters)
+        .name('boardingInner');
+
+    // Sheathing and waterproofing on the rafters, over the whole slope with its overhangs; a gable
+    // slope's are made past the ridge and cut at the roof's top, where the two slopes meet
+    const sheetX1 = shed ? run + overhangHigh : run + RIDGE_EXTEND;
+    const sheetLength = DEPTH + OVERHANG_FRONT + OVERHANG_BACK;
+
+    layer(layers.boardingOuter).color('yellow');
+    const boardingOuter = sheet(topX0, sheetX1, 0, BOARDING_OUTER_THICKNESS)
+                            .extrude(sheetLength, [0,1,0])
+                            .moveY(-OVERHANG_FRONT)
+                            .name('boardingOuter');
+
+    layer(layers.waterproofing).color('#333');
+    const waterproofing = sheet(topX0, sheetX1, BOARDING_OUTER_THICKNESS, BOARDING_OUTER_THICKNESS + WATERPROOFING_THICKNESS)
+                            .extrude(sheetLength, [0,1,0])
+                            .moveY(-OVERHANG_FRONT)
+                            .name('waterproofing');
+
+    // Lats on the waterproofing, one on every rafter and up along it: from the eave to past the
+    // ridge (cut at the roof's top, like the sheathing) or to the end of the rafters
+    layer(layers.tileLats).color('orange');
+    const latD0 = BOARDING_OUTER_THICKNESS + WATERPROOFING_THICKNESS;
+    const latProfile = sheet(topX0, sheetX1, latD0, latD0 + TILE_LAT_SECTION_HEIGHT).tmp();
+    // (a rafter closer to the one before than a lat is wide, as the facia rafter without an
+    // overhang, gets no lat of its own)
+    const rafterYs = [...new Set(rafterBboxes.map(b => Math.round((b.minY() + b.maxY())/2)))]
+        .sort((a, b) => a - b)
+        .reduce((ys, y) => (ys.length && y - ys[ys.length - 1] < TILE_LAT_SECTION_WIDTH) ? ys : [...ys, y], []);
+    const lats = collection(rafterYs.map(y =>
+        latProfile.copy().addToScene()
+            .extrude(TILE_LAT_SECTION_WIDTH, [0,1,0])
+            .moveY(y - TILE_LAT_SECTION_WIDTH/2)
+            .name('tileLat')
+    ));
+
+    // the slope's area, overhangs included; for the other slope of a gable: the ridge purlin's
+    // section and the lines of the rafters' bottom and top (x and z, in this slope's own
+    // coordinates); the parts of the build-up, to cut at the top
+    return {
+        areaM2: slopeLength * totalPurlinLength * 1e-6, ridgeSection, rafterBottom, rafterTop,
+        insulation, boardingInner, boardingOuter, waterproofing, lats
+    };
+}
+
+// the layers of a slope: one of each per slope, since layer() of a name in use does not go back to it
+const slopeLayers = (side) => Object.fromEntries(
+    ['diagram', 'purlins', 'rafters', 'insulation', ...(INNER_BOARDING ? ['boardingInner'] : []), 'boardingOuter', 'waterproofing', 'tileLats']
+        .map(l => [l, l + side]));
+const LEFT_LAYERS = slopeLayers('Left');
+const RIGHT_LAYERS = slopeLayers('Right');
+
+const left = (ROOF_TYPE === 'shed')
+    ? slope(SPAN, OVERHANG_LEFT, OVERHANG_RIGHT, 'wall', LEFT_LAYERS)
+    : slope(RIDGE_X, OVERHANG_LEFT, 0, 'ridge', LEFT_LAYERS, null, SPAN - RIDGE_X, RIDGE_EXTEND);
+
+// the right slope of a gable: made as a left one from the right wall to the ridge, then mirrored;
+// the ridge purlin is the left slope's
+const right = (ROOF_TYPE === 'shed') ? null
+    : slope(SPAN - RIDGE_X, OVERHANG_RIGHT, 0, 'none', RIGHT_LAYERS, left.ridgeSection, RIDGE_X, RIDGE_EXTEND);
+if(right)
+{
+    collection(Object.values(RIGHT_LAYERS).map(l => layer(l).shapes())).mirrorX(SPAN/2);
+}
+
+// the right slope's lines, mirrored like its shapes
+const inWorld = (slopeSide, points) => points.map(([x, z]) => [slopeSide === right ? SPAN - x : x, z]);
+
+// Where the slopes of a gable meet: both are made past the ridge and cut along one line, from
+// where the undersides of their rafters cross to where their tops cross. Every layer on the
+// rafters meets on that line too (it halves the angle between the slopes), so the rafters, the
+// insulation, the sheathing, the waterproofing and the lats of both slopes fit together on it
+if(right)
+{
+    // where two lines (x and z, in each slope's own coordinates) cross, in the world
+    const cross = (a, b) =>
+    {
+        const [[ax0, az0], [ax1, az1]] = inWorld(left, a);
+        const [[bx0, bz0], [bx1, bz1]] = inWorld(right, b);
+        const [adx, adz, bdx, bdz] = [ax1 - ax0, az1 - az0, bx1 - bx0, bz1 - bz0];
+        const t = ((bx0 - ax0)*bdz - (bz0 - az0)*bdx) / (adx*bdz - adz*bdx);
+        return [ax0 + adx*t, az0 + adz*t];
+    }
+    const [bx, bz] = cross(left.rafterBottom, right.rafterBottom);
+    const [tx, tz] = cross(left.rafterTop, right.rafterTop);
+    const length = Math.hypot(tx - bx, tz - bz);
+    const [ux, uz] = [(tx - bx)/length, (tz - bz)/length]; // along the cut, up
+    const [nx, nz] = (uz > 0) ? [uz, -ux] : [-uz, ux];    // square to it, to the right slope
+    const far = 3*(SPAN + HEIGHT);
+    const [y0, y1] = [-OVERHANG_FRONT - 10, DEPTH + OVERHANG_BACK + 10];
+    // everything on one side of the cut: towards the right slope (side 1) or the left (-1)
+    const beyond = (side) =>
+    {
+        const [ax, az] = [bx - ux*far, bz - uz*far];
+        const [cx, cz] = [tx + ux*far, tz + uz*far];
+        return polyline([ax, y0, az], [cx, y0, cz], [cx + side*nx*far, y0, cz + side*nz*far], [ax + side*nx*far, y0, az + side*nz*far])
+                .close()
+                .extrude(y1 - y0, [0,1,0])
+                .tmp();
+    }
+    const partsOf = (slopeSide, slopeLayers) => collection(layer(slopeLayers.rafters).shapes(),
+        slopeSide.insulation, slopeSide.boardingOuter, slopeSide.waterproofing, slopeSide.lats);
+    partsOf(left, LEFT_LAYERS).subtract(beyond(1));
+    partsOf(right, RIGHT_LAYERS).subtract(beyond(-1));
+
+    // With the ridge off the centre the rafters of one slope reach over the ridge purlin: what is
+    // under the other slope's rafters (its blocking and inner boarding) stops at their underside.
+    // What a slope's rafters fill there: the wedge between the cut and their underside
+    const rafterWedge = (slopeSide) =>
+    {
+        const [[ex, ez], [rx, rz]] = inWorld(slopeSide, slopeSide.rafterBottom); // eave end, ridge end
+        const d = Math.hypot(ex - rx, ez - rz);
+        return polyline([bx, y0, bz], [bx + ux*far, y0, bz + uz*far], [bx + (ex - rx)/d*far, y0, bz + (ez - rz)/d*far])
+                .close()
+                .extrude(y1 - y0, [0,1,0])
+                .tmp();
+    }
+    const underRafters = (slopeSide, slopeLayers) => collection(...(slopeSide.boardingInner ? [slopeSide.boardingInner] : []),
+        ...layer(slopeLayers.purlins).shapes().toArray().filter(s => !/^purlin\d*$/.test(s.name() ?? '')));
+    underRafters(left, LEFT_LAYERS).subtract(rafterWedge(right));
+    underRafters(right, RIGHT_LAYERS).subtract(rafterWedge(left));
+
+    // the diagram of each slope: its rafter as it is cut, from the eave to the cut
+    [[left, LEFT_LAYERS], [right, RIGHT_LAYERS]].forEach(([slopeSide, slopeLayers]) =>
+    {
+        const [[ebx, ebz]] = inWorld(slopeSide, slopeSide.rafterBottom);
+        const [[etx, etz]] = inWorld(slopeSide, slopeSide.rafterTop);
+        layer(slopeLayers.diagram).add( // layer() of a name in use does not go back to it, add() does
+            polyline([ebx, 0, ebz], [bx, 0, bz], [tx, 0, tz], [etx, 0, etz]).close().name('rafterSection'));
+    });
+}
+
+//// ORGANIZE
+
+
+
+//// PRODUCTS ////
+// What the parts are, as products of the make database (MAKE_DATABASE). A model using this roof
+// has them as its parts (make.parts()); a model that takes this component reads them as published.
+// The work on each product comes from its recipe in the make database (fetch, cut, position, fit
+// the insulation, lay the membrane, ...); what depends on its use here is added below (WORK).
+// By id, from the sections above, and taken whatever their drawn size (fit: false): cut at an
+// angle where the slopes meet, their bounding boxes are wider than their section
+
+const slopesLayers = right ? [LEFT_LAYERS, RIGHT_LAYERS] : [LEFT_LAYERS];
+const ofLayer = (key) => collection(...slopesLayers.map(l => layer(l[key]).shapes())).solids();
+rafters = ofLayer('rafters');
+purlins = ofLayer('purlins');
+rafters.product(`sls-${RAFTER_SECTION_WIDTH}x${RAFTER_SECTION_HEIGHT}`, { fit: false, label: 'rafters' });
+purlins.product(`douglas-${PURLIN_SECTION_WIDTH}x${PURLIN_SECTION_HEIGHT}`, { fit: false, label: 'purlins and their blocks' });
+// a batt of 180 fills the 170 between the rafters
+ofLayer('insulation').product('woodfiber-flex-180', { fit: false, label: 'insulation between the rafters' });
+ofLayer('boardingOuter').product('esb-18-tg4-675x2580', { fit: false, label: 'sheathing on the rafters' });
+ofLayer('waterproofing').product('breather-roof-1500x50000', { fit: false, label: 'membrane on the sheathing' });
+ofLayer('tileLats').product('batten-treated-21x48', { fit: false, label: 'lats on the membrane' });
+
+// the roof: its slopes with their overhangs, and the panels it is made in: a slope between two
+// bents (its purlins at most PURLIN_MAX_LENGTH long)
+ROOF_LENGTH = DEPTH + OVERHANG_FRONT + OVERHANG_BACK;
+roofAreaM2 = left.areaM2 + (right ? right.areaM2 : 0);
+ROOF_PANELS = slopesLayers.length * Math.ceil(ROOF_LENGTH / PURLIN_MAX_LENGTH);
+make.component('roof', { unit: 'm2', size: { length: roofAreaM2*1e6 / ROOF_LENGTH, height: ROOF_LENGTH } });
+
+// What the model does not show: the screws (the rafters on the purlins, the sheathing, the lats)
+const alongSlope = (shape) => { const b = shape.bbox(); return Math.hypot(b.width(), b.height()) / 1000; };
+latsLength = ofLayer('tileLats').toArray().reduce((sum, lat) => sum + alongSlope(lat), 0);
+make.add('screw-stainless-6x100', { pcs: 3*2*rafters.toArray().length }, { label: '3 per rafter end' });
+make.add('screw-stainless-4.5x50', { pcs: Math.ceil(12*roofAreaM2) }, { label: 'sheathing: 12 per m2' });
+make.add('screw-stainless-5x80', { pcs: Math.ceil(latsLength/0.3) }, { label: 'lats: every 300 mm' });
+
+//// WORK ////
+// What the recipes of the products do not say, because it depends on how they are used here: the
+// rafter positions marked out on the purlins, and the work on each panel as a whole (squared,
+// handled and installed as one: as many as the roof is large), finished on site
+purlinsLength = purlins.toArray().filter(p => /^purlin\d*$/.test(p.name() ?? '')).reduce((sum, p) => sum + p.bbox().maxSize(), 0) / 1000;
+make.add('mark_out', { length: purlinsLength }, { label: 'rafter positions on the purlins' });
+make.add('square_up', { pcs: ROOF_PANELS }, { label: 'panels' });
+make.add('handle', { pcs: ROOF_PANELS }, { label: 'panels' });
+make.add('install_roof', { pcs: ROOF_PANELS }, { label: 'panels' });
+make.add('finish_on_site', { area: roofAreaM2 }, { label: 'roof' });

@@ -1,5 +1,6 @@
 artcrate                17 parts  Manifold  17 match  CGAL  17 match
 boxpubtest               1 parts  Manifold   1 match  CGAL   1 match
+foundation_screw         2 parts  Manifold   2 match  CGAL   2 match
 gardenchair             23 parts  Manifold  23 match  CGAL  23 match
 kakpinchedstool          7 parts  Manifold   7 match  CGAL   7 match
 maritavolo              45 parts  Manifold  45 match  CGAL  45 match
@@ -21,7 +22,14 @@ timberfloor             10 parts  Manifold  10 match  CGAL  10 match
 timberwall              16 parts  Manifold  16 match  CGAL  16 match
 timberwallopenings      40 parts  Manifold  40 match  CGAL  40 match
 tomy                     4 parts  Manifold   4 match  CGAL   4 match
+ur_floor                16 parts  Manifold  16 match  CGAL  16 match
+ur_floor_foundation     53 parts  Manifold  53 match  CGAL  53 match
 ur_house_sketch         26 parts  Manifold  26 match  CGAL  26 match
+ur_roof                116 parts  Manifold 114 match  CGAL 114 match
+    Manifold waterproofing (csg): volume 62447300 vs 62448000 (0.0000117029), bounds off by 0.0000739853
+    CGAL     waterproofing (csg): volume 62447300 vs 62448000 (0.0000117029), bounds off by 0.0000739853
+    Manifold waterproofing_2 (csg): volume 62447300 vs 62448000 (0.000011664), bounds off by 0.000137966
+    CGAL     waterproofing_2 (csg): volume 62447300 vs 62448000 (0.000011664), bounds off by 0.000137966
 workbench               23 parts  Manifold  23 match  CGAL  23 match
 
-corpus                 350 parts  Manifold 350 match  CGAL 350 match
+corpus                 537 parts  Manifold 535 match  CGAL 535 match

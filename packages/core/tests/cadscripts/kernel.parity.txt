@@ -1,6 +1,9 @@
 script               brep     mesh brep match   ok  off only m only b  first divergence
 artcrate             success    19   19    19   19    0      0      0  
 boxpubtest           success     1    1     1    1    0      0      0  
+foundation_screw     error       2    2     2    0    2      0      0  Scene/head: Solid on mesh, Face on brep
+                             brep: shaft.product is not a function
+                             off: Scene/shaft mesh=[-70,-70,-1500,70,70,0] brep=[-1570,-70,0,70,0,0] (family)
 gardenchair          success    34   34    32   32    0      2      2  
                              only mesh: Scene/longitudinal/Solid[0] [Solid]
                              only mesh: Scene/longitudinal/Solid[1] [Solid]
@@ -57,11 +60,29 @@ tomy                 success    13   13    13    6    7      0      0  Scene/cut
                              off: Scene/cuts/cutBackPlane mesh=[870.5727,292.81,-99.49,971.0801,313.1557,0] brep=[869.755,293.084,-99.504,970.249,312.886,0] (bbox.depth,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.diagonal)
                              off: Scene/cuts/cutBackPrimaryLine mesh=[870.5727,292.81,-0.0141,970.0539,302.9829,3.47e-18] brep=[869.755,302.985,-99.504,969.264,312.886,-99.504] (bbox.depth,bbox.height,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z)
                              … 3 more off
+ur_floor             error      16   16    16   16    0      0      0  
+                             brep: boards.product is not a function
+ur_floor_foundation  error      61   27    27    0   27     34      0  Scene/diagram/outline: bbox.min.x mesh=0 brep=-2000
+                             brep: $component("foundation_screw")::_executeComponentScript(): Error executing component script:
+                             off: Scene/diagram/inline mesh=[114,114,-235,3886,2886,-235] brep=[-1886,-1386,0,1886,1386,0] (bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z)
+                             off: Scene/diagram/centerlineWidth mesh=[-500,1500,-235,4500,1500,-235] brep=[-2500,0,0,2500,0,0] (bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z)
+                             off: Scene/diagram/centerlineDepth mesh=[2000,-500,-235,2000,3500,-235] brep=[0,-2000,0,0,2000,0] (bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.center.y,bbox.min.z,bbox.max.z,bbox.center.z)
+                             … 23 more off
+                             only mesh: Scene/foundation/screw/foundation_screw_head [Solid]
+                             only mesh: Scene/foundation/screw/foundation_screw_shaft [Solid]
+                             only mesh: Scene/foundation/head[0] [Solid]
+                             … 31 more only on mesh
 ur_house_sketch      success    53   53    51   50    1      2      2  Scene/walls/wallsCombined: volume mesh=12486011371.1993 brep=12975763250
                              only mesh: Scene/roof/Solid [Solid]
                              only mesh: Scene/walls/Vertex [Vertex]
                              only brep: Scene/roof/group2/UnnamedShapeCollection [ShapeCollection]
                              only brep: Scene/walls/Wire:Planar [Wire]
+ur_roof              error     147   10    10    9    1    137      0  Scene/diagramLeft/Curve:Rect[1]: bbox.min.x mesh=2450 brep=135
+                             brep: INPUT ERROR
+                             only mesh: Scene/diagramLeft/Curve:Line[2] [Curve]
+                             only mesh: Scene/diagramLeft/Curve:Line[3] [Curve]
+                             only mesh: Scene/diagramLeft/rafterSection [Curve]
+                             … 134 more only on mesh
 workbench            success    24   24    24   24    0      0      0  
 
-corpus: 15/19 scripts run on brep, 355 shapes matched, 25 off, 840 on one kernel only
+corpus: 15/23 scripts run on brep, 410 shapes matched, 55 off, 1011 on one kernel only
