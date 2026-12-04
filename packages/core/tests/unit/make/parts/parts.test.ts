@@ -36,11 +36,11 @@ function snapshot(): MakeDbSnapshot
                 ['install_wall', 'installation', 'pcs', 9000, 150],
             ],
             recipes: [
-                ['product_group', 'operation', 'phase', 'per', 'factor'],
-                ['SLS', 'crosscut', '', 'pcs', 2],
-                ['SLS', 'position', '', 'pcs', 1],
-                ['SHEATHING', 'fasten', '', 'area', 1],
-                ['roll', 'tape', '', 'length', 1],
+                ['form', 'product_group', 'operation', 'phase', 'per', 'factor'],
+                ['', 'SLS', 'crosscut', '', 'pcs', 2],
+                ['', 'SLS', 'position', '', 'pcs', 1],
+                ['', 'SHEATHING', 'fasten', '', 'area', 1],
+                ['roll', '', 'tape', '', 'length', 1],
             ],
         },
         settings: { 'settings.rate_labor': 40, 'settings.labor_factor': 1.5, 'outputs.margins.material': 10, 'outputs.margins.labor': 10, 'outputs.margins.general': 0,
@@ -117,6 +117,23 @@ describe('make.parts()', () =>
             ['tape-60', 0, 4.8, 0, 0],
         ])
         expect(scope.MATERIALS.map((m: any) => [m.material, m.parts])).toEqual([['softwood_structural', 2], ['woodfiber', 1]])
+    })
+
+    it('lays the rows of a product\'s groups and its own over those of its form; a factor of 0 takes one out', async () =>
+    {
+        const s = snapshot()
+        s.tables.recipes = [
+            { form: 'beam', product_group: '', operation: 'crosscut', phase: '', per: 'pcs', factor: 2 },
+            { form: 'beam', product_group: '', operation: 'position', phase: '', per: 'pcs', factor: 1 },
+            { form: '', product_group: 'SLS', operation: 'crosscut', phase: '', per: 'pcs', factor: 3 },
+            { form: '', product_group: 'SLS', operation: 'fasten', phase: '', per: 'area', factor: 1 },
+            { form: '', product_group: 'sls-38x140', operation: 'position', phase: '', per: 'pcs', factor: 0 },
+        ]
+        const r = await new Runner().load()
+        await r.execute({ script: { code: `stud = box(38, 140, 2400).product('stud'); OPS = make.parts().operations().toData().map(o => [o.operation, o.amount, o.from]);` },
+            content: { 'make-db:latest': item(s) }, outputs: [] } as any)
+        // the beam's crosscut at the group's factor, the group's own operation added, the product's position taken out
+        expect((r.getScope('default') as any).OPS).toEqual([['crosscut', 3, 'recipes/beam+SLS+sls-38x140']])
     })
 
     it('takes the recipe of a product\'s form when neither it nor its groups have one', async () =>

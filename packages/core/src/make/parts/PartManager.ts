@@ -857,7 +857,9 @@ export class PartManager
         }
         const product = tables.products.get(row.product);
         const recipe = product ? tables.recipe(product, row.recipe) : null;
-        return (recipe?.steps ?? []).map(step => work(step.operation, step.phase || tables.phase(step.operation), step.factor * row.quantities[step.per], recipe!.source));
+        // a step on a quantity the part does not have (fastening per m2 of a stud) is no work
+        return (recipe?.steps ?? []).filter(step => row.quantities[step.per] !== 0)
+            .map(step => work(step.operation, step.phase || tables.phase(step.operation), step.factor * row.quantities[step.per], recipe!.source));
     }
 
     private _weightOf(row: PartRow): number

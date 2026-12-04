@@ -6,7 +6,7 @@
 import type { MakeDb } from '../db';
 import { Catalog } from '../catalog/Catalog';
 import { toProduct, type Product, type ProductQuantities } from '../catalog/products';
-import { readRecipes, quantityOfUnit, type QuantityKey, type RecipeStep } from './recipes';
+import { readRecipes, quantityOfUnit, overRecipe, formKey, type QuantityKey, type RecipeStep } from './recipes';
 
 const text = (v: unknown): string => String(v ?? '').trim();
 const num = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -77,15 +77,20 @@ export class MakeTables
         return this._waste.get(text(form).toLowerCase()) ?? 0;
     }
 
-    /** The recipe of a product: the recipes table by its id, else by its groups in order, else by
-     *  its form (a row for 'beam': what is done to any beam that has no recipe of its own). A part
-     *  told to follow another product (`{ recipe }`) takes that one's. Null when there is none. */
+    /** The recipe of a product: the rows of its form, with those of its groups over them (the most
+     *  general group first) and its own over those (see recipes.ts). A part told to follow another
+     *  product (`{ recipe }`) takes that one's. Null when the table has none for it. */
     recipe(product: Product, follow = ''): PartRecipe | null
     {
         const like = follow && follow !== product.id ? this.products.get(follow) : undefined;
         const of = like ?? product;
-        const found = [of.id, ...of.groups, of.form].filter(Boolean).map(key => ({ key, steps: this._recipes.get(key) })).find(r => r.steps);
-        return found ? { steps: found.steps!, source: `recipes/${found.key}` } : null;
+        const layers = [of.form ? formKey(of.form) : '', ...[...of.groups].reverse(), of.id]
+            .filter(Boolean)
+            .map(key => ({ key, steps: this._recipes.get(key) }))
+            .filter(l => l.steps);
+        if (!layers.length) { return null; }
+        const steps = layers.reduce<Array<RecipeStep>>((acc, l) => overRecipe(acc, l.steps!), []).filter(s => s.factor !== 0);
+        return { steps, source: `recipes/${layers.map(l => l.key.replace(/^form:/, '')).join('+')}` };
     }
 
     /** The phase of an operation ('installation'), or '' */

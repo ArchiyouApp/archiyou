@@ -100,10 +100,10 @@ export const MAKE_DB_TABLES: Record<MakeDbTableName, TableSchema> = {
         required: ['component'],
         optional: true,
     },
-    // what is always done to a product of a group (since 2026-12; see parts/recipes.ts readRecipes())
+    // what is always done to a product of a form, group or id (since 2026-12; see parts/recipes.ts readRecipes())
     recipes: {
-        key: null,   // a group has a row per operation
-        required: ['product_group', 'operation', 'per', 'factor'],
+        key: null,   // a form, group or product has a row per operation
+        required: ['operation', 'per', 'factor'],
         numbers: ['factor'],
         optional: true,
     },
