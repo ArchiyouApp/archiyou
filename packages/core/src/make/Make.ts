@@ -782,6 +782,13 @@ export class Make
                 {
                     newStud.move(studThickness / 2);
                 }
+                // Without an end stud of its own (the last grid line is at the end of the wall, or
+                // closer to it than a stud is thick) the last stud on the grid is the end stud: flush
+                // with the end, not half past it
+                else if (skipEndStud && i === arr.length - 1)
+                {
+                    newStud.move(width - newStud.bbox().max().x);
+                }
             }
             primaryStuds.add(newStud);
         });
