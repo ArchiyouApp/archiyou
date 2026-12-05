@@ -175,7 +175,13 @@ function docPipeline()
         dimLevels.push( { axis: 'x', at: $OPENING_START+STUD_THICKNESS, align: false, offset: 0, minDistance: STUD_THICKNESS+2, showLine: false })
         dimLevels.push( { axis: 'y', at: $OPENING_START+$OPENING_HEIGHT/2, align: false, offset: 0, minDistance:STUD_THICKNESS+2, showLine: false })
     }
-    layout = wall.elevation('front')
+    // every part of the wall once, lettered, the letters on the parts: the plan has the list,
+    // and the elevation the letters of what it draws (made here: it reads the make database)
+    parts = make.parts();
+    parts.list();
+
+    // the frame with its double top plate, which is not one of the wall's own shapes
+    layout = collection(...[wall, topDouble].filter(Boolean)).elevation('front')
             .moveTo(0,0,0) // center on origin
             .move($WIDTH/2, $HEIGHT/2) // align at x-axis
             .autoDim({ levels: dimLevels, });
@@ -197,8 +203,11 @@ spec = doc
     .shapes('layout')
     .pivot('topleft')
     .position(0.0,1.0)
-    .width(1.0)
+    .width(0.62)
     .height(1.0)
+    .table('parts list', { title: 'Parts' })
+    .position(0.66, 0.985)
+    .width(0.34)
 
 //// PRODUCTS ////
 // What the parts are, as products of the make database (MAKE_DATABASE). A model using this wall

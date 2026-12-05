@@ -23,9 +23,9 @@ async function cells(system:'metric'|'imperial', options?:any):Promise<Array<str
     const docs = makeDocs()
     docs._runUnitSystem = system
     const doc = docs.create('d')
-    doc.page('p').table(CUT_LIST, options)
+    doc.page('p').table(CUT_LIST, { style: 'grid', ...options })
     const svg = (await doc.toSVGPages())[0].svg
-    return [...svg.matchAll(/<text[^>]*dominant-baseline="middle"[^>]*>([^<]*)<\/text>/g)]
+    return [...svg.matchAll(/<text class="(?:head|cell)"[^>]*>([^<]*)<\/text>/g)]
                 .map(m => m[1].replace(/&quot;/g, '"').replace(/&apos;/g, "'"))
 }
 
@@ -67,13 +67,14 @@ describe('table font size', () =>
         const doc = makeDocs().create('d')
         doc.page('p').table(CUT_LIST, options)
         const svg = (await doc.toSVGPages())[0].svg
-        return [...new Set([...svg.matchAll(/<text[^>]*font-size="([\d.]+)"[^>]*dominant-baseline="middle"/g)].map(m => Number(m[1])))]
+        return [...new Set([...svg.matchAll(/<text class="cell"[^>]*font-size="([\d.]+)"/g)].map(m => Number(m[1])))]
     }
 
-    it('is 6 points by default, and what the options say otherwise', async () =>
+    it('is 7 points by default, and what the options say otherwise', async () =>
     {
         const mm = (pt:number) => pt * 25.4 / 72
-        expect((await fontSizes()).map(s => +s.toFixed(3))).toEqual([+mm(6).toFixed(3)])
+        expect((await fontSizes()).map(s => +s.toFixed(3))).toEqual([+mm(7).toFixed(3)])
         expect((await fontSizes({ fontsize: 9 })).map(s => +s.toFixed(3))).toEqual([+mm(9).toFixed(3)])
+        expect((await fontSizes({ font: { size: 8 } })).map(s => +s.toFixed(3))).toEqual([+mm(8).toFixed(3)])
     })
 })

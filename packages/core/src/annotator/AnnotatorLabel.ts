@@ -103,6 +103,9 @@ export class Label extends BaseAnnotation
     angle:number = 90;              // leader angle in deg (0 = +x, 90 = up on screen)
     circle:boolean = false;         // DEPRECATED: `target`
     param:string = null;            // name of bound parameter
+    fill:string = null;             // fill of the box on paper (a filled badge); null: the background setting
+    color:string = null;            // colour of the text on paper; null: black
+    stroke:boolean = true;          // outline the box on paper
 
     constructor(position:PointLike=null, value?:string, options?:LabelOptions)
     {
@@ -156,6 +159,9 @@ export class Label extends BaseAnnotation
         this.length = o?.length ?? o?.offset ?? this.length;
         this.offset = o?.offset ?? o?.length ?? this.offset;
         this.angle = o?.angle ?? this.angle;
+        this.fill = o?.fill ?? this.fill;
+        this.color = o?.color ?? this.color;
+        this.stroke = o?.stroke ?? this.stroke;
 
         // a leader is implied when any leader option is set
         const wantsLeader = o?.length != null || o?.offset != null
@@ -176,6 +182,24 @@ export class Label extends BaseAnnotation
                             ? (shape as any).toPoint()
                             : (shape as any).bbox().center();
         return this.init(anchor, String(value), options);
+    }
+
+    /** This label in a projection of the shape it is on (an elevation, an isometry): the same
+     *  label where its anchor lands, linked to the projection so a drawing of it shows it.
+     *  Null when the projection cannot tell where a point lands. */
+    projected(projection:AnyShapeOrCollection):Label|null
+    {
+        const at = (projection as any)?.toScreen?.(this.position);
+        const annotator = this._archiyou?.annotator;
+        if(!at || !annotator || !this._initialized){ return null }
+        const label = annotator.label(at, String(this.value), {
+            class: this.class ?? undefined, shape: this.shape ?? undefined, target: this.target, labelOnly: this.labelOnly,
+            line: this.line, length: this.length ?? undefined, angle: this.angle,
+            fill: this.fill ?? undefined, color: this.color ?? undefined, stroke: this.stroke,
+        }) as Label;
+        label.linkedTo = projection as any;
+        (projection as any)?.addAnnotations?.(label);
+        return label;
     }
 
     /** Recurse parents to find the main parent Shape */
@@ -299,11 +323,13 @@ export class Label extends BaseAnnotation
                 ${svgTextLabel(textAt, text, fontSize, {
                     shape: this._shape(),
                     cssClass: 'label-text',
-                    background: this._setting('DIMENSION_TEXT_BACKGROUND_COLOR'),
+                    background: this.fill ?? this._setting('DIMENSION_TEXT_BACKGROUND_COLOR'),
+                    color: this.color ?? undefined,
+                    fontWeight: this.fill ? 'bold' : undefined,
                     /*  A label's box is drawn, both shapes of it. A dimension's value box is
                         not — it is a knockout behind the digits, and svgTextLabel leaves it
                         unstroked unless asked, which is why the stroke is set HERE. */
-                    strokeWidth: strokeW,
+                    strokeWidth: this.stroke ? strokeW : 0,
                     charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
                     paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
                     heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),

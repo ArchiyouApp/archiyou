@@ -528,6 +528,66 @@ describe('a builder\'s record', () =>
     })
 })
 
+describe('a part list', () =>
+{
+    it('lists each part once, lettered, with what was added as a product after it and no work', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            stool = box(400, 400, 20).moveZ(500).name('seat');
+            house = make.parts();
+            T = house.list(); ROWS = T.toData(); STYLE = T.style(); NAME = calc.tables().find(n => n.endsWith(' list'));
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.NAME).toBe('house list')
+        expect(scope.ROWS.map((r: any) => [r.label, r.part, r.size, r.qty])).toEqual([
+            ['A', 'Frame', '38 × 140 × 2400', 2],
+            ['B', 'Board', '16 × 600 × 2400', 1],
+            ['C', 'Seat', '20 × 400 × 400', 1],
+            ['', expect.any(String), '', '4.8 m'],
+        ])
+        // the product says what a part is; a shape without one is listed without
+        expect(scope.ROWS[0].product).not.toBe('')
+        expect(scope.ROWS[2].product).toBe('')
+        expect(scope.STYLE.columns.label.badge).toBe(true)
+        expect(scope.STYLE.columns.part.under).toBe('product')
+        expect(scope.STYLE.caption).toBe('3 parts, 4 pieces')
+    })
+
+    it('puts the letters on the parts, once per part or on every piece, and replaces them when asked again', async () =>
+    {
+        const { scope } = await run(WALL + `
+            house = make.parts();
+            letters = () => [...studs.toArray(), board].flatMap(s => s._annotations ?? []).filter(a => a._type === 'label').map(a => a.value).sort();
+            house.list(); ONCE = letters();
+            house.list(); AGAIN = letters();
+            house.list({ each: true }); EACH = letters();
+            house.list({ labels: false, numbers: true }); NONE = letters(); NUMBERED = make.parts().list({ labels: false, numbers: true }).toData().map(r => r.label);
+        `)
+        expect(scope.ONCE).toEqual(['A', 'B'])
+        expect(scope.AGAIN).toEqual(['A', 'B'])
+        expect(scope.EACH).toEqual(['A', 'A', 'B'])
+        expect(scope.NUMBERED).toEqual(['1', '2', ''])
+    })
+
+    it('shows its letters on a drawing of the parts, where the parts are drawn', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            make.parts().list();
+            front = collection(studs, board).elevation('front');
+            bare = collection(studs, board).elevation('front', { labels: false });
+            labels = (d) => d.annotations.filter(a => a._type === 'label');
+            DRAWN = labels(front).map(a => [a.value, Math.round(a.position.x), Math.round(a.position.y)]);
+            BARE = labels(bare).length;
+            ANCHOR = front.toScreen(board.bbox().center());
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.DRAWN.map((d: any) => d[0]).sort()).toEqual(['A', 'B'])
+        const b = scope.DRAWN.find((d: any) => d[0] === 'B')
+        expect([b[1], b[2]]).toEqual([Math.round(scope.ANCHOR.x), Math.round(scope.ANCHOR.y)])
+        expect(scope.BARE).toBe(0)
+    })
+})
+
 describe('parts given as rows', () =>
 {
     it('are products and work with their quantities, named and grouped like any parts', async () =>

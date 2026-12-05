@@ -13,6 +13,7 @@
  *      house.where({ material: 'woodfiber' }).volume()
  *      house.by('group').products()               // per group: walls/southWall, roof, ...
  *      house.cuts()   house.order()               // what to saw and to buy
+ *      house.list()                               // the part list: lettered, the letters on the parts
  *      house.check()                              // what it could not reckon with, and why
  *
  *  A part manager is named after the variable it is assigned to (`southWall = make.parts(...)`),
@@ -34,6 +35,7 @@ import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsD
 import type { Pricing } from '../pricing/Pricing';
 import { materialPrice } from './recipes';
 import { shapeMeasures, type ComponentData, type ComponentMeasures, type ComponentUnit } from './component';
+import { labelForIndex, measurePart } from '../../modeler/parts';
 
 export interface PartsContext
 {
@@ -498,6 +500,95 @@ export class PartManager
             per: row.per, component: row.component,
         }));
         return this._table('parts', rows, [...this._keyColumns(), 'group', 'name', 'product', 'material', 'form', 'size', 'pcs', 'm', 'm2', 'm3', 'per', 'component']);
+    }
+
+    /**
+     *  The part list: one row per distinct part, lettered A, B, C, ..., with the letters on the
+     *  parts themselves. Shapes of the same product and size are one part; shapes without a
+     *  product are listed too. What was added as a product (screws, tape: make.add(),
+     *  make.fasten()) follows without a letter; work is not listed.
+     *
+     *      frame = make.parts(wall, sheathing, lining)
+     *      frame.list()                                   // table 'frame list', the letters on the parts
+     *      docs.create('plan')...table('frame list')      // the list on a page; drawings show the letters
+     *
+     *  A letter is a label on one of the part's pieces: a filled circle with the letter, which
+     *  the viewer shows and a drawing of the shapes carries over (elevation(), iso()). One per
+     *  part, spread over the model so they do not crowd; `each: true` labels every piece.
+     *  Asking again replaces the letters.
+     *
+     *  @param options - `labels: false` makes only the table; `each`: a letter on every piece;
+     *    `numbers`: 1, 2, 3 instead of A, B, C
+     */
+    list(options: PartListOptions = {}): Table
+    {
+        const pieces = this._pieces();
+        const scheme = options.numbers ? 'numeric' : 'alpha';
+        const parts = this._grouped([...pieces.reduce((acc, piece) =>
+        {
+            const key = `${Object.values(piece.keys).join('|')}|${piece.product}|${piece.size.join('x')}`;
+            const part = acc.get(key) ?? { keys: piece.keys, product: piece.product, size: piece.size, names: [] as Array<string>, shapes: [] as Array<any> };
+            part.names.push(piece.name);
+            part.shapes.push(piece.shape);
+            return acc.set(key, part);
+        }, new Map<string, { keys: Record<string, string>, product: string, size: Array<number>, names: Array<string>, shapes: Array<any> }>()).values()], p => p.keys)
+            .map((p, i) => ({ ...p, letter: labelForIndex(i, scheme) }));
+
+        if (options.labels !== false) { labelParts(parts, options.each === true); }
+
+        const description = (id: string) => { const product = this._ctx.tables.products.get(id); return product ? productLabel(product) : id; };
+        const rows = [
+            ...parts.map(p => ({
+                ...p.keys, label: p.letter, part: partName(p.names), product: p.product ? description(p.product) : '',
+                size: p.size.join(' × '), qty: p.shapes.length,
+            })),
+            ...this._addedProducts().map(a => ({
+                ...a.keys, label: '', part: words(a.label) || description(a.product), product: a.label ? description(a.product) : '',
+                size: '', qty: a.qty,
+            })),
+        ];
+        const pieceCount = parts.reduce((n, p) => n + p.shapes.length, 0);
+        const table = this._table('list', rows, [...this._keyColumns(), 'label', 'part', 'product', 'size', 'qty']);
+        return table.style({
+            columns: {
+                label: { badge: true, label: '' }, part: { under: 'product', bold: true },
+                size: { label: 'Size' }, qty: { label: 'Qty', align: 'right' },
+            },
+            caption: `${parts.length} part${parts.length === 1 ? '' : 's'}, ${pieceCount} piece${pieceCount === 1 ? '' : 's'}`,
+        });
+    }
+
+    /** The pieces of a part list: the shapes with a size, and (unfiltered) the shapes without a product */
+    private _pieces(): Array<{ keys: Record<string, string>, shape: any, product: string, size: Array<number>, name: string }>
+    {
+        const sized = (t: number, w: number, l: number) => [t, w, l].map(v => Math.round(v));
+        const withProduct = this.rows().filter(row => row.kind === 'part' && row.size && row.shape)
+            .map(row => ({ keys: this._keys(row), shape: row.shape, product: row.product, size: sized(row.size!.thickness, row.size!.width, row.size!.length),
+                // a shape without a name of its own is called after where it is ('frame')
+                name: /^shape(\[\d+\])?$/i.test(row.name) ? (row.group[row.group.length - 1] ?? row.name) : row.name }));
+        const loose = (this._filter ? [] : this.loose()).flatMap(shape =>
+        {
+            const m = measurePart(shape);
+            return m ? [{ keys: {} as Record<string, string>, shape, product: '', size: sized(m.thickness, m.width, m.length), name: nameOfShape(shape) }] : [];
+        });
+        return [...withProduct, ...loose];
+    }
+
+    /** What was added as a product (make.add(), the screws of make.fasten()), per product and label */
+    private _addedProducts(): Array<{ keys: Record<string, string>, product: string, label: string, qty: string }>
+    {
+        const lines = this.rows().filter(row => row.kind === 'added' && row.product && !row.operation).reduce((acc, row) =>
+        {
+            const keys = this._keys(row);
+            const key = `${Object.values(keys).join('|')}|${row.product}|${row.label}`;
+            const line = acc.get(key) ?? { keys, product: row.product, label: row.label, q: noQuantities() };
+            QUANTITY_KEYS.forEach(k => { line.q[k] += row.quantities[k]; });
+            return acc.set(key, line);
+        }, new Map<string, { keys: Record<string, string>, product: string, label: string, q: PartQuantities }>());
+        return this._grouped([...lines.values()], l => l.keys).map(l => ({
+            keys: l.keys, product: l.product, label: l.label,
+            qty: l.q.pcs > 0 ? `${r(l.q.pcs, 1)} pcs` : l.q.length > 0 ? `${r(l.q.length, 1)} m` : l.q.area > 0 ? `${r(l.q.area, 2)} m2` : `${r(l.q.volume, 3)} m3`,
+        }));
     }
 
     /** Per material: how many parts, their volume and weight */
@@ -1028,3 +1119,82 @@ const nameOfShape = (shape: any): string => (typeof shape?.name === 'function' ?
 
 /** Is it a part manager (made by make.parts())? */
 export const isPartManager = (value: unknown): value is PartManager => (value as any)?.isPartManager === true;
+
+//// PART LISTS ////
+
+/** What list() takes */
+export interface PartListOptions
+{
+    /** Put the letters on the parts. Default true */
+    labels?: boolean;
+    /** A letter on every piece, not one per part. Default false */
+    each?: boolean;
+    /** 1, 2, 3 instead of A, B, C */
+    numbers?: boolean;
+}
+
+/** The look of a part's letter: a filled circle, on paper; the class lets a page restyle them */
+export const PART_LABEL = { class: 'part-label', shape: 'circle', labelOnly: true, fill: '#1d1d1f', color: '#ffffff', stroke: false } as const;
+
+/** The labels the last list() put on a shape, to replace them */
+const listLabels = new WeakMap<any, Array<any>>();
+
+/** One name for the pieces of a part: theirs when they share it ('stud[3]', 'stud2': 'Stud'), else
+ *  what their names end in ('bottomplate', 'topplate': 'Plate'), else all of them */
+function partName(names: Array<string>): string
+{
+    const bare = [...new Set(names.map(n => text(n).replace(/\[\d+\]$/, '').replace(/\d+$/, '')).filter(Boolean))];
+    if (bare.length <= 1) { return words(bare[0] ?? ''); }
+    // the end two names share: 'bottomplate', 'topplate' → 'plate'
+    const shared = (a: string, b: string) => [...a].reverse().reduce((acc, c, i) =>
+        (acc.done || b[b.length - 1 - i] !== c) ? { ...acc, done: true } : { end: c + acc.end, done: false }, { end: '', done: false }).end;
+    const suffix = bare.map(n => n.toLowerCase()).reduce(shared).trim();
+    return suffix.length >= 3 ? words(suffix) : bare.map(words).join(', ');
+}
+
+/** Put each part's letter on its pieces: on one of them, the one farthest from the letters
+ *  placed so far (the parts with the fewest pieces first), or on every piece */
+function labelParts(parts: Array<{ letter: string, shapes: Array<any> }>, each: boolean): void
+{
+    const shapes = parts.flatMap(p => p.shapes);
+    shapes.forEach(shape =>
+    {
+        const old = listLabels.get(shape) ?? [];
+        if (!old.length) { return; }
+        const annotator = shape?._ay?.annotator;
+        if (annotator) { annotator.annotations = annotator.annotations.filter((a: any) => !old.includes(a)); }
+        [shape, ...old.map((a: any) => a.linkedTo)].filter(Boolean).forEach((s: any) =>
+        {
+            if (Array.isArray(s._annotations)) { s._annotations = s._annotations.filter((a: any) => !old.includes(a)); }
+            if (Array.isArray(s.annotations)) { s.annotations = s.annotations.filter((a: any) => !old.includes(a)); }
+        });
+        listLabels.delete(shape);
+    });
+
+    const centre = (shape: any) => shape?.bbox?.()?.center?.();
+    const placed: Array<any> = [];
+    const room = (p: any) => placed.length ? Math.min(...placed.map(q => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z))) : 0;
+    const label = (shape: any, letter: string) =>
+    {
+        const made = shape?.label?.(letter, { ...PART_LABEL });
+        if (made) { listLabels.set(shape, [...(listLabels.get(shape) ?? []), made]); }
+        const c = centre(shape);
+        if (c) { placed.push(c); }
+    };
+    [...parts].sort((a, b) => a.shapes.length - b.shapes.length).forEach(part =>
+    {
+        const pieces = part.shapes.filter(s => centre(s));
+        if (!pieces.length) { return; }
+        if (each) { pieces.forEach(s => label(s, part.letter)); return; }
+        // farthest from the others; of equals, the one nearest the middle of its own pieces
+        const middle = pieces.map(centre).reduce((m, c) => ({ x: m.x + c.x / pieces.length, y: m.y + c.y / pieces.length, z: m.z + c.z / pieces.length }), { x: 0, y: 0, z: 0 });
+        const best = pieces.reduce((b, s) =>
+        {
+            const [rs, rb] = [room(centre(s)), room(centre(b))];
+            const near = (x: any) => Math.hypot(x.x - middle.x, x.y - middle.y, x.z - middle.z);
+            return rs > rb + 1e-6 || (Math.abs(rs - rb) <= 1e-6 && near(centre(s)) < near(centre(b))) ? s : b;
+        });
+        label(best, part.letter);
+    });
+}
+

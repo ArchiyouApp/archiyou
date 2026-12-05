@@ -240,12 +240,19 @@ export class Annotator
      *  dimension line measuring something inside the 3D bounds of `source` - a dimension of a
      *  selected face (`box.select('F||top').autoDim()`) has no link back to the box.
      *
+     *  The labels of the Shapes it draws come along too, where their anchor lands: the letters
+     *  of a part list (make.parts().list()) on an elevation of the parts. Not those of hidden
+     *  Shapes, which the projection does not draw.
+     *
      *  @param dims `false` for none, or the dimension lines to carry over
+     *  @param labels `false` for no labels
      *  @returns the new dimension lines in the projection
      */
-    projectAnnotations(source:AnyShapeOrCollection, projection:AnyShapeCollection, dims?:boolean|Array<DimensionLine>):Array<DimensionLine>
+    projectAnnotations(source:AnyShapeOrCollection, projection:AnyShapeCollection, dims?:boolean|Array<DimensionLine>, labels?:boolean):Array<DimensionLine>
     {
-        if(dims === false || typeof (projection as any)?.toScreen !== 'function'){ return [] }
+        if(typeof (projection as any)?.toScreen !== 'function'){ return [] }
+        if(labels !== false){ this._projectLabels(source, projection); }
+        if(dims === false){ return [] }
 
         const picked = Array.isArray(dims) ? dims : this._dimensionLinesOf(source);
         return picked
@@ -257,6 +264,23 @@ export class Annotator
                     return projected;
                 })
                 .filter(Boolean);
+    }
+
+    /** Carry the labels of the visible Shapes of `source` into its projection */
+    _projectLabels(source:AnyShapeOrCollection, projection:AnyShapeCollection):Array<Label>
+    {
+        const flat = (s:any):Array<any> => s?.isShapeCollection?.() ? [s, ...s.toArray().flatMap(flat)] : [s];
+        const shapes = new Set(flat(source).filter((s:any) => s && s.style?.visible !== false));
+        return this.annotations
+                .filter((a):a is Label => a instanceof Label && !(a as any)._projectedFrom
+                    && shapes.has((a as Label).targetShape ?? (a as Label).linkedTo))
+                .map(a =>
+                {
+                    const projected = a.projected(projection);
+                    if(projected){ (projected as any)._projectedFrom = a }
+                    return projected;
+                })
+                .filter(Boolean) as Array<Label>;
     }
 
     /** Dimension lines linked to a Shape or collection, or measuring inside its bounds */
