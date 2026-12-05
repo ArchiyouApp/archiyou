@@ -180,6 +180,100 @@ function regroupedAnnotations(o:any, already:Array<any>):Array<any>
     });
 }
 
+//// DIMENSION ROWS ////
+
+/** The distance between rows of dimension lines on paper, and of the first row from the
+ *  drawing (mm), when the Annotator cannot be reached. See Annotator.DIMENSION_ROW_SPACING_MM. */
+export const DIMENSION_ROW_SPACING_MM = 7
+
+type Side = 'left' | 'right' | 'bottom' | 'top'
+
+/** The dimension lines of a drawing that run along one of its sides, in rows */
+export interface DimensionRows
+{
+    /** Per side, the rows from the drawing outwards; each row the dimension lines on one line */
+    sides: Record<Side, Array<Array<{ dim:any, coord:number }>>>
+    /** Every dimension line in a row: what a view frames by rows, not by where it is in the model */
+    stacked: Set<any>
+    /** The sides of the geometry, in model units (y up) */
+    edges: { minX:number, maxX:number, minY:number, maxY:number }
+}
+
+/** Sort the dimension lines outside a drawing into rows per side, as the drawing will be read:
+ *  the lines that lie on one line (a chain) are one row; rows go outwards in the order they
+ *  were made (their distance in the model), shorter ones first at the same distance.
+ *
+ *  Only straight dimensions along x or y that lie outside the geometry are in a row: one
+ *  across the drawing (an opening, dimensioned inside) stays where it was put.
+ *
+ *  @param geometryBox the line-work's box in SVG coordinates (y down)
+ */
+export function dimensionRows(annotations:Array<any>, geometryBox:{ minX:number, minY:number, maxX:number, maxY:number }):DimensionRows
+{
+    const edges = { minX: geometryBox.minX, maxX: geometryBox.maxX, minY: -geometryBox.maxY, maxY: -geometryBox.minY };
+    const tolerance = Math.max(edges.maxX - edges.minX, edges.maxY - edges.minY) * 1e-6 + 1e-9;
+    const found = (annotations ?? []).flatMap((dim:any) =>
+    {
+        if(dim?._type !== 'dimensionLine' || typeof dim._resolveOffsetComponents !== 'function'){ return [] }
+        const c = dim._resolveOffsetComponents();
+        const axis = Math.abs(c[0]) > 0.999 ? 'x' : Math.abs(c[1]) > 0.999 ? 'y' : null;
+        if(!axis){ return [] }
+        const sign = Math.sign(axis === 'x' ? c[0] : c[1]);
+        const at = dim._calculatePoint('start');
+        const end = dim._calculatePoint('end');
+        const coord = axis === 'x' ? at.x : at.y;
+        const edge = axis === 'x' ? (sign > 0 ? edges.maxX : edges.minX) : (sign > 0 ? edges.maxY : edges.minY);
+        const out = (coord - edge) * sign;
+        if(out < -tolerance){ return [] }  // across the drawing
+        const side:Side = axis === 'x' ? (sign > 0 ? 'right' : 'left') : (sign > 0 ? 'top' : 'bottom');
+        return [{ dim, side, coord, out, span: Math.hypot(end.x - at.x, end.y - at.y) }];
+    });
+
+    const sides = { left: [], right: [], bottom: [], top: [] } as DimensionRows['sides'];
+    (['left', 'right', 'bottom', 'top'] as Array<Side>).forEach(side =>
+    {
+        const onSide = found.filter(f => f.side === side);
+        // a row: the lines that lie on one line (to a hundredth of a model unit)
+        const key = (f:{ out:number }) => Math.round(f.out * 100);
+        const lines = [...new Set(onSide.map(key))].map(k => onSide.filter(f => key(f) === k));
+        sides[side] = lines
+            .sort((a, b) => a[0]!.out - b[0]!.out || Math.max(...a.map(f => f.span)) - Math.max(...b.map(f => f.span)))
+            .map(row => row.map(f => ({ dim: f.dim, coord: f.coord })));
+    });
+    return { sides, stacked: new Set(found.map(f => f.dim)), edges };
+}
+
+/** How many rows deep the dimensions go on the deepest side, for the room a view leaves */
+export function dimensionRowDepth(rows:DimensionRows):number
+{
+    return Math.max(0, ...Object.values(rows.sides).map(r => r.length));
+}
+
+/** The offsets that put each row of dimension lines `spacingMm` further from the drawing than
+ *  the one before it, on paper: the first `spacingMm` from the geometry. Keyed by dimension line,
+ *  in its own offset units, to be set while it is drawn (see annotationLayer's `offsets`). */
+export function stackedOffsets(rows:DimensionRows, unitsPerMm:number, spacingMm:number):Map<any, number>
+{
+    const offsets = new Map<any, number>();
+    const { edges } = rows;
+    (Object.entries(rows.sides) as Array<[Side, DimensionRows['sides'][Side]]>).forEach(([side, sideRows]) =>
+    {
+        const sign = (side === 'right' || side === 'top') ? 1 : -1;
+        const edge = side === 'left' ? edges.minX : side === 'right' ? edges.maxX : side === 'bottom' ? edges.minY : edges.maxY;
+        sideRows.forEach((row, i) =>
+        {
+            const want = edge + sign * (i + 1) * spacingMm * unitsPerMm;
+            row.forEach(({ dim, coord }) =>
+            {
+                const c = dim._resolveOffsetComponents();
+                const along = Math.abs((side === 'left' || side === 'right') ? c[0] : c[1]) || 1;
+                offsets.set(dim, (dim.offsetLength ?? 0) + (want - coord) * sign / along);
+            });
+        });
+    });
+    return offsets;
+}
+
 /** Draw annotations as one layer of a drawing.
  *
  *  Annotations draw THEMSELVES — they are core objects that already write SVG in the same
@@ -198,7 +292,7 @@ function regroupedAnnotations(o:any, already:Array<any>):Array<any>
  */
 export function annotationLayer(
     annotations:Array<any>,
-    options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat }):SVGLayer
+    options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat, offsets?:Map<any, number> }):SVGLayer
 {
     const elements:Array<string> = [];
     let box:{ minX:number, minY:number, maxX:number, maxY:number } | null = null;
@@ -206,12 +300,23 @@ export function annotationLayer(
 
     (annotations ?? []).forEach(a =>
     {
-        const elem = a?.toSVG?.({ drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm,
-                                  projector: to, format: options?.format });
+        // a dimension in a row is drawn at its row's offset, and keeps its own afterwards
+        const own = options?.offsets?.has(a) ? a.offsetLength : undefined;
+        if(own !== undefined){ a.offsetLength = options!.offsets!.get(a) }
+        let elem:any, bb:any;
+        try
+        {
+            elem = a?.toSVG?.({ drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm,
+                                projector: to, format: options?.format });
+            bb = (typeof elem === 'string' && elem.length) ? a.toShape?.()?.bbox?.() : null;
+        }
+        finally
+        {
+            if(own !== undefined){ a.offsetLength = own }
+        }
         if(typeof elem !== 'string' || elem.length === 0){ return }
         elements.push(elem);
 
-        const bb = a.toShape?.()?.bbox?.();
         const min = bb?.min?.(); const max = bb?.max?.();
         if(typeof min?.x !== 'number' || typeof max?.x !== 'number'){ return }
 

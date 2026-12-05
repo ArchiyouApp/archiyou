@@ -4,7 +4,7 @@ import { ShapeCollection } from '@archiyou/meshup'
 import { isKernelShapeOrCollection, kernelShapeToSVG } from '../modeler/typeguards'
 import type { AnyShapeOrCollection } from '../modeler/types'
 import { stripOuterSVGTags, getPreserveAspectRatio, convertValueFromToUnit } from './utils'
-import { collectAnnotations, annotationMarginMm } from '../annotator/annotationLayer'
+import { collectAnnotations, annotationMarginMm, dimensionRows, dimensionRowDepth, DIMENSION_ROW_SPACING_MM } from '../annotator/annotationLayer'
 import { drawableLayer, renderDrawingFromLayer, type SVGLayer } from '../exporters/SVGExporter'
 import { STYLER_DEFAULT_RULES, toStylerRuleEntries, drawnClassLists, unmatchedSelectors, unmatchedMessage, type Styler, type StylerRule, type StylerRuleEntry } from './styler/Styler'
 import { resolveScale, scaleLabel, AUTO_SCALES, type ResolvedScale } from './scale'
@@ -33,6 +33,8 @@ export class View extends Container
     _overflow:'clip'|'fit' = 'clip';
     /** Line weight on the page in mm. Default DRAWING_LINE_WIDTH_MM. */
     _lineWeightMm:number|undefined = undefined;
+    /** The dimension rows' spacing on the page (mm): undefined is the Annotator's, 0 none */
+    _dimSpacingMm:number|undefined = undefined;
     /** Extra CSS rules for this view's drawing — see css(). */
     _css:Record<string,string>|null = null;
     /** How classes are drawn in this view, on top of the styler's — see style(). */
@@ -129,7 +131,9 @@ export class View extends Container
         const geometry = this._drawingLayer();
         if(!geometry?.box){ return null }
 
-        return collectAnnotations(this._resolvedShapes).reduce((b:any, a:any) =>
+        // the dimensions in rows are framed by their rows on paper (see _dimRowsMm), not by where they are in the model
+        const stacked = this._dimRows()?.stacked;
+        return collectAnnotations(this._resolvedShapes).filter((a:any) => !stacked?.has(a)).reduce((b:any, a:any) =>
         {
             const bb = a?.toShape?.()?.bbox?.();
             const min = bb?.min?.(); const max = bb?.max?.();
@@ -140,6 +144,29 @@ export class View extends Container
                 maxX: Math.max(b.maxX, max.x), maxY: Math.max(b.maxY, -min.y),
             };
         }, { ...geometry.box });
+    }
+
+    /** The spacing of the dimension rows on the page (mm); 0 when they stay where they are */
+    _dimSpacing():number
+    {
+        if(this._dimSpacingMm !== undefined){ return this._dimSpacingMm }
+        const setting = (this._page?._docs?._archiyou as any)?.annotator?.DIMENSION_ROW_SPACING_MM;
+        return (typeof setting === 'number' && setting >= 0) ? setting : DIMENSION_ROW_SPACING_MM;
+    }
+
+    /** The dimension lines along the drawing's sides, in rows; null when they are not stacked */
+    _dimRows()
+    {
+        const geometry = this._drawingLayer();
+        if(!geometry?.box || !(this._dimSpacing() > 0)){ return null }
+        return dimensionRows(collectAnnotations(this._resolvedShapes), geometry.box);
+    }
+
+    /** The room the dimension rows take beyond the drawing on its deepest side (mm on the page) */
+    _dimRowsMm():number
+    {
+        const rows = this._dimRows();
+        return rows ? dimensionRowDepth(rows) * this._dimSpacing() : 0;
     }
 
     /** The scale this view is drawn at, for a `wMm` x `hMm` box on the page.
@@ -165,7 +192,7 @@ export class View extends Container
             wMm, hMm,
             // Room for what the annotations hang outside their own extents — a dimension's
             // value text, a label's leader and text box
-            marginMm: hasAnnotations ? annotationMarginMm(archiyou?.annotator, annotations) : 0,
+            marginMm: (hasAnnotations ? annotationMarginMm(archiyou?.annotator, annotations) : 0) + this._dimRowsMm(),
             modelUnits: archiyou?.modeler?.units?.(),
             unitSystem: this._page?._doc?.resolveUnitSystem(),
             input: this._scale,
@@ -181,7 +208,7 @@ export class View extends Container
                 + `fit — falling back to fitting the drawing (overflow:'fit').`);
             this._resolvedScale = resolveScale({
                 extents, wMm, hMm,
-                marginMm: hasAnnotations ? annotationMarginMm(archiyou?.annotator, annotations) : 0,
+                marginMm: (hasAnnotations ? annotationMarginMm(archiyou?.annotator, annotations) : 0) + this._dimRowsMm(),
                 modelUnits: archiyou?.modeler?.units?.(),
                 unitSystem: this._page?._doc?.resolveUnitSystem(),
                 input: 'fit',
@@ -222,6 +249,7 @@ export class View extends Container
         const svg = renderDrawingFromLayer(geometry, this._resolvedShapes, {
                         unitsPerMm: scale.unitsPerMm,
                         lineWidthMm: this._lineWeightMm,
+                        dimSpacingMm: this._dimSpacing(),
                         all: this._forceAll,
                         scoped: this._svgScope(),
                         css: this._scopedCss(),
@@ -232,7 +260,9 @@ export class View extends Container
                             unitSystem: this._page?._doc?.resolveUnitSystem(),
                             unit: 'mm',
                         },
-                        frame: scale.fitted
+                        // stacked dimensions sit at paper distances the scale was worked out
+                        // with: drawn at that scale, not stretched to the drawing's own extents
+                        frame: (scale.fitted && !((this._dimRows()?.stacked.size ?? 0) > 0))
                                 ? undefined
                                 : { mode: 'scale', unitsPerMm: scale.unitsPerMm, wMm, hMm,
                                     align: this._contentAlign ?? this.CONTENT_ALIGN_DEFAULT },
@@ -278,7 +308,7 @@ export class View extends Container
         const archiyou = this._page?._docs?._archiyou as any;
         const annotations = collectAnnotations(this._resolvedShapes);
         const marginMm = annotations.length
-                            ? annotationMarginMm(archiyou?.annotator, annotations) : 0;
+                            ? annotationMarginMm(archiyou?.annotator, annotations) + this._dimRowsMm() : 0;
         const bandMm = this._buildFurniture(wMm, hMm).bandMm;
 
         // A fixed ratio is a statement about real size, so the millimeters follow from it
@@ -512,6 +542,10 @@ export class View extends Container
         if(options.caption !== undefined){ this._viewCaption = options.caption }
         if(options.bar !== undefined){ this._viewBar = options.bar }
         if(options.lineWeight !== undefined){ this._lineWeightMm = options.lineWeight }
+        if(options.dimSpacing !== undefined)
+        {
+            this._dimSpacingMm = options.dimSpacing === false ? 0 : (parseFloat(String(options.dimSpacing)) || 0);
+        }
         if(options.overflow !== undefined){ this._overflow = options.overflow }
         if(options.css !== undefined){ this.css(options.css) }
         if(options.style !== undefined){ this.style(options.style) }

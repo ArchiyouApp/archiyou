@@ -46,7 +46,7 @@ import type * as meshup from '@archiyou/meshup'
 import type { ModelUnits } from '../modeler/types'
 import { detectExportFrame, drawnInPlane, isPlanFrame, planeTolerance, projectorFor, shapeBox,
     type ExportFrame, type ExportPlane } from '../modeler/utils'
-import { annotationLayer, annotationMarginMm, collectAnnotations } from '../annotator/annotationLayer'
+import { annotationLayer, annotationMarginMm, collectAnnotations, dimensionRows, stackedOffsets } from '../annotator/annotationLayer'
 import type { AnnotationFormat } from '../annotator/annotationLayer'
 import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
@@ -1044,6 +1044,9 @@ export interface RenderDrawingOptions
     unitsPerMm?: number
     /** Line weight on paper. Default DRAWING_LINE_WIDTH_MM. Only used with `unitsPerMm`. */
     lineWidthMm?: number
+    /** Put the dimension lines along each side in rows this far apart on paper (mm), see
+     *  dimensionRows(). Only used with `unitsPerMm`; 0 or unset leaves them where they are. */
+    dimSpacingMm?: number
     /** How the classes of the drawing are drawn (see the Styler). Default STYLER_EXPORT_RULES:
      *  the styler's defaults, with the colours of the model. */
     rules?: ReadonlyArray<StylerRuleEntry>
@@ -1114,7 +1117,12 @@ export function renderDrawingFromLayer(
     if (options?.annotations !== false)
     {
         drawn = collectAnnotations(o)
+        const spacing = options?.dimSpacingMm ?? 0
+        const offsets = (options?.unitsPerMm && spacing > 0 && geometry.box)
+            ? stackedOffsets(dimensionRows(drawn, geometry.box), options.unitsPerMm, spacing)
+            : undefined
         const annotations = annotationLayer(drawn, {
+            offsets,
             unitsPerMm: options?.unitsPerMm,
             drawingSize: size,
             // A dimension has to travel to the drawing's plane with the geometry it measures,

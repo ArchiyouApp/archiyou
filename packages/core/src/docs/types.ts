@@ -366,6 +366,10 @@ export interface ViewOptions
     bar?:boolean|BarOptions
     /** Line weight in millimeters ON THE PAGE. Default 0.25mm. */
     lineWeight?:number
+    /** The dimension lines along each side in rows this far apart on the page, the first this
+     *  far from the drawing: 7 (mm, the default: annotator.DIMENSION_ROW_SPACING_MM), '8mm',
+     *  or false to leave them at their offsets in the model */
+    dimSpacing?:number|string|false
     /** What to do when a requested scale does not fit the container:
      *   - 'clip' [default] honour the scale and show what fits (with a warning)
      *   - 'fit'  fall back to fitting the drawing */

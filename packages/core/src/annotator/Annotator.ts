@@ -43,6 +43,11 @@ export class Annotator
 
     /** Height of the value text (mm on the page) */
     DIMENSION_TEXT_SIZE_MM = DOC_DIMENSION_LINES_TEXT_HEIGHT;
+    /** In a document view, the dimension lines along each side of a drawing are put in rows this
+     *  far apart, the first this far from the drawing (mm on the page), whatever their offset in
+     *  the model: chains inside, overall dimensions outside. 0 leaves them where they are. A view
+     *  sets its own with `dimSpacing`. */
+    DIMENSION_ROW_SPACING_MM = 7;
     /** Width of an arrowhead, tip to tip (mm on the page) */
     DIMENSION_ARROW_SIZE_MM = DOC_DIMENSION_LINES_ARROW_SIZE;
     /** Line weight of the dimension line and its arrows (mm on the page) */
