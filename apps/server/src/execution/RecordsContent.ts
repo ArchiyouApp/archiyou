@@ -1,5 +1,5 @@
 /**
- * RecordsContent — the datasets a server-side run reads with calc.records().
+ * RecordsContent — the datasets a server-side run reads with $records().
  *
  * The worker is database-free, so it asks the API for them (GET /datasets/:keeper/:dataset),
  * without a token: a server-side run reads PUBLIC records only. Records shared with a keeper
@@ -24,7 +24,7 @@ export class RecordsContent
     {
         const ids = [...new Set(needs.filter(n => n.kind === 'records').map(n => n.id))];
         if (!ids.length) return { content: {}, problems: [] };
-        if (!apiUrl) return { content: {}, problems: ids.map(id => `calc.records('${id}'): this run was not told where the API is`) };
+        if (!apiUrl) return { content: {}, problems: ids.map(id => `$records('${id}'): this run was not told where the API is`) };
 
         const outcomes = await Promise.all(ids.map(id => this.one(id, apiUrl)));
         return {
@@ -41,7 +41,7 @@ export class RecordsContent
         {
             const [keeper, dataset] = id.split('/');
             const res = await this.fetcher(`${apiUrl.replace(/\/$/, '')}/datasets/${encodeURIComponent(keeper)}/${encodeURIComponent(dataset)}`);
-            if (!res.ok) return { problem: `calc.records('${id}'): the API answered ${res.status}` };
+            if (!res.ok) return { problem: `$records('${id}'): the API answered ${res.status}` };
             const body = await res.json() as { data?: { revision?: number } };
             const bytes = new TextEncoder().encode(JSON.stringify(body.data ?? { records: [] })).buffer as ArrayBuffer;
             const item: AyContentItem = { kind: 'records', id, bytes, version: `public-${body.data?.revision ?? 0}`, via: 'public' };
@@ -50,7 +50,7 @@ export class RecordsContent
         }
         catch (e)
         {
-            return { problem: `calc.records('${id}'): could not fetch the dataset (${(e as Error).message})` };
+            return { problem: `$records('${id}'): could not fetch the dataset (${(e as Error).message})` };
         }
     }
 }

@@ -32,7 +32,7 @@ const USAGE = `archiyou <command>
       --clash                 list parts that share volume (touching does not count)
       --check <inventory.json>  compare the parts with an inventory (counts, axes, floor, relations)
       --makedb <file.json>    a snapshot of the make database for make.db() (archiyou makedb)
-      --api <url>             the Archiyou server whose datasets calc.records() reads (or ARCHIYOU_API);
+      --api <url>             the Archiyou server whose datasets $records() reads (or ARCHIYOU_API);
                               with ARCHIYOU_TOKEN as that signed-in user, else the public records
       --publish <name>[:private|keeper|public]   publish the run as a record through the script's
                               record fulfillment <name>: its param values and tables, as the user of

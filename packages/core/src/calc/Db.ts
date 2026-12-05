@@ -1,7 +1,7 @@
 /** Convert AY scene to a database with tables/dataframes and basic analytics and IO */
 
 import { ArchiyouModules } from '../types';
-import { Table } from './Table';
+import { Table, cellText } from './Table';
 
 export class Db
 {
@@ -143,7 +143,11 @@ export class Db
         return Object.keys(this._tables).reduce((data, tableName) => {
             if (!only || only.includes(tableName))
             {
-                data[tableName] = this._tables[tableName].toData();
+                // a cell with data of its own (a list, a record's tables) leaves as text
+                const rows = this._tables[tableName].toData() as Array<Record<string, any>>;
+                data[tableName] = rows.some(row => Object.values(row ?? {}).some(v => v && typeof v === 'object'))
+                    ? rows.map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, cellText(v)])))
+                    : rows;
             }
             return data;
         }, {} as Record<string, Object>);

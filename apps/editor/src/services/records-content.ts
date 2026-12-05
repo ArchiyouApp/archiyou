@@ -1,5 +1,5 @@
 /**
- * records-content — the datasets a run reads with calc.records().
+ * records-content — the datasets a run reads with $records().
  *
  * The server keeps them (apps/server: services/RecordStore.ts, GET /datasets/:keeper/:dataset);
  * the browser fetches the one a script names before its run, as it fetches the make database.
@@ -43,7 +43,7 @@ export async function resolveRecords(needs: AyContentNeed[]): Promise<{ content:
       const [keeper, dataset] = id.split('/');
       const res = await fetch(`${API_BASE}/datasets/${encodeURIComponent(keeper)}/${encodeURIComponent(dataset)}`,
         { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-      if (!res.ok) return { problem: `calc.records('${id}'): the server answered ${res.status}` };
+      if (!res.ok) return { problem: `$records('${id}'): the server answered ${res.status}` };
       const body = await res.json() as { data?: { revision?: number } };
       const bytes = new TextEncoder().encode(JSON.stringify(body.data ?? { records: [] })).buffer as ArrayBuffer;
       const item: AyContentItem = { kind: 'records', id, bytes, version: `${token ? 'user' : 'anonymous'}-${body.data?.revision ?? 0}`, via: 'public' };
@@ -52,7 +52,7 @@ export async function resolveRecords(needs: AyContentNeed[]): Promise<{ content:
     }
     catch (e)
     {
-      return { problem: `calc.records('${id}'): could not fetch the dataset (${(e as Error).message})` };
+      return { problem: `$records('${id}'): could not fetch the dataset (${(e as Error).message})` };
     }
   }));
   return {

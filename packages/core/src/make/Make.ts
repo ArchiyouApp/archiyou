@@ -22,7 +22,7 @@ import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
 import { PartManager, MakeTables, isPartManager, isPartEntry, COMPONENT_UNITS, referenceMeasures, alongOf, type PartsOptions, type PartPer, type ComponentData, type ComponentUnit } from './parts';
-import { Pricing, applySettings, settingsOfDb, type MakeSettings, type SettingsInput } from './pricing';
+import { Pricing, applySettings, settingsOfDb, type MakeSettings, type PricingLayer, type SettingsInput } from './pricing';
 import { ContentNeededError, contentKey } from '../modules/sdkTypes';
 import type { BinPacker, CuttingNode, Instance, Part } from '@archiyou/gdrr2bp-wasm';
 import type { Packer3D } from '@archiyou/pack3d-wasm';
@@ -2742,8 +2742,8 @@ export class Make
      *      make.settings()                                      // what holds now
      *      make.settings({ rate: 45, margins: { labor: 15 } })  // this run's own; the rest stays
      *
-     *  A builder's own (their rate, times, prices) are laid over these per pricing:
-     *  make.pricing().with(...).
+     *  A builder's own (their rate, speed, prices) are laid over these per pricing:
+     *  make.pricing($records('archiyou/builders/vera')).
      *  @returns the settings that hold now
      */
     settings(input?: SettingsInput): MakeSettings
@@ -2759,19 +2759,30 @@ export class Make
     }
 
     /**
-     *  How parts are priced: the make database's prices and norm times with make.settings(); and
-     *  laid over them with with(), a builder's own rate, times and prices. See make/pricing/Pricing.ts.
+     *  How parts are priced: the make database's prices and norm times with make.settings(), and
+     *  over them the layers given, in order (the last one wins). A layer is a builder's published
+     *  prices, a record of $records(), or an object of your own. See make/pricing/Pricing.ts.
      *
-     *      house.prices(make.pricing())
-     *      house.by('group').offer(make.pricing().with({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } } }))
+     *      make.pricing()                                      // the make database's
+     *      make.pricing($records('archiyou/builders/vera'))    // with Vera's rate, speed and prices over it
+     *      make.pricing({ label: 'what if', settings: { rate: 52 }, phases: { assembly: 1.2 }, operations: { install_wall: { time: 1800 } } })
+     *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')))
+     *
+     *  An object has `settings` (as make.settings() takes them), `phases` (time against the norm
+     *  per phase, a factor), `operations` and `products` (by id, the columns it changes) and a
+     *  `label` (the source its numbers show). A record holds them as its tables of these names;
+     *  what the make database no longer has in it is left out with a warning (make.check()).
+     *
+     *  @param layers - records of $records() (a row, or the Table of one), or objects
      */
-    pricing(): Pricing
+    pricing(...layers: Array<PricingLayer>): Pricing
     {
         const db = this.db();
         const base = settingsOfDb(db);
         const own = this._settings.reduce((acc, input) => applySettings(acc.settings, acc.sources, input, 'settings', 'make.settings()'), base);
-        const records = (dataset: string, table: string) => ((this.archiyou as any)?.calc?.records(dataset, { table })?.toData() ?? []) as Array<Record<string, unknown>>;
-        return new Pricing(MakeTables.of(db), own.settings, own.sources, [], records);
+        // a record is read as often as it is priced with: what it says is said once
+        const warn = (message: string) => this._issues.some(i => i.message === message) ? undefined : this._issue({ level: 'warning', where: 'make.pricing()', name: '', message });
+        return layers.reduce((pricing, layer) => pricing._with(layer, warn), new Pricing(MakeTables.of(db), own.settings, own.sources));
     }
 
     /**

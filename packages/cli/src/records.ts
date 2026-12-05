@@ -1,5 +1,5 @@
 /**
- *  Records: the datasets a script reads with calc.records(), and `run --publish`.
+ *  Records: the datasets a script reads with $records(), and `run --publish`.
  *
  *  A run never writes and never fetches: the datasets it reads are given to it as content,
  *  fetched here from an Archiyou server (--api, or ARCHIYOU_API), as the editor and the server's

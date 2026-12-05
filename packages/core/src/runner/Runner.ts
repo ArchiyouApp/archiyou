@@ -74,6 +74,7 @@ import { ParamManager } from '../execution/ParamManager';
 import { loadBinPackerModule, loadPack3dModule, type Make } from '../make/Make';
 import type { Handle } from '../interaction/Handle';
 import type { ShapeCollection } from '@archiyou/meshup';
+import type { Table } from '../calc/Table';
 import * as meshup from '@archiyou/meshup';
 
 /**
@@ -178,6 +179,25 @@ export interface ScriptGlobals
      *  @param opts Import options, such as scaling and centring
      */
     $import(url: string, opts?: Record<string, any>): ShapeCollection;
+    /** Read records: what signed-in visitors of a configurator published with its "Publish"
+     *  button (a fulfillment of the type Record), as a Table with one row per record.
+     *
+     *  Each row has who published it (`owner`), what it is about (`key`), when (`created`), with
+     *  which script version (`version`), who may read it (`visibility`), the param values they
+     *  set in a column each, and `tables`: the tables the script made of them, by name, as rows.
+     *
+     *  The path narrows it: `'<author>/<dataset>'` gives every record you may read,
+     *  `'<author>/<dataset>/<owner>'` that owner's, and `'<author>/<dataset>/<owner>/<key>'`
+     *  their record for one key. Write the path out as text: it is fetched before the run.
+     *
+     *      builders = $records('archiyou/builders')            // every builder who published, one row each
+     *      vera = $records('archiyou/builders/vera')           // only Vera's
+     *      print(vera.toData()[0].tables.settings)             // her table 'settings', as rows
+     *      house.by('group').offer(make.pricing(vera))         // her prices over the make database's
+     *
+     *  @param path `'archiyou/builders'`, `'archiyou/builders/vera'`
+     */
+    $records(path: string): Table;
 
     //// HELPERS ////
 
@@ -687,6 +707,10 @@ export class Runner
             }
             return this._moduleRegistry.resolve(name.trim());
         };
+
+        // Records of a dataset, read by path (see Calc._records). The dataset was fetched before
+        // the run: the content scan finds every $records('…') written out in the code.
+        state.$records = (path:string) => state._archiyou.calc._records(path);
 
         // Shortcut to create a new interaction Handle.
         // Use .start(target) for initial placement, .at(target) for every-run push.

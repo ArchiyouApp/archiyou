@@ -18,6 +18,16 @@ import { cellStyleOf } from './style';
 
 import writeXlsxFile from 'write-excel-file/universal' // see: https://www.npmjs.com/package/write-excel-file
 
+/** A cell as it leaves the run (print, HTML, Excel, JSON, the data panel): a list or plain
+ *  object becomes text, its own toString when it has one (a record's tables: their names),
+ *  else its JSON. Other values stay as they are. */
+export function cellText(v:any):any
+{
+    if(!v || typeof v !== 'object'){ return v; }
+    if(Object.prototype.hasOwnProperty.call(v, 'toString')){ return String(v); }
+    try { return JSON.stringify(v); } catch { return String(v); }
+}
+
 export class Table
 {
     //// SETTINGS ////
@@ -64,7 +74,7 @@ export class Table
         }
         else {
             // Left without rows, the table would fail later in some unrelated method
-            throw new Error(`Table: Can't create table. Unknown data format. Please supply [{ col1:v1, col2:v2 }, ...] or [[r1v1,r1v2],...] with strings, numbers or booleans as values`);
+            throw new Error(`Table: Can't create table. Unknown data format. Please supply [{ col1:v1, col2:v2 }, ...] or [[r1v1,r1v2],...] with strings, numbers, booleans (or lists and plain objects) as values`);
         }
     
     }
@@ -82,7 +92,7 @@ export class Table
         const cols = this.columns();
         if(cols.length === 0){ return `${this._name ? this._name + ': ' : ''}(empty table)`; }
 
-        const fmt = (v:any) => (v === null || v === undefined) ? '' : String(v);
+        const fmt = (v:any) => (v === null || v === undefined) ? '' : String(cellText(v));
         const bodyRows = this._dataRows.map(row => cols.map(c => fmt(row[c])));
         const footerRows = this.computeFooterRows().map(f => cols.map(c => fmt(f.values[c])));
 
@@ -628,7 +638,7 @@ export class Table
     {
         if(this._html !== null){ return this._html; }
 
-        const escape = (v:any) => String(v === null || v === undefined ? '' : v)
+        const escape = (v:any) => String(v === null || v === undefined ? '' : cellText(v))
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const cols = this.columns();
         const head = cols.map(c => `<th>${escape(c)}</th>`).join('');
@@ -671,7 +681,7 @@ export class Table
         // header row: bold unless the style says otherwise
         const headerRow = cols.map( colName => ({ value: colName, ...excelCellProps({ bold: true, ...(this._style?.header ?? {}) }) }) );
         const dataRows = this._dataRows.map( (row, rowIndex) => 
-            cols.map( colName => ({ value: row[colName], ...excelCellProps(this.cellStyle(rowIndex, colName)) }) ) // no type, automatic detection
+            cols.map( colName => ({ value: cellText(row[colName]), ...excelCellProps(this.cellStyle(rowIndex, colName)) }) ) // no type, automatic detection
         );
         // column widths in Excel character units (about 7px each)
         const columns = this._style?.columns

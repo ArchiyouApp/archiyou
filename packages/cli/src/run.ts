@@ -70,7 +70,7 @@ interface RunOptions
     modules: Array<string>;  // directories with script modules, for $module()
     makedb?: string;         // a snapshot of the make database (makedb-<version>.json), for make.db()
     components?: Array<string>; // folders whose .js files are the components $component('./name') finds
-    api?: string;            // the Archiyou server: the datasets of calc.records(), and --publish
+    api?: string;            // the Archiyou server: the datasets of $records(), and --publish
     publish?: PublishSpec;   // publish the run as a record through this record fulfillment
     verbose: boolean;
 }
@@ -299,7 +299,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     }));
     // The public Google Sheets the script reads, as the server does: those its code names before
     // the run, and when it still stops for one (named some other way), that one and the run again
-    // and the datasets of calc.records(), from the server given with --api
+    // and the datasets of $records(), from the server given with --api
     const ids = (needs: Array<any>, kind: string) => needs.filter((n: any) => n.kind === kind).map((n: any) => n.id as string);
     const named = core.scanContentNeeds(o.code);
     let content = { ...await publicSheets(ids(named, 'google-sheet')), ...await recordsContent(o.api, ids(named, 'records')), ...makeDbContent(o.makedb) };
@@ -324,7 +324,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         if (dataset)
         {
             const why = o.api ? `the server ${o.api} did not give it` : 'give the server it is on with --api <url> (or ARCHIYOU_API)';
-            return { ...base, ok: false, units: 'mm', error: { message: `calc.records('${dataset.id}'): ${why}`, excerpt: [] } };
+            return { ...base, ok: false, units: 'mm', error: { message: `$records('${dataset.id}'): ${why}`, excerpt: [] } };
         }
         return { ...base, ok: false, units: 'mm', error: { line: e.lineStart, message: errorMessage(e.message), excerpt: excerpt(o.code, e.lineStart) } };
     }

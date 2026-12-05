@@ -616,7 +616,7 @@ export class PartManager
      *  numbers came from. By `pricing`, default the run's: the make database and make.settings().
      *
      *      house.prices()
-     *      house.by('group').prices(make.pricing().with({ label: 'vera', settings: { rate: 52 } }))
+     *      house.by('group').prices(make.pricing({ label: 'what if', settings: { rate: 52 } }))
      */
     prices(pricing?: Pricing): Table
     {
@@ -635,7 +635,7 @@ export class PartManager
      *  margins on them, the surcharges on that subtotal, VAT on the whole.
      *
      *      house.cost().total                       // incl. VAT
-     *      house.cost(make.pricing().with(builder)).excl_vat
+     *      house.cost(make.pricing($records('archiyou/builders/vera'))).excl_vat
      */
     cost(pricing?: Pricing): PartCosts
     {
@@ -649,7 +649,7 @@ export class PartManager
      *  Without by() one line for all.
      *
      *      house.by('group').offer()                // walls, roof, floors, ...
-     *      house.by('group').offer(make.pricing().with(vera))
+     *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')))
      */
     offer(pricing?: Pricing): Table
     {

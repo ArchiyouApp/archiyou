@@ -293,7 +293,7 @@ describe('prices of parts', () =>
     it('lays a builder\'s own over the defaults, and says which numbers are theirs', async () =>
     {
         const { result, scope } = await run(WALL + `
-            vera = make.pricing().with({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } }, products: [{ product: 'sls-38x140', price: 3 }] });
+            vera = make.pricing({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } }, products: [{ product: 'sls-38x140', price: 3 }] });
             house = make.parts();
             P = house.prices(vera).toData(); C = house.cost(vera); D = house.cost();
         `)
@@ -486,31 +486,45 @@ describe('a builder\'s record', () =>
 {
     const dataset = { revision: 1, records: [
         { owner: 'vera', key: '', rev: 1, version: '1.0.0', visibility: 'public', created: '2026-12-03T10:00:00Z', values: {},
-            data: { settings: [{ setting: 'rate', value: 52 }, { setting: 'margins.labor', value: 15 }], operations: [{ operation: 'install_wall', phase: 'installation', time: 1800 }] } },
+            data: {
+                // a blank row (the configurator's placeholder), and a setting the make database no longer has
+                settings: [{ setting: 'rate', value: 52 }, { setting: 'margins.labor', value: 15 }, { setting: '', value: '' }, { setting: 'margins.old', value: 3 }],
+                phases: [{ phase: 'assembly', factor: 1.5 }, { phase: 'installation', factor: 1 }, { phase: 'demolition', factor: 2 }],
+                operations: [{ operation: 'install_wall', time: 1800 }, { operation: 'gone_op', time: 5 }, { operation: '', time: '' }],
+            } },
         { owner: 'otto', key: '', rev: 1, version: '1.0.0', visibility: 'public', created: '2026-12-03T11:00:00Z', values: {},
             data: { settings: [{ setting: 'rate', value: 45 }] } },
     ] }
     const records = { 'records:maker/builders': { kind: 'records', id: 'maker/builders', bytes: new TextEncoder().encode(JSON.stringify(dataset)).buffer, version: '1', via: 'public' } }
 
-    it('is laid over the pricing by whose it is, and its numbers say so', async () =>
+    it('is a layer of the pricing, by its path or as a row, and its numbers say whose they are', async () =>
     {
         const r = await new Runner().load()
         const result: any = await r.execute({ script: { code: WALL + `
             house = make.parts();
-            vera = make.pricing().with('maker/builders', { owner: 'vera' });
+            VERA = $records('maker/builders/vera');
+            vera = make.pricing(VERA);
             S = vera.settings(); SOURCE = vera.sourceOf('margins.labor'); C = house.cost(vera);
-            try { make.pricing().with('maker/builders') } catch(e) { WHOSE = e.message }
-            try { make.pricing().with('maker/builders', { owner: 'ann' }) } catch(e) { NONE = e.message }
+            OTTO = make.pricing($records('maker/builders').toData()[1]).settings().rate;
+            OVER = make.pricing(VERA, { settings: { rate: 60 } }).settings().rate;
+            WARN = make.check().map(i => i.message);
+            try { make.pricing($records('maker/builders')) } catch(e) { MANY = e.message }
+            try { make.pricing({ operations: { gone_op: { time: 5 } } }) } catch(e) { STRICT = e.message }
         ` }, content: { 'make-db:latest': item(snapshot()), ...records }, outputs: [] } as any)
         const scope: any = r.getScope('default')
         expect(result.errors ?? []).toEqual([])
         expect([scope.S.rate, scope.S.margins.labor, scope.S.margins.material, scope.SOURCE]).toEqual([52, 15, 10, 'vera'])
-        // install_wall 1800 s instead of 9000
-        const HOURS_VERA = (4 * 90 + 2 * 60 + 1.44 * 120 + 4.8 * 30 + 1800) / 3600 * 1.5
+        // install_wall 1800 s instead of 9000; position and fasten (assembly) half as long again
+        const HOURS_VERA = (4 * 90 + (2 * 60 + 1.44 * 120) * 1.5 + 4.8 * 30 + 1800) / 3600 * 1.5
         expect(close(scope.C.hours)).toBe(close(HOURS_VERA))
         expect(close(scope.C.labor)).toBe(close(HOURS_VERA * 52))
-        expect(scope.WHOSE).toContain('whose? It has records of vera, otto')
-        expect(scope.NONE).toContain('ann published nothing in it')
+        expect([scope.OTTO, scope.OVER]).toEqual([45, 60])
+        // what the make database no longer has is left out, once, and said
+        const said = scope.WARN.filter((m: string) => m.startsWith("vera's record"))
+        expect(said).toHaveLength(3)
+        expect(said.join('\n')).toMatch(/margins\.old[\s\S]*'demolition' is no phase[\s\S]*'gone_op' is no operation/)
+        expect(scope.MANY).toContain('this one has 2 rows')
+        expect(scope.STRICT).toContain("'gone_op' is no operation of make database")
     })
 })
 

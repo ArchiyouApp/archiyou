@@ -301,7 +301,7 @@ class ClientSecretManager
   {
     const unique = [...new Map(needs.filter((n) => n.kind === 'google-sheet').map((n) => [n.id, n])).values()];
     // the snapshot of the product sheet (make.db()) comes from this app's own server, not Google
-    // and so do the datasets of records (calc.records()): the server gives this reader's view
+    // and so do the datasets of records ($records()): the server gives this reader's view
     const [outcomes, db, records] = await Promise.all([
       Promise.all(unique.map((need) => this._resolveSheet(need, trust))), resolveMakeDb(needs), resolveRecords(needs)]);
     const content = { ...Object.fromEntries(outcomes.flatMap((o) => (o.item ? [[`google-sheet:${o.item.id}`, o.item]] : []))), ...db.content, ...records.content };

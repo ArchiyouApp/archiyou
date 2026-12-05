@@ -376,7 +376,7 @@ export type SignalRow = typeof signals.$inferSelect;
  * one with the highest `rev`. Nothing is overwritten: publishing again adds a revision, and
  * withdrawing adds one that says `withdrawn`. `visibility` (core's RECORD_VISIBILITIES) is the
  * owner's choice of who reads it. `seq` orders all records, so a dataset's revision is its
- * highest `seq`. Read by runs through calc.records() (GET /datasets/:keeper/:dataset).
+ * highest `seq`. Read by runs through $records() (GET /datasets/:keeper/:dataset).
  */
 export const records = pgTable('records', {
   id: text('id').primaryKey(),

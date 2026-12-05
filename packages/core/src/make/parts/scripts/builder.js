@@ -3,11 +3,12 @@
 // phase against the norm times of the make database. They publish them as a record in the
 // dataset '<author>/builders', one per builder; an offer prices with them:
 //
-//     make.pricing().with('archiyou/builders', { owner: 'vera' })
+//     make.pricing(vera)     with vera = $records(...) of the path archiyou/builders/vera
 //
 // Published with a fulfillment of the type Record (dataset 'builders', no key), its outputs the
-// tables `settings` and `operations`. What is left at the default is not in the record: the
-// make database's (make.settings()) then holds.
+// tables `settings` and `phases`. A setting left at the default is not in the record: the make
+// database's (make.settings()) then holds, also when it changes later. The speed is a factor
+// per phase, so it stays relative to the norm times when those change.
 //
 // The builder sees what their numbers make of a reference element: a timber frame wall (the
 // timberwall component, its esb preset) as it was published.
@@ -17,7 +18,6 @@ units('mm');
 //// THE DEFAULTS ////
 
 defaults = make.settings();
-db = make.db();
 PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing'];
 
 //// PARAMS ////
@@ -50,18 +50,17 @@ settingsRows = [
     ...Object.entries(own.surcharges).map(([k, v]) => [`surcharges.${k}`, v, defaults.surcharges[k]]),
 ].filter(([, v, d]) => v !== d).map(([setting, value]) => ({ setting, value }));
 
-speed = { onsite: $TIME_ONSITE / 100, preparation: $TIME_PREPARATION / 100, assembly: $TIME_ASSEMBLY / 100, installation: $TIME_INSTALLATION / 100, finishing: $TIME_FINISHING / 100 };
-operationRows = db.table('operations')
-    .filter(op => speed[op.phase] !== undefined && speed[op.phase] !== 1)
-    .map(op => ({ operation: op.name, phase: op.phase, time: Math.round(Number(op['time (seconds)']) * speed[op.phase]) }));
+// the time against the norm per phase, as a factor: every phase, so the table is never empty
+speed = { onsite: $TIME_ONSITE, preparation: $TIME_PREPARATION, assembly: $TIME_ASSEMBLY, installation: $TIME_INSTALLATION, finishing: $TIME_FINISHING };
+phaseRows = PHASES.map(phase => ({ phase, factor: speed[phase] / 100 }));
 
 calc.table('settings', settingsRows.length ? settingsRows : [{ setting: '', value: '' }]);
-calc.table('operations', operationRows.length ? operationRows : [{ operation: '', phase: '', time: '' }]);
+calc.table('phases', phaseRows);
 
 //// WHAT THAT MAKES OF A REFERENCE WALL ////
 
 wall = $component('timberwall').preset('esb').parts();
-mine = make.pricing().with({ label: 'you', settings: { rate: own.rate, margins: own.margins, surcharges: own.surcharges }, operations: operationRows });
+mine = make.pricing({ label: 'you', settings: { rate: own.rate, margins: own.margins, surcharges: own.surcharges }, phases: phaseRows });
 area = wall.info().measures.area;
 round = (v, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
 norm = wall.cost();

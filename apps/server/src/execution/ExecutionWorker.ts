@@ -100,7 +100,7 @@ export class ExecutionWorker
     /** The Google Sheets runs read, kept in memory as long as the Runner. */
     private sheets = new SheetContent(config.execution.contentTtlMs,
         { fetchTimeoutMs: Math.min(15_000, config.execution.timeoutMs / 2) });
-    /** The datasets runs read with calc.records(): the public records, asked from the API. */
+    /** The datasets runs read with $records(): the public records, asked from the API. */
     private records = new RecordsContent(config.execution.contentTtlMs);
 
     private healthCheckInterval: NodeJS.Timeout | null = null;
@@ -282,7 +282,7 @@ export class ExecutionWorker
         const named = await this.sheets.resolve(needs);
         // the snapshot of the product sheet the code reckons with (make.db()), kept on this server
         const db = makeDbStore.resolve(needs);
-        // and the datasets it reads (calc.records()): their public records, from the API
+        // and the datasets it reads ($records()): their public records, from the API
         const apiUrl = request.componentLibraryUrl;
         const sets = await this.records.resolve(needs, apiUrl);
         let content = { ...(request.content ?? {}), ...named.content, ...db.content, ...sets.content };
