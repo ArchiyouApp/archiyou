@@ -274,6 +274,113 @@ export function stackedOffsets(rows:DimensionRows, unitsPerMm:number, spacingMm:
     return offsets;
 }
 
+/** Where a dimension's value goes when the drawing places it, in the model's plane (y up) */
+export interface DimensionLabelPlacement
+{
+    /** The middle of the value text */
+    at:{ x:number, y:number }
+    /** Where its leader starts: the middle of the line, or the end the value was moved past */
+    from:{ x:number, y:number }
+}
+
+/** Run `fn` with the dimension line at its row's offset, if it has one, and put it back after */
+function atOffset<T>(dim:any, offsets:Map<any, number>|undefined, fn:() => T):T
+{
+    const own = offsets?.has(dim) ? dim.offsetLength : undefined;
+    if(own !== undefined){ dim.offsetLength = offsets!.get(dim) }
+    try { return fn() }
+    finally { if(own !== undefined){ dim.offsetLength = own } }
+}
+
+/** Where the values of short dimensions go when they would land on each other.
+ *
+ *  A dimension shorter than its value writes it beside the line, on a leader from its middle
+ *  (see DimensionLine.toSVG). Each does that on its own, so two short ones next to each other
+ *  in a chain (a double top plate: 38 and 38) put their values in the same place. Laid out
+ *  per row instead, as a draughtsman would:
+ *
+ *    1. a crowded short dimension at the end of its row writes its value past that end, in
+ *       line, where nothing else is: `→|38|← 38`;
+ *    2. the other values beside the row are moved apart along it, as little as they can be,
+ *       each on a leader from the middle of its own line.
+ *
+ *  Only the dimensions whose value moved get a placement; the rest are drawn as they were.
+ *  In the model's plane, so for drawings without a projector.
+ */
+export function rowLabelPlacements(rows:DimensionRows, unitsPerMm:number,
+    offsets?:Map<any, number>, format?:AnnotationFormat):Map<any, DimensionLabelPlacement>
+{
+    const placements = new Map<any, DimensionLabelPlacement>();
+    (Object.entries(rows.sides) as Array<[Side, DimensionRows['sides'][Side]]>).forEach(([side, sideRows]) =>
+    {
+        const vertical = side === 'left' || side === 'right'; // the row runs along y
+        const outward = (side === 'right' || side === 'top') ? 1 : -1;
+        const point = (along:number, across:number) => vertical ? { x: across, y: along } : { x: along, y: across };
+
+        sideRows.forEach(row =>
+        {
+            const items = row.map(({ dim }) => atOffset(dim, offsets, () =>
+            {
+                if(typeof dim._labelMetrics !== 'function'){ return null }
+                const s = dim._calculatePoint('start'); const e = dim._calculatePoint('end');
+                const [a, b] = vertical ? [s.y, e.y] : [s.x, e.x];
+                return { dim, lo: Math.min(a, b), hi: Math.max(a, b), mid: (a + b) / 2,
+                         line: vertical ? s.x : s.y, ...dim._labelMetrics(unitsPerMm, format) as { width:number, fontSize:number, small:boolean } };
+            })).filter(Boolean).sort((p, q) => p!.lo - q!.lo) as Array<RowItem>;
+            if(items.length < 2){ return }
+
+            const gap = items[0]!.fontSize * 0.25;
+            const short = items.filter(i => i.small).sort((p, q) => p.mid - q.mid);
+            const crowded = clusters(short.map(i => ({ members: [i], want: [i.mid], size: i.width })), gap)
+                .filter(c => c.members.length > 1).flatMap(c => c.members);
+            if(!crowded.length){ return }
+
+            // 1. past the end of the row
+            const first = items[0]!; const last = items[items.length - 1]!;
+            const pastEnd = [first, last].filter((i, n) => crowded.includes(i) && (n === 0 || i !== first));
+            pastEnd.forEach(i =>
+            {
+                const dir = (i === first) ? -1 : 1;
+                const end = (i === first) ? i.lo : i.hi;
+                placements.set(i.dim, { at: point(end + dir * (2 * gap + i.width / 2), i.line), from: point(end, i.line) });
+            });
+
+            // 2. apart along the row, beside it
+            const beside = short.filter(i => !pastEnd.includes(i));
+            clusters(beside.map(i => ({ members: [i], want: [i.mid], size: i.width })), gap).forEach(c =>
+            {
+                const start = c.want.reduce((t, w) => t + w, 0) / c.want.length - c.size / 2;
+                c.members.reduce((at, i) =>
+                {
+                    const center = at + i.width / 2;
+                    if(Math.abs(center - i.mid) > gap * 1e-3)
+                    {
+                        const across = i.line + outward * i.fontSize * i.dim._setting('DIMENSION_LEADER_LENGTH_FACTOR');
+                        placements.set(i.dim, { at: point(center, across), from: point(i.mid, i.line) });
+                    }
+                    return at + i.width + gap;
+                }, start);
+            });
+        });
+    });
+    return placements;
+}
+
+type RowItem = { dim:any, lo:number, hi:number, mid:number, line:number, width:number, fontSize:number, small:boolean }
+type Cluster = { members:Array<RowItem>, want:Array<number>, size:number }
+
+/** Values side by side along a line, merged where they would overlap: each cluster is centred
+ *  on the middle of what its values want, and merging goes on until no two clusters touch. */
+function clusters(list:Array<Cluster>, gap:number):Array<Cluster>
+{
+    const start = (c:Cluster) => c.want.reduce((t, w) => t + w, 0) / c.want.length - c.size / 2;
+    const touch = list.findIndex((c, n) => n < list.length - 1 && start(c) + c.size + gap > start(list[n + 1]!));
+    if(touch < 0){ return list }
+    const [a, b] = [list[touch]!, list[touch + 1]!];
+    const merged = { members: [...a.members, ...b.members], want: [...a.want, ...b.want], size: a.size + gap + b.size };
+    return clusters([...list.slice(0, touch), merged, ...list.slice(touch + 2)], gap);
+}
+
 /** Draw annotations as one layer of a drawing.
  *
  *  Annotations draw THEMSELVES — they are core objects that already write SVG in the same
@@ -292,7 +399,8 @@ export function stackedOffsets(rows:DimensionRows, unitsPerMm:number, spacingMm:
  */
 export function annotationLayer(
     annotations:Array<any>,
-    options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat, offsets?:Map<any, number> }):SVGLayer
+    options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat,
+               offsets?:Map<any, number>, labels?:Map<any, DimensionLabelPlacement> }):SVGLayer
 {
     const elements:Array<string> = [];
     let box:{ minX:number, minY:number, maxX:number, maxY:number } | null = null;
@@ -301,19 +409,12 @@ export function annotationLayer(
     (annotations ?? []).forEach(a =>
     {
         // a dimension in a row is drawn at its row's offset, and keeps its own afterwards
-        const own = options?.offsets?.has(a) ? a.offsetLength : undefined;
-        if(own !== undefined){ a.offsetLength = options!.offsets!.get(a) }
-        let elem:any, bb:any;
-        try
+        const [elem, bb] = atOffset(a, options?.offsets, () =>
         {
-            elem = a?.toSVG?.({ drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm,
-                                projector: to, format: options?.format });
-            bb = (typeof elem === 'string' && elem.length) ? a.toShape?.()?.bbox?.() : null;
-        }
-        finally
-        {
-            if(own !== undefined){ a.offsetLength = own }
-        }
+            const svg = a?.toSVG?.({ drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm,
+                                     projector: to, format: options?.format, label: options?.labels?.get(a) });
+            return [svg, (typeof svg === 'string' && svg.length) ? a.toShape?.()?.bbox?.() : null] as [any, any];
+        });
         if(typeof elem !== 'string' || elem.length === 0){ return }
         elements.push(elem);
 

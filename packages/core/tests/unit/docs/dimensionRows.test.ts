@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { Modeler } from '../../../src/modeler/Modeler'
 import { Annotator } from '../../../src/annotator/Annotator'
 import { Docs } from '../../../src/docs/Docs'
-import { dimensionRows, dimensionRowDepth, stackedOffsets } from '../../../src/annotator/annotationLayer'
+import { dimensionRows, dimensionRowDepth, stackedOffsets, rowLabelPlacements } from '../../../src/annotator/annotationLayer'
 import type { ArchiyouModules } from '../../../src/types'
 
 async function setup()
@@ -64,6 +64,32 @@ describe('dimension rows', () =>
         expect(Math.round(lineAt(d.height).x)).toBe(3175)
         // the dimension lines themselves keep their own offsets
         expect([d.chain[0]!.offsetLength, d.width.offsetLength]).toEqual([100, 600])
+    })
+
+    it('keeps the values of short dimensions side by side apart: past the end of the row, or moved along it', async () =>
+    {
+        const { annotator } = await setup()
+        // a chain up the left side: a stud, then two 38 mm plates on top (too short for their values at 1:25)
+        const up = (a:number, b:number) => annotator.dimensionLine([0, a, 0], [0, b, 0], { offset: 100, offsetVec: [-1, 0, 0] })
+        const top = [up(0, 2586), up(2586, 2624), up(2624, 2662)]
+        const placed = rowLabelPlacements(dimensionRows(top, { minX: 0, minY: -2662, maxX: 3000, maxY: 0 }), 25)
+        // the last one writes its value above the chain, in line; the other stays where it was
+        expect([...placed.keys()]).toEqual([top[2]])
+        const { at, from } = placed.get(top[2])!
+        expect(from).toEqual({ x: -100, y: 2662 })
+        expect(at.x).toBe(-100)
+        expect(at.y).toBeGreaterThan(2662 + top[2]!._labelMetrics(25).width / 2)
+
+        // two short ones in the middle of a chain: their values move apart along it, beside it
+        const along = (a:number, b:number) => annotator.dimensionLine([a, 0, 0], [b, 0, 0], { offset: 100, offsetVec: [0, -1, 0] })
+        const chain = [along(0, 1000), along(1000, 1038), along(1038, 1076), along(1076, 3000)]
+        const apart = rowLabelPlacements(dimensionRows(chain, { minX: 0, minY: -2000, maxX: 3000, maxY: 0 }), 25)
+        expect([...apart.keys()]).toEqual([chain[1], chain[2]])
+        const [a, b] = [apart.get(chain[1])!, apart.get(chain[2])!]
+        expect(b.at.x - a.at.x).toBeGreaterThanOrEqual(chain[1]!._labelMetrics(25).width)
+        expect((a.at.x + b.at.x) / 2).toBeCloseTo(1038, 6)  // centred on where they were
+        expect([a.at.y, b.at.y].every(y => y < -100)).toBe(true) // beside the line, away from the drawing
+        expect([a.from, b.from]).toEqual([{ x: 1019, y: -100 }, { x: 1057, y: -100 }])
     })
 
     it('is what a document view does, unless it is told not to', async () =>

@@ -46,7 +46,7 @@ import type * as meshup from '@archiyou/meshup'
 import type { ModelUnits } from '../modeler/types'
 import { detectExportFrame, drawnInPlane, isPlanFrame, planeTolerance, projectorFor, shapeBox,
     type ExportFrame, type ExportPlane } from '../modeler/utils'
-import { annotationLayer, annotationMarginMm, collectAnnotations, dimensionRows, stackedOffsets } from '../annotator/annotationLayer'
+import { annotationLayer, annotationMarginMm, collectAnnotations, dimensionRows, stackedOffsets, rowLabelPlacements } from '../annotator/annotationLayer'
 import type { AnnotationFormat } from '../annotator/annotationLayer'
 import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
@@ -1118,18 +1118,21 @@ export function renderDrawingFromLayer(
     {
         drawn = collectAnnotations(o)
         const spacing = options?.dimSpacingMm ?? 0
-        const offsets = (options?.unitsPerMm && spacing > 0 && geometry.box)
-            ? stackedOffsets(dimensionRows(drawn, geometry.box), options.unitsPerMm, spacing)
-            : undefined
+        const plan = isPlanFrame(geometry.frame ?? null)
+        const rows = (options?.unitsPerMm && geometry.box) ? dimensionRows(drawn, geometry.box) : null
+        const offsets = (rows && spacing > 0) ? stackedOffsets(rows, options!.unitsPerMm!, spacing) : undefined
+        // short dimensions side by side in a row keep their values apart (in the model's plane)
+        const labels = (rows && plan) ? rowLabelPlacements(rows, options!.unitsPerMm!, offsets, options?.format) : undefined
         const annotations = annotationLayer(drawn, {
             offsets,
+            labels,
             unitsPerMm: options?.unitsPerMm,
             drawingSize: size,
             // A dimension has to travel to the drawing's plane with the geometry it measures,
             // or it lands flat on the floor beside an elevation. The layer carries the frame
             // it was drawn in so a view that re-draws its annotations per page still agrees
             // with line-work it serialized once.
-            projector: isPlanFrame(geometry.frame ?? null) ? undefined : projectorFor(geometry.frame!),
+            projector: plan ? undefined : projectorFor(geometry.frame!),
             format: options?.format,
         })
         annotated = annotations.elements.length > 0
