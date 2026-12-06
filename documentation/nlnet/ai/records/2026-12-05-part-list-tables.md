@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-05 → (open) |
+| Dates | 2026-12-05 → 2026-12-06 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent; explored with a prototype, the design agreed in the conversation, no plan mode |
 | Human | Mark van der Net: asked for a more sophisticated document style with part lists and circled labels, chose the timberwall plan as the example, reviewed the prototype renders, moved the part list into the model (make.parts().list()), asked for the table settings (title, caption, borders) |
@@ -10,7 +10,24 @@
 | Session transcript | kept locally; the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
-(filled when the unit closes)
+```
+2026-12-05 21:26 +0100  We always had quite technical style of outputs in docs module by default. Tables are pretty ugly and simple. I wonder if we can take a jump in sophistication. Especially for things like partlists. We could have nice circular labels on parts, and have those too in the table.
+                        Can you explore some ways to do this. Take the document of timberwall component as example. First output it as is, then add a automatic part list and labeling on top. Come up with a simple but sophisticated style and show it too me
+2026-12-05 21:40 +0100  Propose the docs.table() api.
+                        Or is it docs.partlist() ?
+2026-12-05 21:48 +0100  (translated from Dutch) Well, it may be better to do the parts and labels in the model: make.partlist(wall) => generates labels and a parts table.
+                        Then docs.table('parts'). Simpler?
+2026-12-05 21:54 +0100  (translated from Dutch) make.parts() returns a product manager right? Why not make.parts().list() ?
+2026-12-05 21:59 +0100  Ok. docs.table() need to get more styling options. Maybe a title (on top), caption (below), you get those border settings too: horizontal: t/f, vertical: t/f, borderColor, borderColorH/V. Can you propose a table() settings interface?
+2026-12-05 22:05 +0100  Yes build it
+2026-12-05 23:25 +0100  Continu
+2026-12-05 23:51 +0100  I noted that the bottom and top plates to the right are not the full width of the wall, what happene there?
+2026-12-06 00:06 +0100  Is the db tunnel open: save this new timberwall to db
+2026-12-06 00:11 +0100  Couple of tweaks? The distance between the dimension line 'levels'. Why is that so big? Any solutions?
+2026-12-06 00:15 +0100  Ok try 2
+2026-12-06 00:37 +0100  Ok give me some solution to that
+2026-12-06 11:01 +0100  Ok
+```
 
 ## Plan (agent output, agreed by the human in the conversation)
 
@@ -55,7 +72,20 @@ then moved the part list into the model and asked for a table settings interface
 ## Review and decisions by the human
 - The prototype's docs.partlist() is replaced: the part list belongs to the model (make.parts().list()).
 - Borders grouped under `borders` (proposed; the human had named them flat).
+- Asked for the timberwall document as it was first, then with a part list and labels on top; reviewed the prototype renders.
+- Moved the part list and its labels into the model: `make.parts().list()` (in place of a `make.partlist()`), shown with `docs.table('<name>')`.
+- Asked for table settings (title, caption, horizontal and vertical lines and their colours) and approved the interface ("Yes build it").
+- Spotted that the plates on the right did not reach the end of the wall (fixed in make.wall()).
+- Had the new timberwall saved to the production database (no commit).
+- Found the rows of dimension lines too far apart and chose rows on paper, 7 mm apart ("Ok try 2").
+- Found the values of short dimensions on top of each other and chose to lay them out per row ("Ok").
+- Asked for all commit content in English.
 
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| be20917 | Part lists with lettered parts on drawings; table styles in documents | 2026-12-05 22:05 "Yes build it" |
+| ea8d394 | make.wall(): the last stud on the grid ends flush with the wall | 2026-12-05 23:51 |
+| d732ecd | Document views put dimension lines in rows on paper, 7 mm apart | 2026-12-06 00:15 "Ok try 2" |
+| 022e918 | Short dimension values in a row keep apart: past its end or along it | 2026-12-06 00:37, 11:01 "Ok" |
+| (this commit) | AI records: records loader, part lists and tables, table formulas | 2026-12-06 20:02 |

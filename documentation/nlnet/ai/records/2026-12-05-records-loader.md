@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-05 → (open) |
+| Dates | 2026-12-05 → 2026-12-06 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent; the design was agreed in the conversation, no plan mode |
 | Human | Mark van der Net: asked for the review of how builders publish their prices, rejected `.with()`, proposed the path form (`archiyou/builders/vera`), approved the design |
@@ -10,7 +10,15 @@
 | Session transcript | kept locally; the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
-(filled when the unit closes)
+```
+2026-12-05 18:10 +0100  Lets review the way to have builders publish there prices from a configrator. What is it now?
+2026-12-05 20:02 +0100  I dont like .with() its too custom, especially when it also needs to be preparsed and loaded.
+                        How are row records now loaded? $record(archiyou/builders) right?
+                        Maybe a subquery is nice too instead of owner: vera, just use archiyou/builders/vera ?
+2026-12-05 20:07 +0100  .records() is not needed right? $records(archiyou/builders) returns all data? Are these raw data or a data table?
+2026-12-05 20:09 +0100  Yes
+2026-12-05 20:48 +0100  Yes commit
+```
 
 ## Plan (agent output, agreed by the human in the conversation)
 
@@ -50,8 +58,14 @@ regex on `.with('a/b'`. Found in the review:
   `builder_prices.js` reads `$records('archiyou/builders')` and prices each row.
 
 ## Review and decisions by the human
-(filled as you go)
+
+- Rejected `.with()` as too custom, the more so because it had to be found before the run and loaded.
+- Proposed the path form `archiyou/builders/vera` instead of an `owner` option.
+- Decided that `$records()` returns a data Table whose rows carry everything; no `.records()`.
+- Approved the design with the two builder.js fixes ("Yes"), and the commit line.
 
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 7fe3741 | $records(path) reads records; make.pricing() takes a builder's record | 2026-12-05 20:09 "Yes", 20:48 "Yes commit" |
+| (this commit) | AI records: records loader, part lists and tables, table formulas | 2026-12-06 20:02 |

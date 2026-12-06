@@ -166,3 +166,6 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-03 | [A smaller meshup kernel and package](./records/2026-12-03-wasm-size.md) | Claude Opus 5.5 | develop (+ meshup develop) | 3 (2 in meshup) |
 | 2026-12-03 | [Parts: one table of parts per model and component, priced by defaults and builders](./records/2026-12-03-parts.md) | Claude Opus 5.5 | develop | 15 (plain, before this record) + 1 |
 | 2026-12-05 | [cadrs: the brep kernel, in place of OpenCascade](./records/2026-12-05-cadrs-kernel.md) | Claude Opus 5.5 | cadrs → develop | 3 |
+| 2026-12-05 | [$records(): datasets read by path, a builder's prices as a pricing layer](./records/2026-12-05-records-loader.md) | Claude Opus 5.5 | develop | 1 + record |
+| 2026-12-05 | [Part lists with lettered parts, and table styles in documents](./records/2026-12-05-part-list-tables.md) | Claude Opus 5.5 | develop | 4 + record |
+| 2026-12-06 | [Formulas in table columns](./records/2026-12-06-table-formulas.md) | Claude Opus 5.5 | develop | 1 + record |
