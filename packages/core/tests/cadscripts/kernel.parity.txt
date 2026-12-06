@@ -29,7 +29,7 @@ timberwallopenings   success    56   56    56   56    0      0      0
 tomy                 success    13   13    13    6    7      0      0  Scene/cuts/flatLeg: bbox.width mesh=102.1603 brep=100.498
                              off: Scene/cuts/layFlatFaceTop mesh=[868.9199,-313.1557,-1.6838,970.0539,302.9829,0] brep=[869.751,-312.886,0,969.264,302.985,0] (bbox.width,bbox.height,bbox.min.x,bbox.max.x,bbox.min.y,bbox.center.y,bbox.min.z,bbox.center.z,bbox.diagonal)
                              off: Scene/cuts/cutBackPlane mesh=[870.5727,292.81,-99.49,971.0801,313.1557,0] brep=[869.751,293.084,-99.504,970.245,312.886,0] (bbox.depth,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.max.y,bbox.diagonal)
-                             off: Scene/cuts/cutBackPrimaryLine mesh=[870.5727,292.81,-0.0141,970.0539,302.9829,3.47e-18] brep=[869.751,293.084,0,969.26,302.985,0] (bbox.depth,bbox.height,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.min.z,bbox.center.z)
+                             off: Scene/cuts/cutBackPrimaryLine mesh=[870.5727,292.81,-0.0141,970.0539,302.9829,1.73e-18] brep=[869.751,293.084,0,969.26,302.985,0] (bbox.depth,bbox.height,bbox.min.x,bbox.max.x,bbox.center.x,bbox.min.y,bbox.min.z,bbox.center.z)
                              … 3 more off
 ur_floor             success    16   16    16   16    0      0      0  
 ur_floor_foundation  success    61   61    61   61    0      0      0  

@@ -94,6 +94,10 @@ export class Shape
 
     /** The SceneNode holding this Shape, or null when it is not in a scene. */
     _node:SceneNode|null = null;
+    /** The Shapes a projection of this Shape draws, each as itself, instead of this Shape's own
+     *  kernel shape: a ShapeCollection projects through a stand-in Shape (see
+     *  ShapeCollection._isometry()), and its members keep their styles that way. */
+    _projectionSources:Array<AnyShape>|null = null;
     /** The scene root this Shape belongs to, kept even while detached (`_node` null), so a
      *  sub-shape handed back by an accessor can still resolve the active layer. Cleared by
      *  removeFromScene(). */
@@ -977,6 +981,9 @@ get type(): ShapeType
 
         newShape._copyAttributes(this);
         newShape._inheritSid(this);
+        // Its own explicit style, hidden or not included, as meshup Solid._copy(): only what was
+        // set explicitly, so the layer the copy lands in still cascades its colour
+        newShape.style.merge(this.style.explicitData() as StyleData);
 
         // Carry the scene context, exactly like meshup Shape.copy(): the copy belongs to the
         // same modeler/scene and inherits material and (inherited) name, so the host auto-namer
@@ -4922,7 +4929,17 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
      @checkInput([['PointLike',[0,1,0]], ['Boolean', false]],['Vector', 'auto'])
     _project(planeNormal?:PointLike, all?:boolean):AnyShapeCollection
     {
-        return this._projectKShapes([this._kShape], planeNormal as Vector, all);
+        const sources = this._projectionSources ?? [this];
+        return this._projectKShapes(sources.map(s => s._kShape), planeNormal as Vector, all, sources);
+    }
+
+    /** The style the line work of this Shape carries in a projection: what it has in the scene
+     *  (its layers' style with its own on top), visibility left out: a drawing of a hidden
+     *  layer's model still shows. As meshup ShapeCollection._sceneStyle() */
+    _projectionStyle():StyleData
+    {
+        const { visible: _visible, ...style } = this._effectiveStyle().explicitData() as StyleData;
+        return style as StyleData;
     }
 
     /** The drawing frame of a view from the side `normal` points to: the sheet's x and y in the
@@ -4992,28 +5009,38 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
 
     /** Hidden line drawing of kernel shapes seen from the side `normal` points to, as Edges on
      *  the XY plane in groups: 'sharp', 'smooth' and 'outlines' (together 'visible') and, with
-     *  `all`, 'hiddenedges' and 'hiddenoutlines' (together 'hidden'). Shapes hide one another. */
-    _projectKShapes(kShapes:Array<KShape>, normal:Vector, all?:boolean):AnyShapeCollection
+     *  `all`, 'hiddenedges' and 'hiddenoutlines' (together 'hidden'). Shapes hide one another.
+     *  The visible lines that bound a shape as seen (the outlines of its curved faces, and the
+     *  edges between a face turned to the viewer and one turned away) are also in 'outline', as
+     *  meshup has it. With `sources` (the Shapes `kShapes` are of, in the same order) each line
+     *  carries the style of the Shape it came from, its layers' included. */
+    _projectKShapes(kShapes:Array<KShape>, normal:Vector, all?:boolean, sources?:Array<AnyShape|null>):AnyShapeCollection
     {
         const frame = this._projectionFrame(normal);
         const eye = normal.normalized().reversed(); // the kernel looks from the eye into the scene
-        const records = this._k.project(kShapes.filter(s => s && s.shapeType() !== 'Vertex'),
+        const drawn = kShapes
+            .map((kShape, i) => ({ kShape, source: sources?.[i] ?? null }))
+            .filter(d => d.kShape && d.kShape.shapeType() !== 'Vertex');
+        const records = this._k.project(drawn.map(d => d.kShape),
                             eye.toArray(), frame.x.toArray(), !!all, PROJECTION_TOLERANCE);
 
-        // One record after another: [visible, class, kind, n, n values]
+        // One record after another: [visible, class, contour, shape, kind, n, n values]
+        const HEADER = 6;
         const starts:Array<number> = [];
         let at = 0;
         while (at < records.length)
         {
             starts.push(at);
-            at += 4 + records[at + 3];
+            at += HEADER + records[at + HEADER - 1];
         }
+        const isContour = (start:number) => records[start + 2] === 1;
+        const sourceOf = (start:number) => drawn[records[start + 3]]?.source ?? null;
 
         const TOL = this._k.SHAPE_TOLERANCE;
         const toEdge = (start:number):Edge =>
         {
-            const kind = records[start + 2];
-            const v = Array.from(records.subarray(start + 4, start + 4 + records[start + 3]));
+            const kind = records[start + 4];
+            const v = Array.from(records.subarray(start + HEADER, start + HEADER + records[start + 5]));
             try
             {
                 if (kind === 0) // a line: x0 y0 x1 y1
@@ -5041,10 +5068,27 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             }
         };
 
+        // The lines of a class, chained per source shape and per contour or not: a chain never
+        // runs across two styles, nor half into the outline
+        const contourLines = new Set<AnyShape>();
         const edgesOf = (visible:boolean, edgeClass:Array<number>):ShapeCollection =>
-            new ShapeCollection(this._chainedLines(starts
-                .filter(s => (records[s] === 1) === visible && edgeClass.includes(records[s + 1]))
-                .map(toEdge).filter(e => e != null)));
+        {
+            const picked = starts.filter(s => (records[s] === 1) === visible && edgeClass.includes(records[s + 1]));
+            const runs = picked.reduce((m, s) =>
+            {
+                const key = `${records[s + 3]}:${records[s + 2]}`;
+                m.set(key, [...(m.get(key) ?? []), s]);
+                return m;
+            }, new Map<string, Array<number>>());
+            return new ShapeCollection([...runs.values()].flatMap(run =>
+            {
+                const lines = this._chainedLines(run.map(toEdge).filter(e => e != null));
+                const style = sourceOf(run[0])?._projectionStyle?.();
+                if (style && Object.keys(style).length){ lines.forEach(l => l.style.merge(style)); }
+                if (visible && isContour(run[0])){ lines.forEach(l => contourLines.add(l)); }
+                return lines;
+            }));
+        };
 
         let groupedProjectedEdges = new ShapeCollection();
 
@@ -5063,6 +5107,14 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         const visibleEdges = new ShapeCollection(visibleSharpEdges, visibleSmoothEdges, visibleOutlines);
         groupedProjectedEdges._defineGroup('visible', visibleEdges);
         visibleEdges.attribute('visible', true); // for later reference (toSVG())
+        // the contour: the same lines again, as meshup tags its outline (toSVG() draws them heavier)
+        const outline = visibleEdges.filter(l => contourLines.has(l));
+        if (outline.length)
+        {
+            const outlineEdges = new ShapeCollection(outline);
+            outlineEdges.attribute('outline', true);
+            groupedProjectedEdges._defineGroup('outline', outlineEdges);
+        }
 
         // add invisible too
         if(all)
@@ -5249,12 +5301,16 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         const upOnPlane = new Vector(0,0,1).subtracted(view.scaled(view.z));
         const up = (upOnPlane.length() > 1e-6) ? upOnPlane.normalized() : new Vector(0,1,0);
         const frameRight = up.crossed(view);
-        const inFrame = new Shape();
-        inFrame._kShape = this._kShape.transformed(
-            trsfToLocal(new Point(pivot).toArray(), frameRight.toArray(), view.crossed(frameRight).toArray(), view.toArray()));
+        // Each Shape on its own (a collection's members, see _projectionSources), so its lines keep
+        // its style
+        const toFrame = trsfToLocal(new Point(pivot).toArray(), frameRight.toArray(), view.crossed(frameRight).toArray(), view.toArray());
+        const sources = (this._projectionSources ?? [this]).filter(s => s._kShape != null);
+        const inFrame = sources.map(s => s._kShape.transformed(toFrame));
+        const all = new Shape();
+        all._kShape = (inFrame.length === 1) ? inFrame[0] : this._k.makeCompound(inFrame);
 
         // What lies beyond the cut, drawn as seen from the cut
-        const bounds = inFrame.bbox();
+        const bounds = all.bbox();
         const [min, max] = [bounds.min(), bounds.max()];
         let drawing = new ShapeCollection();
         if(min.z < -this._k.SHAPE_TOLERANCE)
@@ -5262,10 +5318,21 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             try
             {
                 const kBeyondCut = this._k.makeBox(max.x - min.x + 2, max.y - min.y + 2, -min.z + 1, [min.x - 1, min.y - 1, min.z - 1]);
-                const kBeyond = this._k.common(inFrame._kShape, [kBeyondCut]);
-                if(new Shape()._fromKShape(kBeyond))
+                const beyond = inFrame.flatMap((kShape, i) =>
                 {
-                    drawing = this._projectKShapes([kBeyond], new Vector(0,0,1), hiddenLines) as ShapeCollection;
+                    try
+                    {
+                        const kPart = this._k.common(kShape, [kBeyondCut]);
+                        return new Shape()._fromKShape(kPart) ? [{ kShape: kPart, source: sources[i] }] : [];
+                    }
+                    catch(e)
+                    {
+                        return []; // nothing of this Shape beyond the cut
+                    }
+                });
+                if(beyond.length)
+                {
+                    drawing = this._projectKShapes(beyond.map(b => b.kShape), new Vector(0,0,1), hiddenLines, beyond.map(b => b.source)) as ShapeCollection;
                 }
             }
             catch(e)
@@ -5274,20 +5341,25 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             }
         }
 
-        // The cut itself: where the plane meets the Shape
-        let cutEdges:Array<AnyShape> = [];
-        try
+        // The cut itself: where the plane meets each Shape
+        const kPlane = this._k.makeFace(this._k.makePolygon([
+            min.x - 1, min.y - 1, 0,  max.x + 1, min.y - 1, 0,  max.x + 1, max.y + 1, 0,  min.x - 1, max.y + 1, 0], true), []);
+        const cutEdges:Array<AnyShape> = inFrame.flatMap((kShape, i) =>
         {
-            const kPlane = this._k.makeFace(this._k.makePolygon([
-                min.x - 1, min.y - 1, 0,  max.x + 1, min.y - 1, 0,  max.x + 1, max.y + 1, 0,  min.x - 1, max.y + 1, 0], true), []);
-            const kCut = this._kSection(inFrame._kShape, kPlane);
-            const cut = (kCut) ? new Shape()._fromKShape(kCut) : null;
-            cutEdges = cut ? this._chainedLines(new ShapeCollection(cut).toArray().filter(s => s.type === 'Edge') as Array<Edge>) : [];
-        }
-        catch(e)
-        {
-            // the plane misses the Shape: no cut
-        }
+            try
+            {
+                const kCut = this._kSection(kShape, kPlane);
+                const cut = (kCut) ? new Shape()._fromKShape(kCut) : null;
+                const lines = cut ? this._chainedLines(new ShapeCollection(cut).toArray().filter(s => s.type === 'Edge') as Array<Edge>) : [];
+                const style = sources[i]._projectionStyle();
+                if (Object.keys(style).length){ lines.forEach(l => l.style.merge(style)); }
+                return lines;
+            }
+            catch(e)
+            {
+                return []; // the plane misses this Shape: no cut
+            }
+        });
         if(cutEdges.length){ drawing.addGroup('cut', new ShapeCollection(cutEdges)) } // one collection: a group per entity would keep only the last
 
         // In the drawing's frame a point p lies at ((p - pivot)·x, (p - pivot)·y): for toScreen()

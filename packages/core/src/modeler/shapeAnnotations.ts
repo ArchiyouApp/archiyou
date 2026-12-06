@@ -438,7 +438,8 @@ function withProjectedDims(proto: any, method: string): void
         }
         if (projectionDepth === 0)
         {
-            const annotator = this._modeler?.modules?.annotator ?? this._ay?.annotator ?? this._shapes?.[0]?._ay?.annotator
+            const annotator = this._modeler?.modules?.annotator ?? this._ay?.annotator
+                ?? this._shapes?.[0]?._ay?.annotator ?? this.toArray?.()?.[0]?._ay?.annotator
             annotator?.projectAnnotations(this, projection, dims, labels)
         }
         return projection
@@ -535,6 +536,29 @@ export function applyShapeAnnotations(ShapeCtor: any, ShapeCollectionCtor: any, 
 
     bridgeCollectionSubtract(ShapeCtor, ShapeCollectionCtor)
     bridgeSceneNodeAdd(ShapeCtor, ShapeCollectionCtor)
+    if (mode === 'brep') bridgeProjectedDims(ShapeCtor, ShapeCollectionCtor)
+}
+
+/*  brep drawings carry the dimension lines of what they draw too, as meshup's do (see
+    withProjectedDims). brep Shape.isometry() maps its own dimension lines onto the drawing's
+    edges already, so it stays as it is. */
+const brepDimsBridged = Symbol('brepDimsBridged')
+
+function bridgeProjectedDims(BrepShapeCtor: any, BrepCollectionCtor: any): void
+{
+    const colProto = BrepCollectionCtor.prototype
+    if (!colProto[brepDimsBridged])
+    {
+        colProto[brepDimsBridged] = true
+        withProjectedDims(colProto, 'isometry') // iso() runs isometry()
+        withProjectedDims(colProto, 'elevation')
+    }
+    const shapeProto = BrepShapeCtor.prototype
+    if (!shapeProto[brepDimsBridged])
+    {
+        shapeProto[brepDimsBridged] = true
+        withProjectedDims(shapeProto, 'elevation')
+    }
 }
 
 /*  A layer (meshup's SceneNode, the scene in brep mode too) takes meshup Shapes in add();
