@@ -165,3 +165,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-02 | [A native 3D space curve in meshup's Rust core](./records/2026-12-02-space-curve.md) | Claude Fable 5.2 | develop (+ meshup develop) | 2 (1 in meshup) |
 | 2026-12-03 | [A smaller meshup kernel and package](./records/2026-12-03-wasm-size.md) | Claude Opus 5.5 | develop (+ meshup develop) | 3 (2 in meshup) |
 | 2026-12-03 | [Parts: one table of parts per model and component, priced by defaults and builders](./records/2026-12-03-parts.md) | Claude Opus 5.5 | develop | 15 (plain, before this record) + 1 |
+| 2026-12-05 | [cadrs: the brep kernel, in place of OpenCascade](./records/2026-12-05-cadrs-kernel.md) | Claude Opus 5.5 | cadrs → develop | 3 |

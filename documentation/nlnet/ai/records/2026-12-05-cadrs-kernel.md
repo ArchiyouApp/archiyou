@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-05 → (open) |
+| Dates | 2026-12-05 → 2026-12-06 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent, in a worktree (`cadrs`) |
 | Human | Mark van der Net: wrote the prompts, chose cadrs over OpenCascade after the brepbench and springrep comparison, asked for the make module on brep and for the mesh ↔ cadrs API and result parity |
-| Branch | cadrs (worktree) |
+| Branch | cadrs (worktree), fast-forwarded into develop |
 | Session transcript | kept locally; the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
@@ -72,3 +72,6 @@ There was no plan-mode plan: the work went step by step on the author's prompts.
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 4eef9fd | Brep: cadrs replaces OpenCascade | 2026-12-06 12:49 and 14:32 (and the earlier ones on make and the house) |
+| d4ce84f | Tests: mesh ↔ cadrs parity | 2026-12-06 12:49 |
+| (this commit) | the record closed | 2026-12-06 14:32 |
