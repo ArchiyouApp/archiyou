@@ -101,7 +101,7 @@ describe('mesh ↔ brep parity', () =>
     let mesh: Modeler
     let brep: Modeler
 
-    // Loading the OpenCascade WASM is slow and global — do it once for the file.
+    // Loading the brep (cadrs) WASM is slow and global — do it once for the file.
     beforeAll(async () =>
     {
         mesh = new Modeler('mesh')

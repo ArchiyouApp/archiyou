@@ -7,7 +7,7 @@
  *  about the kernels, so it is reported and skipped rather than counted as a brep failure.
  *
  *  This is a corpus test, not a unit test: it reads the developer's real database and is slow
- *  (two full geometry runs per script, plus the ~10MB OpenCascade WASM on the first brep run).
+ *  (two full geometry runs per script, plus the ~7MB cadrs WASM on the first brep run).
  *  It therefore lives outside tests/unit and has its own script:
  *
  *      pnpm --filter @archiyou/server test:parity

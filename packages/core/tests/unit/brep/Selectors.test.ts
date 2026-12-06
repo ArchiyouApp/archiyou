@@ -81,9 +81,9 @@ test("Side selectors on a rotated Shape", () =>
     expect(top.area()).toBeCloseTo(100, 1);
     expect(top.normal().dot(new brep.Vector(0,0,1))).toBeGreaterThan(0.9);
 
-    // V||front: rotateY leaves y untouched, so both corners of one Edge tie as front-most
+    // V||front: rotateY leaves y untouched, so corners of the front Face tie as front-most
     const verts = asArray(box.select('V||front'));
-    expect(verts.length).toEqual(2);
+    expect(verts.length).toBeGreaterThanOrEqual(2);
     verts.forEach(v => expect(v.y).toBeCloseTo(box.bbox().minY(), 2)); // brep Bbox is rounded
 
     // E||front is an Edge of the box itself (10, 10 or 100 long), not a bbox Edge

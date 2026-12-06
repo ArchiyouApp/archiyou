@@ -1,5 +1,5 @@
 /**
- *  decorators.ts — input handling for the brep (OpenCascade) kernel API.
+ *  decorators.ts — input handling for the brep kernel API.
  *
  *  The brep API is deliberately forgiving: `move([10,0,0])`, `move(10)`, `move('+10')` and
  *  `move(someVector)` all work, and most arguments are optional. That flexibility is not
@@ -12,8 +12,8 @@
  *
  *  So a method decorated `@checkInput([['PointLike',[0,0,0]]], ['Point'])` can open with
  *  `point = point as Point // auto converted` and trust it. Without the decorator the body
- *  receives the raw argument (or `undefined`) and fails deep inside OpenCascade with an
- *  unhelpful `Cannot read properties of undefined (reading '_toOcPoint')`.
+ *  receives the raw argument (or `undefined`) and fails deep inside the kernel with an
+ *  unhelpful `Cannot read properties of undefined (reading 'toArray')`.
  *
  *  The type table this reads lives in ./inputSchemas.ts.
  *
@@ -255,7 +255,7 @@ export function checkInput(inputChecks: any | Array<any>, uniformizeToTypes: any
                     }
                     catch (e: any)
                     {
-                        // Calling an OpenCascade-bound Class as a plain function raises this.
+                        // Calling a Class as a plain function raises this.
                         // It means the value simply isn't of that type — not a config error.
                         if (e?.name === 'BindingError')
                         {
@@ -334,13 +334,12 @@ export function checkInput(inputChecks: any | Array<any>, uniformizeToTypes: any
 //// PROTECT AGAINST OC CRASHES ////
 
 /**
- *  `@protectOC(hints?)`
+ *  `@protectKernel(hints?)`
  *
- *  OpenCascade signals failure by throwing a raw exception pointer (a number), which
- *  surfaces to the user as `ERROR: undefined`. This turns that into a readable message,
- *  including OC's own failure string and any hints the method wants to offer.
+ *  A failure inside the geometry kernel reaches the script author as a GEOMETRY ERROR that
+ *  names the method, gives the kernel's own message and any hints the method wants to offer.
  */
-export function protectOC(hints?: string | Array<string>): MethodDecorator
+export function protectKernel(hints?: string | Array<string>): MethodDecorator
 {
     const hintsArr: Array<string> = (hints === undefined) ? [] : (Array.isArray(hints) ? hints : [hints])
 
@@ -357,29 +356,50 @@ export function protectOC(hints?: string | Array<string>): MethodDecorator
             }
             catch (e: any)
             {
-                // A non-numeric error is already a real JS Error — pass its message through.
-                if (!isNumeric(`${e}`))
+                const className = this?.constructor?.name ?? 'unknown'
+                const message = (e instanceof Error) ? e.message : `${e}`
+                // An error of our own making (wrong input, an explicit throw) passes as it is
+                if (message.startsWith('INPUT ERROR') || message.startsWith('GEOMETRY ERROR') || message.includes('::') || hintsArr.length === 0)
                 {
-                    throw new Error(`${e}`)
+                    throw (e instanceof Error) ? e : new Error(message)
                 }
 
-                const className = this?.constructor?.name ?? 'unknown'
-                const ocMessage = (typeof e === 'number')
-                    ? (this._oc?.OCJS?.getStandard_FailureData(e)?.GetMessageString() ?? '')
-                    : ''
                 const params = getFuncParamNames(wrappedMethod)
-                const hintsMessage = hintsArr.map(h => `\t\t* ${h}`).join('\n')
+                const hintsMessage = hintsArr.filter(h => h).map(h => `\t\t* ${h}`).join('\n')
 
                 throw new Error(`GEOMETRY ERROR
     at ${className}.${wrappedMethodName}(${params.join(', ')})
-    OC kernel failed to generate Shape
-    OC message: ${ocMessage}
+    The kernel failed to generate the Shape: ${message}
     Hints:
-${hintsMessage}
-    [original error: "${e}"]`)
+${hintsMessage}`)
             }
         }
 
         return descriptor
     }
+}
+
+
+/** For in-place operations on 2D and 1D Shapes (cutoff, cutoffBy, subtract, union, offset,
+ *  connect): a Face, Wire or Edge that was not in the scene yet goes in, at the active layer, as
+ *  meshup's @sceneUpdate does for its Polygons and Curves. A Shape handed out as part of another
+ *  (an edges() Edge) so becomes part of the model once it is worked on in place; a tmp() helper
+ *  stays out, and Solids are left where they are, as on the mesh kernel. When the operation
+ *  hands back another Shape that took this one's place, that one goes in. */
+export function flatSceneUpdate(_target: any, _key: string, descriptor: PropertyDescriptor): PropertyDescriptor
+{
+    const fn = descriptor.value;
+    descriptor.value = function (this: any, ...args: Array<any>)
+    {
+        const result = fn.apply(this, args);
+        const target = (result && result !== this && typeof result.isShapeClass === 'function' && result.isShapeClass()) ? result : this;
+        if (['Face', 'Wire', 'Edge'].includes(target?.type) && !target._node && !target._suppressScene && !this._suppressScene)
+        {
+            const scene = target._scene ?? this._scene;
+            const layer = scene?.activeLayer?.() ?? null;
+            layer?.addShape?.(target);
+        }
+        return result;
+    };
+    return descriptor;
 }

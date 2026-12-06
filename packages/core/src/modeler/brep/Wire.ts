@@ -19,15 +19,50 @@ import type { PointLike, Cursor, AnyShape, AnyShapeOrCollection,
         DimensionOptions } from '.'
 
 // typeguards
-import { isCoordArray } from '.'
+import { isCoordArray, isAnyShape } from '.'
 
 import { Vector, Shape, Vertex, Point, Edge, Face, Shell, Solid,
         ShapeCollection, VertexCollection } from '.'
 import type { DimensionLine } from '../../annotator/AnnotatorDimensionLine'
-import { targetOcForGarbageCollection, removeOcTargetForGarbageCollection } from '.';
-
+import type { KShape } from './kernel'
+import { triples, trsfRotation, trsfTranslation } from './kernel'
 
 import { flattenEntitiesToArray, toRad } from '.' // utils
+
+// plain vector maths on the [x,y,z] arrays the kernel takes and gives
+type Vec3 = Array<number>
+const vAdd = (a:Vec3, b:Vec3):Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vSub = (a:Vec3, b:Vec3):Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vScale = (a:Vec3, s:number):Vec3 => [a[0]*s, a[1]*s, a[2]*s];
+const vDot = (a:Vec3, b:Vec3):number => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const vCross = (a:Vec3, b:Vec3):Vec3 => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const vLength = (a:Vec3):number => Math.hypot(a[0], a[1], a[2]);
+const vDistance = (a:Vec3, b:Vec3):number => vLength(vSub(a, b));
+const vUnit = (a:Vec3):Vec3 => { const l = vLength(a); return (l > 0) ? vScale(a, 1/l) : [0, 0, 0]; };
+const vFarthest = (points:Array<Vec3>, measure:(p:Vec3) => number):Vec3 =>
+    points.reduce((best, p) => (measure(p) > measure(best)) ? p : best, points[0]);
+
+/** Whether points lie on one straight line (within a tolerance) */
+function pointsStraight(points:Array<Vec3>, tolerance:number):boolean
+{
+    if (points.length < 3){ return true; }
+    const origin = points[0];
+    const far = vFarthest(points, p => vDistance(p, origin));
+    const direction = vUnit(vSub(far, origin));
+    return points.every(p => vLength(vCross(vSub(p, origin), direction)) <= tolerance);
+}
+
+/** The plane through points (within a tolerance) as its origin and unit normal,
+ *  or null when they are not on one plane or do not fix one (all on one line) */
+function pointsPlane(points:Array<Vec3>, tolerance:number):{ origin:Vec3, normal:Vec3 }|null
+{
+    if (points.length < 3 || pointsStraight(points, tolerance)){ return null; }
+    const origin = points[0];
+    const direction = vUnit(vSub(vFarthest(points, p => vDistance(p, origin)), origin));
+    const offLine = vFarthest(points, p => vLength(vCross(vSub(p, origin), direction)));
+    const normal = vUnit(vCross(direction, vSub(offLine, origin)));
+    return points.every(p => Math.abs(vDot(vSub(p, origin), normal)) <= tolerance) ? { origin, normal } : null;
+}
 
 
 // this can disable TS errors when subclasses are not initialized yet
@@ -39,16 +74,16 @@ type ISolid = Solid
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
 // run at class-definition time, before it has finished initialising.
 import { sceneAdd, sceneCarry } from '@archiyou/meshup'
-import { checkInput, protectOC } from './decorators'
+import { checkInput, protectKernel, flatSceneUpdate } from './decorators'
 import { hostAnnotator } from './host'
 
 export class Wire extends Shape
 {   
     /* 
         Inherited from Shape:
-            + _oc
-            + _ocShape
-            + _ocId
+            + _k
+            + _kShape
+            + _kId
     */
 
     constructor(entities?:MakeWireInput, ...args)
@@ -73,37 +108,28 @@ export class Wire extends Shape
     {
         if (w && Shape.isShape(w) && w.type === 'Wire' && !w.isEmpty())
         {
-            removeOcTargetForGarbageCollection(w._ocShape); // Avoid any sharing of OC instances
-            this._ocShape = w._ocShape; 
+            this._kShape = w._kShape; // kernel shapes are immutable: sharing one is safe
         }
         return this;
     }
 
-    _fromOcWire(ocWire:any, fix:boolean=true, round:boolean=true):Wire // !!!! TODO: Determine if check is needed !!!!
+    /** Take a kernel wire (a kernel edge becomes a Wire of that one Edge)
+     *  NOTE: fix and round are kept for the callers: the kernel needs neither pass */
+    _fromKWire(kWire:any, fix:boolean=true, round:boolean=true):Wire
     {
-        if(ocWire && (ocWire instanceof this._oc.TopoDS_Wire || ocWire instanceof this._oc.TopoDS_Shape) && !ocWire.IsNull())
+        const kType = kWire?.shapeType?.();
+        if(kType === 'Wire' || kType === 'Edge')
         {
             // First clear previous if any
-            this._clearOcShape();
+            this._clearKShape();
 
-            // For easy debug, always make sure the wrapped OC Shape is TopoDS_Wire
-            ocWire = this._makeSpecificOcShape(ocWire, 'Wire');
-            this._ocShape = ocWire;
-            this._ocId = this._hashcode();            
-            if (round){ this.round(); } // round to tolerance
-
-            if (fix) // needed to avoid loop from checkAndFix
-            {
-                this.checkAndFix();
-            }
-            
-            // Target for garbage collection - TODO: make sure we don't OC reference while still being used
-            targetOcForGarbageCollection(this, this._ocShape);
+            this._kShape = (kType === 'Edge') ? this._k.makeWire([kWire]) : kWire;
+            this._kId = this._hashcode();
 
             return this;
         }
         else {
-            throw new Error(`Wire::_fromOcWire: Could not make a valid Wire. Check if not null, is the right OC Shape and is not null!`)
+            throw new Error(`Wire::_fromKWire: Could not make a valid Wire. Check if not null and a kernel wire!`)
         }
     }
 
@@ -217,40 +243,51 @@ export class Wire extends Shape
     @checkInput('AnyShapeSequence', 'ShapeCollection')
     fromEdges(edges:AnyShapeSequence, ...args):Wire
     {
-        /** Attempt to create a Wire from connecting Edges 
-         * 
-         *  OC docs: 
-         *     - BRepBuilderAPI_MakeWire: https://dev.opencascade.org/doc/refman/html/class_b_rep_builder_a_p_i___make_wire.html
-         *      - Shape/Wire: https://dev.opencascade.org/doc/refman/html/class_shape_analysis___wire.html
-        */
+        /** Attempt to create a Wire from connecting Edges: the kernel puts them in an order
+         *  that joins them (and turns the ones that run the other way) */
 
         let edgesCollection = edges as ShapeCollection; // auto converted
 
         let checkedEdgesCollection = edgesCollection.getShapesByType('Edge'); // filter out all non-Edge Shapes
 
-        let wireBuilder = new this._oc.BRepBuilderAPI_MakeWire_1();
-        checkedEdgesCollection.forEach(e => wireBuilder.Add_1(e._ocShape)); // NOTE: we can also add Wires and general Shapes to the WireBuilder: TODO
-
-        wireBuilder.Build(new this._oc.Message_ProgressRange_1());
-        
-        if (wireBuilder.IsDone() == false)
+        if (checkedEdgesCollection.length === 0)
         {
-            console.warn(`Wire.fromEdges::ERROR: Failed to build Wire from ${checkedEdgesCollection.length} Edges: OC error: ${wireBuilder.Error().constructor.name}. Trying to connect lose Edges`)
-            return this.combineEdges(edges);
+            console.warn(`Wire.fromEdges: No Edges given: the Wire stays as it is!`);
+            return this;
+        }
+
+        const kWires = this._chainKEdges(checkedEdgesCollection.toArray().map(e => e._kShape));
+
+        if (kWires.length !== 1)
+        {
+            console.warn(`Wire.fromEdges::ERROR: Failed to build Wire from ${checkedEdgesCollection.length} Edges: they form ${kWires.length} separate chains. Trying to connect lose Edges`)
+            const combinedWire = this.combineEdges(checkedEdgesCollection);
+            // NOTE: this Wire takes the combined one too, so a Wire made by its constructor is not left empty
+            return (combinedWire?._kShape) ? this._fromKWire(combinedWire._kShape) : this;
         }
         else {
-            const ocWire = wireBuilder.Wire();
-            this._fromOcWire(ocWire, true); // NOTE: enable checking again
+            this._fromKWire(kWires[0], true);
 
             // Close the Wire if the first and last Edges connect
             if (this._hasClosingEdges())
             {
                 this.close();
             }
-            
+
             return this;
         }
-        
+
+    }
+
+    /** The kernel wires that kernel edges chain into end to end (within the Shape tolerance), the one with the most edges first */
+    _chainKEdges(kEdges:Array<KShape>):Array<KShape>
+    {
+        const usable = kEdges.filter(k => k);
+        if (usable.length === 0){ return []; }
+        return this._k.chainEdges(usable, this._k.SHAPE_TOLERANCE)
+                    .map(kWire => ({ kWire, numEdges: kWire.subShapes('Edge').length }))
+                    .sort((a, b) => b.numEdges - a.numEdges)
+                    .map(c => c.kWire);
     }
 
     /** Create Wire with Line Edges from Vertices **/
@@ -288,7 +325,7 @@ export class Wire extends Shape
         let positionVec = position as Vector; 
         let rectFace = new Face().makePlane(width, depth, positionVec);
         let wire = rectFace.wires()[0];
-        this._fromWire(wire); // set ocShape on current Wire instance: Use fromOcWire, not fromOcShape!
+        this._fromWire(wire); // this Wire takes the kernel wire of the rectangle
         
         return this;
     }
@@ -299,58 +336,27 @@ export class Wire extends Shape
     @checkInput([[Number,50],[Number,100],[Number,360],['PointLike',[0,0,0]],['PointLike',[0,0,1]],[Boolean, false],[Number, null]], ['auto','auto','auto','Point','Vector', 'auto', 'auto'])
     makeHelix(radius?:number, height?:number, angle?:number, pivot?:PointLike, direction?:PointLike, lefthand?:boolean, coneSemiAngle?:number)
     {
-        /* OC docs:
-            - Geom_CylindricalSurface: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_geom___cylindrical_surface.html
-            - Geom_ConicalSurface: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_geom___conical_surface.html
-            - gp_Ax3: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/classgp___ax3.html#af85f3ccea226b523ac7d16f18bc3c7ef
-            - Geom2d_Line: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_geom2d___line.html
-            - gp_Pnt2d: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/classgp___pnt2d.html#af678f82fce31cbc5847c8c6e1e9b750c
-            - gp_Dir2d: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/classgp___dir2d.html
-            - GCE2d_MakeSegment: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_g_c_e2d___make_segment.html
-            - BRepBuilderAPI_MakeEdge: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_builder_a_p_i___make_edge.html
-            - BRepLib: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_lib.html
-        */
-        let ocGeomSurface;
         // bounds [-90,90] - 90 or 0 is straight cylindrical helix
-        coneSemiAngle = (coneSemiAngle < -90) ? -90 : (coneSemiAngle > 90) ? 90 : coneSemiAngle; 
+        coneSemiAngle = (coneSemiAngle < -90) ? -90 : (coneSemiAngle > 90) ? 90 : coneSemiAngle;
 
-        if (!coneSemiAngle || Math.abs(coneSemiAngle) == 90)
-        {
-            ocGeomSurface = new this._oc.Geom_CylindricalSurface_1(
-                                    new this._oc.gp_Ax3_4( 
-                                        (pivot as Point)._toOcPoint(),
-                                        (direction as Vector)._toOcDir()),
-                                    radius
-                                    );
-        }
-        else {
-            // a tapering Helix
-            ocGeomSurface = new this._oc.Geom_ConicalSurface_1(
-                                new this._oc.gp_Ax3_4((pivot as Point)._toOcPoint(), (direction as Vector)._toOcDir()), 
-                                toRad(coneSemiAngle), // angle is semi-angle of cone: meaning half of the angle in the top. Range 0 > angle > 90
-                                radius
-                            )
-        }
+        // On a cylinder, or tapering on a cone. The semi-angle is half of the angle in the top of the cone:
+        // the radius grows along the direction when it is positive.
+        // On a cone the height is measured along its slope
+        const onCylinder = !coneSemiAngle || Math.abs(coneSemiAngle) == 90;
+        const KERNEL_CYLINDER_ANGLE = 360; // what the kernel takes for 'no cone'
 
+        const pitch = height/(angle/360); // the height of one full turn
 
-        let pitch = height/(angle/360);
-        let d = (lefthand) ? -1 : 1; // lefthand or righthand
-        let ocGeomLine = new this._oc.Geom2d_Line_3(new this._oc.gp_Pnt2d_3(0,0), new this._oc.gp_Dir2d_4(d*2*Math.PI, pitch))
+        const kWire = this._k.makeHelix(
+                            pitch,
+                            height,
+                            radius,
+                            (pivot as Point).toArray(),
+                            (direction as Vector).toArray(),
+                            (onCylinder) ? KERNEL_CYLINDER_ANGLE : coneSemiAngle,
+                            lefthand === true);
 
-        let numTurns = angle/360;
-        let ocStartPoint = ocGeomLine.Value(0);
-        let ocEndPoint = ocGeomLine.Value(numTurns*Math.sqrt( (2*Math.PI)**2 + pitch**2));
-
-        let ocGeomTrimmedSegHandle = new this._oc.GCE2d_MakeSegment_1(ocStartPoint, ocEndPoint).Value(); // Handle_Geom2d_TrimmedCurve
-        let ocGeomSegHandle = ocGeomTrimmedSegHandle.get().Reversed().get().Reversed(); // TODO: how can we downgrade Handle_Geom2d_TrimmedCurve to Handle_Geom2d_Curve
-
-        let ocGeomSurfaceHandle = new this._oc.Handle_Geom_Surface_2(ocGeomSurface);
-        let ocEdge = new this._oc.BRepBuilderAPI_MakeEdge_30(ocGeomSegHandle, ocGeomSurfaceHandle).Edge();
-        let ocWire = new this._oc.BRepBuilderAPI_MakeWire_2(ocEdge).Wire();
-
-        this._oc.BRepLib.BuildCurves3d_1(ocWire, this._oc.SHAPE_TOLERANCE, this._oc.GeomAbs_Shape.GeomAbs_C1, 14, 2000 ); // Wire, tolerance, GeomAbs_Shape, maxDegree, maxSegment        
-        
-        return this._fromOcWire(ocWire);
+        return this._fromKWire(kWire);
     }
 
     /** Make 2D Spiral */
@@ -359,13 +365,13 @@ export class Wire extends Shape
     @checkInput([[Number,100],[Number,50],[Number,360],[Boolean, false]], ['auto','auto','auto'])
     makeSpiral(firstRadius:number, secondRadius:number, angle:number, lefthand?:boolean)
     {
-        /* Oc docs:
-            - https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_geom2d___line.html
-            - https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_geom___surface_of_revolution.html
-            - https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_n_collection___array1.html
-            - https://dev.opencascade.org/doc/occt-7.6.0/refman/html/classgp___vec2d.html
-            - https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_g_c_e2d___make_segment.html
+        /* The spiral lies in the XY plane around the origin. It starts at [firstRadius,0,0] and its radius
+            changes evenly with the angle to secondRadius: counter clockwise, or clockwise when lefthand.
+            The kernel has no spiral curve: it is a spline through points of the exact spiral,
+            close enough together to stay well within the Shape tolerance
         */
+        const POINTS_PER_TURN = 128;
+        const MIN_POINTS = 8;
 
         // some input tests
         if(angle < 0)
@@ -375,50 +381,19 @@ export class Wire extends Shape
         }
 
         const numPeriods = angle/360;
-        const numFullPeriods = Math.floor(numPeriods);
-        const remainingPeriod = numPeriods-numFullPeriods; 
-        
-        const ocPoints = new this._oc.TColgp_Array1OfPnt_2(1, 2);
-        ocPoints.SetValue(1, new Point(firstRadius,0,0)._toOcPoint());
-        ocPoints.SetValue(2, new Point(secondRadius,0,0)._toOcPoint());
-        let ocMeridian = new this._oc.Geom_BezierCurve_1(ocPoints);
-        let ocMeridianHandle = new this._oc.Handle_Geom_Curve_2(ocMeridian);
+        const turnDirection = (lefthand) ? -1 : 1;
+        const numPoints = Math.max(MIN_POINTS, Math.ceil(numPeriods * POINTS_PER_TURN));
 
-        let ocAxis = new this._oc.gp_Ax1_2(new Point(0,0,0)._toOcPoint(), new Vector(0,0,1)._toOcDir());
-
-
-        let ocRevSurface = new this._oc.Geom_SurfaceOfRevolution(ocMeridianHandle, ocAxis);
-        let ocRevSurfaceHandle = new this._oc.Handle_Geom_Surface_2(ocRevSurface);
-        
-        let ocPeriodStart = new this._oc.gp_Pnt2d_3(0,0);
-        let ocPeriodEnd = new this._oc.gp_Pnt2d_3(0,0)
-        let ocInsetDir = new this._oc.gp_Vec2d_4(((lefthand) ? -1 : 1)*2.0*Math.PI, 1/numPeriods );
-
-        let ocWireBuilder = new this._oc.BRepBuilderAPI_MakeWire_1();
-
-        for ( let i = 0; i < numFullPeriods; i++ )
+        const spiralCoords = Array.from({ length: numPoints + 1 }, (_, i) =>
         {
-            ocPeriodEnd = ocPeriodStart.Translated_1(ocInsetDir);
-            let ocSegm = new this._oc.GCE2d_MakeSegment_1(ocPeriodStart , ocPeriodEnd).Value();
-            ocSegm = new this._oc.Handle_Geom2d_Curve_2(ocSegm.get());
-            let ocEdgeOnSurf = new this._oc.BRepBuilderAPI_MakeEdge_30(ocSegm , ocRevSurfaceHandle).Edge();
-            ocWireBuilder.Add_1(ocEdgeOnSurf);
-            ocPeriodStart = ocPeriodEnd;
-        }
-        // remaining loop
-        if (remainingPeriod > this._oc.SHAPE_TOLERANCE)
-        {
-            ocInsetDir.Scale(remainingPeriod);
-            ocPeriodEnd = ocPeriodStart.Translated_1(ocInsetDir);
-            let ocSegm = new this._oc.GCE2d_MakeSegment_1(ocPeriodStart , ocPeriodEnd).Value();
-            ocSegm = new this._oc.Handle_Geom2d_Curve_2(ocSegm.get());
-            let ocEdgeOnSurf = new this._oc.BRepBuilderAPI_MakeEdge_30(ocSegm , ocRevSurfaceHandle).Edge();
-            ocWireBuilder.Add_1(ocEdgeOnSurf);
-        }
-        
-        let ocWire = ocWireBuilder.Wire();
-        this._oc.BRepLib.BuildCurves3d_1(ocWire, this._oc.SHAPE_TOLERANCE, this._oc.GeomAbs_Shape.GeomAbs_C1, 14, 10000 ); // Wire, tolerance, GeomAbs_Shape, maxDegree, maxSegment    
-        return this._fromOcWire(ocWire);
+            const along = i/numPoints; // 0 at the start, 1 at the end
+            const radius = firstRadius + (secondRadius - firstRadius) * along;
+            const turned = turnDirection * 2.0 * Math.PI * numPeriods * along;
+            return [radius * Math.cos(turned), radius * Math.sin(turned), 0];
+        }).flat();
+
+        const kEdge = this._k.makeSpline(spiralCoords, false);
+        return this._fromKWire(this._k.makeWire([kEdge]));
     }
 
     //// TRANSFORMATIONS ////
@@ -455,6 +430,98 @@ export class Wire extends Shape
         return this;
     }
 
+    /** Union of two closed planar outlines is the outline of the union of the regions they
+     *  bound, as meshup's Curve.union() answers. Anything else unions as Shapes do. */
+    override _unioned(other:AnyShapeOrCollection):AnyShapeOrCollection|null
+    {
+        const thisRegion = this._asRegion();
+        const otherRegion = (isAnyShape(other)) ? (other as any as Shape)._asRegion() : null;
+        if (!thisRegion || !otherRegion){ return super._unioned(other); }
+
+        const fused = thisRegion._unioned(otherRegion);
+        const faces = (new ShapeCollection(fused).toArray() as Array<AnyShape>).filter(s => s.type === 'Face') as Array<Face>;
+        // Faces that only share an Edge can stay apart after the fuse (it splits them where they
+        // meet, but does not merge them): _regionsOfFaces() takes those together again
+        const regions = (faces.length) ? Wire._regionsOfFaces(faces) : [];
+        if (regions.length === 0){ return super._unioned(other); }
+        return (regions.length === 1) ? regions[0].outline : new ShapeCollection(regions.map(r => r.outline));
+    }
+
+    /** Whether two Edges are the same one, as Faces next to each other each hold it */
+    static _sameEdge(a:Edge, b:Edge):boolean
+    {
+        const tolerance = a._k.SHAPE_TOLERANCE;
+        return a.center().distance(b.center()) <= tolerance && Math.abs(a.length() - b.length()) <= tolerance;
+    }
+
+    /** Planar Faces as the regions they make: Faces that share an Edge (or a stretch of one) are
+     *  one region. Each comes with its outline and its area, largest first. A group of Faces
+     *  whose outline does not close comes as the outlines of its Faces. */
+    static _regionsOfFaces(faces:Array<Face>):Array<{ outline:Wire, area:number }>
+    {
+        const pieces = Wire._edgePiecesOfFaces(faces);
+        const shares = (i:number, j:number) => pieces.some(p => p.face === i
+                            && pieces.some(o => o.face === j && Wire._sameEdge(p.edge, o.edge)));
+
+        // every Face joins the groups it shares an Edge with into one
+        const groups = faces.reduce((acc, face, i) =>
+        {
+            const touching = acc.filter(g => g.some(j => shares(i, j)));
+            const rest = acc.filter(g => !touching.includes(g));
+            return [...rest, [...touching.flat(), i]];
+        }, [] as Array<Array<number>>);
+
+        return groups
+                .flatMap(g =>
+                {
+                    const outline = (g.length === 1) ? faces[g[0]].outerWire()
+                                        : Wire._outlineOfPieces(pieces.filter(p => g.includes(p.face)).map(p => p.edge));
+                    return (outline)
+                        ? [{ outline, area: g.reduce((sum, i) => sum + faces[i].area(), 0) }]
+                        : g.map(i => ({ outline: faces[i].outerWire(), area: faces[i].area() }));
+                })
+                .sort((a, b) => b.area - a.area);
+    }
+
+    /** The Edges of the outlines of Faces, each split where a corner of any of them lies on it:
+     *  so two Faces that share only a stretch of an Edge hold that stretch as the same piece */
+    static _edgePiecesOfFaces(faces:Array<Face>):Array<{ face:number, edge:Edge }>
+    {
+        const edges = faces.flatMap((f, face) => (f.outerWire().edges().toArray() as Array<Edge>).map(edge => ({ face, edge })));
+        const corners = edges.flatMap(e => [e.edge.start(), e.edge.end()]).map(p => p.toArray());
+
+        return edges.flatMap(({ face, edge }) =>
+        {
+            const tolerance = edge._k.SHAPE_TOLERANCE;
+            const length = edge.length();
+            // closestOnEdge() gives [fraction, x, y, z] of the point on the Edge nearest a corner
+            const fractions = corners
+                    .map(c => ({ c, on: edge._kShape.closestOnEdge(c) }))
+                    .filter(({ c, on }) => Math.hypot(on[1]-c[0], on[2]-c[1], on[3]-c[2]) <= tolerance)
+                    .map(({ on }) => on[0] as number)
+                    .filter(f => f * length > tolerance && (1 - f) * length > tolerance)
+                    .sort((a, b) => a - b)
+                    .filter((f, i, all) => i === 0 || (f - all[i-1]) * length > tolerance);
+            const bounds = [0, ...fractions, 1];
+            return (fractions.length === 0)
+                    ? [{ face, edge }]
+                    : bounds.slice(1).map((to, i) => ({ face, edge: new Edge()._fromKEdge(edge._kShape.trimmed(bounds[i], to)) }));
+        });
+    }
+
+    /** The outline of pieces of Edges (see _edgePiecesOfFaces): the pieces that no other one
+     *  is the same as, joined into one closed Wire. Null when they do not form one. */
+    static _outlineOfPieces(edges:Array<Edge>):Wire|null
+    {
+        const free = edges.filter((e, i) => !edges.some((o, j) => j !== i && Wire._sameEdge(e, o)));
+        if (free.length === 0 || free.length === edges.length){ return null; }
+
+        const kWires = new Wire()._chainKEdges(free.map(e => e._kShape));
+        if (kWires.length !== 1){ return null; }
+        const wire = new Wire()._fromKWire(kWires[0], true);
+        return (wire.closed()) ? wire : null;
+    }
+
     /** Try to convert Wire to Face (private) */
     _toFace()
     {
@@ -468,29 +535,40 @@ export class Wire extends Shape
         return this._toFace();
     }
 
-    /** This returns the most specified subclass of Shape */
-    _ocGeom():any 
-    {
-        this._ocShape;
-    }
-
-     _toOcCurve():any
-    {
-        return this._toOcCurveHandle().get();   
-    }
-
-    _toOcCurveHandle():any
-    {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_adaptor___comp_curve.html#a1c128035c0640cf679fd3bc22cb59e56
-        let ocCompCurve = new this._oc.BRepAdaptor_CompCurve_2(this._ocShape, false); // TopoDS_Shape, KnotByCurvilinearAbcissa 
-        
-        let ocCurveHandle = ocCompCurve.Trim(ocCompCurve.FirstParameter(), ocCompCurve.LastParameter(), 0.0001); // Use trim to get a Curve, ShallowCopy is not in library yet!    
-
-        return ocCurveHandle;
-    }
-
     //// CALCULATED PROPERTIES ////
-     
+
+    /** Points that span this Wire: its Vertices and points along its curved Edges */
+    _spanPoints():Array<Array<number>>
+    {
+        const SAMPLE_DEFLECTION_OF_LENGTH = 1e-3;
+        const deflection = Math.max(this._k.SHAPE_TOLERANCE, this._kShape.length() * SAMPLE_DEFLECTION_OF_LENGTH);
+        return triples(this._kShape.polyline(deflection));
+    }
+
+    /** The plane this Wire lies on, as its origin and unit normal.
+     *  Null when the Wire is not planar, and when it is straight (it then lies on any plane through it) */
+    _plane():{ origin:Array<number>, normal:Array<number> }|null
+    {
+        if (!this._kShape){ return null; }
+
+        let kPlane:ArrayLike<number> = [];
+        try
+        {
+            kPlane = this._kShape.plane(); // origin, normal, x direction: empty when not planar
+        }
+        catch(e)
+        {
+            kPlane = [];
+        }
+
+        if (kPlane.length >= 6)
+        {
+            return { origin: [kPlane[0], kPlane[1], kPlane[2]], normal: vUnit([kPlane[3], kPlane[4], kPlane[5]]) };
+        }
+        // The kernel judges with its own (much smaller) tolerance: test again with the Shape tolerance
+        return pointsPlane(this._spanPoints(), this._k.SHAPE_TOLERANCE);
+    }
+
     /** Check if Wire is coplanar */
     planar():boolean
     {
@@ -500,13 +578,8 @@ export class Wire extends Shape
             return true;
         }
 
-        let ocSurfaceFinder = new this._oc.BRepLib_FindSurface_2(this._ocShape, 1e-3, true, false)
-        if (!ocSurfaceFinder.Found())
-        {
-            ocSurfaceFinder.delete();
-            return false;
-        }
-        return true
+        // NOTE: a straight Wire of more Edges counts as planar too, like the one Edge Wire
+        return this._plane() !== null || pointsStraight(this._spanPoints(), this._k.SHAPE_TOLERANCE);
     }
 
 
@@ -533,81 +606,61 @@ export class Wire extends Shape
     /** Check if a Wire is closed */
     closed():boolean
     {
-        // OC docs: BRep_Tool: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep___tool.html
-        return (this._oc.BRep_Tool.prototype.constructor.IsClosed_1(this._ocShape) === true);
+        return (this._kShape) ? this._kShape.closed() === true : false;
     }
 
-    /** Check if Wire is continuous */
-    checkConnections():boolean 
+    /** The mesh kernel's name for closed() (meshup Curve.isClosed()) */
+    isClosed():boolean
     {
-        /** OC docs: https://dev.opencascade.org/doc/refman/html/class_shape_analysis___wire.html */
-        // IMPORTANT ON USING ShapeAnalysis: We need to make the Wire part of a Face to get information on self-intersection, connected etc.
-        let shapeAnalyse = new this._oc.ShapeAnalysis_Wire_1();
-        shapeAnalyse.Load_1(this._ocShape);
-        
-        let c = !shapeAnalyse.CheckConnected_1(0.0); // NOTE: seems more logical that is returns true when all is connected
-
-        return c;
+        return this.closed();
     }
 
+    /** The mesh kernel's name for planar() (meshup Curve.isPlanar()) */
+    isPlanar():boolean
+    {
+        return this.planar();
+    }
+
+    /** Whether the Wire is one straight line: only line Edges, all along the same direction */
+    isStraight(tolerance:number = 1e-6):boolean
+    {
+        const edges = this.edges().toArray() as Array<Edge>;
+        if (!edges.length || !edges.every(e => e.edgeType() === 'Line')){ return false }
+        const first = edges[0].direction(true);
+        return edges.every(e => first.crossed(e.direction(true)).length() < tolerance);
+    }
+
+    /** The start and end points of every Edge of this Wire, in the order of the Edges */
+    _edgeEnds():Array<Array<Array<number>>>
+    {
+        return (this.edges().toArray() as Array<Edge>)
+                    .map(e => [Array.from(e._kShape.start()), Array.from(e._kShape.end())]);
+    }
+
+    /** Check if Wire is continuous: every Edge starts or ends where the one before it does */
+    checkConnections():boolean
+    {
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const ends = this._edgeEnds();
+
+        return ends.every((curEnds, i) =>
+                    i === 0 || ends[i-1].some(p => curEnds.some(q => vDistance(p, q) <= tolerance)));
+    }
+
+    /** Check if Edges of this Wire cross each other, or touch elsewhere than where both of them start or end */
     selfIntersecting():boolean
     {
-        /** OC docs
-         *      - CheckSelfIntersection: https://dev.opencascade.org/doc/refman/html/class_shape_analysis___wire.html
-         *      - !!!! IMPORTANT: does only check adjacent Edges
-         */
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const kEdges = (this.edges().toArray() as Array<Edge>).map(e => e._kShape);
+        const ends = this._edgeEnds();
+        const atEndOf = (point:Array<number>, edgeIndex:number) => ends[edgeIndex].some(p => vDistance(p, point) <= tolerance);
 
-        /*
-        let shapeAnalyse = new this._oc.ShapeAnalysis_Wire_1();
-        shapeAnalyse.Load_1(this._ocShape);
-        return shapeAnalyse.CheckSelfIntersection();
-        */
-
-        // Because of the limitations CheckSelfIntersection() of we do this outside OC
-        
-        let edges = this.edges();
-
-        for (let i = 0; i < edges.length; i++)
-        {
-            let curEdge = edges[i];
-            // check intersection with all other Edges except itself
-            for (let o = 0; o < edges.length; o++)
-            {
-                let otherEdge = edges[o];
-                if(i != o)
-                {
-                    let intersections = curEdge._intersections(otherEdge); // ShapeCollection or null
-                    
-                    let noSelfIntersection = true;
-
-                    if(intersections)
-                    {
-                        noSelfIntersection = intersections.every( intersection =>
-                        {   
-                        
-                            if( intersection != null && intersection instanceof Vertex
-                                && !curEdge.start().equals(intersection) && !curEdge.end().equals(intersection) )
-                            {
-                                // there is a intersection with other Edge not at its start or end Vertex
-                                return false;
-                            }
-                            else {
-                                return true;
-                            }
-                            
-                        });
-
-                        if(!noSelfIntersection)
-                        {
-                            return true;
-                        }
-                    }
-                    
-                }
-            }
-        }
-            
-        return false;
+        // every Edge against every one after it
+        return kEdges.some((kEdge, i) =>
+                    kEdges.some((kOther, o) =>
+                        o > i && triples(kEdge.edgeIntersections(kOther, tolerance))
+                                    .some(point => !atEndOf(point, i) || !atEndOf(point, o))
+                    ));
     }
 
     /** Get the start Vertex of the Wire */
@@ -635,7 +688,7 @@ export class Wire extends Shape
 
     is2DXY(): boolean 
     {
-        return this.vertices().every(v => (v as Vertex).z <= this._oc.SHAPE_TOLERANCE)
+        return this.vertices().every(v => (v as Vertex).z <= this._k.SHAPE_TOLERANCE)
     }
 
     /** Get Normal of the Wire at the start Vertex */
@@ -725,7 +778,16 @@ export class Wire extends Shape
 
         if (this.planar())
         {
-            let face = (this.copy(false) as Wire)._toFace(); // avoid adding to scene
+            // NOTE: a straight Wire is planar too, but bounds no Face
+            let face:Face = null;
+            try
+            {
+                face = (this.copy(false) as Wire)._toFace(); // avoid adding to scene
+            }
+            catch(e)
+            {
+                face = null;
+            }
             if (face){
                 return face.normal().crossed(atEdge.directionAt(atPoint)).normalize();
             }
@@ -779,8 +841,8 @@ export class Wire extends Shape
     {
         const at = point as Point; // auto converted
 
-        // NOTE: gather per Edge - a Wire's OC curve is an Adaptor, which the OC point projector
-        // does not take. Corners between Edges are skipped anyway: a corner has no tangent
+        // NOTE: gather per Edge - the kernel drops perpendiculars on the curve of one Edge.
+        // Corners between Edges are skipped anyway: a corner has no tangent
         const feet = this.edges().toArray()
                 .reduce( (acc:Array<Point>, e) => acc.concat((e as Edge)._perpendicularFeet(at)), [])
                 // the same foot can come out of two Edges that meet there
@@ -816,22 +878,47 @@ export class Wire extends Shape
 
         // by ARC LENGTH, not by parameter: on a polyline whose segments differ in length the
         // two walk at different speeds, and middle() means "half the length along" — as on
-        // the mesh kernel (kernel-divergences item 12). A CompCurve knotted by curvilinear
-        // abscissa has length itself as its parameter, so this is exact.
-        const byLength = new this._oc.BRepAdaptor_CompCurve_2(this._ocShape, true); // KnotByCurvilinearAbcissa
-        const uMin = byLength.FirstParameter();
-        const uMax = byLength.LastParameter();
-        const v = new Vector()._fromOcPoint(byLength.Value(uMin + perc * (uMax - uMin)));
-        byLength.delete?.();
+        // the mesh kernel (kernel-divergences item 12). The kernel takes a fraction of the
+        // Wire's whole length, so this is exact.
+        const v = new Vector(Array.from(this._kShape.pointAt(perc)));
         return v.rounded();
     }
 
+    /** Point at a fraction of the length, as meshup's Curve.pointAtPerc() */
+    @checkInput(Number, 'auto')
+    pointAtPerc(perc:number):Point|null
+    {
+        return (this.length() === 0) ? null : new Point(this.pointAt(perc));
+    }
+
+    /** Point at a length along this linear Shape from its start, as meshup's
+     *  Curve.pointAtLength(); null outside of it */
+    @checkInput(Number, 'auto')
+    pointAtLength(length:number):Point|null
+    {
+        const total = this.length();
+        if (total === 0 || length < -this._k.SHAPE_TOLERANCE || length > total + this._k.SHAPE_TOLERANCE){ return null; }
+        return new Point(this.pointAt(Math.min(Math.max(length / total, 0), 1)));
+    }
+
+    /** Get a Point at a parameter of the Wire: the parameter runs from 0 through the
+     *  parameter ranges of its Edges, one after another */
     @checkInput(Number, Number)
     pointAtParam(param:number):Vector
     {
-        let v = new Vector()._fromOcPoint(this._toOcCurve().Value(param)); 
-        
-        return v.rounded();
+        const edges = this.edges().toArray() as Array<Edge>;
+
+        const walked = edges.reduce((acc, edge, i) =>
+        {
+            if (acc.point){ return acc; }
+            const range = edge.paramEnd() - edge.paramStart();
+            const isLast = (i === edges.length - 1);
+            return (acc.remaining <= range || isLast)
+                        ? { remaining: 0, point: edge.pointAtParam(edge.paramStart() + Math.max(0, Math.min(range, acc.remaining))) }
+                        : { remaining: acc.remaining - range, point: null as Point };
+        }, { remaining: param, point: null as Point });
+
+        return (walked.point) ? new Vector(walked.point.toArray()).rounded() : null;
     }
 
     /** Generate a Collection of a given number of Vertices equally spaces over this Wire including the start and end 
@@ -904,7 +991,7 @@ export class Wire extends Shape
     /** Get center of Wire - This is not the middle Point! See middle() */
     center():Point
     {
-        return (this._ocShape) ? this.bbox().center() : null;
+        return (this._kShape) ? this.bbox().center() : null;
     }
 
     /** Return middle of Wire */
@@ -916,53 +1003,12 @@ export class Wire extends Shape
     //// OPERATIONS ON WIRE ////
 
     /** Do checks and fix Wire
-     *  WARNING: This does more bad than good, so disabled in _fromOcWir
+     *  NOTE: Nothing to fix: the kernel orders and connects the Edges when it makes the Wire.
+     *  Kept for the callers
      */
     checkAndFix():Wire
     {
-        
-        /* IMPORTANT: 
-            We cannot set the mode, so only apply this function for closed Wires    
-
-            Docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_shape_fix___wire.html
-        */
-
-        const FIX_PRECISION = 0.5;
-
-        if(this.closed())
-        {
-            try 
-            { 
-                let ocWireFixer = new this._oc.ShapeFix_Wire_2(this._ocShape, new Face().fromWire(this)._ocGeom(), -1.0 );
-                ocWireFixer.SetPrecision(FIX_PRECISION);
-
-                if (ocWireFixer.IsReady())
-                {
-                    ocWireFixer.FixReorder_1(); // this needs to go first see: https://dev.opencascade.org/doc/overview/html/occt_user_guides__shape_healing.html
-                    //ocWireFixer.FixSmall_1(true, 0.0);
-                    //ocWireFixer.FixEdgeCurves();
-                    //ocWireFixer.FixDegenerated_1();
-                    //ocWireFixer.FixGaps3d(); // gives weird results with curved lines
-                    // ocWireFixer.FixGaps2d(); // also weird results
-                    //ocWireFixer.FixClosed(-1.0);
-                    ocWireFixer.FixConnected_1(this._oc.SHAPE_TOLERANCE); // can connect edges for closing!
-                    // ocWireFixer.FixLacking_1(false); // weird results
-
-                    //ocWireFixer.Perform();
-                    this._fromOcWire(ocWireFixer.Wire(), false); // fix=false, avoid un-ending loop
-                }
-                else {
-                    console.warn(`Wire::_checkAndFix: Problem with ocWireFixer!`)
-                }
-            }
-            catch(e)
-            {
-                console.warn(`Wire::checkAndFix: Check and fix failed, cannot guarantee quality of Wire! ${e}`);
-            }
-        }
-
         return this;
-        
     }
 
 
@@ -988,7 +1034,7 @@ export class Wire extends Shape
     /** Reverse order of Wire by reversing Edges */
     reverse():Wire
     {
-        // non-OC
+        // built from the Edges, each the other way round
         const reversedEdges = [];
         this.edges().reverse()
             .forEach( e => {
@@ -997,8 +1043,6 @@ export class Wire extends Shape
             });
         const w = new Wire().fromEdges(reversedEdges);
         this._fromWire(w);
-
-        // this._ocShape.Reverse(); // this does not work: OC probably means something different for orientation !
 
         return this;
     }
@@ -1009,11 +1053,34 @@ export class Wire extends Shape
         return (this.copy() as Wire).reverse();
     }
 
+    /** Extend the end of this Wire that is nearest to another Shape until it meets it, like
+     *  meshup's Curve.extendTo(): the first or last Edge is extended along its own curve.
+     *  @param other the Shape to extend to
+     *  @param direction extend at the start or the end. If not given, the end nearest to other */
+    @checkInput(['AnyShape', ['LinearShapeTail', null]], ['auto', 'auto'])
+    extendTo(other:AnyShape, direction?:LinearShapeTail):this
+    {
+        const edges = this.edges().toArray() as Array<Edge>;
+        if (edges.length === 0){ return this; }
 
-    /** Extra algorithm to combine Edges into Wire - The OC WireBuilder does this mostly too - but this is triggered as last resort */
+        direction = direction || (
+                        (this.end().distance(other) < this.start().distance(other))
+                            ? 'end' : 'start');
+
+        const index = (direction === 'start') ? 0 : edges.length - 1;
+        const extended = (edges[index]._copy() as Edge).extendTo(other, direction);
+        if (!extended){ return this; } // already touching
+
+        const newEdges = edges.map((e, i) => (i === index) ? extended : e);
+        this._fromWire(new Wire().fromEdges(newEdges));
+        return this;
+    }
+
+
+    /** Extra algorithm to combine Edges into Wire - The kernel does this mostly too - but this is triggered as last resort */
     @checkInput(['AnyShapeSequence',[Number,WIRE_COMBINE_RADIUS]], [ShapeCollection, 'auto'] )
     combineEdges(edges:AnyShapeSequence, radius?:number):Wire
-    {        
+    {
         edges = (edges as ShapeCollection).getShapesByType('Edge');
         let edgeGroups:Array<Array<Edge>> = this._groupEdges(edges, radius);
         if (edgeGroups.length > 1)
@@ -1021,10 +1088,18 @@ export class Wire extends Shape
             console.warn(`Wire::combineEdges: We have loose Edge groups! So resulting Wire is missing inputs. Please check!`);
         }
 
-        return new Wire().fromEdges(edgeGroups[0]);
+        // The biggest group (with its gaps filled) as one Wire. If even that does not chain into one
+        // (Edges that branch) we take its longest chain: no way back into fromEdges, that would never end
+        const kWires = this._chainKEdges((edgeGroups[0] || []).map(e => e._kShape));
+        if (kWires.length > 1)
+        {
+            console.warn(`Wire::combineEdges: The Edges do not form one chain: took the longest one of ${kWires.length}. Please check!`);
+        }
+
+        return (kWires.length > 0) ? new Wire()._fromKWire(kWires[0]) : new Wire();
     }
 
-    /** We get unconnected Edges a lot ( because OC is somewhat loose with Edges in Wires )
+    /** We get unconnected Edges a lot ( Edges that almost meet, or come in any order )
         This algorithm reconstructs a Collection of Array of Edges into a ordered (by number of Edges) Array of Wires */
     @checkInput(['AnyShapeSequence',[Number,WIRE_COMBINE_RADIUS]], ['ShapeCollection', 'auto'])
     _groupEdges(edges:AnyShapeSequence, radius?:number):Array<Array<Edge>>
@@ -1095,13 +1170,13 @@ export class Wire extends Shape
 
                 unusedEdges = unusedEdges.filter( e => e !== connectedEdge); // remove connectedEdge from unused Edges array
 
-                // !!!! NOTE: We don't need to reverse Edges - the OC Wire can handle those as long as the Vertices are ligned up - Also it can handle gaps under tolerance
+                // !!!! NOTE: We don't need to reverse Edges - the kernel can handle those as long as the Vertices are ligned up - Also it can handle gaps under tolerance
 
                 let gapEdge:Edge = null;
                 if (ADD_LINE_EDGE_IF_GAP)
                 {
                     let d = connectedEdge.distance(connectingGroupEdge);
-                    if ( d > this._oc.SHAPE_TOLERANCE && d <= EDGE_ISCONNECTED_RANGE)
+                    if ( d > this._k.SHAPE_TOLERANCE && d <= EDGE_ISCONNECTED_RANGE)
                     {
                         let firstVertex = connectingGroupEdge[groupEdgeConnectedAt](); // start() or end()
                         let secondVertex = connectedEdge[edgeConnectedAt]();
@@ -1150,13 +1225,12 @@ export class Wire extends Shape
     //// SHAPE OPERATIONS ON WIRE ////
 
     /** Make a Solid by lofting from one Wire through section Wires (private: without adding to Scene)  */
-    @protectOC([]) // TODO: hints
+    @protectKernel([]) // TODO: hints
     @checkInput(['AnyShapeOrCollection', [Boolean, WIRE_LOFTED_SOLID ]], ['ShapeCollection', 'auto'])
     _lofted(sections:AnyShapeOrCollection|Array<AnyShape>, solid?:boolean):IShell|Solid
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_offset_a_p_i___thru_sections.html
         // TODO: test ruled
-        
+
         const RULED = false;
         const SHAPES_CAN_BE_LOFTED:Array<ShapeType> = ['Vertex', 'Edge', 'Wire','Face'];
         const SHAPES_TO_WIRE:Array<ShapeType> = ['Edge', 'Face'];
@@ -1165,51 +1239,123 @@ export class Wire extends Shape
         sections = new ShapeCollection(this, (sections as ShapeCollection).getShapesByTypes(SHAPES_CAN_BE_LOFTED));
         sections = sections.map( s => SHAPES_TO_WIRE.includes((s as AnyShape).type) ? (s as AnyShape)._toWire() : s);
 
-        // check if we need to try to make a solid or not
-        let canBeSolid = true && solid;
-        if(canBeSolid)
-        {
-            for(let w = 0; w < sections.length; w++)
-            {
-                if(sections[w].closed && sections[w].closed() == false) // NOTE: allow vertices too!
-                {
-                    canBeSolid = false;
-                    break;
-                }
-            }
-        }
-        
-        let ocLoft = new this._oc.BRepOffsetAPI_ThruSections(canBeSolid, RULED, this._oc.SHAPE_TOLERANCE); // see docs: isSolid, ruled, pres3d
+        // check if we need to try to make a solid or not: only closed sections bound one
+        const sectionShapes = sections.toArray() as Array<any>;
+        const allClosed = sectionShapes.every(s => !(s.closed && s.closed() == false)); // NOTE: allow vertices too!
+        const canBeSolid = allClosed && solid;
 
-        sections.forEach( section => 
-        { 
+        // the sections for the kernel: wires, and vertices for a section that is one point
+        const kSections:Array<KShape> = sectionShapes.reduce((acc:Array<KShape>, section) =>
+        {
             if(section instanceof Wire)
-            { 
-                ocLoft.AddWire( (section as Wire)._ocShape);
+            {
+                return acc.concat([(section as Wire)._kShape]);
             }
             else if( (section as any) instanceof Edge) // NOTE: avoid a weird TS error
             {
-                ocLoft.AddWire( (section as Edge)._toWire()._ocShape )  // single Edge Wire
+                return acc.concat([(section as Edge)._toWire()._kShape]);  // single Edge Wire
             }
             else if((section as any) instanceof Vertex)
             {
-                ocLoft.AddVertex( (section as Vertex)._ocShape )
+                return acc.concat([(section as Vertex)._kShape]);
             }
             else {
                 console.warn(`Wire::lofted: Skipped unknown section Shape: ${section}`)
+                return acc;
             }
-        });
+        }, []);
 
-        ocLoft.Build(new this._oc.Message_ProgressRange_1());
-
-        if (ocLoft.IsDone())
+        try
         {
-            let newShape = new Shape()._fromOcShape(ocLoft.Shape()); // .checkDowngrade();
-            return newShape as Shell|Solid;
+            let kLoft:KShape;
+
+            if (allClosed)
+            {
+                // The kernel makes a Solid of closed sections. Not wanted: only its sides,
+                // so without the Faces that close it at the first and last section
+                const kSolid = this._loftedClosedSections(kSections, RULED);
+                const kEndWires = [kSections[0], kSections[kSections.length-1]].filter(k => k.shapeType() === 'Wire');
+                kLoft = (canBeSolid) ? kSolid : this._withoutFacesOn(kSolid, kEndWires);
+            }
+            else
+            {
+                kLoft = this._loftedOpenSections(kSections, RULED);
+            }
+
+            return new Shape()._fromKShape(kLoft) as Shell|Solid;
         }
-        else {
-            throw new Error(`Wire::_lofted(): Loft failed to generate. Check the given profiles!`)
+        catch(e)
+        {
+            throw new Error(`Wire::_lofted(): Loft failed to generate. Check the given profiles! ${e?.message ?? e}`)
         }
+    }
+
+    /** Loft closed kernel sections (wires, and vertices as points) into a kernel solid */
+    _loftedClosedSections(kSections:Array<KShape>, ruled:boolean):KShape
+    {
+        try
+        {
+            return this._k.loft(kSections, ruled);
+        }
+        catch(e)
+        {
+            // The kernel (cadrs) makes no smooth loft that starts or ends in a point ('End conditions
+            // need profiles at both ends, not points'): such a loft gets straight (ruled) sides
+            const hasPoints = kSections.some(k => k.shapeType() === 'Vertex');
+            if (ruled || !hasPoints){ throw e; }
+            console.warn(`Wire::_lofted(): A smooth loft cannot start or end in a point yet: made it with straight sides!`);
+            return this._k.loft(kSections, true);
+        }
+    }
+
+    /** Loft kernel sections of which some are open into the Face(s) through them */
+    _loftedOpenSections(kSections:Array<KShape>, ruled:boolean):KShape
+    {
+        const kSectionEdges = kSections.map(k => (k.shapeType() === 'Vertex') ? [] : k.subShapes('Edge'));
+        const numEdges = Math.max(...kSectionEdges.map(kEdges => kEdges.length));
+        const edgesPairUp = kSectionEdges.every(kEdges => kEdges.length === 0 || kEdges.length === numEdges);
+
+        // Two sections whose Edges pair up one to one (or one of them a point): between every pair of Edges
+        // the surface is the straight sweep from the one to the other: a filled Face with two straight sides
+        if (kSections.length === 2 && numEdges > 0 && edgesPairUp)
+        {
+            const tolerance = this._k.SHAPE_TOLERANCE;
+            const endsOf = (kSection:KShape, kEdges:Array<KShape>, i:number):Array<Array<number>> =>
+                            (kEdges.length === 0)
+                                ? [Array.from(kSection.center()), Array.from(kSection.center())]
+                                : [Array.from(kEdges[i].start()), Array.from(kEdges[i].end())];
+
+            const kFaces = Array.from({ length: numEdges }, (_, i) =>
+            {
+                const [fromStart, fromEnd] = endsOf(kSections[0], kSectionEdges[0], i);
+                const [toStart, toEnd] = endsOf(kSections[1], kSectionEdges[1], i);
+                const kSides = [[fromStart, toStart], [fromEnd, toEnd]]
+                                    .filter(side => vDistance(side[0], side[1]) > tolerance)
+                                    .map(side => this._k.makeLine(side[0], side[1]));
+                const kBoundary = [kSectionEdges[0][i], kSectionEdges[1][i]].filter(k => k).concat(kSides);
+                return this._k.makeFilledFace(this._k.makeWire(kBoundary));
+            });
+
+            return (kFaces.length === 1) ? kFaces[0] : this._k.makeShell(kFaces);
+        }
+
+        // The surface through sections that may be open wires (and vertices as points), without
+        // Faces closing its ends: a Shell, or a Face when it is only one
+        return this._k.loftShell(kSections, ruled);
+    }
+
+    /** A kernel solid without the Faces that lie on given kernel wires (its caps): the rest as a kernel shell */
+    _withoutFacesOn(kSolid:KShape, kWires:Array<KShape>):KShape
+    {
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const kFaces = kSolid.subShapes('Face');
+        const liesOnWire = (kFace:KShape) => kWires.some(kWire =>
+                                kFace.subShapes('Vertex').every(kVertex => this._k.distance(kVertex, kWire)[0] <= tolerance));
+        const kSides = kFaces.filter(kFace => !liesOnWire(kFace));
+
+        const kKept = (kSides.length > 0) ? kSides : kFaces;
+
+        return (kKept.length === 1) ? kKept[0] : this._k.makeShell(kKept);
     }
 
 
@@ -1222,17 +1368,18 @@ export class Wire extends Shape
         return loftedShape;
     }
 
-    /** Sweep a profile Wire or Face ( see Face.ts implementation: splitting inner and outerwires) along a path to create a Shell or Solid  
-     *  The profile is carried rigidly (WithContact = false), so it need not stand perpendicular to the path.
-     *  @param up  A fixed direction every frame is built from (OCC's binormal mode). Give the axis of a
-     *             helix path to keep a thread profile in its axial plane. Left out: corrected Frenet.
+    /** Sweep a profile Wire or Face ( see Face.ts implementation: splitting inner and outerwires) along a path to create a Shell or Solid
+     *  The profile is carried rigidly (not moved onto the path), so it need not stand perpendicular to the path.
+     *  @param autoRotate  Turn a (closed, planar) profile square to the path before it is swept
+     *  @param up  A fixed direction every frame is built from (a constant binormal). Give the axis of a
+     *             helix path to keep a thread profile in its axial plane. Left out: the frame with the least twist.
      *  TODO: holes in profile from Face
     */
     @checkInput(['LinearShape',['Boolean', WIRE_SWEEPED_SOLID],[Boolean, WIRE_SWEEPED_AUTOROTATE],['Alignment', null],['PointLike', null]],['auto','auto','auto','auto','Vector'])
     _sweeped(path:LinearShape, solid?:boolean, autoRotate?:boolean, alignToPath?:Alignment, up?:PointLike):IFace|Shell|Solid
     {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_offset_a_p_i___make_pipe_shell.html
-        let holes = []; // TODO: holes
+        // The corners at the kinks of the path are straight (mitred), not rounded
+        const ROUND_CORNERS = false;
 
         let profileWire:Wire = this;
         let pathWire:Wire = (path instanceof Wire) ? path : path._toWire(); // if Edge convert to Wire
@@ -1242,53 +1389,188 @@ export class Wire extends Shape
         {
             this.align(pathWire.start(), alignToPath);
         }
-        // for every profile (one inner, and zero or more outer)
-        let innerOuterProfiles = [profileWire].concat(holes);
-        let sweepedShapes = [];
-        
-        innerOuterProfiles.forEach( p => 
+
+        // The kernel (cadrs) has no sweep with a fixed binormal (the profile turning only about the
+        // up direction): with up the sweep is 'corrected' (least twist) too. That is the same on a
+        // path in a plane square to up, and on a helix around it
+        const mode = (up) ? 'binormal' : 'corrected';
+        const binormal = (up) ? (up as Vector).toArray() : [];
+
+        const kPath = pathWire._kShape;
+        const profileIsClosed = profileWire.closed();
+
+        try
         {
-            let builder = new this._oc.BRepOffsetAPI_MakePipeShell(pathWire._ocShape);
+            let kSwept:KShape;
 
-            // Frenet (SetMode_1(true)) and binormal (SetMode_3) both work on a helix; the default
-            // (corrected Frenet) lets the profile twist along it. The other modes are untested.
-            if(up)
+            if (profileIsClosed)
             {
-                builder.SetMode_3((up as Vector)._toOcDir());
+                // NOTE: autoRotate is for closed profiles only: open ones (Edges) are swept as they lie
+                const kProfile = (autoRotate) ? this._kSquaredToPath(profileWire, kPath) : profileWire._kShape;
+                kSwept = (solid)
+                            ? kProfile.swept(kPath, true, mode, binormal, ROUND_CORNERS)
+                            : this._kSweptSides(kProfile, kPath, mode, binormal, ROUND_CORNERS);
             }
-
-            /* What do the corners look like: 
-                    - BRepBuilderAPI_Transformed = Profile remains the same location 
-                    - BRepBuilderAPI_RightCorner = Straight corners 
-                    - BRepBuilderAPI_RoundCorner = Rounded corners ( works only with WithCorrection in Add ! )
-            */
-
-            builder.SetTransitionMode(this._oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner ); // BRepBuilderAPI_Transformed             
-            
-            // NOTE: autoRotate with 2D Shapes (Edges and Faces) results in crashes!
-            builder.Add_1(p._ocShape, false, autoRotate); // WithContact ( autotranslate ), WithCorrection ( = autorotate )
-            
-            try {
-                builder.Build(new this._oc.Message_ProgressRange_1());
-            }
-            catch(e){
-                console.error(`Wire::sweeped: Sweep failed. Try to turn off autoRotate for 2D Shapes!`);
-            }
-
-            if(solid)
+            else
             {
-                builder.MakeSolid();
+                kSwept = this._kSweptOpenProfile(profileWire, pathWire, mode, binormal, ROUND_CORNERS);
             }
 
-            let newSweepShape = new Shape()._fromOcShape(builder.Shape()).specific();
-            
-            sweepedShapes.push( newSweepShape );
-        });
+            return new Shape()._fromKShape(kSwept) as IFace|Shell|Solid;
+        }
+        catch(e)
+        {
+            throw new Error(`Wire::sweeped: Sweep failed. Try to turn off autoRotate for 2D Shapes! ${e?.message ?? e}`);
+        }
+    }
 
-        let outerSweep = sweepedShapes[0];
-        let holeSweeps = sweepedShapes.slice(1);
+    /** The kernel wire of a (closed, planar) profile turned square to a kernel path: about the point of the
+     *  path nearest the middle of the profile, the smallest turn that brings its plane square to the path there */
+    _kSquaredToPath(profile:Wire, kPath:KShape):KShape
+    {
+        const ANGLE_TOLERANCE = 1e-9;
 
-        return outerSweep; // TODO: cut holes
+        const plane = profile._plane();
+        if (!plane){ return profile._kShape; }
+
+        const middle = Array.from(profile._kShape.center());
+        const nearest = kPath.subShapes('Edge')
+                            .map(kEdge => ({ kEdge, at: Array.from(kEdge.closestOnEdge(middle)) })) // [fraction, x, y, z]
+                            .sort((a, b) => vDistance(a.at.slice(1), middle) - vDistance(b.at.slice(1), middle))[0];
+        if (!nearest){ return profile._kShape; }
+
+        const tangent = Array.from(nearest.kEdge.tangentAt(nearest.at[0]));
+        // the normal of a plane has no side of its own: take the one that looks along the path
+        const normal = (vDot(plane.normal, tangent) < 0) ? vScale(plane.normal, -1) : plane.normal;
+        const axis = vCross(normal, tangent);
+        const angle = Math.atan2(vLength(axis), vDot(normal, tangent));
+
+        return (angle < ANGLE_TOLERANCE)
+                    ? profile._kShape
+                    : profile._kShape.transformed(trsfRotation(nearest.at.slice(1), axis, angle));
+    }
+
+    /** Sweep a closed kernel profile along a kernel path into its sides only: a kernel shell */
+    _kSweptSides(kProfile:KShape, kPath:KShape, mode:string, binormal:Array<number>, round:boolean):KShape
+    {
+        try
+        {
+            return kProfile.swept(kPath, false, mode, binormal, round);
+        }
+        catch(e)
+        {
+            // The kernel (cadrs) sweeps no open shell from a closed profile ('Surface sweeps take
+            // sketch curves, not faces'): the sides are the swept solid without its end Faces
+            const AREA_TOLERANCE_OF_AREA = 1e-6;
+            const tolerance = this._k.SHAPE_TOLERANCE;
+
+            const kSolid = kProfile.swept(kPath, true, mode, binormal, round);
+            const kFaces = kSolid.subShapes('Face');
+            const pointsOf = (kFace:KShape) => kFace.subShapes('Vertex').map(kVertex => Array.from(kVertex.center()));
+            // how far the Vertices of a Face are from a point, from near to far
+            const reachFrom = (kFace:KShape, from:Array<number>) => pointsOf(kFace).map(p => vDistance(p, from)).sort((a, b) => a - b);
+
+            // the Face at the start: all its Vertices are on the profile
+            const kStartFace = kFaces.find(kFace =>
+                                    kFace.subShapes('Vertex').every(kVertex => this._k.distance(kVertex, kProfile)[0] <= tolerance));
+            if (!kStartFace){ return this._k.makeShell(kFaces); } // a closed path: no Faces at its ends
+
+            // the Face at the end is the one at the start carried along: flat, the same size,
+            // and its Vertices as far from the end of the path as those of the start Face are from its start
+            const startReach = reachFrom(kStartFace, Array.from(kPath.start()));
+            const startArea = kStartFace.area();
+            const pathEnd = Array.from(kPath.end());
+            const kEndFace = kFaces.find(kFace =>
+            {
+                if (kFace.isSame(kStartFace) || kFace.geomType() !== 'PLANE'){ return false; }
+                const reach = reachFrom(kFace, pathEnd);
+                return reach.length === startReach.length
+                        && Math.abs(kFace.area() - startArea) <= AREA_TOLERANCE_OF_AREA * (1 + startArea)
+                        && reach.every((r, i) => Math.abs(r - startReach[i]) <= tolerance);
+            });
+
+            const kSides = kFaces.filter(kFace => !kFace.isSame(kStartFace) && !(kEndFace && kFace.isSame(kEndFace)));
+            return (kSides.length === 1) ? kSides[0] : this._k.makeShell(kSides);
+        }
+    }
+
+    /** Sweep an open profile (Edges that do not close) along a path into the Face(s) it passes */
+    _kSweptOpenProfile(profile:Wire, path:Wire, mode:string, binormal:Array<number>, round:boolean):KShape
+    {
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const kProfile = profile._kShape;
+        const kPath = path._kShape;
+        const kPathEdges = kPath.subShapes('Edge');
+        const pathStart = Array.from(kPath.start());
+
+        // Along one straight Edge the profile is just moved from its start to its end
+        if (kPathEdges.length === 1 && kPathEdges[0].geomType() === 'LINE')
+        {
+            return kProfile.extruded(vSub(Array.from(kPath.end()), pathStart));
+        }
+
+        // One straight Edge that lies in the plane of the path, square to the path at its start (as thicken()
+        // sweeps it): what it passes is the strip between the path offset to the one end of the Edge and to the other
+        const kProfileEdges = kProfile.subShapes('Edge');
+        const pathPlane = path._plane();
+        if (kProfileEdges.length === 1 && kProfileEdges[0].geomType() === 'LINE' && pathPlane)
+        {
+            const sideways = vUnit(vCross(pathPlane.normal, Array.from(kPath.tangentAt(0))));
+            const fromPathStart = [kProfile.start(), kProfile.end()].map(p => vSub(Array.from(p), pathStart));
+            const isSidewaysOnly = fromPathStart.every(v => vLength(vSub(v, vScale(sideways, vDot(v, sideways)))) <= tolerance);
+
+            if (isSidewaysOnly)
+            {
+                return path._kStripBetweenOffsets(vDot(fromPathStart[0], sideways), vDot(fromPathStart[1], sideways), pathPlane.normal);
+            }
+        }
+
+        // An open profile swept into the surface it passes: a Face or a Shell
+        return kProfile.sweptSurface(kPath, mode);
+    }
+
+    /** The flat kernel face between this planar Wire offset by one amount and by another, in its plane.
+     *  The amounts are along (normal x direction of the Wire): to the left of it, seen against the normal */
+    _kStripBetweenOffsets(firstAmount:number, secondAmount:number, normal:Array<number>):KShape
+    {
+        const SHARP_CORNERS = true;
+        const tolerance = this._k.SHAPE_TOLERANCE;
+
+        if (Math.abs(firstAmount - secondAmount) <= tolerance)
+        {
+            throw new Error(`Wire::_kStripBetweenOffsets: A strip needs two different offsets!`);
+        }
+
+        if (this.closed())
+        {
+            // The kernel offsets a closed Wire outward: find out which way that is for our amounts.
+            // A point just left of the middle of the first Edge is outside when it is off the Face in the Wire
+            const kFirstEdge = this._kShape.subShapes('Edge')[0];
+            const probeDistance = Math.min(1, kFirstEdge.length()) * 0.01;
+            const probe = vAdd(Array.from(kFirstEdge.pointAt(0.5)),
+                                vScale(vUnit(vCross(normal, Array.from(kFirstEdge.tangentAt(0.5)))), probeDistance));
+            const kInside = this._k.makeFace(this._kShape, []);
+            const leftIsOutward = this._k.distance(kInside, this._k.makeVertex(probe[0], probe[1], probe[2]))[0] > probeDistance * 0.5;
+            const outward = (leftIsOutward) ? 1 : -1;
+
+            const kRims = [firstAmount, secondAmount].flatMap(amount =>
+                                (Math.abs(amount) <= tolerance) ? [this._kShape] : this._kShape.offsetWire(amount * outward, SHARP_CORNERS));
+            const kFaces = this._k.makeFaces(kRims); // the inner rim becomes a hole in the outer one
+            return (kFaces.length === 1) ? kFaces[0] : this._k.makeCompound(kFaces);
+        }
+
+        const kRims = [firstAmount, secondAmount].map(amount => this._kOffsetOpen(amount, SHARP_CORNERS, normal));
+        const kEnds = [
+            this._k.makeLine(Array.from(kRims[0].start()), Array.from(kRims[1].start())),
+            this._k.makeLine(Array.from(kRims[0].end()), Array.from(kRims[1].end())),
+        ];
+        const kOutlines = this._chainKEdges(kRims.flatMap(kRim => kRim.subShapes('Edge')).concat(kEnds));
+
+        if (kOutlines.length !== 1 || !kOutlines[0].closed())
+        {
+            throw new Error(`Wire::_kStripBetweenOffsets: The offsets do not close into one outline. Check if the amounts do not lead to self-intersection!`);
+        }
+        return this._k.makeFace(kOutlines[0], []);
     }
 
 
@@ -1387,22 +1669,22 @@ export class Wire extends Shape
     {
         // TODO: can we use onPlaneNormal for open 3D Wires?
 
-        const OFFSET_2D_TYPE = {
-            'tangent' : this._oc.GeomAbs_JoinType.GeomAbs_Tangent,
-            'arc' : this._oc.GeomAbs_JoinType.GeomAbs_Arc,
-            'intersection' : this._oc.GeomAbs_JoinType.GeomAbs_Intersection,
+        // What happens at the corners: 'arc' rounds them with an arc around the corner,
+        // 'intersection' and 'tangent' (the default) extend the Edges until they meet (sharp corners)
+        const OFFSET_2D_SHARP = {
+            'tangent' : true,
+            'arc' : false,
+            'intersection' : true,
             }
 
-        // OC docs: BRepOffsetAPI_MakeOffset: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_offset_a_p_i___make_offset.html
         if (!this.planar())
         {
             console.error(`Wire::offset: Cannot offset a non-planar Wire!`);
             return null;
         }
-       
-        let ocOffsetType = OFFSET_2D_TYPE[type] || OFFSET_2D_TYPE[WIRE_OFFSET_TYPE];
-        let ocMakeOffset;
-        let isOpen = false;
+
+        const sharp:boolean = OFFSET_2D_SHARP[type] ?? OFFSET_2D_SHARP[WIRE_OFFSET_TYPE];
+        let offsetWire:Wire;
 
         if(this.closed())
         {
@@ -1420,31 +1702,33 @@ export class Wire extends Shape
                 return (downgradedShape._offsetted(amount, type, onPlaneNormal) as Edge)._toWire();
             }
 
-            ocMakeOffset = new this._oc.BRepOffsetAPI_MakeOffset_2(this._toFace()._ocShape, ocOffsetType, false); // isOpenResult
-        }
-        else 
-        {
-            // offset open Wire
-            ocMakeOffset = new this._oc.BRepOffsetAPI_MakeOffset_3(this._ocShape, ocOffsetType, true); // isOpenResult
-            isOpen = true;
-        }
-        
-        ocMakeOffset.Perform(amount, 0); // Alt
-        let offsetWire = (new Shape()._fromOcShape(ocMakeOffset.Shape())) as Wire;
-        
-        if (!offsetWire)
-        {
-            throw new Error('Wire::_offsetted: Offsetting failed. Check if the offset amount does not lead to self-intersection!')
-        }
+            // The kernel offsets outward with a positive amount. It can give more Wires: when the offset splits the Wire
+            const kOffsetWires = this._kShape.offsetWire(amount, sharp);
 
-        // Test if -amount results in smaller Wire (only when its a open Wire)
-        if(isOpen)
+            if (kOffsetWires.length === 0)
+            {
+                throw new Error('Wire::_offsetted: Offsetting failed. Check if the offset amount does not lead to self-intersection!')
+            }
+
+            offsetWire = ((kOffsetWires.length === 1)
+                            ? new Wire()._fromKWire(kOffsetWires[0])
+                            : new Shape()._fromKShape(this._k.makeCompound(kOffsetWires))) as Wire;
+        }
+        else
         {
+            // offset open Wire: in its own plane, or the one given
+            const normal:Array<number> = (onPlaneNormal as Vector)?.toArray()
+                                            ?? this._plane()?.normal
+                                            ?? this.workPlaneNormal()?.toArray()
+                                            ?? [0,0,1];
+
+            offsetWire = new Wire()._fromKWire(this._kOffsetOpen(amount, sharp, normal));
+
+            // Test if -amount results in smaller Wire (only when its a open Wire)
             const growth = offsetWire.bbox().area() - this.bbox().area();
             if( (amount > 0 && growth < 0) || (amount < 0 && growth > 0) )
-            { 
-                ocMakeOffset.Perform(-amount, 0); // switch amount
-                offsetWire = (new Shape()._fromOcShape(ocMakeOffset.Shape())) as Wire;
+            {
+                offsetWire = new Wire()._fromKWire(this._kOffsetOpen(-amount, sharp, normal)); // switch amount
             }
         }
 
@@ -1453,14 +1737,166 @@ export class Wire extends Shape
         return offsetWire;
     }
 
+    /** Offset an open Wire in a plane (given by its normal) into a new kernel wire
+     *  Every Edge is offset on its own: a Line moves sideways, an Arc gets another radius, any other curve
+     *  becomes a spline through its offset points. Then every Edge is joined to the next:
+     *  cut off where they cross, and where they come apart extended until they meet (sharp) or bridged with an arc around the corner
+     *  @param amount  to the left of the Wire seen against the normal (along normal x direction), negative to the right
+     */
+    _kOffsetOpen(amount:number, sharp:boolean, normal:Array<number>):KShape
+    {
+        const POINTS_ON_OFFSET_CURVE = 32;
+        const tolerance = this._k.SHAPE_TOLERANCE;
+
+        if (Math.abs(amount) <= tolerance){ return this._kShape; }
+
+        const planeNormal = vUnit(normal);
+        const sidewaysAt = (tangent:ArrayLike<number>):Array<number> => vUnit(vCross(planeNormal, Array.from(tangent)));
+
+        const offsetOfEdge = (kEdge:KShape):KShape|null =>
+        {
+            const start = Array.from(kEdge.start());
+            const end = Array.from(kEdge.end());
+            const kind = kEdge.geomType();
+
+            if (kind === 'LINE')
+            {
+                const shift = vScale(sidewaysAt(kEdge.tangentAt(0)), amount);
+                if (vLength(shift) <= tolerance)
+                {
+                    throw new Error(`Wire::_kOffsetOpen: Cannot offset an Edge that runs along the normal of the plane!`);
+                }
+                return this._k.makeLine(vAdd(start, shift), vAdd(end, shift));
+            }
+
+            if (kind === 'CIRCLE')
+            {
+                const circle = Array.from(kEdge.circle()); // center, normal, radius
+                const center = circle.slice(0, 3);
+                const radius = circle[6];
+                // the radius grows when sideways is away from the center
+                const awayFromCenter = vDot(sidewaysAt(kEdge.tangentAt(0)), vUnit(vSub(start, center)));
+                const newRadius = radius + amount * Math.sign(awayFromCenter);
+                if (newRadius <= tolerance){ return null; } // nothing left of this Edge
+
+                const [newStart, newMiddle, newEnd] = [start, Array.from(kEdge.pointAt(0.5)), end]
+                                                        .map(p => vAdd(center, vScale(vSub(p, center), newRadius/radius)));
+                return this._k.makeArc(newStart, newMiddle, newEnd);
+            }
+
+            // any other curve
+            const offsetCoords = Array.from({ length: POINTS_ON_OFFSET_CURVE + 1 }, (_, i) =>
+            {
+                const curve = Array.from(kEdge.curveAt(i/POINTS_ON_OFFSET_CURVE)); // point, unit tangent, ...
+                return vAdd(curve.slice(0, 3), vScale(sidewaysAt(curve.slice(3, 6)), amount));
+            }).flat();
+            return this._k.makeSpline(offsetCoords, false);
+        }
+
+        // the offset Edges, each with the corner of this Wire it starts from
+        const offsets = this._kShape.subShapes('Edge')
+                            .map(kEdge => ({ kEdge: offsetOfEdge(kEdge), corner: Array.from(kEdge.start()) }))
+                            .filter(o => o.kEdge !== null);
+
+        if (offsets.length === 0)
+        {
+            throw new Error('Wire::_offsetted: Offsetting failed: nothing is left of the Wire. Check the offset amount!')
+        }
+
+        const kJoinedEdges = offsets.reduce((kDone:Array<KShape>, next) =>
+        {
+            if (kDone.length === 0){ return [next.kEdge]; }
+            const kJoint = this._kJoinOffsetEdges(kDone[kDone.length-1], next.kEdge, next.corner, amount, sharp);
+            return kDone.slice(0, -1).concat(kJoint);
+        }, []);
+
+        const kWires = this._chainKEdges(kJoinedEdges);
+        if (kWires.length !== 1)
+        {
+            throw new Error('Wire::_offsetted: Offsetting failed. Check if the offset amount does not lead to self-intersection!')
+        }
+        return kWires[0];
+    }
+
+    /** Join two offset kernel edges that follow each other, at the corner of the original Wire between them.
+     *  Returns the first one, a bridge between them if needed, and the second one */
+    _kJoinOffsetEdges(kFirst:KShape, kSecond:KShape, corner:Array<number>, amount:number, sharp:boolean):Array<KShape>
+    {
+        const ALMOST_TURNED_BACK = Math.PI * 0.95; // no sharp corner on a turn sharper than this: it would be very far away
+        const tolerance = this._k.SHAPE_TOLERANCE;
+
+        const firstEnd = Array.from(kFirst.end());
+        const secondStart = Array.from(kSecond.start());
+        const nearestTo = (points:Array<Array<number>>, to:Array<number>) =>
+                                [...points].sort((a, b) => vDistance(a, to) - vDistance(b, to))[0];
+        // cut both edges at a point they share
+        const cutAt = (kA:KShape, kB:KShape, point:Array<number>):Array<KShape>|null =>
+        {
+            const fractionOnA = kA.closestOnEdge(point)[0];
+            const fractionOnB = kB.closestOnEdge(point)[0];
+            return (fractionOnA > 0 && fractionOnB < 1) ? [kA.trimmed(0, fractionOnA), kB.trimmed(fractionOnB, 1)] : null;
+        }
+
+        // They still meet (the Wire runs smoothly through the corner)
+        if (vDistance(firstEnd, secondStart) <= tolerance)
+        {
+            return [kFirst, kSecond];
+        }
+
+        // They cross (the inside of a corner): both end at the crossing
+        const crossings = triples(kFirst.edgeIntersections(kSecond, tolerance));
+        const kCut = (crossings.length > 0) ? cutAt(kFirst, kSecond, nearestTo(crossings, corner)) : null;
+        if (kCut){ return kCut; }
+
+        // They came apart (the outside of a corner)
+        const firstDirection = Array.from(kFirst.tangentAt(1));
+        const secondDirection = Array.from(kSecond.tangentAt(0));
+        const turn = Math.acos(Math.max(-1, Math.min(1, vDot(firstDirection, secondDirection))));
+
+        if (sharp && turn < ALMOST_TURNED_BACK)
+        {
+            // extend both along their own curve, far enough to meet
+            const reach = Math.abs(amount) * (2 * Math.tan(turn/2) + 1);
+            const kFirstLonger = this._kExtendedEdge(kFirst, reach, true);
+            const kSecondLonger = this._kExtendedEdge(kSecond, reach, false);
+            const meetings = (kFirstLonger && kSecondLonger) ? triples(kFirstLonger.edgeIntersections(kSecondLonger, tolerance)) : [];
+            const kExtended = (meetings.length > 0) ? cutAt(kFirstLonger, kSecondLonger, nearestTo(meetings, corner)) : null;
+            if (kExtended){ return kExtended; }
+        }
+
+        // Rounded (or no way to make it sharp): an arc around the corner from the one to the other
+        const outward = vAdd(vSub(firstEnd, corner), vSub(secondStart, corner));
+        const arcDirection = (vLength(outward) > tolerance) ? vUnit(outward) : firstDirection; // turned right back: over the top
+        const arcMiddle = vAdd(corner, vScale(arcDirection, Math.abs(amount)));
+        return [kFirst, this._k.makeArc(firstEnd, arcMiddle, secondStart), kSecond];
+    }
+
+    /** A kernel edge made longer along its own curve, at its end or at its start. Only a Line or an Arc can: null for others */
+    _kExtendedEdge(kEdge:KShape, extraLength:number, atEnd:boolean):KShape|null
+    {
+        const MOST_OF_CIRCLE = 0.95; // an Arc is not extended into a full Circle
+        const kind = kEdge.geomType();
+        const length = kEdge.length();
+
+        if (length <= 0 || !['LINE', 'CIRCLE'].includes(kind)){ return null; }
+
+        const roomLeft = (kind === 'CIRCLE')
+                            ? 2 * Math.PI * Array.from(kEdge.circle())[6] * MOST_OF_CIRCLE - length
+                            : extraLength;
+        const extraFraction = Math.min(extraLength, roomLeft) / length;
+
+        if (extraFraction <= 0){ return null; }
+        return (atEnd) ? kEdge.trimmed(0, 1 + extraFraction) : kEdge.trimmed(-extraFraction, 1);
+    }
+
 
     /** Create a new version of current Wire that is parallel at a given distance */
+    @flatSceneUpdate
     @checkInput([[Number,WIRE_OFFSET_AMOUNT],[String, WIRE_OFFSET_TYPE], ['PointLike',null]], ['auto', 'auto', 'Vector'])
     offset(amount?:number, type?:string, onPlaneNormal?:PointLike):Wire
     {
         const newWire = this._offsetted(amount, type, onPlaneNormal);
-        removeOcTargetForGarbageCollection(newWire._ocShape); // avoid shared OC instances
-        this._fromOcWire(newWire._ocShape); // update Wire 
+        this._fromKWire(newWire._kShape); // update Wire
         return this;
     }
 
@@ -1468,20 +1904,16 @@ export class Wire extends Shape
     @checkInput([[Number,100],[Number, 360],['PointLike', null],['PointLike',[0,0,1]],[Boolean,false]],['auto','auto', 'Point', 'Vector','auto'])
     _twistExtruded(amount?:number, angle?:number, pivot?:PointLike, direction?:PointLike, lefthand?:boolean):ISolid
     {
-        /*
-            OC docs:
-            - BRepOffsetAPI_MakePipeShell: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_offset_a_p_i___make_pipe_shell.html#a31f07509cff6d5294d6c9e8dcfbf2145
-        */
+        // The Wire is swept along a straight axis from the pivot, the extrusion amount long,
+        // while it turns the given angle around that axis: counter clockwise seen against the direction, or clockwise when lefthand
         let pivotPoint = (pivot) ? (pivot as Point) : this.center();
-        let axisSpine = new Edge().makeLine(pivotPoint, pivotPoint.toVector().add((direction as Vector).normalized().scale(amount)))._toWire();
-        let auxSpine = new Wire().makeHelix(1, amount, angle, pivotPoint, direction, lefthand);
-        let ocExtrudeBuilder = new this._oc.BRepOffsetAPI_MakePipeShell(axisSpine._ocShape);
-        ocExtrudeBuilder.SetMode_5(auxSpine._ocShape, false, this._oc.BRepFill_TypeOfContact.BRepFill_NoContact);
-        ocExtrudeBuilder.Add_1(this._ocShape, false, false); // WithContact, WithCorrection
-        ocExtrudeBuilder.Build(new this._oc.Message_ProgressRange_1());
-        ocExtrudeBuilder.MakeSolid();
-        let newOcSolid = ocExtrudeBuilder.Shape()   
-        return new Shape()._fromOcShape(newOcSolid) as Solid;
+        const axisStart = pivotPoint.toArray();
+        const axisEnd = vAdd(axisStart, vScale(vUnit((direction as Vector).toArray()), amount));
+        const kAxis = this._k.makeLine(axisStart, axisEnd);
+        const twist = toRad(angle) * ((lefthand) ? -1 : 1);
+
+        const kSolid = this._kShape.sweptTwisted(kAxis, twist);
+        return new Shape()._fromKShape(kSolid) as Solid;
     }
 
 
@@ -1530,23 +1962,26 @@ export class Wire extends Shape
             }
         }
 
-        const ocProj = (direction) 
-                            ? new this._oc.BRepProj_Projection_1(this._ocShape, other._ocShape, direction._toOcDir())
-                            : new this._oc.BRepProj_Projection_2(this._ocShape, other._ocShape, center._toOcPoint())
-        
-        const ocOrigOrientation = this._ocShape.Orientation_1();
-        const projWires = [];
-
-        while (ocProj.More())
+        if (!direction)
         {
-            const projOcWire = ocProj.Current()
-            if(ocOrigOrientation !== projOcWire.Orientation_1())
-            {
-                projOcWire.Reverse();
-            }
-            projWires.push(new Wire()._fromOcShape(projOcWire));
-            ocProj.Next()
+            throw new Error('Wire::projectTo: Projection from a center point is not available: give a direction');
         }
+        // The wire swept along the direction, both ways and beyond both Shapes: where that
+        // surface cuts the Faces of the other Shape is the projection
+        const [b1, b2] = [this._kShape.bbox(), other._kShape.bbox()];
+        const reach = Math.hypot(
+            Math.max(b1[3], b2[3]) - Math.min(b1[0], b2[0]),
+            Math.max(b1[4], b2[4]) - Math.min(b1[1], b2[1]),
+            Math.max(b1[5], b2[5]) - Math.min(b1[2], b2[2])) + 1;
+        const along = direction.normalized();
+        const kSwept = this._kShape
+            .transformed(trsfTranslation(along.scaled(-reach).toArray()))
+            .extruded(along.scaled(2*reach).toArray());
+        const kProjection = this._kSection(kSwept, other._kShape);
+        const kProjectedWires:Array<KShape> = (kProjection)
+            ? this._k.chainEdges(kProjection.subShapes('Edge'), this._k.SHAPE_TOLERANCE) : [];
+
+        const projWires = kProjectedWires.map(kWire => new Wire()._fromKWire(kWire));
 
         const frontWires = [] as Array<Wire>;
         const backWires = [] as Array<Wire>;
@@ -1601,7 +2036,7 @@ export class Wire extends Shape
     }
 
     /** Fillet Wire at given Vertices or all */
-    @protectOC('At least 2 Edges')
+    @protectKernel('At least 2 Edges')
     @checkInput([[Number, WIRE_FILLET_RADIUS],['PointLikeOrVertexCollection',null]],['auto','VertexCollection'])
     fillet(radius?:number, at?:PointLikeOrVertexCollection )
     {
@@ -1698,14 +2133,13 @@ export class Wire extends Shape
         })
         
         const newWire = new Wire().fromEdges(filletEdges);
-        removeOcTargetForGarbageCollection(newWire._ocShape); // Avoid any sharing of OC instances
-        this._fromOcWire(newWire._ocShape, false); 
+        this._fromKWire(newWire._kShape, false); 
 
         return this;
     }
 
     /** Fillet Wire at given Vertices or all */
-    @protectOC('At least 2 Edges')
+    @protectKernel('At least 2 Edges')
     @checkInput([[Number,WIRE_CHAMFER_DISTANCE],[Number,WIRE_CHAMFER_ANGLE],['PointLikeOrVertexCollection', null]],['auto','auto', 'VertexCollection', 'VertexCollection'])
     chamfer(distance?:number, angle?:number, vertices?:PointLikeOrVertexCollection )
     {
@@ -1796,8 +2230,7 @@ export class Wire extends Shape
         })
         
         const newWire = new Wire().fromEdges(chamferEdges);
-        removeOcTargetForGarbageCollection(newWire._ocShape); // Avoid any sharing of OC instances
-        this._fromOcWire(newWire._ocShape, false); 
+        this._fromKWire(newWire._kShape, false); 
 
         return this;
     }
@@ -1951,12 +2384,32 @@ export class Wire extends Shape
     }
 
     /** Join another linear Shape onto this one, forming a single Wire. Mesh-kernel name. */
+    @flatSceneUpdate
     @checkInput('LinearShape', 'auto')
     connect(other:LinearShape):this
     {
-        const joined = new Wire().fromEdges(new ShapeCollection([...this.edges().toArray(), ...(other as any).edges().toArray()]));
-        this.replaceShape(joined);
+        // a Wire stays a Wire: this one becomes the joined one, as meshup's connect() mutates
+        this._fromWire(Wire._connected(this, other));
         return this;
+    }
+
+    /** Two linear Shapes joined into one Wire, as meshup's Curve.connect() does: their end
+     *  points are paired the way that gives the shortest total gap (the pairing whose lines do
+     *  not cross), and a straight Edge bridges both pairs. Two lines side by side so become a
+     *  closed outline. Shapes that already meet at an end are only joined. */
+    static _connected(a:LinearShape, b:LinearShape):Wire
+    {
+        const [aStart, aEnd, bStart, bEnd] = [(a as any).start(), (a as any).end(), (b as any).start(), (b as any).end()]
+                                                .map(p => new Point(p));
+        const pairings = [[[aStart, bStart], [aEnd, bEnd]], [[aStart, bEnd], [aEnd, bStart]]];
+        const gap = (pairing:Array<Array<Point>>) => pairing.reduce((sum, [p, q]) => sum + p.distance(q), 0);
+        const best = (gap(pairings[0]) <= gap(pairings[1])) ? pairings[0] : pairings[1];
+        const tol = (a as any)._k.SHAPE_TOLERANCE;
+        // Shapes that already meet are only joined (an L stays open): bridging the other ends
+        // too would close what nobody asked to close (meshup refuses that case altogether)
+        const meet = best.some(([p, q]) => p.distance(q) <= tol);
+        const bridges = meet ? [] : best.map(([p, q]) => new Edge().makeLine(p, q));
+        return new Wire().fromEdges(new ShapeCollection([...(a as any).edges().toArray(), ...(b as any).edges().toArray(), ...bridges]));
     }
 
 }

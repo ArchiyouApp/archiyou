@@ -6,7 +6,7 @@
  *   
  *   - Multimode shapes: Modeler can switch between different modes: mesh or brep
  *      - Mesh is using Meshup and is faster, more robust and smaller WASM size, but less accurate
- *      - BREP is using OpenCascade and is more accurate, but slow, brittle and big WASM
+ *      - BREP is using cadrs (a B-rep kernel in Rust): exact surfaces, but slower and a bigger WASM
  
  *   - SmartShapes: Offer unified interface over different kernel shapes, with automatic conversion and delegation to the underlying kernel shape.
  *  
@@ -73,7 +73,7 @@ import { applyShapeAnnotations } from './shapeAnnotations'
 
 import type { Brep } from './brep/index'
 // Type-only namespace import: gives us brepTypes.Point / .AnyShape etc. for the union types
-// below WITHOUT pulling the OpenCascade barrel into the module graph at runtime.
+// below WITHOUT pulling the brep barrel into the module graph at runtime.
 import type * as brepTypes from './brep/index'
 
 /** The meshup module namespace as a type. meshup no longer exports this alias itself:
@@ -269,8 +269,8 @@ export class Modeler
      *  The MESH kernel is always loaded, in both modes. It is not just a geometry kernel here:
      *  it owns the scene graph (SceneNode), the style model and the GLTF/SVG exporters that
      *  both kernels share, and Modeler.sketch() uses meshup.Sketch whatever the mode. The brep
-     *  kernel is loaded on top of it only when brep mode is selected — its OpenCascade WASM is
-     *  ~10MB, so a mesh-only run must never pay for it. */
+     *  kernel is loaded on top of it only when brep mode is selected — its WASM is ~7MB,
+     *  soa mesh-only run must never pay for it. */
     async load(): Promise<this>
     {
         try
@@ -439,7 +439,7 @@ export class Modeler
     //// ==== MODELING PRIMITIVES ==== ////
 
     /*  Every primitive dispatches on the active kernel. The mesh branch builds meshup shapes;
-        the brep branch builds OpenCascade ones. Both land in the SAME scene via _adopt(), and
+        the brep branch builds brep ones.Both land in the SAME scene via _adopt(), and
         both are exported by the same pipeline — see Modeler._exportGLBWithOptions().
 
         NOTE: the @validate schemas are shared by both branches. They use meshup's isPointLike,

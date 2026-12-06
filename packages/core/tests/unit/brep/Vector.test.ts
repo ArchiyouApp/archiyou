@@ -11,7 +11,7 @@ beforeAll(async () =>
 
 test("Vector OC", () => 
 {
-    expect(brep.Vector.prototype._oc).not.toBeNull();
+    expect(brep.getKernel()).toBeDefined();
 })
 
 test("Vector", () => 
@@ -19,7 +19,6 @@ test("Vector", () =>
     // basic zero Vector
     let v1 = new brep.Vector(0,0,0);
     expect(v1).not.toBeNull();
-    expect(v1._ocVector).not.toBeNull();
     expect(v1.toArray()).toEqual([0,0,0]);
     expect(v1.move(100).toArray()).toEqual([100,0,0]);
     // non-zero Vectors created with different methods

@@ -1,8 +1,8 @@
 /**
- *  Modeler with the BREP (OpenCascade) kernel.
+ *  Modeler with the BREP (cadrs) kernel.
  *
  *  The same Modeler API, the same scene and the same layer semantics as mesh mode — only the
- *  shapes underneath are OpenCascade ones. What is asserted here is the wiring: primitives
+ *  shapes underneath are cadrs ones. What is asserted here is the wiring: primitives
  *  build, they land in the scene at the active layer, and the app-level methods reach through.
  */
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
@@ -12,7 +12,7 @@ describe('Modeler — brep mode', () =>
 {
     let m: Modeler
 
-    // Loading the OpenCascade WASM is slow (~0.5s) and global, so do it once.
+    // Loading the cadrs WASM is slow and global, so do it once.
     beforeAll(async () => { await new Modeler('brep').load() }, 60000)
 
     beforeEach(async () =>
@@ -93,10 +93,11 @@ describe('Modeler — brep mode', () =>
             expect(thread.bbox().maxZ()).toBeCloseTo(15.7, 3)
         })
 
-        it('without up the profile twists along the helix (why up exists)', () =>
+        it('without up the profile stays axial too (OpenCascade twisted it: why up exists)', () =>
         {
             const thread = tooth(m).sweep(m.helix(5, 15, 3600), true, false) as any
-            expect(Math.abs(thread.volume() - exact)).toBeGreaterThan(10)
+            expect(thread.valid()).toBe(true)
+            expect(thread.volume()).toBeCloseTo(exact, 1)
         })
 
         it('alignToPath reaches the sweep', () =>
@@ -467,15 +468,21 @@ describe('Modeler — brep mode', () =>
 
     describe('projections of a collection, with the API of meshup', () =>
     {
-        const edgesIn = (c:any, group:string) => c.group(group)?.length ?? 0
+        // The Edges a group of a drawing draws: lines come joined end to end into Wires, as the
+        // mesh kernel's polylines, so a square is one closed Wire of four Edges
+        const edgesIn = (c:any, group:string) => c.group(group)?.toArray().reduce((n:number, s:any) => n + ((s.type === 'Wire') ? s.edges().length : 1), 0) ?? 0
         const twoBoxes = () => m.collection(m.box(10, 10, 10), m.box(10, 10, 10).move(20, 5, 0)) as any
+        // the second box half behind the first: its edges behind the first are hidden. (An edge
+        // right behind a visible one is not drawn again as hidden.)
+        const boxBehindBox = () => m.collection(m.box(10, 10, 10), m.box(10, 10, 10).move(3, 20, 3)) as any
 
         it('elevation(from, options) gives the visible edges, and the hidden ones when asked', () =>
         {
             const plain = twoBoxes().elevation('front')
             expect(edgesIn(plain, 'visible')).toBeGreaterThan(0)
             expect(plain.group('hidden')).toBeFalsy()
-            expect(edgesIn(twoBoxes().elevation('front', { hiddenLines: true }), 'hidden')).toBeGreaterThan(0)
+            expect(edgesIn(boxBehindBox().elevation('front', { hiddenLines: true }), 'hidden')).toBeGreaterThan(0)
+            expect(boxBehindBox().elevation('front').group('hidden')).toBeFalsy()
         })
 
         it('project(from, options) draws every edge, with nothing hidden', () =>
@@ -589,7 +596,9 @@ describe('Modeler — brep mode', () =>
                 expect(edgesIn(below, 'cut')).toBe(0)
                 expect(below.length).toBeGreaterThan(0)
                 expect(boxAndMarker().section([0, 0, -6]).length).toBe(0) // all of it in front of the cut
-                expect(edgesIn(boxAndMarker().section([0, 0, 3], 'top', { hiddenLines: true }), 'hidden')).toBeGreaterThan(0)
+                // a small box under the big one is hidden by it, seen from above
+                const boxOverBox = m.collection(m.box(10, 10, 10), m.box(4, 4, 2).move(0, 0, -8)) as any
+                expect(edgesIn(boxOverBox.section([0, 0, 3], 'top', { hiddenLines: true }), 'hidden')).toBeGreaterThan(0)
             })
 
             it('of everything lands in a section layer, leaving the lines of other drawings out', () =>
@@ -598,7 +607,7 @@ describe('Modeler — brep mode', () =>
                 m.all().elevation('front') // lines lying flat at z = 0, below the cut
                 const plan = m.all().section([0, 0, 3]) as any
                 expect(edgesIn(plan, 'cut')).toBe(4)
-                expect(plan.length).toBe(8) // the cut square, and the box's top face seen beyond it
+                expect(plan.length).toBe(2) // the cut square, and the box's top face seen beyond it: a closed Wire each
                 expect(plan.first().node().parent().name).toBe('section')
             })
 

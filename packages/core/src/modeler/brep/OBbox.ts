@@ -6,21 +6,49 @@ import type { PointLike, MainAxis } from '.' // types
 import { Point, Vector, Shape, Edge, Face, Solid, AnyShape } from '.'
 
 import { roundToTolerance } from '.'
-import { getOc } from './index' // OC global getter
+import { SHAPE_TOLERANCE } from './kernel'
 
 
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
 // run at class-definition time, before it has finished initialising.
 import { checkInput } from './decorators'
 import { addResultToScene, OBbox as MeshupOBbox } from '@archiyou/meshup'
+import { trsfToLocal } from './kernel'
+
+type Vec3 = [number, number, number];
+
+const dot = (a:ArrayLike<number>, b:ArrayLike<number>):number => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const cross = (a:ArrayLike<number>, b:ArrayLike<number>):Vec3 => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+
+/** The convex hull of 2D points, counter-clockwise (Andrew's monotone chain) */
+function convexHull2D(points:Array<[number, number]>):Array<[number, number]>
+{
+    const sorted = [...points].sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    const turn = (o:[number, number], a:[number, number], b:[number, number]) => (a[0] - o[0])*(b[1] - o[1]) - (a[1] - o[1])*(b[0] - o[0]);
+    // one half of the hull: each point drops the earlier ones it would make turn right
+    const chain = (pts:Array<[number, number]>) => pts.reduce((h:Array<[number, number]>, p) =>
+    {
+        const kept = h.slice();
+        const keep = (arr:Array<[number, number]>):Array<[number, number]> =>
+            (arr.length >= 2 && turn(arr[arr.length - 2], arr[arr.length - 1], p) <= 0) ? keep(arr.slice(0, -1)) : arr;
+        return [...keep(kept), p];
+    }, []);
+    const lower = chain(sorted);
+    const upper = chain(sorted.slice().reverse());
+    return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
 
 export class OBbox
 {
     //// PROPERTIES
 
-    _oc:any;
     _geom:any;
-    _ocOBbox:any = null;
+    /** Center of the box */
+    _center:[number,number,number] = [0,0,0];
+    /** The three unit axes of the box: x, y, z */
+    _axes:Array<[number,number,number]> = [[1,0,0],[0,1,0],[0,0,1]];
+    /** Half of the size along each of the axes */
+    _halfSizes:[number,number,number] = [0,0,0];
 
     position:Point; // center of obbox
     /** The Shape this OBbox was measured from - lets shape()/box()/rect()/line() land in its scene */
@@ -29,10 +57,6 @@ export class OBbox
     /** Create 2D or 3D Bbox from a Shape */
     constructor(shape:AnyShape)
     {
-        // Grab the OC handle like Point/Bbox/Shape do — without it create() dies on
-        // `new this._oc.Bnd_OBB_1()`.
-        this._oc = getOc();
-
         if(shape)
         {
             this.create(shape)
@@ -41,13 +65,134 @@ export class OBbox
             console.warn(`OBbox(): Please supply a shape to create OBbox. Or set later with create(shape)`)
         }
     }
-    
+
     create(shape:AnyShape):this
     {
         this._source = shape; // so shapes made from this OBbox can join the measured Shape's scene
-        this._ocOBbox = new this._oc.Bnd_OBB_1();
-        this._oc.BRepBndLib.prototype.constructor.AddOBB(
-            shape._ocShape, this._ocOBbox, true, false, false); // useTriangulation, isOptimal, theIsShapeToleranceUsed                    
+        this._fromKOBbox(shape._kShape.obbox());
+
+        // The kernel's axes are the principal axes of points on the Shape. These are not always
+        // those of the smallest box (a beam cut at an angle): turn them to the smallest one.
+        const points = this._pointsOf(shape);
+        if (points.length >= 4)
+        {
+            this._setAxes(this._smallestBoxAxes(points, this._axes), points);
+        }
+
+        // Measure the Shape itself along the axes
+        const [x, y, z] = this._axes;
+        const b = shape._kShape.transformed(trsfToLocal([0,0,0], x, y, z)).bbox();
+        const mid = [0,1,2].map(i => (b[i] + b[i + 3])/2);
+        this._halfSizes = [0,1,2].map(i => (b[i + 3] - b[i])/2) as [number,number,number];
+        this._center = [0,1,2].map(c => x[c]*mid[0] + y[c]*mid[1] + z[c]*mid[2]) as [number,number,number];
+        this.position = this.center();
+        return this;
+    }
+
+    /** Points on the Shape for finding its box: its tessellation and the polylines of its Edges */
+    _pointsOf(shape:AnyShape):Array<Vec3>
+    {
+        const kShape = shape._kShape;
+        const b = kShape.bbox();
+        const size = Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2], SHAPE_TOLERANCE);
+        const deflection = size/200;
+        const triples = (flat:ArrayLike<number>):Array<Vec3> =>
+            Array.from({ length: Math.floor(flat.length/3) }, (_, i) => [flat[3*i], flat[3*i + 1], flat[3*i + 2]] as Vec3);
+        const meshPoints = (() =>
+        {
+            try { return triples(kShape.tessellate(deflection, 0.5).positions()); }
+            catch(e) { return []; } // no Faces
+        })();
+        const edgePoints = kShape.subShapes('Edge').flatMap(kEdge => triples(kEdge.polyline(deflection)));
+        const vertexPoints = kShape.subShapes('Vertex').map(kVertex => Array.from(kVertex.bbox()).slice(0, 3) as Vec3);
+        return [...meshPoints, ...edgePoints, ...vertexPoints];
+    }
+
+    /** The axes of the smallest box around the points, starting from the given (right-handed)
+     *  frame: each round turns the frame about one of its axes to the smallest rectangle around
+     *  the points seen along it (rotating calipers on their convex hull), while the box shrinks */
+    _smallestBoxAxes(points:Array<Vec3>, start:Array<Vec3>):Array<Vec3>
+    {
+        const ROUNDS = 4;
+        const volumeOf = (axes:Array<Vec3>) => axes.reduce((v, a) => v*Math.max(this._extentAlong(points, a), SHAPE_TOLERANCE), 1);
+        type Round = { axes:Array<Vec3>, volume:number, done:boolean };
+        const best = Array.from({ length: ROUNDS }).reduce<Round>((acc:Round) =>
+        {
+            if (acc.done){ return acc; }
+            const winner = [0,1,2]
+                .map(i => this._turnedToSmallestRect(points, acc.axes, i))
+                .map(axes => ({ axes, volume: volumeOf(axes) }))
+                .reduce((a, c) => (c.volume < a.volume) ? c : a);
+            const better = winner.volume < acc.volume*(1 - 1e-9);
+            return better ? { ...winner, done: false } : { ...acc, done: true };
+        }, { axes: start, volume: volumeOf(start), done: false });
+        return best.axes;
+    }
+
+    /** The frame turned about its axis i so that the other two span the smallest rectangle
+     *  around the points projected on their plane */
+    _turnedToSmallestRect(points:Array<Vec3>, axes:Array<Vec3>, i:number):Array<Vec3>
+    {
+        const [u, v] = [axes[(i + 1) % 3], axes[(i + 2) % 3]];
+        const hull = convexHull2D(points.map(p => [dot(p, u), dot(p, v)] as [number, number]));
+        if (hull.length < 3){ return axes; }
+        // each side of the hull as a side of the rectangle: the one of least area
+        const best = hull.map((p, k) =>
+        {
+            const q = hull[(k + 1) % hull.length];
+            const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+            if (len < 1e-12){ return { angle: 0, area: Infinity }; }
+            const [cx, cy] = [(q[0] - p[0])/len, (q[1] - p[1])/len];
+            const along = hull.map(h => h[0]*cx + h[1]*cy);
+            const across = hull.map(h => -h[0]*cy + h[1]*cx);
+            const area = (Math.max(...along) - Math.min(...along))*(Math.max(...across) - Math.min(...across));
+            return { angle: Math.atan2(cy, cx), area };
+        }).reduce((a, c) => (c.area < a.area) ? c : a);
+        const [c, s] = [Math.cos(best.angle), Math.sin(best.angle)];
+        const turned = [...axes];
+        turned[(i + 1) % 3] = [0,1,2].map(k => c*u[k] + s*v[k]) as Vec3;
+        turned[(i + 2) % 3] = [0,1,2].map(k => -s*u[k] + c*v[k]) as Vec3;
+        return turned;
+    }
+
+    /** The size of the points along a direction */
+    _extentAlong(points:Array<Vec3>, axis:Vec3):number
+    {
+        const along = points.map(p => dot(p, axis));
+        return along.reduce((m, a) => Math.max(m, a), -Infinity) - along.reduce((m, a) => Math.min(m, a), Infinity);
+    }
+
+    /** Set the axes, the thinnest first, as a right-handed frame (see _fromKOBbox) */
+    _setAxes(axes:Array<Vec3>, points:Array<Vec3>):this
+    {
+        const [x, y, z] = axes
+            .map(dir => ({ dir, size: this._extentAlong(points, dir) }))
+            .sort((a, c) => a.size - c.size)
+            .map(a => a.dir);
+        this._axes = [x, y, (dot(cross(x, y), z) < 0) ? [-z[0], -z[1], -z[2]] : z];
+        return this;
+    }
+
+    /** Fill this OBbox from the 15 numbers the kernel measured on a shape:
+     *  the center (3), the unit x, y and z axis (3 each) and the half sizes along them (3).
+     *
+     *  The axes are kept in the order smallest size first: width() is the thinnest side,
+     *  height() the longest. They stay a right-handed frame: when sorting swaps two axes
+     *  the last one is turned around.
+     */
+    _fromKOBbox(b:ArrayLike<number>):this
+    {
+        const n = Array.from(b);
+        const axes = [0,1,2]
+            .map(i => ({ dir: n.slice(3 + i*3, 6 + i*3) as [number,number,number], half: n[12 + i] }))
+            .sort((a, c) => a.half - c.half);
+        const [x, y, z] = axes.map(a => a.dir);
+        const handedness = (x[1]*y[2] - x[2]*y[1])*z[0] + (x[2]*y[0] - x[0]*y[2])*z[1] + (x[0]*y[1] - x[1]*y[0])*z[2];
+
+        this._center = [n[0], n[1], n[2]];
+        this._axes = [x, y, (handedness < 0) ? [-z[0], -z[1], -z[2]] : z];
+        this._halfSizes = axes.map(a => a.half) as [number,number,number];
+        this.position = this.center();
 
         return this;
     }
@@ -60,19 +205,10 @@ export class OBbox
         return shape;
     }
 
-    /** Set public properties from _ocOBbox */
-    _setFromOcOBbox()
-    {
-        if(this._ocOBbox)
-        {
-            this.position = this.center();
-        }
-    }
-    
     /** Get center of Orientated Bounding Box */
     center():Point
     {
-        return new Point()._fromOcXYZ(this._ocOBbox.Center());
+        return new Point(this._center).round();
     }
 
     /** Get corner Points of Bbox in global coordinate system */
@@ -98,39 +234,39 @@ export class OBbox
     /** Return X axis normal of this OBbox, mostly along global x-axis */
     xDir():Vector
     {
-        return new Point()._fromOcXYZ(this._ocOBbox.XDirection()).toVector();
+        return new Point(this._axes[0]).round().toVector();
     }
 
     /** Return Y axis normal of this OBbox */
     yDir():Vector
     {
-        return new Point()._fromOcXYZ(this._ocOBbox.YDirection()).toVector();
+        return new Point(this._axes[1]).round().toVector();
     }
 
     /** Return Z axis normal of this OBbox */
     zDir():Vector
     {
-         return new Point()._fromOcXYZ(this._ocOBbox.ZDirection()).toVector();
+         return new Point(this._axes[2]).round().toVector();
     }
 
     width():number
     {
-        return roundToTolerance(this._ocOBbox.XHSize()*2)
+        return roundToTolerance(this._halfSizes[0]*2)
     }
 
     depth():number
     {
-        return roundToTolerance(this._ocOBbox.YHSize()*2)
+        return roundToTolerance(this._halfSizes[1]*2)
     }
 
     height():number
     {
-        return roundToTolerance(this._ocOBbox.ZHSize()*2)
+        return roundToTolerance(this._halfSizes[2]*2)
     }
 
     //// MESH-KERNEL VOCABULARY (meshup OBbox) ////
     /*  meshup sorts its principal axes by extent: axes()[0] is the longest side, length() its
-        size, thickness() the smallest. OpenCascade's box keeps its own x/y/z order, so these
+        size, thickness() the smallest. This box keeps its own x/y/z order, so these
         sort on the way out. */
 
     /** The three box axes, longest extent first. */
@@ -341,9 +477,9 @@ export class OBbox
     /** Check if Orientated Bounding Box of zero size so a Point */
     isPoint():boolean
     {
-        return (this.width() <= this._oc.SHAPE_TOLERANCE 
-                    && this.depth() <= this._oc.SHAPE_TOLERANCE 
-                    && this.height() <= this._oc.SHAPE_TOLERANCE);
+        return (this.width() <= SHAPE_TOLERANCE 
+                    && this.depth() <= SHAPE_TOLERANCE 
+                    && this.height() <= SHAPE_TOLERANCE);
     }
     
     /** Check if Orientated Bounding Box is 2D */
@@ -353,9 +489,9 @@ export class OBbox
         // We introduce this TOLERANCE_2D
         const TOLERANCE_2D = 0.4;
         
-        return (this.width() <= TOLERANCE_2D + this._oc.SHAPE_TOLERANCE 
-                    || this.depth() <= TOLERANCE_2D + this._oc.SHAPE_TOLERANCE 
-                    || this.height() <= TOLERANCE_2D + this._oc.SHAPE_TOLERANCE);
+        return (this.width() <= TOLERANCE_2D + SHAPE_TOLERANCE 
+                    || this.depth() <= TOLERANCE_2D + SHAPE_TOLERANCE 
+                    || this.height() <= TOLERANCE_2D + SHAPE_TOLERANCE);
         
     }
 
@@ -373,9 +509,9 @@ export class OBbox
     {
         const TOLERANCE = 0.4;
         return [
-            (this.width() <= TOLERANCE + this._oc.SHAPE_TOLERANCE),
-            (this.depth() <= TOLERANCE + this._oc.SHAPE_TOLERANCE), 
-            (this.height() <= TOLERANCE + this._oc.SHAPE_TOLERANCE)
+            (this.width() <= TOLERANCE + SHAPE_TOLERANCE),
+            (this.depth() <= TOLERANCE + SHAPE_TOLERANCE), 
+            (this.height() <= TOLERANCE + SHAPE_TOLERANCE)
         ];
     }
 
@@ -390,11 +526,11 @@ export class OBbox
     {
         if(!this.is2D()){ return null;}
 
-        if (this.height() <= this._oc.SHAPE_TOLERANCE)
+        if (this.height() <= SHAPE_TOLERANCE)
         {
             return 'z';
         }
-        else if(this.width() <= this._oc.SHAPE_TOLERANCE)
+        else if(this.width() <= SHAPE_TOLERANCE)
         {
             return 'x';
         }
@@ -415,9 +551,9 @@ export class OBbox
     hasAxes():Array<MainAxis>
     {
         const axes:Array<MainAxis> = [];
-        if(this.width() >= this._oc.SHAPE_TOLERANCE){ axes.push('x'); }
-        if(this.depth() >= this._oc.SHAPE_TOLERANCE){  axes.push('y'); }
-        if(this.height() >= this._oc.SHAPE_TOLERANCE){ axes.push('z'); }
+        if(this.width() >= SHAPE_TOLERANCE){ axes.push('x'); }
+        if(this.depth() >= SHAPE_TOLERANCE){  axes.push('y'); }
+        if(this.height() >= SHAPE_TOLERANCE){ axes.push('z'); }
         return axes;
     }
 
@@ -501,7 +637,7 @@ export class OBbox
 
         /*  Ring of the 4 corners spanning the two axes that do have a size.
             NOTE: corners().slice(0,4) is only the ring in the xy plane of the OBbox frame.
-            The flat axis of an OBbox is not necessarily its z axis (OC does not sort them),
+            The flat axis of an OBbox is not its z axis (the thinnest side comes first),
             and on a Shape flat along x or y that ring collapses into a doubled line. */
         const halfDirs = [
             this.xDir().scaled(this.width()/2),
@@ -529,7 +665,8 @@ export class OBbox
             console.warn(`Bbox::box: Bbox is not 3D, so can't turn into a Box!`);
             return null;
         }
-        return new Face().fromVertices(this.corners().slice(0,4))._extruded(this.height())
+        // the ring of corners at the far end of the z axis, pulled back along it over the full height
+        return new Face().fromVertices(this.corners().slice(0,4))._extruded(this.height(), this.zDir().reversed())
     }   
 
     /** Return flipped Bbox that is mirrored in x-axis. For certain 2D ops */
@@ -551,10 +688,11 @@ export class OBbox
     /** Gets the Edge seperating depth in two equal halves */
     depthHalfLine():Edge
     {
-        const xDirWidthHalf = this.xDir().scaled(this.width()/2);
+        // along the width; a flat box without width has it along its longest side
+        const half = (this.width() > SHAPE_TOLERANCE) ? this.xDir().scaled(this.width()/2) : this.zDir().scaled(this.height()/2);
         return new Edge().makeLine(
-                this.center().moved(xDirWidthHalf.reversed()),
-                this.center().moved(xDirWidthHalf),
+                this.center().moved(half.reversed()),
+                this.center().moved(half),
                 )
     }
 

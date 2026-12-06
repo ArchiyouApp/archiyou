@@ -25,8 +25,7 @@ import { Vector, Vertex, Edge, ShapeCollection } from '.'
 
 import { isRelativeCartesianCoordString, parseRelativePolarCoordString, relativeCoordToNumber, roundToTolerance} from '.' // utils
 
-import type { gp_Pnt, gp_Vec } from './wasm/archiyou-opencascade'
-import { getOc } from './index' // OC global getter
+import { SHAPE_TOLERANCE } from './kernel'
 
 
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
@@ -38,14 +37,12 @@ export class Point
     _x = 0;
     _y = 0;
     _z = 0;
-    _oc:any; // TODO: OC typing
     _cursor:Cursor; // { point, direction }
 
     //// CREATION METHODS ////
     constructor (p?:PointLike, ...args)
     {
         // IMPORTANT: this method always creates a Point, default is [0,0,0]
-        this._oc = getOc();
         this.fromPointLike(p, ...args); 
     }
 
@@ -57,7 +54,6 @@ export class Point
 
     /** Create a Point from a PointLike (see typings.ts) */
     // NOTE: allow everything coming in here
-    // IMPORTANT: we need to use private properties _x here, otherwise the setter is invoked on Vector before ocVector is set
     fromPointLike( xp?:PointLike, y?:number, z?:number): Point | Vector
     {
         const p = ((y ?? true) || (z ?? true)) ? xp : [xp, y || 0, z || 0]; // if y and z are given, we assume first argument is x and not a PointLike
@@ -229,49 +225,6 @@ export class Point
 
     //// TRANSFORMATION METHODS ////
 
-    _fromOcPoint(ocPoint:any)
-    {
-        return this.fromPointLike(
-            roundToTolerance(ocPoint.X()),
-            roundToTolerance(ocPoint.Y()),
-            roundToTolerance(ocPoint.Z())
-        );
-    }
-
-    _fromOcXYZ(ocXYZ:any)
-    {
-        return this.fromPointLike(
-            roundToTolerance(ocXYZ.X()),
-            roundToTolerance(ocXYZ.Y()),
-            roundToTolerance(ocXYZ.Z())
-        );
-    }
-
-    _toOcPoint():gp_Pnt
-    {
-        return new this._oc.gp_Pnt_3(this._x, this._y, this._z);
-    }
-    
-    _toOcVector():gp_Vec
-    {
-        return new this._oc.gp_Vec_4(this._x, this._y, this._z);
-    }
-
-    _toOcDir():any // TODO: OC typing
-    {
-        let p;
-        if (this.isOrigin())
-        {
-            console.error(`Vector::_toOcDir: Cannot convert [0,0,0] Vector to Oc Direction: defaulted to [0,0,1]!`);
-            p = this.fromPointLike([0,0,1]);
-        }
-        else {
-            p = this;
-        }   
-
-        return new this._oc.gp_Dir_2(p._toOcVector());
-    }
-
     toArray():[number,number,number]
     {
         return [this._x, this._y, this._z];
@@ -361,6 +314,33 @@ export class Point
         return this;
     }
 
+    /** Move this Point onto a target: a Point is dimensionless, so this sets its coordinates.
+     *  As meshup's Point.moveTo(), for API parity with Shape.moveTo() */
+    @checkInput('PointLike', 'auto')
+    moveTo(target:PointLike, ...args):Point
+    {
+        const t = target as Point; // auto converted
+        return this.setX(t.x).setY(t.y).setZ(t.z);
+    }
+
+    @checkInput('Number', 'auto')
+    moveToX(x:number):Point
+    {
+        return this.setX(x);
+    }
+
+    @checkInput('Number', 'auto')
+    moveToY(y:number):Point
+    {
+        return this.setY(y);
+    }
+
+    @checkInput('Number', 'auto')
+    moveToZ(z:number):Point
+    {
+        return this.setZ(z);
+    }
+
     @checkInput('PointLike', 'Vector')
     moved(vec:PointLike, ...args):Point
     {
@@ -380,7 +360,7 @@ export class Point
     equals(other:PointLike, ...args):boolean
     {
         other = other as Point;
-        const tolerance = this._oc.SHAPE_TOLERANCE; // TODO: use methods on OC?
+        const tolerance = SHAPE_TOLERANCE;
         return Math.abs(this._x - other._x) <= tolerance && 
                Math.abs(this._y - other._y) <= tolerance && 
                Math.abs(this._z - other._z) <= tolerance;
@@ -479,32 +459,43 @@ export class Point
     @checkInput('AnyShapeOrCollection', 'ShapeCollection')
     project(to:AnyShapeOrCollection):Array<Point>
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_geom_a_p_i___project_point_on_curve.html
-        // We make it simple and just use the Edges as Curves in a generic shape to compute projection points
+        // We make it simple and just use the Edges as curves in a generic shape to compute projection points.
+        // A straight or circular Edge is projected on its whole line or circle, also outside the Edge itself.
         const toOperantsCollection = to as ShapeCollection; // autoconverted
         const toOperants = (toOperantsCollection.count() === 1) ? toOperantsCollection.first() : toOperantsCollection;
+        const rounded = (x:number, y:number, z:number) => new Point(roundToTolerance(x), roundToTolerance(y), roundToTolerance(z));
 
-        const projectedPoints:Array<Point> = [];
-        toOperants.edges().forEach( curEdge => // NOTE: is Shape is a Vertex there will be no edges()
+        const projectedPoints:Array<Point> = toOperants.edges().toArray().flatMap( curEdge => // NOTE: is Shape is a Vertex there will be no edges()
         {
-            // const [umin,umax] = (curEdge as Edge).getParamMinMax();
-            let ocGeomCurveHandle = (curEdge as Edge)._toOcCurve().Curve().Curve(); // Going through the adaptors: _toOcCurve : Adaptor3D_Curve => .Curve(): GeomAdaptor_Curve => .Curve(): Handle_Geom_Curve 
-            
-            //let ocProjector = new this._oc.GeomAPI_ProjectPointOnCurve_3(this._toOcPoint(), ocGeomCurveHandle, umin, umax);
-            let ocProjector = new this._oc.GeomAPI_ProjectPointOnCurve_2(this._toOcPoint(), ocGeomCurveHandle);
+            const kEdge = (curEdge as Edge)._kShape;
+            const geomType = kEdge.geomType();
 
-            for( let i = 1; i < ocProjector.NbPoints()+1; i++ )
+            if (geomType === 'LINE')
             {
-                let ocPoint = ocProjector.Point(i);
-                let p = new Point()._fromOcPoint(ocPoint);
-                // NOTE: For circle Edges something strange happens: HACK a solution
-                if ((curEdge as Edge).edgeType() == 'Circle')
-                {
-                    p.add((curEdge as Edge).center());
-                }
-                
-                projectedPoints.push(p);
+                // the foot on the line through start and end
+                const [start, end] = [new Vector(Array.from(kEdge.start()) as PointLike), new Vector(Array.from(kEdge.end()) as PointLike)];
+                const along = end.subtracted(start);
+                if (along.squareMagnitude() === 0){ return []; }
+                const t = this.toVector().subtracted(start).dot(along) / along.squareMagnitude();
+                const foot = start.added(along.scaled(t));
+                return [rounded(foot.x, foot.y, foot.z)];
             }
+
+            const circle = (geomType === 'CIRCLE') ? Array.from(kEdge.circle()) : [];
+            if (circle.length === 7)
+            {
+                // the nearest and the farthest point of the circle: both on the line from its
+                // centre to this Point laid in the plane of the circle
+                const center = new Vector(circle[0], circle[1], circle[2]);
+                const radial = this.toVector().subtracted(center).projectedToPlane([circle[3], circle[4], circle[5]]);
+                if (radial.magnitude() <= SHAPE_TOLERANCE){ return []; } // on the axis: no single foot
+                const toFoot = radial.normalized().scaled(circle[6]);
+                return [center.added(toFoot), center.subtracted(toFoot)].map(f => rounded(f.x, f.y, f.z));
+            }
+
+            // any other curve: where the line to this Point is square to the Edge
+            const feet = Array.from(kEdge.perpendicularFeet(this.toArray())); // [fraction, x, y, z, ...]
+            return Array.from({ length: Math.floor(feet.length/4) }, (_, i) => rounded(feet[i*4 + 1], feet[i*4 + 2], feet[i*4 + 3]));
         });
 
         return projectedPoints.sort( (a,b) => a.distance(this) - b.distance(this)  ); // order by distance ascending
@@ -533,7 +524,7 @@ export class Point
     @checkInput('PointLike', 'Point')
     sharedPlane(other:PointLike):Plane
     {
-        const TOLERANCE = this._oc.SHAPE_TOLERANCE;
+        const TOLERANCE = SHAPE_TOLERANCE;
         const otherPoint = other as Point;
 
         if(this.equals(otherPoint))

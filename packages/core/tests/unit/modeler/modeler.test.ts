@@ -62,7 +62,7 @@ describe('Modeler', async () =>
 
     it('brep mode needs the brep kernel loaded before it can build anything', async () =>
     {
-        // The brep branch is wired, but the OpenCascade WASM is loaded lazily — asking for a
+        // The brep branch is wired, but the cadrs WASM is loaded lazily — asking for a
         // brep primitive before load() says so plainly rather than failing deep in the kernel.
         const fresh = new Modeler('brep');
         expect(() => fresh.box(10, 20, 30)).toThrow(/BREP kernel is not loaded/);

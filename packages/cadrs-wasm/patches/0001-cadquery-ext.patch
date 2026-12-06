@@ -1,0 +1,133 @@
+diff --git a/crates/cadrs_kernel/src/cadquery/mod.rs b/crates/cadrs_kernel/src/cadquery/mod.rs
+index cc1bcff..4f102fa 100644
+--- a/crates/cadrs_kernel/src/cadquery/mod.rs
++++ b/crates/cadrs_kernel/src/cadquery/mod.rs
+@@ -271,5 +271,128 @@ pub(crate) fn op_ordered(
+     Ok(out)
+ }
+ 
++/// What a binding to another language needs of the module's session beyond the shapes
++/// themselves: a shape's body in the kernel (for the [`Kernel`] operations this module does not
++/// wrap: tessellation, hidden-line projection, sections, distances), a shape of a kernel body,
++/// and where a sub-shape came from. (Added for Archiyou's WebAssembly binding.)
++pub mod ext {
++    use super::shape::{Part, Repr};
++    use super::{BodyRef, CqResult, Shape, adopt, brep, session};
++    use crate::BodyId;
++    use crate::native::NativeKernel;
++    use crate::native::topo::Body;
++    use std::sync::Arc;
++
++    /// A shape's body, alive while this is.
++    pub struct BodyGuard(BodyRef);
++
++    impl BodyGuard {
++        /// Its id in the session.
++        pub fn id(&self) -> BodyId {
++            self.0.0
++        }
++
++        /// Its B-rep.
++        pub fn brep(&self) -> Arc<Body> {
++            brep(&self.0)
++        }
++    }
++
++    /// Runs `f` on the session (never from inside another call of it).
++    pub fn with_kernel<R>(f: impl FnOnce(&mut NativeKernel) -> R) -> R {
++        session(f)
++    }
++
++    /// The shape's own body (a part copied out, a compound's members together, an edge or wire
++    /// as a wire body). An error for a vertex.
++    pub fn body(s: &Shape) -> CqResult<BodyGuard> {
++        s.body().map(BodyGuard)
++    }
++
++    /// The shape of a body the session made (it is released with the shape).
++    pub fn of_body(id: BodyId) -> Shape {
++        Shape::of_body(adopt(id))
++    }
++
++    /// The shape of a B-rep (added to the session).
++    pub fn of_native(b: Body) -> Shape {
++        Shape::of_native(b)
++    }
++
++    /// What a sub-shape is of the body it was taken from: the body, its kind there ('f' a face,
++    /// 'h' a shell, 's' a solid, 'e' an edge, 'v' a vertex) and its index. None for a shape of
++    /// its own.
++    pub fn source(s: &Shape) -> Option<(BodyGuard, char, usize)> {
++        match &s.repr {
++            Repr::Part { body, part, .. } => Some(match part {
++                Part::Face(i) => (BodyGuard(body.clone()), 'f', *i),
++                Part::Shell(i) => (BodyGuard(body.clone()), 'h', *i),
++                Part::Solid(i) => (BodyGuard(body.clone()), 's', *i),
++            }),
++            Repr::Edge {
++                from: Some((b, e)), ..
++            } => Some((BodyGuard(b.clone()), 'e', *e)),
++            Repr::Vertex {
++                from: Some((b, v)), ..
++            } => Some((BodyGuard(b.clone()), 'v', *v)),
++            _ => None,
++        }
++    }
++
++    /// The section of two B-reps: the edges where their faces meet (and edges of one lying on
++    /// faces of the other).
++    /// Each stretch comes once (the boolean finds an edge from both sides of a face pair).
++    pub fn section(a: &Body, b: &Body) -> crate::Result<Vec<Shape>> {
++        let sec = match crate::native::boolean::section(a, b) {
++            Ok(s) => s,
++            Err(crate::KernelError::EmptyResult(_)) => return Ok(Vec::new()),
++            Err(e) => return Err(e),
++        };
++        let mut seen: Vec<(crate::native::P3, f64)> = Vec::new();
++        let mut out = Vec::new();
++        for ed in sec.edges.iter().filter(|e| !e.degenerate) {
++            let (t0, t1) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
++            let (mid, len) = (ed.curve.point(0.5 * (t0 + t1)), ed.curve.length(t0, t1));
++            let near = crate::native::tol::point().min(1e-5 * len);
++            if len <= crate::native::tol::point()
++                || seen.iter().any(|(m, l)| (m - mid).norm() < near && (l - len).abs() < near)
++            {
++                continue;
++            }
++            seen.push((mid, len));
++            out.push(Shape::edge(super::EdgeGeom { curve: ed.curve.clone(), t0, t1 }));
++        }
++        Ok(out)
++    }
++
++    /// A B-rep read from OCCT's BRep text format.
++    pub fn read_brep(bytes: &[u8]) -> Result<Body, String> {
++        crate::native::brep_occt::read(bytes).map(|(b, _)| b)
++    }
++
++    /// The B-rep with every face turned round (its normals the other way).
++    pub fn reversed_faces(b: &Body) -> Body {
++        let mut out = b.clone();
++        out.faces.iter_mut().for_each(Body::reverse_face);
++        out
++    }
++
++    /// B-reps in OCCT's BRep text format (what FreeCAD documents hold).
++    pub fn write_brep(bodies: &[&Body]) -> String {
++        crate::native::brep_write::write(bodies)
++    }
++
++    /// The body edges a wire's edges were taken from, in order (None for a wire of its own).
++    pub fn wire_sources(s: &Shape) -> Option<(BodyGuard, Vec<usize>)> {
++        match &s.repr {
++            Repr::Wire {
++                from: Some((b, ids)),
++                ..
++            } => Some((BodyGuard(b.clone()), ids.as_ref().clone())),
++            _ => None,
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests;

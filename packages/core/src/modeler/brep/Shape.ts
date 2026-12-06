@@ -1,9 +1,9 @@
 /** 
  * 
- *  Shape.ts - Defines a Shape in Archiyou (and Opencascade )
+ *  Shape.ts - Defines a Shape in Archiyou, on the cadrs B-rep kernel
  *  Carries its own scene membership (_node) and Style, like a meshup Shape
  *  Wraps all other shapes like: Vertex, Edge, Wire, Face, Shell, Solid, Compound Solid and Compound 
- *  We follow the inheritance from OC; Shape is main class, subclasses are Vertex, Edge etc that inherit the properties
+ *  We follow the OpenCascade topology (which cadrs mirrors); Shape is main class, subclasses are Vertex, Edge etc that inherit the properties
  *  Subclasses overload the Shape interface methods (move,bbox,overlaps etc) and add some specific methods for accessing the geometry directly if needed
  * 
  *  OC lib TopoDS_Shape: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_topo_d_s___shape.html
@@ -12,7 +12,7 @@
  */
 
 // constants
-import { USE_GARBAGE_COLLECTION, MESHING_RELATIVE_DEFLECTION, MESHING_ANGULAR_DEFLECTION, MESHING_MINIMUM_POINTS, MESHING_TOLERANCE, MESHING_EDGE_MIN_LENGTH,
+import { MESHING_RELATIVE_DEFLECTION, MESHING_ANGULAR_DEFLECTION, MESHING_MINIMUM_POINTS, MESHING_TOLERANCE, MESHING_EDGE_MIN_LENGTH,
             DEFAULT_WORKPLANE, SHAPE_ARRAY_DEFAULT_OFFSET, SHAPE_EXTRUDE_DEFAULT_AMOUNT, SHAPE_SWEEP_DEFAULT_SOLID,
             SHAPE_SWEEP_DEFAULT_AUTOROTATE, SHAPE_SCALE_DEFAULT_FACTOR, SHAPE_ALIGNMENT_DEFAULT, SHAPE_SHELL_AMOUNT,
             SIDES, SIDE_TO_AXIS, SIDE_SELECTOR_TOLERANCE, AXIS_TO_VECS,
@@ -55,14 +55,18 @@ import { DimensionLine } from '../../annotator/AnnotatorDimensionLine'
 import { isPointLike, isSelectionString, isAnyShape, 
     isMainAxis,isAnyShapeCollection, isLinearShape, isShapeAttributes, isSide } from './typeguards'
     
-import { targetOcForGarbageCollection, removeOcTargetForGarbageCollection } from '.'
 
 import { toRad, isNumeric, roundToTolerance, uuidv4, projectionOptions } from '.' // utils
-import { getOc } from './index'
+import { getKernel } from './index'
+import type { Kernel, KShape, KMesh, Trsf } from './kernel'
+import { trsfIdentity, trsfMultiply, trsfTranslation, trsfRotation, trsfQuaternion, trsfScale, trsfMirror, trsfToLocal } from './kernel'
+
+/** Projected curves are within this distance (model units) of the exact ones */
+const PROJECTION_TOLERANCE = 0.01;
 
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators run
 // at class-definition time, before it has finished initialising.
-import { checkInput, protectOC } from './decorators'
+import { checkInput, protectKernel, flatSceneUpdate } from './decorators'
 import { hostModeler, hostAnnotator } from './host'
 
 
@@ -76,7 +80,8 @@ type IDimensionLine = DimensionLine
  
 export class Shape
 {
-    _oc:any; // avoids TS errors in filling CLASSNAME_TO_SHAPE_ENUM
+    /** The kernel namespace (see ./kernel.ts). */
+    _k:Kernel;
     /** Opaque back-reference to the host Modeler, set when the Shape is adopted into a scene.
      *  Null for a standalone Shape. The kernel only reads it through ./host.ts — it never
      *  calls back into the app directly. Mirrors meshup Shape._modeler. */
@@ -122,9 +127,13 @@ export class Shape
     _name:string|undefined;
 
     _parent:AnyShapeOrCollection; // With selecting subshapes we keep the reference to parent
-    _ocShape:any = null; // instance of OC Shape subclass: Vertex, Edge, Wire etc. - NOTE: we have to set a value here: otherwise it will not be set
-    _subtypeCache:{ ocShape:any, subtype:string|null }|null = null; // see subtype()
-    _ocId:string = null;
+    /** The kernel shape. Immutable: an operation makes a new one and assigns it here. */
+    _kShape:KShape|null = null;
+    /** Set by moves and rotations: the kernel shape they started from (`base`), the one they
+     *  gave (`now`) and the transform between the two. Only valid while `now` is `_kShape`. */
+    _placed:{ base:KShape, now:KShape, trsf:Trsf }|null = null;
+_subtypeCache:{ kShape:any, subtype:string|null }|null = null; // see subtype()
+    _kId:string = null;
     _isTmp:boolean = false; // Flag to signify if a Shape is temporary (for example for construction)
     _cloned:ShapeClone|null = null;
 
@@ -134,130 +143,81 @@ export class Shape
     attributes:ShapeAttributes = {}; // data attributes that can be added to Shapes (NOT STYLING)
     annotations:Array<Annotation> = []; // array of annotations associated with this Shape
 
-    //// SETTINGS ////
-    CLASSNAME_TO_SHAPE_ENUM_STATIC: {[key:string]:string} =  {
-        // NOTE: these will be really initialized if _oc is present!
-        'Vertex' : 'TopAbs_VERTEX',
-        'Edge' : 'TopAbs_EDGE',
-        'Wire' : 'TopAbs_WIRE',
-        'Face' : 'TopAbs_FACE',
-        'Shell' : 'TopAbs_SHELL',
-        'Solid' : 'TopAbs_SOLID',
-        'CompSolid' : 'TopAbs_COMPSOLID',
-        'Compound' : 'TopAbs_COMPOUND',
-    };
-    CLASSNAME_TO_SHAPE_ENUM: {[key:string]:any} = {}; // to be filled. 
-    OC_SHAPE_ENUM_TO_CLASSNAME: {[key:string]:string} = {}; // set with CLASSNAME_TO_SHAPE_ENUM
-
-
     //// CREATION METHODS ////
 
     constructor()
     {
-        this._oc = getOc();
-        this._setShapeEnumToClassName(); // Some groundwork
+        this._k = getKernel();
     }
 
     inner(): any
     {
-        return this._ocShape;
+        return this._kShape;
     }
 
-     /** Make Shape from OC Shape
-     *  @param round - round and fix the new Shape to tolerance. Off for sub-shapes of an existing
-     *      Shape (see _getEntities): they are valid already, and fixing makes a copy that is no longer
-     *      the same OC Shape as the one in the parent, which selections and operations like fillet rely on.
+    /** Make the Archiyou Shape of a kernel shape: a Vertex, Edge, Wire, Face, Shell or Solid,
+     *  and for a compound the single Shape in it or a ShapeCollection of its members.
+     *
+     *  NOTE: this does NOT update the current Shape: it returns a new one. Operators that
+     *  change a Shape in place assign `_kShape` themselves.
+     *  @param round - kept for callers; the kernel's shapes need no rounding or fixing pass.
      */
-    /* !!!! IMPORTANT: This method is not consistent with _fromOcWire, _fromOcSolid etc because it does not affect original 
-        So: this does NOT update current Shape with an Oc Shape. For now we do that manually in every operator
-    */
-    _fromOcShape(ocShape?:any, round:boolean=true):AnyShapeOrCollection
+    _fromKShape(kShape?:KShape, round:boolean=true):AnyShapeOrCollection
     {
-        if (ocShape === null || ocShape?.IsNull())
+        if (!kShape)
         {
-            console.error('Shape::_fromOcShape: No valid OC Shape given!')
+            console.error('Shape::_fromKShape: No valid kernel Shape given!')
             return null;
         }
 
-        let shapeType = this._getShapeTypeFromOcShape(ocShape);
-        
-        let newShape:any;
+        const shapeType = this._getShapeTypeFromKShape(kShape);
 
         switch(shapeType)
         {
-            // NOTE: We round every new Shape to the global tolerance - that's done in _fromOC<<TYPE>> methods
             case 'Vertex':
-                newShape = new Vertex()._fromOcVertex(this._makeSpecificOcShape(ocShape, shapeType));
-                break;
+                return new Vertex()._fromKVertex(kShape);
             case 'Edge':
-                newShape = new Edge()._fromOcEdge(this._makeSpecificOcShape(ocShape, shapeType), round);
-                break;
+                return new Edge()._fromKEdge(kShape, round);
             case 'Wire':
-                newShape = new Wire()._fromOcWire(this._makeSpecificOcShape(ocShape, shapeType), round, round);
-                break;
+                return new Wire()._fromKWire(kShape, round, round);
             case 'Face':
-                newShape = new Face()._fromOcFace(this._makeSpecificOcShape(ocShape, shapeType), round);
-                break;
+                return new Face()._fromKFace(kShape, round);
             case 'Shell':
-                newShape = new Shell()._fromOcShell(this._makeSpecificOcShape(ocShape, shapeType), round);
-                break;
+                return new Shell()._fromKShell(kShape, round);
             case 'Solid':
-                newShape = new Solid()._fromOcSolid(this._makeSpecificOcShape(ocShape, shapeType), round);
-                break;
+                return new Solid()._fromKSolid(kShape, round);
             case 'Compound':
             case 'CompSolid':
-                let shapeOrCollection = this._extractShapesFromOcCompound(ocShape);
-                newShape = (ShapeCollection.isShapeCollection(shapeOrCollection)) ? (shapeOrCollection as ShapeCollection).collapse() : shapeOrCollection;
-                break;
+                const shapeOrCollection = this._extractShapesFromKCompound(kShape);
+                return (ShapeCollection.isShapeCollection(shapeOrCollection)) ? (shapeOrCollection as ShapeCollection).collapse() : shapeOrCollection;
             default:
-                console.warn(`Shape::_fromOcShape: Unknown OC Shape. Found type "${shapeType}"`);
-                newShape = null;
+                console.warn(`Shape::_fromKShape: Unknown kernel Shape. Found type "${shapeType}"`);
+                return null;
         }
-
-        // Removed: Check downgrade to avoid Shells with only one Face, or Wires with only one Edge
-        // Too slow: apply checkDowngrade() after operations where it these kind of Shapes can be created
-    
-        return newShape;
     }
 
-    /** Update _OcShape from Shape properties */
-    _updateOcShape()
+    /** Update the kernel Shape from the Shape's own properties */
+    _updateKShape()
     {
         // override by different classes where needed, for example in Vertex
     }
 
-    /** Update properties from current OC Shape */
-    _updateFromOcShape(ocShape?:any) // TODO: TopoDS_Shape
+    /** Take a new kernel Shape as this Shape's geometry */
+    _updateFromKShape(kShape?:KShape)
     {
         // Can be overriden by subclass (Vertex)
-        
-        if(ocShape && !ocShape?.IsNull())
+        if(kShape)
         {
-            if(USE_GARBAGE_COLLECTION)
-            {
-                this._clearOcShape(); // clear previous
-                this._ocShape = ocShape;
-                targetOcForGarbageCollection(ocShape); // set new target
-                this.clearMeshCache();
-            }
-            else {
-                // just set new OcShape
-                this._ocShape = ocShape;
-                this.clearMeshCache();
-            }
+            this._kShape = kShape;
+            this.clearMeshCache();
         }
     }
 
-    /** Manually clear existing OC Shape */
-    _clearOcShape()
+    /** Drop the kernel Shape */
+    _clearKShape()
     {
-        if(USE_GARBAGE_COLLECTION && this._ocShape)
-        {
-            removeOcTargetForGarbageCollection(this._ocShape);
-            this?._ocShape?.delete();
-            this._ocShape = null;
-            this.clearMeshCache();
-        }
+        this._kShape = null;
+        this.clearMeshCache();
     }
 
     /** Do an effort to create a Shape */
@@ -345,46 +305,36 @@ export class Shape
         console.warn(`Shape::getCursor: **** NOT IMPLEMENTED **** Shape: "${this.type}"`);
     }
 
-    /** Check and fix Shape after operation: can get overloaded in subclasses */
+    /** Check and fix Shape after operation: can get overloaded in subclasses.
+     *  The kernel's own results are sound; this heals a body that is not (an imported one):
+     *  loops closed, face senses and shell orientation fixed, tolerances fitted. */
     checkAndFix():AnyShape
     {
-        // This is a very generic fixer algoritm
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_shape_fix___shape.html
-        // NOTE: this might be very slow: use only when really needed!
-        
-        try 
+        if (!this._kShape || this._kShape.valid()){ return this as any; }
+        try
         {
-            let ocFixer = new this._oc.ShapeFix_Shape_2(this._ocShape);
-            ocFixer.Perform( new this._oc.Message_ProgressRange_1() );
-            const ocShape = ocFixer.Shape();
-            if (ocShape && !ocShape.IsNull())
+            const healed = this._kShape.healed();
+            if (healed.shapeType() === this._kShape.shapeType())
             {
-                // success
-                this._ocShape = this._makeSpecificOcShape(ocFixer.Shape(), this.type);
-                targetOcForGarbageCollection(this._ocShape); // set new target
+                this._updateFromKShape(healed);
             }
         }
         catch(e)
         {
             console.warn(`Shape::checkAndFix: Failed to check and fix Shape of type ${this.type}: ${e}!`);
         }
-        finally
-        {
-            return this;
-        }
-        
+        return this as any;
     }
 
     /** Unify Shapes that are lying on the same plane and can be combined */
     _unifyDomain():AnyShape
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_shape_upgrade___unify_same_domain.html
-        let fusor = new this._oc.ShapeUpgrade_UnifySameDomain_2(this._ocShape, true, true, false); // unify edges, unify faces, concat bsplines
-        fusor.Build();
-        let fusedOcShape = new Shape()._fromOcShape(fusor.Shape()) as AnyShape;
-        this._ocShape = fusedOcShape._ocShape;
-
-        return this;
+        const cleaned = this._kShape.cleaned();
+        if (cleaned.shapeType() === this._kShape.shapeType())
+        {
+            this._updateFromKShape(cleaned);
+        }
+        return this as any;
     }
 
 
@@ -421,6 +371,19 @@ export class Shape
     {
         this.style.color = value as any;
         return this;
+    }
+
+    /** Set the opacity of this Shape (0 to 1), as meshup's Shape.opacity() */
+    opacity(opacity:number):this
+    {
+        this.style.opacity = opacity;
+        return this;
+    }
+
+    /** Alias of opacity() */
+    alpha(a:number):this
+    {
+        return this.opacity(a);
     }
 
     /** Draw the lines of this Shape dashed */
@@ -552,10 +515,10 @@ export class Shape
      *   result in its place, on the same layer.
      *   IMPORTANT: This is still confusing because existing references in script scope are not updated!!
      */
-    @checkInput('AnyShapeOrCollection', 'auto')
-    replaceShape(newShapes:AnyShapeOrCollection):AnyShapeOrCollection
+    @checkInput(['AnyShapeOrCollection', [Boolean, true]], ['auto', 'auto'])
+    replaceShape(newShapes:AnyShapeOrCollection, keepVisibility:boolean=true):AnyShapeOrCollection
     {
-        // The result is a NEW Shape (OpenCascade rebuilds), where the mesh kernel mutates in
+        // The result is a NEW Shape (the brep kernel rebuilds), wherethe mesh kernel mutates in
         // place and so keeps its identity for free. Carry what a script sees: the name (so the
         // scene path survives a mirror() or extrude()), style and material.
         const carry = (s:any) =>
@@ -566,13 +529,19 @@ export class Shape
             if (s._scene == null && this._scene) { s._scene = this._scene; }
             if (s._name === undefined && this._name !== undefined) { s._name = this._name; s._nameInherited = this._nameInherited; }
             if (this._material && !s._material) { s._material = this._material; }
-            const style = this.style?.explicitData?.();
-            if (style && Object.keys(style).length) { s.style?.merge?.(style); }
+            if (this._suppressScene) { s._suppressScene = true; s._isTmp = this._isTmp; } // temp-ness is transitive
+            const { visible, ...rest } = this.style?.explicitData?.() ?? {} as any;
+            const style = (keepVisibility && visible !== undefined) ? { ...rest, visible } : rest;
+            if (Object.keys(style).length) { s.style?.merge?.(style); }
         };
         if (isAnyShapeCollection(newShapes)) { (newShapes as AnyShapeCollection).forEach(carry); }
         else { carry(newShapes); }
 
-        replaceInScene(this, newShapes);
+        // As meshup's sceneReplace: only a Shape in the scene is replaced there. A tmp() helper
+        // (out of the scene, still knowing it) would otherwise put what it became in again, and
+        // what a sub-shape (an edges() Edge) becomes stays out until it is worked on in place
+        // (see flatSceneUpdate) or placed.
+        if (this._node && !this._suppressScene) { replaceInScene(this, newShapes); }
         return newShapes;
     }
 
@@ -607,20 +576,7 @@ export class Shape
 
     isEmpty():boolean
     {
-        if (!this._ocShape){ return true };
-        return this._ocShape.IsNull();
-    }
-
-    _setShapeEnumToClassName()
-    {
-        // see: http://jcae.sourceforge.net/occjava-doc/index.html?org/jcae/opencascade/jni/TopAbs_ShapeEnum.html
-        
-        // really initialize the values
-        for ( const [ key,value] of Object.entries(this.CLASSNAME_TO_SHAPE_ENUM_STATIC))
-        {
-            this.CLASSNAME_TO_SHAPE_ENUM[key] = this._oc.TopAbs_ShapeEnum[value];
-        }
-        Object.entries(this.CLASSNAME_TO_SHAPE_ENUM).forEach(([className, ocShapeEnum]) => this.OC_SHAPE_ENUM_TO_CLASSNAME[ocShapeEnum.value as string] = className); // TS fix
+        return !this._kShape;
     }
 
     //// TRANSFORMATION METHODS ////
@@ -672,46 +628,38 @@ export class Shape
     /* Test if a given object is a single Shape */
     static isShape(obj:any)
     {
-        return (!obj) ? false : obj.hasOwnProperty('_ocShape');
+        return (!obj) ? false : obj.hasOwnProperty('_kShape');
     }
 
     /** Create hash for this Shape: can be used to check if an Shape is the same instance (NOTE: not that is has equal geometry!) */
     _hashcode():string
     {
-        return (this._ocShape) ? (this._ocShape.HashCode(2147483647) as number).toString() : null;
+        return (this._kShape) ? this._kShape.key() : null;
     }
 
-    ocGeom():any 
-    {
-        /** as implemented by subclass */
-        return null;
-    }
-    
-    get type(): ShapeType
+get type(): ShapeType
     {
         // fall back on name of Class: this might not be accurate: but better than nothing
-        const t = (this._ocShape) ?
-                        this._shapeTypeEnumLookup(this._ocShape.ShapeType().value) :
-                        this.constructor.name;
+        const t = (this._kShape) ? this._kShape.shapeType() : this.constructor.name;
+        // A Solid a cut severed keeps its pieces as a compound (see subtract()): it is still a
+        // Solid, as a severed Mesh is on the mesh kernel, and measures the whole
+        if (t === 'Compound' && this.constructor.name.replace(/^_/, '') === 'Solid') { return 'Solid' as ShapeType; }
         return t as ShapeType;
     }
 
-    _getShapeTypeFromOcShape(ocShape:any):string // TODO: OC typing
+    _getShapeTypeFromKShape(kShape:KShape):string
     {
-        if(!ocShape.ShapeType)
+        if(!kShape?.shapeType)
         {
-            console.error(`Shape::_getShapeTypeFromOcShape: Please supply a ocShape!`);
+            console.error(`Shape::_getShapeTypeFromKShape: Please supply a kernel Shape!`);
             return null;
         }
-
-        let shapeType:string = this._shapeTypeEnumLookup(ocShape.ShapeType().value) ;
-        
-        return shapeType;
+        return kShape.shapeType();
     }
 
     /** Returns subType of current Shape: For example Edge::Line
      *  Cached against the OC Shape it was determined for: every operation that changes the
-     *  geometry assigns a new _ocShape, which makes the cache stale by itself. Worth it because
+     *  geometry assigns a new _kShape, which makes the cache stale by itself. Worth it because
      *  the scene asks for it to label every Shape it adopts, and working it out (solidType())
      *  inspects all Faces and Edges. */
     subtype(): string
@@ -730,7 +678,7 @@ export class Shape
             return null;
         }
         else {
-            if (this._subtypeCache && this._subtypeCache.ocShape === this._ocShape)
+            if (this._subtypeCache && this._subtypeCache.kShape === this._kShape)
             {
                 return this._subtypeCache.subtype;
             }
@@ -745,7 +693,7 @@ export class Shape
      *  a primitive knows what it just made */
     _setSubtype(subtype:string|null):this
     {
-        this._subtypeCache = { ocShape: this._ocShape, subtype };
+        this._subtypeCache = { kShape: this._kShape, subtype };
         return this;
     }
 
@@ -813,23 +761,13 @@ export class Shape
         : false
     }
 
-    /** Test if a Shape is valid 
-     *  NOTE: Since we have garbage collection on the OC Shape a Shape can become invalid 
-     *  bacause for some reason the ocShape is deleted, giving a BindingError just using the Shape
-     *  So use this method when these errors pop up
-    */
-    valid(ocShape?:any)
+    /** Test if a Shape is valid: it has geometry and the kernel finds its topology sound */
+    valid(kShape?:KShape)
     {
-        try {
-            ocShape = ocShape || this._ocShape;
-          
-            if (!ocShape){ return false };
-            if (ocShape.IsNull()){ return false };
-
-            const ocChecker = new this._oc.BRepCheck_Analyzer(ocShape, true, false);
-            const result = ocChecker.IsValid_2();
-            ocChecker.delete();
-            return result;
+        try
+        {
+            kShape = kShape || this._kShape;
+            return (kShape) ? kShape.valid() : false;
         }
         catch (e)
         {
@@ -850,16 +788,10 @@ export class Shape
         return null;
     }
 
-    /** The top surface area of Shape - for example the area of a Box is the top part */
+    /** The surface area of all Faces of this Shape */
     area():number
     {
-        /* OC docs:
-            - https://dev.opencascade.org/doc/refman/html/class_g_prop___g_props.html
-            - https://dev.opencascade.org/content/calculate-surface-and-volume-topodsshape
-        */
-        let ocSystem = new this._oc.GProp_GProps_1();
-        this._oc.BRepGProp.SurfaceProperties_1(this._ocShape, ocSystem, false, false);
-        return roundToTolerance(ocSystem.Mass()); 
+        return roundToTolerance(this._kShape.area());
     }
 
     /** The total surface Area of a Shape - for example the total surface area of Sphere is 4πr2 */
@@ -871,12 +803,10 @@ export class Shape
         return null;
     }
 
-    /** Calculate the volume of this Shape */ 
+    /** Calculate the volume of this Shape */
     volume():number
     {
-        let ocSystem = new this._oc.GProp_GProps_1();
-        this._oc.BRepGProp.VolumeProperties_1(this._ocShape, ocSystem, false, false, false);
-        return roundToTolerance(ocSystem.Mass()); 
+        return roundToTolerance(this._kShape.volume());
     }
 
     /** Get all Vertices of this Shape */
@@ -893,7 +823,8 @@ export class Shape
         else 
         {
             // !!!! IMPORTANT: have beginning of sequence for vertices() and edges() the same! 
-            let vertexPresent = {}; // hash
+            let vertexPresent = {}; // by place: a closed Edge starts and ends at its one Vertex
+            const placeOf = (v:Vertex):string => v.toArray().map(c => Math.round(c/this._k.SHAPE_TOLERANCE/10)).join(',');
             shapeEdges.forEach( e =>
             {
                 const curEdge = e as Edge;
@@ -902,14 +833,14 @@ export class Shape
                 {
                     let sv = curEdge.start();
                     vertices.add(sv);
-                    vertexPresent[sv._hashcode()] = true;
+                    vertexPresent[placeOf(sv)] = true;
                 }
 
                 let vertex = curEdge.end();
-                if (!vertexPresent[vertex._hashcode()])
+                if (!vertexPresent[placeOf(vertex)])
                 {
                     vertices.add(vertex);
-                    vertexPresent[vertex._hashcode()] = true;
+                    vertexPresent[placeOf(vertex)] = true;
                 }
             })
         }
@@ -967,22 +898,13 @@ export class Shape
         return this._getEntities("Solid");
     }
  
-    /** Calculate and set Bounding Box of Shape  */
+    /** Calculate Bounding Box of Shape: the box of its exact geometry (not of a mesh of it) */
     bbox(withAnnotations:boolean=false):Bbox
     {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_bnd_lib.html
-
-        if(this._ocShape)
+        if(this._kShape)
         {
-            let newBbox = new Bbox()._fromShape(this);
-            // useTriangulation = false: measure the exact geometry. With `true` OC reads a
-            // triangulation when one exists and pads the box by its deflection, so the same
-            // line answered [0,100] before an export and [-0.1,100.1] after it (the GLB export
-            // meshes every shape). The Recipe adapter and OBbox already
-            // measure exactly; this keeps bbox() consistent with them and with the mesh kernel.
-            this._oc.BRepBndLib.AddOptimal(this._ocShape, newBbox._ocBbox, false, false); // useTriangulation, useShapeTolerance
-            newBbox.updateFromOcBbox();
-            
+            let newBbox = new Bbox()._fromKBounds(this._kShape.bbox())._fromShape(this);
+
             // NOTE: only Annotations linked to this Shape are included in calculation!
             if(withAnnotations && this.annotations.length > 0)
             {
@@ -1022,30 +944,23 @@ export class Shape
 
     //// BASIC OPERATIONS ////
 
-    /** Round geometry to globally set (in OC) tolerance */
+    /** Round geometry to the global tolerance.
+     *  The kernel keeps its geometry exact, so there is nothing to round: kept for scripts. */
     round():Shape
     {
-        /* docs:
-            - https://dev.opencascade.org/doc/refman/html/class_shape_fix___shape_tolerance.html
-            - https://dev.opencascade.org/doc/refman/html/class_shape_fix___shape.html
-            - https://opencascade.blogspot.com/2009/02/topology-and-geometry-in-open-cascade_09.html
-            - https://dev.opencascade.org/content/shape-tolerance
-            
-        */
-        try
-        {
-            let ocShapeFix = new this._oc.ShapeFix_Shape_2(this._ocShape);
-            ocShapeFix.SetPrecision(this._oc.SHAPE_TOLERANCE);
-            ocShapeFix.Perform(new this._oc.Message_ProgressRange_1());
-            this._ocShape = this._makeSpecificOcShape(ocShapeFix.Shape());
-            return this;
-        }
-        catch(e)
-        {
-            console.warn(`Shape.round(): Failed rounding this Shape. Returned original!`);
-            return this;
-        }
-        
+        return this;
+    }
+
+    /** A new Shape of this one's kind from a kernel shape made from this one's (a copy, a
+     *  mirror). A Shape a cut severed holds its pieces as a compound (see subtract()), which
+     *  _fromKShape() would hand back as a collection: it stays one Shape here, as this is. */
+    _likeThis(kShape:KShape):this
+    {
+        const made = new Shape()._fromKShape(kShape);
+        if (!isAnyShapeCollection(made)) { return made as this; }
+        const same = new (this.constructor as any)() as this;
+        same._kShape = kShape;
+        return same;
     }
 
     /** Copy the Shape and add it to the Scene (private) */
@@ -1057,12 +972,9 @@ export class Shape
     /** Copy the Shape and add it to the Scene */
     copy(addToScene:boolean=true):this
     {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_builder_a_p_i___copy.html
-        // Copying does take 10-15ms for even simple geometries like Boxes!
-        const ocBuilderCopy = new this._oc.BRepBuilderAPI_Copy_1();
-        ocBuilderCopy.Perform(this._ocShape, true, false); // TopoDS_Shape &S, copyGeom=Standard_True, copyMesh=Standard_False
-        const newShape = new Shape()._fromOcShape(ocBuilderCopy.Shape()) as this;
-        
+        // a body of its own (a kernel copy() is another handle of the same one)
+        const newShape = this._likeThis(this._kShape.transformed(trsfIdentity()));
+
         newShape._copyAttributes(this);
         newShape._inheritSid(this);
 
@@ -1086,8 +998,6 @@ export class Shape
             const layer = activeLayerOf(this);
             if(layer){ (layer as any).addShape(newShape) }
         }
-
-        ocBuilderCopy.delete(); // clean up
 
         return newShape;
     }
@@ -1117,25 +1027,27 @@ export class Shape
         return this?._cloned?.from
     }
 
+    /** Take this Shape through a transform (the rows of a 3x4 matrix, see kernel.ts) in place.
+     *  A rigid one (move, rotate) is remembered as a placement of the geometry it started
+     *  from: see _placed. */
+    _transform(trsf:Trsf, rigid:boolean=true):this
+    {
+        const from = (this._placed && this._placed.now === this._kShape) ? this._placed : { base: this._kShape, trsf: trsfIdentity() };
+        this._kShape = this._kShape.transformed(trsf);
+        this._placed = (rigid) ? { base: from.base, now: this._kShape, trsf: trsfMultiply(trsf, from.trsf) } : null;
+this._kId = this._hashcode();
+        this._subtypeCache = null; // a Box is only one when axis-aligned
+        this.clearMeshCache();
+        this._updateFromKShape(); // Vertex syncs its coordinates from the shape
+        return this;
+    }
+
     /** Move Shape to a position by offsetting all Geometry with a Vector */
     // This is a good candidate for variable class return
     @checkInput('PointLike','Vector') // this automatically transforms Types
     move(vector:PointLike, ...args):this // also allows flattened input move(10,20,30)
     {
-        this._ocShape.Move( (vector as Vector)._toOcLocation(), true );
-
-        if (this._updateFromOcShape)
-        { 
-            // For example in Vertex: Needed to get data from OC into class properties
-            this._updateFromOcShape();
-        } 
-        
-        if (this.type == 'Wire')
-        {
-            // checking is important: Wires for example will have Edges unordered
-            // !!!! checking takes a lot time (10-15ms), don't use it for simple operations like move
-            this.checkAndFix(); 
-        }
+        this._transform(trsfTranslation((vector as Vector).toArray()));
 
         // bring annotation along
         this._updateAnnotations();
@@ -1244,21 +1156,8 @@ export class Shape
     @checkInput([[Number,SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],[Number, 'Point'])
     scale(factor?:number, pivot?:PointLike):this
     {
-        /* OC docs: 
-            - gp_Trsf https://dev.opencascade.org/doc/occt-7.5.0/refman/html/classgp___trsf.html
-            - BRepBuilderAPI_Transform: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_builder_a_p_i___transform.html
-        */
-        let ocTransform = new this._oc.gp_Trsf_1();
         pivot = pivot as Point || this.center();
-        ocTransform.SetScale(pivot._toOcPoint(), factor);
-        let ocBuilder = new this._oc.BRepBuilderAPI_Transform_2(this._ocShape, ocTransform, true);
-        // The transform hands back a bare TopoDS_Shape; cast it down to TopoDS_Edge/Wire/… the
-        // way _fromOcShape() does, or the next curve-specific call (edgeType(), extend()) throws.
-        // move() and rotate() never hit this: they apply a Location and keep the type.
-        const typed = new Shape()._fromOcShape(ocBuilder.Shape()) as AnyShape;
-        this._ocShape = typed._ocShape;
-        this._updateFromOcShape(); // Vertex syncs its coordinates from the shape
-        return this;
+        return this._transform(trsfScale(factor, (pivot as Point).toArray()), false);
     }
 
     /** Same as scale but returning a copy of Shape */
@@ -1358,21 +1257,9 @@ export class Shape
             pivotVec = new Vector(pivot);
         }
     
-        let ocTransformation = new this._oc.gp_Trsf_1();
-        ocTransformation.SetRotation_1( 
-                new this._oc.gp_Ax1_2(
-                    pivotVec._toOcPoint(),
-                    axisVec._toOcDir()
-                ),
-                toRad(angle)
-                );
-        let ocRotation = new this._oc.TopLoc_Location_2(ocTransformation);
+        this._transform(trsfRotation(pivotVec.toArray(), axisVec.toArray(), toRad(angle)));
 
-        this._ocShape.Move(ocRotation, true);
-        this._subtypeCache = null; // rotated in place: a Box is only one when axis-aligned
-        this._updateFromOcShape(); // needed for certain classes like Vertex to update class properties
-        
-        this._updateAnnotations(); // bring annotation along
+this._updateAnnotations(); // bring annotation along
 
         return this;
     }
@@ -1420,24 +1307,7 @@ export class Shape
             pivotVec = new Vector(resolvedPivot);
         }
 
-        const ocQuaternion = new this._oc.gp_Quaternion_2(
-            quaternion.x,
-            quaternion.y,
-            quaternion.z,
-            quaternion.w
-        ).Normalized();
-
-        const ocTransformation = new this._oc.gp_Trsf_1();
-        ocTransformation.SetRotation_2(ocQuaternion);
-
-        this.move(pivotVec.reversed());
-
-        const ocRotation = new this._oc.TopLoc_Location_2(ocTransformation);
-        this._ocShape.Move(ocRotation, true);
-        this._subtypeCache = null; // rotated in place, see subtype()
-
-        this.move(pivotVec);
-        this._updateFromOcShape();
+        this._transform(trsfQuaternion([quaternion.x, quaternion.y, quaternion.z, quaternion.w], pivotVec.toArray()));
         this._updateAnnotations();
 
         return this;
@@ -1550,14 +1420,28 @@ export class Shape
         return this;
     }
 
-    /** The normal to lay flat by: a Face's own; for anything else the largest planar face's. */
+    /** The normal to lay flat by: a Face's own. For anything else the direction its planar faces
+     *  cover most of, as meshup Solid.rotateToAlignLargestFaceToZ() finds it: the faces grouped by
+     *  normal, a face and one facing the opposite way in the same group (folded onto the upper
+     *  half, so a board already flat stays the right way up), and the group with the largest
+     *  total area wins. */
     _layflatNormal():Vector|null
     {
         if (this.type === 'Face') { return (this as any).normal?.() ?? null; }
         const faces = (this.faces()?.toArray() ?? []).filter((f:any) => f.isPlanar?.());
         if (!faces.length) { return null; }
-        const largest:any = faces.reduce((a:any, b:any) => (b.area() > a.area() ? b : a));
-        return largest.normal();
+        const QUANT = 1e4, TOL = 1e-6;
+        const groups = faces.reduce((m:Map<string, { n:Vector, area:number }>, f:any) =>
+        {
+            const n = f.normal().normalized();
+            const flip = (Math.abs(n.z) > TOL) ? (n.z < 0) : (Math.abs(n.y) > TOL) ? (n.y < 0) : (n.x < 0);
+            const folded = flip ? n.reversed() : n;
+            const key = [folded.x, folded.y, folded.z].map(c => Math.round(c * QUANT)).join(',');
+            const group = m.get(key);
+            m.set(key, { n: folded, area: (group?.area ?? 0) + f.area() });
+            return m;
+        }, new Map());
+        return [...groups.values()].sort((a, b) => b.area - a.area)[0].n;
     }
 
     fillet(radius?: number, at?: any): this
@@ -1796,18 +1680,22 @@ export class Shape
 
         const pivotVec = pivot as Vector;
 
-        const ocQuaternion = new this._oc.gp_Quaternion_3(fromVec._ocVector, toVec._ocVector).Normalized();
-
-        const ocTransformation = new this._oc.gp_Trsf_1();
-        ocTransformation.SetRotation_2( ocQuaternion ); // Rotation is done around the origin - so we need to first move the Shape from pivot to origin
-
-        this.move(pivotVec.reversed());
-        // Then rotate
-        let ocRotation = new this._oc.TopLoc_Location_2(ocTransformation); 
-        this._ocShape.Move(ocRotation, true); // Apply the Quaternion rotation around origin
-        this._subtypeCache = null; // rotated in place, see subtype()
-        // and move back
-        this.move(pivotVec);
+        // The shortest turn that takes the one direction onto the other: about their cross
+        // product, or about any axis square to them when they are opposite.
+        const cross = (u:Array<number>, v:Array<number>) => [u[1]*v[2] - u[2]*v[1], u[2]*v[0] - u[0]*v[2], u[0]*v[1] - u[1]*v[0]];
+        const a = fromVec.normalized().toArray();
+        const b = toVec.normalized().toArray();
+        const cosine = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+        let axis = cross(a, b);
+        const sine = Math.hypot(axis[0], axis[1], axis[2]);
+        if (sine < 1e-12)
+        {
+            if (cosine > 0){ return this; } // same direction
+            axis = cross(a, (Math.abs(a[0]) < 0.9) ? [1,0,0] : [0,1,0]);
+        }
+        const angle = Math.atan2(sine, cosine);
+        this._transform(trsfRotation(pivotVec.toArray(), axis, angle));
+        this._updateAnnotations();
 
         return this;
     }
@@ -1821,28 +1709,18 @@ export class Shape
     @checkInput([ ['PointLike', [0,0,0]], ['PointLike', 'x']], ['Vector', 'Vector']) // the default mirror plane is the YZ plane with normal +X-axis at [0,0,0]
     _mirrored(origin?:PointLike, normal?:PointLike):this
     {
-        /* OC docs:
-            - gp_Trsf https://dev.opencascade.org/doc/refman/html/classgp___trsf.html
-            - BRepBuilderAPI_Transform: https://dev.opencascade.org/doc/refman/html/class_b_rep_builder_a_p_i___transform.html#a36c59897770510a452e6200e2d714399
-        */
-        
         let mirrorPlaneNormal = (normal as Vector).normalize(); // auto converted
         let mirrorPlaneOrigin = (origin as Vector);
 
-        let ocMirrorTransform = new this._oc.gp_Trsf_1();
-        let ocMirrorPlaneNormal = mirrorPlaneNormal._toOcDir();
-        let ocMirrorOrigin = mirrorPlaneOrigin._toOcPoint();
+        const newShape = this._likeThis(
+            this._kShape.transformed(trsfMirror(mirrorPlaneOrigin.toArray(), mirrorPlaneNormal.toArray())));
 
-        ocMirrorTransform.SetMirror_3( new this._oc.gp_Ax2_3(ocMirrorOrigin, ocMirrorPlaneNormal));
-
-        const newShape = new Shape()._fromOcShape(new this._oc.BRepBuilderAPI_Transform_2(this._ocShape, ocMirrorTransform, true).Shape()) as AnyShape; // cast needed
-        
         newShape._copyAttributes(this); // copy attributes over
 
         return newShape as this;
     }
 
-    
+
     /** Mirror Shape at x coordinate (YZ plane) 
      *  NOTE: this changed: check scripts!
     */
@@ -1850,8 +1728,8 @@ export class Shape
     mirrorX(x?:number):this
     {
         const mirroredShape = this._mirroredX(x); 
-        // Mirroring always remains the same Shape type: just update _ocShape
-        this._ocShape = mirroredShape._ocShape;
+        // Mirroring always remains the same Shape type: just update _kShape
+        this._kShape = mirroredShape._kShape;
         this.cancelCloning(); // BUG with cloning and mirror
         return this;
     }
@@ -1876,8 +1754,8 @@ export class Shape
     mirrorY(y?:number):this
     {
         const mirroredShape = this._mirroredY(y); 
-        // Mirroring always remains the same Shape type: just update _ocShape
-        this._ocShape = mirroredShape._ocShape;
+        // Mirroring always remains the same Shape type: just update _kShape
+        this._kShape = mirroredShape._kShape;
         this.cancelCloning(); // BUG with cloning and mirror
 
         return this;
@@ -1903,8 +1781,8 @@ export class Shape
     mirrorZ(z?:number):this
     {
         const mirroredShape = this._mirroredZ(z); 
-        // Mirroring always remains the same Shape type: just update _ocShape
-        this._ocShape = mirroredShape._ocShape;
+        // Mirroring always remains the same Shape type: just update _kShape
+        this._kShape = mirroredShape._kShape;
         this.cancelCloning(); // BUG with cloning and mirror
         return this;
     }
@@ -1931,7 +1809,9 @@ export class Shape
     extrude(amount?:number, direction?:PointLike):IEdge|Face|Shell|ISolid
     {
        const newShape = this._extruded(amount, direction); // auto converted to Vector
-       this.replaceShape(newShape as AnyShapeOrCollection);
+       // What is built from an outline is not hidden with it: a hidden helper Face extrudes
+       // into a Solid that shows, as on the mesh kernel
+       this.replaceShape(newShape as AnyShapeOrCollection, false);
        return newShape; // return the new Shape, not the original!
     }
 
@@ -1948,9 +1828,15 @@ export class Shape
             - MakePrism: https://dev.opencascade.org/doc/refman/html/class_b_rep_prim_a_p_i___make_prism.html
         */
 
+        // A closed Edge (circle, ellipse) is a closed outline, like a closed Wire below:
+        // circle(r).extrude(h) is a cylinder. Its direction comes from its plane, there.
+        const closedEdge = this.type === 'Edge'
+            && (this as any).start().distance((this as any).end()) <= this._k.SHAPE_TOLERANCE
+            && (this as any).length() > this._k.SHAPE_TOLERANCE;
+
         // auto extrusion Vector
         let directionVec = direction as Vector; // auto-converted
-        if (!directionVec)
+        if (!directionVec && !closedEdge)
         {
             if (this.type === 'Edge' && (this as any).edgeType?.() === 'Line')
             {
@@ -1980,9 +1866,10 @@ export class Shape
         // kernel (kernel-divergences item 8) — sweeping the bare wire would give four open walls.
         // Its default direction is the outline's normal turned toward the positive cardinal axis,
         // which is how meshup canonicalises the normal of a closed curve (a rect goes +z).
-        if (this.type === 'Wire' && (this as any).closed?.() && (this as any).planar?.())
+        const outline = (this.type === 'Wire') ? this as any : (closedEdge ? (this as any)._toWire() : null);
+        if (outline?.closed?.() && outline.planar?.())
         {
-            const face = new Face().fromWire(this as any);
+            const face = new Face().fromWire(outline);
             if (face?.type === 'Face')
             {
                 let dir = direction ? (direction as Vector) : (face as any).normal() as Vector;
@@ -1997,26 +1884,20 @@ export class Shape
         }
 
         let extrudeVec = directionVec.normalized().scale(amount);
-        let ocPrismBuilder = new this._oc.BRepPrimAPI_MakePrism_1(this._ocShape, extrudeVec._toOcVector(), false, true);
-        let ocShape = ocPrismBuilder.Shape();
-        if (ocShape.IsNull())
-        {
-            console.error(`Shape::extruded: Extrusion failed! Return original`);
-            return null;
-        }
-        let newShape = (new Shape()._fromOcShape(ocShape) as AnyShape).specific(); // Can return only one Shape
+        const kExtruded = this._kShape.extruded(extrudeVec.toArray());
+        let newShape = (new Shape()._fromKShape(kExtruded) as AnyShape).specific(); // Can return only one Shape
 
         // A Face swept from a straight Edge: orient it like the mesh kernel does, whose
         // polygon [start, end, end+d, start+d] has the normal (edge direction × extrusion).
-        // OpenCascade's prism comes out the other way round, so the NEXT default extrude
-        // (along the face normal) would go the opposite way on the two kernels.
+        // Turn the Face round when the kernel's sweep came out the other way, or the NEXT
+        // default extrude (along the face normal) would go the opposite way on the two kernels.
         if (this.type === 'Edge' && newShape?.type === 'Face')
         {
             const expected = (this as any).direction().crossed(extrudeVec);
             const actual = (newShape as any).normal?.();
             if (actual && expected.length() > 0 && actual.dot(expected) < 0)
             {
-                newShape = (new Shape()._fromOcShape(ocShape.Reversed()) as AnyShape).specific();
+                newShape = (new Shape()._fromKShape(kExtruded.reversed()) as AnyShape).specific();
             }
         }
 
@@ -2067,51 +1948,36 @@ export class Shape
 
     /** Offset Shape to create a new version parallel to original with a given distance and by corners of given type (arc, intersection)  */
     // This is overriden in simpler topologies (Edge, Wire)
-    @protectOC(['Offsetting to inside (-amount) is more robust'])
+    @protectKernel(['Offsetting to inside (-amount) is more robust'])
     @checkInput([[Number,null],[String,null],['PointLike', null]], ['auto', 'auto', 'Vector'])
     _offsetted(amount?:number, type?:string, onPlaneNormal?:PointLike):AnyShapeOrCollection // NOTE: type is used here are join type (not offset type)
     {
-        const DIRECTION_TYPES = {
-            skin : this._oc.BRepOffset_Mode.BRepOffset_Skin, // over the surface of the shell ( or inside with -amount)
-            pipe : this._oc.BRepOffset_Mode.BRepOffset_Pipe, // !!!! NOT IMPLEMENTED IN OC 7.6
-            center : this._oc.BRepOffset_Mode.BRepOffset_RectoVerso, // equally divided - NOT IMPLEMENTED
-        }
-
-        const JOIN_TYPES = {
-            arc: this._oc.GeomAbs_JoinType.GeomAbs_Arc,
-            tangent: this._oc.GeomAbs_JoinType.GeomAbs_Tangent, // does not really work
-            intersection: this._oc.GeomAbs_JoinType.GeomAbs_Intersection 
-        }
-
         if(!['Face','Shell','Solid'].includes(this.type))
         {
             throw new Error(`Shape::offset: Cannot offset Shape type ${this.type}. Check if it makes sense!`);
         }
-        
-        const ocMakeOffsetShape = new this._oc.BRepOffsetAPI_MakeOffsetShape();
 
-        let joinType;
-        if (['arc','intersection'].includes(type))
+        if (type && !['arc','intersection'].includes(type))
         {
-            joinType = JOIN_TYPES[type];
+            console.warn(`${this.type}::offset: You supplied an unknown join type: "${type}". Please use either "arc" [default] or "intersection"`);
         }
-        else
+        const sharp = (type === 'intersection');
+
+        // A flat Face moves along its normal; everything else has every face moved along its own.
+        if (this.type === 'Face' && (this as any).isPlanar?.())
         {
-            joinType = JOIN_TYPES.arc;
-            if(type){ console.warn(`${this.type}::offset: You supplied an unknown join type: "${type}". Please use either "arc" [default] or "intersection"`);}
+            const along = ((this as any).normal() as Vector).normalized().scaled(amount);
+            return new Shape()._fromKShape(this._kShape.transformed(trsfTranslation(along.toArray())));
         }
 
-        ocMakeOffsetShape.PerformByJoin(this._ocShape, amount, 0.001, DIRECTION_TYPES.skin, false, false, joinType, false, new this._oc.Message_ProgressRange_1()); // tolerance, construction method, intersection, self intersection, join type, remove internal edges
-
-        const ocNewShape = ocMakeOffsetShape.Shape();
-
-        if(ocNewShape.IsNull())
+        try
         {
-            throw new Error(`${this.type}::_offsetted: Offset Failed with empty Shape. Check Shape continuity. ${(type == 'intersection') ? 'Try again with type to "arc". Intersection is rather unstable' : ''}`);
-            // NOTE: simple calculation does weird things, so avoid here
+            return new Shape()._fromKShape(this._kShape.offsetSolid(amount, sharp));
         }
-        const newShape = new Shape()._fromOcShape(ocNewShape);
-        return newShape;
+        catch(e)
+        {
+            throw new Error(`${this.type}::_offsetted: Offset Failed (${e?.message || e}). Check Shape continuity. ${(type == 'intersection') ? 'Try again with type to "arc". Intersection is rather unstable' : ''}`);
+        }
     }
 
     /** Offset Shape to create a new version parallel to original with a given distance and by corners of given type (arc, intersection)  */
@@ -2131,12 +1997,12 @@ export class Shape
 
 
     /** Thicken Shell or Solid to create a hollow Solid (private) */
-    @protectOC(['Check thickness of Shell does not create self-intersection',
+    @protectKernel(['Check thickness of Shell does not create self-intersection',
                 'Shelling Solids to the inside (-amount) is more robust',
                 'Shelling Spheres is tricky. A simple move() might break it. Try to avoid Spheres',
                 'Shelling Shells is sometimes unstable. Try offsetted()'])
     @checkInput([ [Number,SHAPE_SHELL_AMOUNT],['AnyShapeOrCollectionOrSelectionString', null],[String,'arc']],['auto','auto', 'auto'])
-    @protectOC(['Check thickness of Shell does not create self-intersection', 
+    @protectKernel(['Check thickness of Shell does not create self-intersection', 
         'Shelling Solids to the inside (-amount) is more robust',
         'Shelling Spheres is tricky. A simple move() might break it. Try to avoid Spheres',
         'Shelling Shells is sometimes unstable. Try offsetted()'])
@@ -2178,84 +2044,35 @@ export class Shape
             excludeFacesCollection = (excludeFaces as ShapeCollection == null) ? new ShapeCollection() : excludeFaces as ShapeCollection; // NOTE: See decorator: We don't check inputs not coming in
         }
 
-        const DIRECTION_TYPES = {
-            'skin' : this._oc.BRepOffset_Mode.BRepOffset_Skin, // over the surface of the shell ( or inside with -amount)
-            'pipe' : this._oc.BRepOffset_Mode.BRepOffset_Pipe, // not implemented yet
-            'center' : this._oc.BRepOffset_Mode.BRepOffset_RectoVerso, // not implemented yet
-        }
-        const DIRECTION_TYPE_DEFAULT = 'skin';
-
-        const JOIN_TYPES = {
-            'arc': this._oc.GeomAbs_JoinType.GeomAbs_Arc,
-            'intersection': this._oc.GeomAbs_JoinType.GeomAbs_Intersection,
-        }
-        const JOIN_TYPE_DEFAULT = 'arc';
-
-        let ocBuilder = new this._oc.BRepOffsetAPI_MakeThickSolid();
-        
         excludeFacesCollection = excludeFacesCollection.getShapesByType('Face');
-        let ocExcludeFaces = new this._oc.TopTools_ListOfShape_1(); // none for now
+        const sharp = (type === 'intersection');
+
+        // A sheet (Face or Shell) gets its thickness on the side the amount points to
+        if (this.type !== 'Solid')
+        {
+            const thick = (amount > 0) ? this._kShape.thickened(amount, 0, sharp) : this._kShape.thickened(0, -amount, sharp);
+            return new Shape()._fromKShape(thick) as Solid;
+        }
+
+        // A Solid with Faces left open: walls of the given thickness around the opening
         if (excludeFacesCollection && excludeFacesCollection.length > 0)
         {
-            excludeFacesCollection.forEach( face => ocExcludeFaces.Append_1(face._ocShape));
+            const kOpen = excludeFacesCollection.toArray().map(face => face._kShape);
+            return new Shape()._fromKShape(this._kShape.hollowed(kOpen, amount, sharp)) as Solid;
         }
 
-        let directionType =  DIRECTION_TYPES[DIRECTION_TYPE_DEFAULT];
-        let joinType = JOIN_TYPES[type] || JOIN_TYPES[JOIN_TYPE_DEFAULT];
-        
-        ocBuilder.MakeThickSolidByJoin(this._ocShape, ocExcludeFaces, amount, 0.001, directionType, false, false, joinType, false, new this._oc.Message_ProgressRange_1()); // mode, intersection, selfInter, join type, removeIntEdges
-
-        if (ocBuilder.IsDone())
+        // A closed Solid: the wall between it and its offset, the hollow inside
+        const kOffset = this._kShape.offsetSolid(amount, sharp);
+        const kWall = (amount > 0) ? this._k.cut(kOffset, [this._kShape]) : this._k.cut(this._kShape, [kOffset]);
+        const result = new Shape()._fromKShape(kWall);
+        if (!Shape.isShape(result))
         {
-            let ocResult = ocBuilder.Shape(); 
-            let tmpResult = new Shape()._fromOcShape(ocResult);
-
-            if(Shape.isShape(tmpResult))
-            {
-                tmpResult = tmpResult as AnyShape;
-                if (excludeFaces && tmpResult.type === 'Solid')
-                {
-                    return tmpResult as Solid;
-                }
-                else // Either as offsetted Solid or Shell
-                {   
-                    let offsettedShell = tmpResult.shells()[0]._copy() as Shell;
-                    let origShell = this.shells()[0]._copy();
-
-                    let newOcShape:any;
-                    // watertight Solid: resulted offsetted Shape inside or outside of original
-                    if(tmpResult.type == 'Solid')
-                    {
-                        if (amount > 0)
-                        {
-                            newOcShape = new this._oc.BRepBuilderAPI_MakeSolid_4(offsettedShell._ocShape, origShell._ocShape).Shape();
-                        }
-                        else {
-                            newOcShape = new this._oc.BRepBuilderAPI_MakeSolid_4(origShell._ocShape, offsettedShell._ocShape).Shape();
-                        }
-                        let newShape = new Shape()._fromOcShape(newOcShape) as Solid;
-                        if (newShape.type == 'Solid')
-                        {
-                            (newShape as Solid)._fix(); // needed
-                            return newShape as Solid;
-                        }
-                    }
-
-                    // tmpResult was a Shell. Try to make a Solid by bridging the original Shell and the offsetted one
-                    // We do some extra effort to make into a Solid
-                    return origShell._bridge(offsettedShell);
-                }
-            }
-            else {
-                throw new Error(`Shape::_shelled: Failed to generate a single Shelled Shape!`);
-            }
+            throw new Error(`Shape::_shelled: Failed to generate a single Shelled Shape!`);
         }
-        else {
-            throw new Error(`Shape::_shelled: Failed to generate Shelled Shape!`);
-        }
+        return result as Solid;
     }
 
-    
+
     /** Same as shelled but with replacing the original */
     @checkInput([ [Number,SHAPE_SHELL_AMOUNT],['AnyShapeOrCollectionOrSelectionString', null],[String,'arc']],['auto','auto', 'auto'])
     shell(amount:number, excludeFaces?:AnyShapeOrCollectionOrSelectionString, type?:string):ISolid
@@ -2287,15 +2104,10 @@ export class Shape
     }
 
     /** Make a new Shape by revolving a non-solid Shape around an axis given by two Points (Private) */
-    @protectOC([]) // TODO: hints
+    @protectKernel([]) // TODO: hints
     @checkInput([['Number', 360],['PointLike',[0,0,0]],['PointLike',[0,0,1]]],['auto','Vector','Vector'])
     _revolved(angle?:number,axisStart?:PointLike,axisEnd?:PointLike)
     {
-        /* OC docs:
-            - Make_Revol: https://dev.opencascade.org/doc/refman/html/class_b_rep_prim_a_p_i___make_revol.html
-            - gp_Ax1: https://dev.opencascade.org/doc/refman/html/classgp___ax1.html
-        */
-
         if(this.type == 'Solid')
         {
             throw new Error('Shape._revolved: Cannot revolve a solid Shape!');
@@ -2304,13 +2116,8 @@ export class Shape
         let axisStartVec = axisStart as Vector;
         let axisEndVec = axisEnd as Vector;
 
-        // TODO: some automatic axis detection
-
-        let axisDirection = axisEndVec.subtracted(axisStartVec);
-        let ocAxis = new this._oc.gp_Ax1_2(axisStartVec._toOcPoint(), axisDirection._toOcDir());
-        let ocMakeRevol = new this._oc.BRepPrimAPI_MakeRevol_1(this._ocShape, ocAxis, toRad(angle), true);
-        let newOcShape = ocMakeRevol.Shape();
-        let revolvedShape = new Shape()._fromOcShape(newOcShape);
+        let revolvedShape = new Shape()._fromKShape(
+            this._kShape.revolved(angle, axisStartVec.toArray(), axisEndVec.toArray()));
 
         // NOTE: Often the result is a Shell which intuitively should be a Solid to the user
         // Try to upgrade
@@ -2371,7 +2178,7 @@ export class Shape
     @checkInput(['PointLikeOrAnyShape', ['Number', null]], ['auto', 'auto'])
     equals(other:PointLikeOrAnyShape, tolerance?:number):boolean
     {
-        tolerance = tolerance || this._oc.SHAPE_TOLERANCE;
+        tolerance = tolerance || this._k.SHAPE_TOLERANCE;
 
         if (isPointLike(other))
         {
@@ -2432,25 +2239,14 @@ export class Shape
     @checkInput('AnyShape', 'auto')
     _distanceToShape(other:AnyShape):number
     {
-        const ocShapeDistanceCalculator = new this._oc.BRepExtrema_DistShapeShape_2(this._ocShape, other._ocShape,
-            this._oc.Extrema_ExtFlag.prototype.constructor.Extrema_ExtFlag_MINMAX, // NOTE: maximum distance can not be calculated with this!
-            this._oc.Extrema_ExtAlgo.prototype.constructor.Extrema_ExtAlgo_Grad,
-            new this._oc.Message_ProgressRange_1(),
-            );
-        ocShapeDistanceCalculator.Perform(new this._oc.Message_ProgressRange_1());
-
-        if (ocShapeDistanceCalculator.IsDone())
+        try
         {
-            if(ocShapeDistanceCalculator.NbSolution() > 0)
-            {
-                // NOTE: returns only one but there might be multiple solutions
-                return roundToTolerance(ocShapeDistanceCalculator.Value());
-            }
+            return roundToTolerance(this._k.distance(this._kShape, other._kShape)[0]);
         }
-
-        ocShapeDistanceCalculator.delete();
-
-        return null;
+        catch(e)
+        {
+            return null;
+        }
     }
 
 
@@ -2460,10 +2256,7 @@ export class Shape
     @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
     _closestLinks(other:PointLikeOrAnyShapeOrCollection):Array<Link>
     {
-        // see OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/_b_rep_extrema___support_type_8hxx.html#a8988c48b5bdfea2011304a322a4e78b7
-        const SUPPORT_TYPE_TO_AY_TYPE = ['Vertex', 'Edge', 'Face'];
-
-        let otherShape:AnyShape; 
+let otherShape:AnyShape; 
         if (isPointLike(other))
         {
             otherShape = new Vertex(other as PointLike);
@@ -2494,45 +2287,27 @@ export class Shape
             return [link];
         }
 
-        // OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep_extrema___dist_shape_shape.html 
-        // interesting: The algoritm can give the type of point ( on Vertex, Edge etc ). See: SupportOnShapeX
-        let shapeDistanceCalculator = new this._oc.BRepExtrema_DistShapeShape_2(
-            this._ocShape, 
-            otherShape._ocShape,
-            this._oc.Extrema_ExtFlag.prototype.constructor.Extrema_ExtFlag_MINMAX, 
-            this._oc.Extrema_ExtAlgo.prototype.constructor.Extrema_ExtAlgo_Grad,
-            new this._oc.Message_ProgressRange_1()
-            );
-
-
         let links:Array<Link> = [];
 
-        shapeDistanceCalculator.Perform(new this._oc.Message_ProgressRange_1());
-
-        if (shapeDistanceCalculator.IsDone())
+        try
         {
-            for( let i = 0; i < shapeDistanceCalculator.NbSolution(); i++ )
-            {
-
-                // !!!! PARAM DATA DISABLED: SAME BUG WITH WRITING TO NUMBERS !!!!
-                
-                let fromU:number = -1.0;
-                let toU:number = -1.0;
-                let fromV:number = -1.0;
-                let toV:number = -1.0;
-
-                let link:Link = {
-                    from: new Point()._fromOcPoint(shapeDistanceCalculator.PointOnShape1(i+1)),
-                    to: new Point()._fromOcPoint(shapeDistanceCalculator.PointOnShape2(i+1)),
-                    fromSupport: (new Shape()._fromOcShape(shapeDistanceCalculator.SupportOnShape1(i+1)) as AnyShape).specific() as Vertex|Edge|Face,
-                    toSupport: (new Shape()._fromOcShape(shapeDistanceCalculator.SupportOnShape2(i+1)) as AnyShape).specific() as Vertex|Edge|Face,
-                    fromParams: [fromU, fromV],
-                    toParams: [toU, toV],
-                    distance: shapeDistanceCalculator.Value()
-                }
-                links.push(link);
-            }
-
+            // The nearest pair of points: one solution, also where more are as near
+            const r = this._k.distance(this._kShape, otherShape._kShape);
+            const from = new Point(r[1], r[2], r[3]);
+            const to = new Point(r[4], r[5], r[6]);
+            links.push({
+                from: from,
+                to: to,
+                fromSupport: this._supportAt(from),
+                toSupport: otherShape._supportAt(to),
+                fromParams: [-1.0, -1.0],
+                toParams: [-1.0, -1.0],
+                distance: r[0],
+            });
+        }
+        catch(e)
+        {
+            // no solution: reported below
         }
 
         if (links.length == 0)
@@ -2665,8 +2440,19 @@ export class Shape
         return closestVertex as Vertex;
     }
 
+    /** The lowest sub Shape (Vertex, then Edge, then Face) of this Shape that a Point lies on */
+    _supportAt(point:Point):Vertex|Edge|Face
+    {
+        if (['Vertex','Edge'].includes(this.type)){ return this.specific() as any; }
+        const kPoint = this._k.makeVertex(point.x, point.y, point.z);
+        const on = (kind:string) => this._kShape.subShapes(kind)
+            .find(sub => this._k.distance(sub, kPoint)[0] <= this._k.SHAPE_TOLERANCE);
+        const kSupport = on('Vertex') || on('Edge') || on('Face');
+        return (kSupport) ? new Shape()._fromKShape(kSupport) as Vertex|Edge|Face : null;
+    }
+
     /* Private Subtract Shapes from this Shape and return a new Shape */
-    @protectOC('')
+    @protectKernel('')
     @checkInput('AnyShapeOrCollection', 'ShapeCollection')
     _subtracted(others:AnyShapeOrCollection):AnyShapeOrCollection
     {
@@ -2676,31 +2462,21 @@ export class Shape
         // Hack a little height for operant Faces
         this._solidifyOperantFaces(cutShapesCollection);
         
-        let result = this._ocShape;
-        // subtract every Shape from the main and update the result
-        cutShapesCollection.forEach(shape => 
+        // subtract every Shape from the main: one that fails is skipped
+        const result = cutShapesCollection.toArray().reduce((kResult, shape) =>
         {
-
-            // protect against weird crashed of OC under heavy load
-            const ocCutter = new this._oc.BRepAlgoAPI_Cut_3(result, shape._ocShape,  new this._oc.Message_ProgressRange_1());
-            ocCutter.SetRunParallel(false); // Does not seem to work!
-            ocCutter.SetFuzzyValue(0.1);
-            ocCutter.Build(new this._oc.Message_ProgressRange_1());
-            
-            if (ocCutter.HasErrors())
+            try
             {
-                console.warn('Shape::_subtracted: Error cutting: Returned original Shape!');
+                return this._k.cut(kResult, [shape._kShape]);
             }
-            else {
-                result = ocCutter.Shape();
+            catch(e)
+            {
+                console.warn(`Shape::_subtracted: Error cutting (${e?.message || e}): Returned original Shape!`);
+                return kResult;
             }
-        });
+        }, this._kShape);
 
-        const fusor = new this._oc.ShapeUpgrade_UnifySameDomain_2(result, true, true, false); 
-        fusor.Build();
-        const newOcShape:any = fusor.Shape();
-
-        const newShape = new Shape()._fromOcShape(newOcShape) as AnyShape; // we expect only a single Shape
+        const newShape = new Shape()._fromKShape(result) as AnyShape; // we expect only a single Shape
 
         return newShape;
     }
@@ -2715,9 +2491,26 @@ export class Shape
     }
 
     /* Subtract Shapes from this Shape and update current Shape */
+    @flatSceneUpdate
     @checkInput('AnyShapeOrCollection', 'ShapeCollection')
     subtract(others:AnyShapeOrCollection, removeOthers=false):AnyShapeOrCollection
     {
+        // closed outlines subtract as the regions they bound, as on the mesh kernel: what is
+        // left in more pieces replaces this outline by their outlines
+        const leftRegions = this._subtractedRegions(others);
+        if (leftRegions && leftRegions.length)
+        {
+            if (removeOthers){ (others as ShapeCollection).removeFromScene(); }
+            if (leftRegions.length === 1)
+            {
+                this._updateFromKShape(leftRegions[0].outline._kShape);
+                return this;
+            }
+            const pieces = new ShapeCollection(leftRegions.map(r => r.outline));
+            this.replaceShape(pieces);
+            return pieces;
+        }
+
         const newShape = this._subtracted(others);
 
         // Subtracted never changes the Shape type, we can just replace the OC geometry
@@ -2727,20 +2520,23 @@ export class Shape
             return this;
         }
 
-        // A cut that severs the Shape leaves several pieces. The mesh kernel keeps them all in
-        // the one Mesh (its volume is the sum), so this Shape keeps them all too, as a compound
-        // — the script's handle stays valid and measures the whole (kernel-divergences item 6).
+        // A cut that severs the Shape leaves several pieces. As on the mesh kernel (meshup
+        // Solid.subtract()): this Shape keeps them all, as a compound, so the script's handle
+        // still measures the whole, and the pieces replace it in the scene, grouped under a layer
+        // of their own, and come back as a collection (kernel-divergences item 6).
         if (isAnyShapeCollection(newShape))
         {
             const pieces = newShape as ShapeCollection;
             if (pieces.length === 0){ console.warn(`Shape::cut: Cut operation gave back nothing!`); return this; }
-            this._ocShape = pieces.toOcCompound();
-            this.clearMeshCache?.();
             if (removeOthers){ (others as ShapeCollection).removeFromScene(); }
-            return this;
+            this._kShape = (pieces.length === 1) ? (pieces.first() as Shape)._kShape : pieces.toKCompound();
+            this.clearMeshCache?.();
+            if (pieces.length === 1){ return this; }
+            this.replaceShape(pieces);
+            return pieces;
         }
 
-        this._ocShape = (newShape as Shape)._ocShape;
+        this._kShape = (newShape as Shape)._kShape;
 
         // remove the operants if set
         if (removeOthers)
@@ -2794,8 +2590,11 @@ export class Shape
             return (other as ShapeCollection)._copy().add(this)._fused()
         }
      
-        // Don't try to union if operants don't touch
-        if(this.distance(other as PointLikeOrAnyShapeOrCollection) > this._oc.SHAPE_TOLERANCE)
+        // Solids are fused whether they touch or not: the kernel keeps apart ones as separate
+        // solids, as the mesh kernel keeps them (in one Mesh). Other Shapes that do not touch
+        // are not united.
+        const bothSolids = this.type === 'Solid' && (other as AnyShape).type === 'Solid';
+        if(!bothSolids && this.distance(other as PointLikeOrAnyShapeOrCollection) > this._k.SHAPE_TOLERANCE)
         {
             console.error(`Shape::_unioned(): Given other Shape does not touch current one! Returned null`)
             return null;
@@ -2821,14 +2620,7 @@ export class Shape
         }
         
         // Now start fusing
-        const fuser = new this._oc.BRepAlgoAPI_Fuse_3(this._ocShape, 
-                                                (other as AnyShape)._ocShape, 
-                                                new this._oc.Message_ProgressRange_1());
-
-        fuser.SetFuzzyValue(0.001);
-        fuser.Build(new this._oc.Message_ProgressRange_1());
-
-        let fuseResult = new Shape()._fromOcShape(fuser.Shape())
+        let fuseResult = new Shape()._fromKShape(this._k.fuse(this._kShape, [(other as AnyShape)._kShape]))
         if (!fuseResult)
         {
             console.warn(`Shape::unioned: No correct result for union! Returned original Shape`);
@@ -2850,6 +2642,12 @@ export class Shape
             if( (fuseResult as ShapeCollection).count() > 1)
             {
                 const shapeCollection = fuseResult as ShapeCollection;
+                // Solids that only meet in an edge or a point, or not at all, stay separate
+                // solids: sewing them would make a hollow shell of their faces (no volume)
+                if (shapeCollection.toArray().every(s => s.type === 'Solid'))
+                {
+                    return shapeCollection;
+                }
                 console.warn(`Shape::union: Union resulted in multiple Shapes: trying to sew!`);
                 const sewedShape = shapeCollection._sewed();
 
@@ -2876,21 +2674,31 @@ export class Shape
 
 
     /** Union in place: this Shape BECOMES the union and is returned, as subtract() does and as
-     *  the mesh kernel does (`a.union(b)` mutates a). Only when the pieces stay disjoint — one
-     *  Shape cannot hold them — is the result a ShapeCollection that replaces this Shape in the
-     *  scene. Kernel-divergences item 2. */
+     *  the mesh kernel does (`a.union(b)` mutates a). Solids that stay apart (or only meet in
+     *  an edge or a point) are kept together in this Shape, as subtract() keeps the pieces of a
+     *  severed Solid and as the mesh kernel keeps them in one Mesh, so unions chain on. Other
+     *  results that one Shape cannot hold come as a ShapeCollection that replaces this Shape in
+     *  the scene. Kernel-divergences item 2. */
+    @flatSceneUpdate
     @checkInput('AnyShapeOrCollection', 'auto')
     union(other:AnyShapeOrCollection):AnyShapeOrCollection
     {
         let unionedShape = this._unioned(other);
         if (unionedShape == null){ return this; }
+        if (this.type === 'Solid' && isAnyShapeCollection(unionedShape)
+                && (unionedShape as ShapeCollection).toArray().every(s => s.type === 'Solid'))
+        {
+            this._kShape = (unionedShape as ShapeCollection).toKCompound();
+            this.clearMeshCache?.();
+            return this;
+        }
         if (isAnyShapeCollection(unionedShape) || (unionedShape as AnyShape).type !== this.type)
         {
             this.replaceShape(unionedShape);
             return unionedShape;
         }
-        this._ocShape = (unionedShape as Shape)._ocShape; // already cast to the specific type by _fromOcShape()
-        this._updateFromOcShape();
+        this._kShape = (unionedShape as Shape)._kShape; // already cast to the specific type by _fromKShape()
+        this._updateFromKShape();
         this.clearMeshCache?.();
         return this;
     }
@@ -2929,24 +2737,12 @@ export class Shape
     @checkInput([['AnyShapeOrCollection', null],['Boolean', false]], ['ShapeCollection', 'auto'])
     _splitted(others:AnyShapeOrCollection, excludeOverlapping?:boolean):AnyShapeOrCollection
     {
-        /* OC docs:
-            * https://dev.opencascade.org/doc/refman/html/class_b_o_p_algo___splitter.html
-            * https://documentation.help/Open-Cascade/occt_user_guides__boolean_operations.html#occt_algorithms_8
-        */
-
         const OVERLAP_PERC_TOLERANCE = 0.05; // For filtering out results that overlap with operants
 
-        let thisCollection = new ShapeCollection(this);
         let otherCollection = others as ShapeCollection; // auto-converted by //@checkInput
 
-        let ocSplitter = new this._oc.BOPAlgo_Splitter_1();
-        
-        ocSplitter.SetArguments(thisCollection._toOcListOfShape()); // the main Shape(s)
-        ocSplitter.SetTools(otherCollection._toOcListOfShape());
-        ocSplitter.Perform(new this._oc.Message_ProgressRange_1());
-        let ocShape = ocSplitter.Shape();
-        
-        let splitShapes = new ShapeCollection(new Shape()._fromOcShape(ocShape));
+        const kPieces = this._k.split(this._kShape, otherCollection.toArray().map(o => o._kShape));
+        let splitShapes = new ShapeCollection(new Shape()._fromKShape(kPieces));
 
         // if flag set, don't include the results that overlap with operant others
         if(splitShapes.length && excludeOverlapping)
@@ -3012,6 +2808,7 @@ export class Shape
 
     /** Cut off Shapes orthogonally by a plane with normal parallel to axis and at level and keep the largest piece 
     */
+    @flatSceneUpdate
     @checkInput([['MainAxis', 'x'],['Number', 0], ['Boolean', false]], ['auto', 'auto','auto'])
     cutoff(axisNormal?:MainAxis, level?:number, smallest?:boolean):this
     {
@@ -3053,19 +2850,43 @@ export class Shape
             this.replaceShape(result);
         }
         else {
-            this._updateFromOcShape(result._ocShape);
+            this._updateFromKShape(result._kShape);
         }
 
         return this;
     }
 
     /** Cut current Shape by other Shape and keep the biggest part */
+    @flatSceneUpdate
     @checkInput(['AnyShape',['Boolean', false]], ['auto', 'auto'])
     cutoffBy(other:AnyShape, keepSmallest?:boolean):this
     {
+        // A closed outline cut by another: its region is split along the other's outline, as on
+        // the mesh kernel, and the largest piece (or the smallest) stays
+        const region = this._asRegion();
+        const cutRegion = (other as any)?._asRegion?.() as Face|null;
+        if (region && cutRegion)
+        {
+            try
+            {
+                const pieces = [...this._regionsOf(this._k.cut(region._kShape, [cutRegion._kShape])),
+                                ...this._regionsOf(this._k.common(region._kShape, [cutRegion._kShape]))]
+                                    .sort((a, b) => b.area - a.area);
+                if (pieces.length > 1)
+                {
+                    this._updateFromKShape((keepSmallest ? pieces[1] : pieces[0]).outline._kShape);
+                    return this;
+                }
+            }
+            catch(e)
+            {
+                // not as regions: cut as lines below
+            }
+        }
+
         // A straight line cutting a Face is read as the whole line through the face, as the
         // mesh kernel reads it (Polygon.cutoffBy): a cutter whose ends sit on the boundary or
-        // inside would not split anything in OpenCascade, so it is extended well past the Face.
+        // inside would not split anything in the brep kernel, so it is extended well past the Face.
         let cutter:AnyShape = other;
         if (this.type === 'Face' && other?.type === 'Edge' && (other as any).edgeType?.() === 'Line')
         {
@@ -3087,7 +2908,7 @@ export class Shape
                 this.replaceShape(result);
             }
             else {
-                this._updateFromOcShape(result._ocShape);
+                this._updateFromKShape(result._kShape);
             }
         }
 
@@ -3132,11 +2953,14 @@ export class Shape
      *  or a array of percentage offsets to [left,front,bottom] corner or Shape
      *  and for linear Shapes (Edge,Wire) also start and end
      */
-    @checkInput(['AnyShape',['Pivot','center'],['Alignment', 'center']],['auto','auto','auto'])
-    align(other:AnyShape, pivot?:Pivot, alignment?:Alignment):this
+    @checkInput(['PointLikeOrAnyShape',['Pivot','center'],['Alignment', 'center']],['auto','auto','auto'])
+    align(other:PointLikeOrAnyShape, pivot?:Pivot, alignment?:Alignment):this
     {
         const fromPosition = this._alignPosition(pivot);
-        const toPosition = other._alignPosition(alignment); // alignment inside other Shape
+        // alignment inside other Shape; a point is its own position, as on the mesh kernel
+        const toPosition = (typeof (other as any)?._alignPosition === 'function')
+            ? (other as AnyShape)._alignPosition(alignment)
+            : new Point(other as PointLike).toVector();
 
         this.move(toPosition.subtracted(fromPosition));
 
@@ -3144,8 +2968,8 @@ export class Shape
     }
 
     /** Alias for align */
-    @checkInput(['AnyShape',['Pivot','center'],['Alignment', 'center']],['auto','auto','auto'])
-    alignTo(other:AnyShape, pivot?:Pivot, alignment?:Alignment):this
+    @checkInput(['PointLikeOrAnyShape',['Pivot','center'],['Alignment', 'center']],['auto','auto','auto'])
+    alignTo(other:PointLikeOrAnyShape, pivot?:Pivot, alignment?:Alignment):this
     {
         return this.align(other, pivot, alignment);
     }
@@ -3231,19 +3055,17 @@ export class Shape
     @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
     _intersections(others:PointLikeOrAnyShapeOrCollection):AnyShapeCollection // NOTE: we call it intersections() because user needs to expect multiple results
     {
-        /**  
-         *   IMPORTANT: OC does not offer a generic interface (unlike GEOS/JTS): we need to check the types and implement some special algorithms
-         *   We tried a lot of things. Within specific Shapes there are specific methods ( Edge <-> Edge ) - these might be faster
-         *   But for simplicy we decided on combined two methods:
-         *      + _intersectionSection - using BRrepAlgoAPI_Section - for all Shapes that lower hierarchy than Face ( Vertex, Shapes )
-         *      + _intersectionCommon - using BrepAlgoAPI_Common - if both Shapes are a Face or higher
+        /**
+         *   What two Shapes share depends on what they are, so this sorts them by dimension
+         *   (a Vertex, a line: Edge or Wire, a surface or volume: Face, Shell, Solid):
+         *      + a Vertex with anything: the Vertex itself, where it lies on or in the other
+         *      + two lines: the points where their Edges cross, and the stretches they share
+         *      + a line with a surface or volume: the part of the line on or in it
+         *      + from Faces onward: what the two have in common, else the curves where they meet
          **/
-        
-        const TYPES_FOR_SECTION =  ['Vertex', 'Edge', 'Wire'];
-        
         if(isPointLike(others))
         {
-            others = new Point(others as Point)._toVertex(); 
+            others = new Point(others as Point)._toVertex();
         }
 
         if(isAnyShapeCollection(others))
@@ -3251,16 +3073,73 @@ export class Shape
             let otherCollection = others as ShapeCollection;
             return otherCollection._intersections(this as any); // TODO: fix TS typing
         }
-        
-        if (TYPES_FOR_SECTION.includes(this.type) && TYPES_FOR_SECTION.includes((others as AnyShape).type))
+
+        const other = others as AnyShape;
+        const dimension = (s:AnyShape):number => (s.type === 'Vertex') ? 0 : (['Edge','Wire'].includes(s.type) ? 1 : 2);
+        const [low, high] = (dimension(this as any) <= dimension(other)) ? [this as any as AnyShape, other] : [other, this as any as AnyShape];
+
+        if (dimension(low) === 0)
         {
-            return this._intersectionsSection(others as AnyShapeOrCollection);
+            return this._intersectionsOfVertex(low as Vertex, high);
         }
-        else
+        if (dimension(high) === 1)
         {
-            // IMPORTANT: from intersections with Faces onward ( Shells, Solids ) the BRepAlgoAPI_Common_3 algorithm works 
-            return this._intersectionsCommon(others as AnyShapeOrCollection);
-        }  
+            return this._intersectionsOfLines(low, high);
+        }
+        if (dimension(low) === 1)
+        {
+            return this._intersectionsOfLineWith(low, high);
+        }
+        return this._intersectionsCommon(other);
+    }
+
+    /** A Vertex where it lies on (or in) another Shape, else null */
+    _intersectionsOfVertex(vertex:Vertex, other:AnyShape):AnyShapeCollection
+    {
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const point = vertex.toArray();
+        const within = (other.type === 'Vertex')
+            ? Math.hypot(...(other as Vertex).toArray().map((c, i) => c - point[i])) <= tolerance
+            : (other.type === 'Solid' && other._kShape.classify(point, tolerance) >= 0)
+                || this._k.distance(vertex._kShape, other._kShape)[0] <= tolerance;
+        return (within) ? new ShapeCollection(new Vertex(point)) : null;
+    }
+
+    /** What two lines (Edges or Wires) share: the points where they cross and the stretches along each other */
+    _intersectionsOfLines(a:AnyShape, b:AnyShape):AnyShapeCollection
+    {
+        if (a.same(b)){ return new ShapeCollection(a); }
+
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const found = a.edges().toArray().flatMap(edgeA =>
+            b.edges().toArray().flatMap(edgeB =>
+                new ShapeCollection((edgeA as Edge)._intersectionsWithEdge(edgeB as Edge)).toArray()));
+        // a crossing at a Vertex that two Edges of a Wire share comes once
+        const unique = found.filter((shape, i) => shape.type !== 'Vertex'
+            || !found.slice(0, i).some(earlier => earlier.type === 'Vertex'
+                    && (earlier as Vertex).toVector().subtracted((shape as Vertex).toVector()).length() <= tolerance));
+        return (unique.length) ? new ShapeCollection(unique) : null;
+    }
+
+    /** What a line (Edge or Wire) shares with a Face, Shell or Solid: its part in a Solid,
+     *  else the points where it meets the surface */
+    _intersectionsOfLineWith(line:AnyShape, other:AnyShape):AnyShapeCollection
+    {
+        if (other.type === 'Solid')
+        {
+            try
+            {
+                const shared = new Shape()._fromKShape(this._k.common(line._kShape, [other._kShape]));
+                const collection = (shared) ? new ShapeCollection(shared) : null;
+                if (collection && collection.length){ return collection; }
+            }
+            catch(e)
+            {
+                // nothing inside: it may still touch
+            }
+        }
+        const points = line._kShape.subShapes('Edge').flatMap(kEdge => this._kCrossings(kEdge, other._kShape));
+        return (points.length) ? new ShapeCollection(points.map(p => new Vertex(p))) : null;
     }
 
     /** Returns the shared Shape between two Shapes */
@@ -3269,7 +3148,93 @@ export class Shape
     @sceneAdd
     intersections(others:PointLikeOrAnyShapeOrCollection):AnyShapeCollection // NOTE: we call it intersections() because user needs to expect multiple results
     {
-        return this._intersections(others);
+        return this._intersectionsInRegion(others) ?? this._intersections(others);
+    }
+
+    /** This Shape read as a region, as meshup reads a closed Curve in its booleans: the Face a
+     *  closed planar Wire (or closed Edge, like a circle) bounds. Null for anything else. */
+    _asRegion():Face|null
+    {
+        if (!['Edge','Wire'].includes(this.type)){ return null; }
+        const wire = (this.type === 'Wire') ? (this as any as Wire) : (this as any as Edge)._toWire() as any as Wire;
+        if (!wire?.closed() || !wire.planar()){ return null; }
+        try
+        {
+            const face = wire._toFace();
+            return (face?.type === 'Face') ? face : null;
+        }
+        catch(e)
+        {
+            return null;
+        }
+    }
+
+    /** The regions (outline and area, largest first) in the Faces of a kernel boolean result */
+    _regionsOf(kShape:any):Array<{ outline:Wire, area:number }>
+    {
+        const shape = (kShape) ? new Shape()._fromKShape(kShape) : null;
+        const faces = (shape) ? new ShapeCollection(shape).toArray().flatMap(s => s.faces().toArray()) as Array<Face> : [];
+        return (faces.length) ? Wire._regionsOfFaces(faces) : [];
+    }
+
+    /** This region with other regions taken out, as meshup subtracts closed Curves: the
+     *  outlines of what is left, largest first. Null when this or any of others is no region. */
+    _subtractedRegions(others:AnyShapeOrCollection):Array<{ outline:Wire, area:number }>|null
+    {
+        const region = this._asRegion();
+        const cutters = new ShapeCollection(others).toArray().map(o => (o as any)._asRegion?.() as Face|null);
+        if (!region || cutters.length === 0 || cutters.some(c => !c)){ return null; }
+        try
+        {
+            return this._regionsOf(this._k.cut(region._kShape, cutters.map(c => c._kShape)));
+        }
+        catch(e)
+        {
+            return null;
+        }
+    }
+
+    /** The part of an open line (Edge or Wire) inside the region a closed planar outline bounds,
+     *  as meshup's Curve.intersection() answers (`line.intersection(rect)` is the piece of line
+     *  in the rect). Null when the two are no such pair, or the line is not in the region: the
+     *  callers then fall back to the crossings. */
+    _intersectionsInRegion(others:PointLikeOrAnyShapeOrCollection):AnyShapeCollection|null
+    {
+        if (!isAnyShape(others)){ return null; }
+        const other = others as AnyShape;
+
+        // two regions: the outline of what they have in common
+        const thisRegion = this._asRegion();
+        const otherRegion = (other as any)._asRegion?.() as Face|null;
+        if (thisRegion && otherRegion)
+        {
+            try
+            {
+                const regions = this._regionsOf(this._k.common(thisRegion._kShape, [otherRegion._kShape]));
+                return (regions.length) ? new ShapeCollection(regions.map(r => r.outline)) : null;
+            }
+            catch(e)
+            {
+                return null;
+            }
+        }
+
+        const isOpenLine = (s:AnyShape) => ['Edge','Wire'].includes(s.type) && !(s as any)._asRegion();
+        const pair = ([[this, other], [other, this]] as Array<Array<any>>)
+                        .find(([line, outline]) => isOpenLine(line) && outline._asRegion());
+        if (!pair){ return null; }
+
+        const [line, outline] = pair;
+        try
+        {
+            const shared = new Shape()._fromKShape(this._k.common(line._kShape, [outline._asRegion()._kShape]));
+            const pieces = (shared) ? new ShapeCollection(shared).filter(s => ['Edge','Wire'].includes(s.type)) : [];
+            return (pieces.length) ? new ShapeCollection(pieces) : null;
+        }
+        catch(e)
+        {
+            return null;
+        }
     }
 
     /** The single shared Shape between this Shape and other(s) - the singular of
@@ -3280,7 +3245,7 @@ export class Shape
     @sceneAdd
     intersection(others:PointLikeOrAnyShapeOrCollection):AnyShape
     {
-        let i = this._intersections(others)?.first();
+        let i = (this._intersectionsInRegion(others) ?? this._intersections(others))?.first();
         return (!i) ? null : i;
     }
 
@@ -3292,15 +3257,24 @@ export class Shape
     }
 
 
-    /** Return first Shape of intersections and replace current Shape */
+    /** Keep only what this Shape shares with other(s): the first of the intersections. Like
+     *  meshup's intersect() this Shape BECOMES it (and is returned) when it is of the same type,
+     *  so collections that hold this Shape hold the result; a result of another type (two
+     *  Solids that meet in a Face) replaces this Shape in the scene and is returned. */
     //@addResultShapesToScene
     @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
     intersect(others:PointLikeOrAnyShapeOrCollection):AnyShape
     {
-        let intersections = this._intersections(others);
+        let intersections = this._intersectionsInRegion(others) ?? this._intersections(others);
         if (intersections)
         {
             let newShape = intersections.first();
+            if (newShape.type === this.type)
+            {
+                this._updateFromKShape(newShape._kShape);
+                this.clearMeshCache?.();
+                return this as any as AnyShape;
+            }
             this.replaceShape(newShape);
             return newShape;
         }
@@ -3323,22 +3297,16 @@ export class Shape
             return new ShapeCollection(this);
         }
 
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_algo_a_p_i___section.html#a5980af65e4ecfd71403072430555eaf4
-        const ocSectionBuilder = new this._oc.BRepAlgoAPI_Section_3(this._ocShape, other._ocShape, false); // PerformNow
-        ocSectionBuilder.SetNonDestructive(true);
-        ocSectionBuilder.SetFuzzyValue(0.1);
-        ocSectionBuilder.Build(new this._oc.Message_ProgressRange_1());
-
-        /* NOTE: we can actually have a lot of result types here: 
+        /* NOTE: we can actually have a lot of result types here:
             - single Shapes: Vertex or Edges
-            - multiple Shapes extracted from ShapeCompound
-            
+            - multiple Shapes extracted from a compound
+
             Use the magic of ShapeCollections to bring all those into one API
-
         */
-
-        const intersected = new Shape()._fromOcShape(ocSectionBuilder.Shape()); // _fromOcShape: can return AnyShape or ShapeCollection or null
-        return (intersected == null) ? null : new ShapeCollection(intersected); // even a ShapeCollection as arg is flattened
+        const kSection = this._kSection(this._kShape, (other as AnyShape)._kShape);
+const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // can return AnyShape or ShapeCollection or null
+        return (intersected == null || (ShapeCollection.isShapeCollection(intersected) && (intersected as ShapeCollection).length == 0))
+                    ? null : new ShapeCollection(intersected); // even a ShapeCollection as arg is flattened
     }
 
     /** Calculate intersection between Shapes ( from Face onward ) based on Common algoritm */
@@ -3351,12 +3319,16 @@ export class Shape
             return null;
         }
 
-        const intersectedCommon = new this._oc.BRepAlgoAPI_Common_3(this._ocShape, (other as AnyShape)._ocShape, new this._oc.Message_ProgressRange_1());
-        intersectedCommon.SetOperation( this._oc.BOPAlgo_Operation.prototype.constructor.BOPAlgo_COMMON );
-        intersectedCommon.SetFuzzyValue(0.1);
-        intersectedCommon.Build(new this._oc.Message_ProgressRange_1());
-
-        const intersected = new Shape()._fromOcShape(intersectedCommon.Shape()); // can be a single Shape or ShapeCollection or null
+        let intersected:AnyShapeOrCollection = null; // can be a single Shape or ShapeCollection or null
+        try
+        {
+            intersected = new Shape()._fromKShape(this._k.common(this._kShape, [(other as AnyShape)._kShape]));
+            if (ShapeCollection.isShapeCollection(intersected) && (intersected as ShapeCollection).length == 0){ intersected = null; }
+        }
+        catch(e)
+        {
+            intersected = null; // nothing in common
+        }
 
         // It looks like this also does not work if intersection of Faces is a Vertex or Edges: backup with the Section method
         return (intersected === null) ? this._intersectionsSection(other) : new ShapeCollection(intersected);        
@@ -3506,8 +3478,9 @@ export class Shape
      *   @param sizes   number of copies along [x, y, z] (default [2, 2, 1]); floored, at least 1
      *   @param offsets distance between copy origins along [x, y, z]. Default: this Shape's
      *                  bbox extent on each axis, so the copies sit side by side.
-     *  The original is the copy at [0,0,0]; copies are named `${name}${x+1}${y+1}` like meshup. */
-    @sceneAdd
+     *  The original is the copy at [0,0,0]; copies are named `${name}${x+1}${y+1}` like meshup.
+     *  Every copy goes into the active layer as copy() puts it there, also when the original is
+     *  not in the scene (made by an extrude() off a selection, say), as on meshup. */
     @checkInput([ ['PointLike', [2,2,1] ], ['PointLike', null] ], ['Point', 'Point'])
     array(sizes?:PointLike, offsets?:PointLike):AnyShapeCollection
     {
@@ -3523,7 +3496,7 @@ export class Shape
         for (let z = 0; z < nz; z++)
         {
             const first = (x === 0 && y === 0 && z === 0);
-            const shape = first ? this : this.copy(false); // the decorator places the copies in the scene
+            const shape = first ? this : this.copy();
             shape.move(x * off.x, y * off.y, z * off.z);
             shape._nameInGrid(name, x, y, z, nz);
             shapes.add(shape);
@@ -3620,12 +3593,12 @@ export class Shape
             return null;
         }
         
-        let ocShapes:Array<any> = this._getOcShapesByType(this._ocShape, type);
+        let kShapes:Array<KShape> = this._getKShapesByType(this._kShape, type);
         let shapes:Array<Shape> = [];
 
-        ocShapes.forEach( ocShape => {
-            // round=false: keep the sub-shape as it is in this Shape (see _fromOcShape)
-            let specifiedShape = this._fromOcShape(ocShape, false) as any;  // NOTE: avoid TS errors
+        kShapes.forEach( kShape => {
+            // round=false: keep the sub-shape as it is in this Shape (see _fromKShape)
+            let specifiedShape = this._fromKShape(kShape, false) as any;  // NOTE: avoid TS errors
             // NOTE: we keep track of main Shape in _parent
             specifiedShape._parent = this;
             // and of the host, so `box().faces().first().edges().select('E||left').dim()` still
@@ -3652,89 +3625,6 @@ export class Shape
         return subShapes;
     }
 
-    /** Returns type of Shape in Archiyou class name: Vertex, Edge, Wire, Face, Shell etc */
-    _shapeTypeEnumLookup(i:any):any
-    {
-        // see OC type enum: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/_top_abs___shape_enum_8hxx.html#a67b8aa38656811eaee45f9df08499667
-        // We patched this in for Opencascade.js 2.0
-        
-        if (!Number.isInteger(i))
-        {
-            // probably a OC type enum
-            try 
-            {
-                i = i.value;
-            }
-            catch (e)
-            {   
-                // do nothing
-            }
-        }
-
-        return this.OC_SHAPE_ENUM_TO_CLASSNAME[i];
-        
-    }
-
-    /** 
-     * Make specific from general Shape
-     * @param shape: oc.TopoDS_Shape
-     * 
-     **/
-    _makeSpecificOcShape(ocShape:any, type:string=null):any // TODO: OC typing
-    {
-        const OC_CONSTUCTOR_BY_TYPE:{[key:string]:any} = {
-            'Vertex' : this._oc.TopoDS.prototype.constructor.Vertex_1,
-            'Edge' : this._oc.TopoDS.prototype.constructor.Edge_1,
-            'Wire' : this._oc.TopoDS.prototype.constructor.Wire_1,
-            'Face' : this._oc.TopoDS.prototype.constructor.Face_1,
-            'Shell' : this._oc.TopoDS.prototype.constructor.Shell_1,
-            'Solid' : this._oc.TopoDS.prototype.constructor.Solid_1,
-        }
-
-        const OC_SHAPE_TYPE_CLASSES:{[key:string]:any} = {
-            'Vertex' : this._oc.TopoDS_Vertex,
-            'Edge' : this._oc.TopoDS_Edge,
-            'Wire' : this._oc.TopoDS_Wire,
-            'Face' : this._oc.TopoDS_Face,
-            'Shell' : this._oc.TopoDS_Shell,
-            'Solid' : this._oc.TopoDS_Solid,
-        }
-
-        if(!type)
-        {
-            type = this.type;
-        }
-
-        // already the right instance
-        if (ocShape instanceof OC_SHAPE_TYPE_CLASSES[type])
-        {
-            return ocShape;
-        }
-
-        if(!OC_CONSTUCTOR_BY_TYPE[type])
-        {
-            console.error(`Shape::_makeSpecificOcShape: Unknown type ${type}`);
-            return null;
-        }
-
-        // avoid special cases where we got an Compound ocShape
-        let ocShapeType = this._getShapeTypeFromOcShape(ocShape);
-
-        if (ocShapeType === 'Compound' || ocShapeType === 'CompSolid')
-        {
-            return ocShape; // return original - will be picked up by _fromOcShape
-        }
-
-        if (ocShapeType != type)
-        {
-            throw new Error(`Shape::_makeSpecificOcShape: Cannot force Shape type ${type} on OC Shape of type ${ocShapeType}.`);
-        }
-
-        let specificOcTypeShape = OC_CONSTUCTOR_BY_TYPE[type](ocShape); // return specific Shape
-        
-        return specificOcTypeShape;
-    }
-
     /** Sometimes we get a Shape instance - we can update that to the specific Shape class  */
     specific():AnyShape
     {
@@ -3746,20 +3636,20 @@ export class Shape
             'Shell' : Shell,
             'Solid' : Solid
         }
-        const FROM_OC_FUNC:{[key:string]:string} = {
-            'Vertex' : '_fromOcVertex',
-            'Edge' : '_fromOcEdge',
-            'Wire' : '_fromOcWire',
-            'Face' : '_fromOcFace',
-            'Shell' : '_fromOcShell',
-            'Solid' : '_fromOcSolid',
+        const FROM_K_FUNC:{[key:string]:string} = {
+            'Vertex' : '_fromKVertex',
+            'Edge' : '_fromKEdge',
+            'Wire' : '_fromKWire',
+            'Face' : '_fromKFace',
+            'Shell' : '_fromKShell',
+            'Solid' : '_fromKSolid',
         }
 
         let SpecificClass = SPECIFIC_CLASS_BY_TYPE[this.type];
-        // !!!! IMPORTANT to call this function and not the generic _fromOcShape to set internal variables right !!!!
-        let specificMakeFunc = FROM_OC_FUNC[this.type]; 
+        // !!!! IMPORTANT to call this function and not the generic _fromKShape to set internal variables right !!!!
+        let specificMakeFunc = FROM_K_FUNC[this.type];
 
-        let specificShape = new SpecificClass()[specificMakeFunc](this._makeSpecificOcShape(this._ocShape, this.type));
+        let specificShape = new SpecificClass()[specificMakeFunc](this._kShape);
 
         return specificShape;
     }
@@ -3774,15 +3664,15 @@ export class Shape
     {
         if(this instanceof Shell && this.faces().length == 1)
         {
-            return new Face()._fromOcFace(this.faces().at(0)._ocShape); // faces() return ShapeCollection
+            return new Face()._fromKFace(this.faces().at(0)._kShape); // faces() return ShapeCollection
         }
         else if(this instanceof Wire && this.edges().length == 1)
         {
-            return new Edge()._fromOcEdge(this.edges().at(0)._ocShape);
+            return new Edge()._fromKEdge(this.edges().at(0)._kShape);
         }
         else if(this instanceof Edge &&  this.vertices().length == 1 )
         {   
-            return new Vertex()._fromOcVertex(this.vertices().at(0)._ocShape);
+            return new Vertex()._fromKVertex(this.vertices().at(0)._kShape);
         }
         else {
             return this;
@@ -3810,130 +3700,93 @@ export class Shape
     }
 
     
-    /** Sometimes (for example in intersections) OCE returns a Compound Shape: Try to get real singular Shape */
-    _extractShapesFromOcCompound(ocShape:any):AnyShapeOrCollection
+    /** A compound as what it holds: nothing (null), its one Shape, or a ShapeCollection of its members */
+    _extractShapesFromKCompound(kShape:KShape):AnyShapeOrCollection
     {
-        let vertices = this._getOcShapesByType(ocShape, 'Vertex');
-        let edges = this._getOcShapesByType(ocShape, 'Edge');
-        let wires = this._getOcShapesByType(ocShape, 'Wire');
-        let faces = this._getOcShapesByType(ocShape, 'Face');
-        let shells = this._getOcShapesByType(ocShape, 'Shell');
-        let solids = this._getOcShapesByType(ocShape, 'Solid');
+        const kChildren = (kShape) ? this._kMembers(kShape) : [];
 
-        if (ocShape.IsNull() || ocShape.NbChildren() == 0)
+        if (kChildren.length == 0)
         {
-            //console.warn(`Shape::_extractShapesFromOcCompound: Encountered a empty OC Compound Shape! No Shape was created!`);
             return null;
         }
-        else if (ocShape.NbChildren() == 1)
+        else if (kChildren.length == 1)
         {
-            // clearly a Vertex
-            if (edges.length == 0 && vertices.length == 1)
-            {
-                return this._fromOcShape(vertices[0]);
-            }
-            // clearly an Edge
-            if (wires.length == 0 && edges.length == 1)
-            {
-                return this._fromOcShape(edges[0]);
-            }
-            // clearly a Wire
-            if (faces.length == 0 && wires.length == 1)
-            {
-                return this._fromOcShape(wires[0]);
-            }
-            // clearly a Face
-            if (faces.length == 1 && shells.length == 0)
-            {
-                return this._fromOcShape(faces[0]);
-            }
-            // clearly a Shell
-            if (shells.length == 1 && solids.length == 0)
-            {
-                return this._fromOcShape(shells[0]);
-            }
-            // clearly a Solid
-            if (solids.length == 1)
-            {
-                return this._fromOcShape(solids[0]);
-            }
-            else {
-                console.error(`Shape::_extractShapesFromOcCompound: Cannot get real Shape in Compound!`);
-                return null;
-            }
-            // TODO: more
+            return this._fromKShape(kChildren[0]);
         }
-        else 
+        // we have multiple Shapes in this Compound
+        return this._shapeCollectionFromKCompound(kShape);
+    }
+
+    /** What a kernel compound holds: its members, or for one of loose curves or points (the
+     *  part of an Edge inside a Solid) its Edges, else its Vertices */
+    _kMembers(kCompound:KShape):Array<KShape>
+    {
+        const kChildren = kCompound.children();
+        if (kChildren.length || kCompound.shapeType() !== 'Compound'){ return kChildren; }
+        const kEdges = kCompound.subShapes('Edge');
+        return (kEdges.length) ? kEdges : kCompound.subShapes('Vertex');
+    }
+
+    /** Where the faces of two kernel shapes meet, as a compound of edges: null when they do not */
+    _kSection(a:KShape, b:KShape):KShape
+    {
+        // apart: nothing (the kernel then gives edges of the first)
+        const [ba, bb] = [a.bbox(), b.bbox()];
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        if ([0,1,2].some(i => ba[i] > bb[i + 3] + tolerance || bb[i] > ba[i + 3] + tolerance)){ return null; }
+        try
         {
-            // we have multiple Shapes in this Compound
-            // !!!! TODO: allow Compound Shape !!!!
-            return this._shapeCollectionFromOcCompound(ocShape);
+            const kSection = this._k.section(a, b);
+            return (kSection.subShapes('Edge').length) ? kSection : null;
+        }
+        catch(e)
+        {
+            return null;
         }
     }
 
-    _getOcShapesByType(ocShape:any, type?:string):Array<any> // TODO: OC typing
+    /** The points where a kernel edge meets another kernel shape (it crosses or touches it) */
+    _kCrossings(kEdge:KShape, kOther:KShape, depth:number=6):Array<Array<number>>
     {
-          /* OC docs: 
-                https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_top_exp___explorer.html 
-                Also see about order of Vertices in Wire: https://dev.opencascade.org/content/exploring-vertices-topodsface
-            */
-
-          let ocShapeTypeEnum = (type) ? this.CLASSNAME_TO_SHAPE_ENUM[type] : this._oc.TopAbs_ShapeEnum.TopAbs_VERTEX; // all Shape types
-
-          let shapeExplorer = new this._oc.TopExp_Explorer_2(ocShape, ocShapeTypeEnum, this._oc.TopAbs_ShapeEnum.TopAbs_SHAPE ); 
-          
-          let shapesHash:{[key:string]:boolean} = {}; // check to see if we got an specific entity already - TODO: OC typing
-          let ocShapes = [];
-  
-          for (shapeExplorer.ReInit(); shapeExplorer.More(); shapeExplorer.Next()) 
-          {
-              let foundShape = shapeExplorer.Current(); // really make sure we have a specific OC shape like Shell etc, not TopoDS_Shape
-              let hash = foundShape.HashCode(2147483647).toString();
-              
-              if(!shapesHash[hash])
-              {
-                let ocShape = this._makeSpecificOcShape(foundShape, type);
-                ocShapes.push(ocShape)
-                shapesHash[hash] = true; // really make sure we have a specific OC shape like Shell etc, not TopoDs_SHape
-              }
-          }
-
-          return ocShapes;
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const length = kEdge.length();
+        if (length <= tolerance){ return []; }
+        const nearest = this._k.distance(kEdge, kOther);
+        if (nearest[0] > tolerance){ return []; }
+        const point = [nearest[1], nearest[2], nearest[3]];
+        if (depth === 0){ return [point]; }
+        // the rest of the edge, on both sides of the point
+        const at = kEdge.closestOnEdge(point)[0];
+        const gap = 10*tolerance/length;
+        const rest = [[0, at - gap], [at + gap, 1]]
+            .filter(([from, to]) => to - from > gap)
+            .flatMap(([from, to]) => this._kCrossings(kEdge.trimmed(from, to), kOther, depth - 1));
+        return [point, ...rest];
     }
 
-
-    _shapeCollectionFromOcCompound(ocShapeCompound:any)
+    /** The sub Shapes of a kind in a kernel Shape, each once */
+    _getKShapesByType(kShape:KShape, type?:string):Array<KShape>
     {
-        /** OC Docs 
-         * 
-         *  - TopoDS_Iterator: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_topo_d_s___iterator.html
-        */
+        const kShapes:Array<KShape> = kShape.subShapes(type || 'Vertex');
+        if ((type || 'Vertex') !== 'Vertex' || kShape.shapeType() === 'Compound'){ return kShapes; }
+        // a closed Edge (a circle) has its one Vertex as start and as end: it comes once
+        const tolerance = this._k.SHAPE_TOLERANCE;
+        const positions = kShapes.map(kVertex => kVertex.bbox());
+        return kShapes.filter((kVertex, i) => !positions.slice(0, i)
+            .some(p => Math.hypot(p[0] - positions[i][0], p[1] - positions[i][1], p[2] - positions[i][2]) <= tolerance));
+    }
 
-        if(ocShapeCompound.NbChildren() <= 1)
+    /** The members of a compound as a ShapeCollection (compounds inside it opened) */
+    _shapeCollectionFromKCompound(kCompound:KShape)
+    {
+        const kChildren = this._kMembers(kCompound);
+        if(kCompound.shapeType() !== 'Compound' || kChildren.length <= 1)
         {
-            console.error(`Shape:: _shapeCollectionFromOcCompound: Given Shape is not a Compound or has no Shapes within!`)
+            console.error(`Shape:: _shapeCollectionFromKCompound: Given Shape is not a Compound or has no Shapes within!`)
             return null;
         }
 
-        let ocShapeIterator = new this._oc.TopoDS_Iterator_2(ocShapeCompound, true, true);
-        let shapes = []; // gather AY Shapes here to form ShapeCollection
-
-        while(ocShapeIterator.More())
-        {
-            let curOcShape = ocShapeIterator.Value();
-            let shape = new Shape()._fromOcShape(curOcShape);
-            shapes.push(shape);
-
-            ocShapeIterator.Next()
-        }
-
-        if (shapes.length == 0)
-        {
-            console.error(`Shape::_shapeCollectionFromOcCompound: No Shapes in Compound detected!`);
-        }
-
-        return new ShapeCollection(shapes);
-
+        return new ShapeCollection(kChildren.map(kChild => new Shape()._fromKShape(kChild)).filter(s => s != null));
     }
 
     /** Check is a given string is a axis */
@@ -4562,7 +4415,7 @@ export class Shape
     size():number
     {
         const v = this.volume();
-        return (v !== undefined && v > this._oc.SHAPE_TOLERANCE) ? v : this.area();
+        return (v !== undefined && v > this._k.SHAPE_TOLERANCE) ? v : this.area();
     }
 
     /** The Faces of this Shape. Mesh-kernel name (a meshup Mesh is made of polygons). */
@@ -4648,7 +4501,7 @@ export class Shape
      *               passes through its end point (`mirror([250])` mirrors across x = 250).
      *   @param pos  a point the plane passes through, or a coordinate along `dir` when `dir`
      *               is an axis. Default: this Shape's centre.
-     *  The OpenCascade-flavoured (origin, normal) order this used to take is gone — see
+     *  The (origin, normal) order this used to takeis gone — see
      *  kernel-divergences.test.ts, former item 9. */
     mirror(dir?:PointLike|MainAxis, pos?:PointLike|number):AnyShape
     {
@@ -4679,7 +4532,7 @@ export class Shape
         if (normal.length() === 0){ throw new Error(`${this.type}::mirror(): the mirror direction cannot be a zero vector`); }
 
         // A non-unit vector without a position: its end point is where the plane sits
-        if ((pos === undefined || pos === null) && Math.abs(normal.length() - 1) > this._oc.SHAPE_TOLERANCE)
+        if ((pos === undefined || pos === null) && Math.abs(normal.length() - 1) > this._k.SHAPE_TOLERANCE)
         {
             return { origin: normal.toPoint(), normal: normal.normalized() };
         }
@@ -4976,6 +4829,53 @@ export class Shape
         return this._id;
     }
 
+    //// THE MESH KERNEL'S NAMES ////
+    // So a script written for meshup asks a brep shape the same questions (see api-surface.txt)
+
+    /** The Shape's id: the mesh kernel's name for getId() */
+    id():string
+    {
+        return this._id;
+    }
+
+    /** Set the Shape's id */
+    setId(id:string):this
+    {
+        this._id = id;
+        return this;
+    }
+
+    /** Whether this Shape is a Solid (or a Shell), as meshup Shape.isSolid() answers */
+    isSolid():boolean
+    {
+        return ['Solid', 'Shell'].includes(this.type);
+    }
+
+    /** Whether this Shape is a line: an Edge or a Wire (meshup's Curve) */
+    isCurve():boolean
+    {
+        return ['Edge', 'Wire'].includes(this.type);
+    }
+
+    /** Back to the default style */
+    resetStyle():this
+    {
+        this.style = new Style();
+        return this;
+    }
+
+    /** Whether this Shape lies flat on a horizontal plane */
+    isFlatOnXY():boolean
+    {
+        return this.bbox().height() <= this._k.SHAPE_TOLERANCE;
+    }
+
+    /** The mesh kernel's name for subtract() */
+    difference(other:AnyShapeOrCollection):AnyShapeOrCollection
+    {
+        return (this as any).subtract(other);
+    }
+
     /** Serial id: the order this shape entered the scene, or 0 if it never did. See `_sid`. */
     sid():number
     {
@@ -5022,83 +4922,171 @@ export class Shape
      @checkInput([['PointLike',[0,1,0]], ['Boolean', false]],['Vector', 'auto'])
     _project(planeNormal?:PointLike, all?:boolean):AnyShapeCollection
     {
-        /* OC docs:
-            - HLRBRep_Algo: https://dev.opencascade.org/doc/refman/html/class_h_l_r_b_rep___algo.html#details
-            - HLRBRep_InternalAlgo: https://dev.opencascade.org/doc/refman/html/class_h_l_r_b_rep___internal_algo.html#aef401192a7b5f910dc8682a1b8426f05
-            - HLRAlgo_Projector: https://dev.opencascade.org/doc/refman/html/class_h_l_r_algo___projector.html
-            - HLRBRep_HLRToShape: https://dev.opencascade.org/doc/refman/html/class_h_l_r_b_rep___h_l_r_to_shape.html#a7c587980991a24c4a36dd60c1f8b8f60
+        return this._projectKShapes([this._kShape], planeNormal as Vector, all);
+    }
 
-            
-            IMPORTANT: Outlines in OC are not what normally is considered an outline. 
-            Outlines in OC are edges that don't overlap with existing 3D Edges of the shape (like the contour of a sphere, but NOT sides of a box)
-            NOTE: Looks like Y axis of 3D space is always aligned with the projected Y axis
+    /** The drawing frame of a view from the side `normal` points to: the sheet's x and y in the
+     *  model. A point p lands at (p·x, p·y). The x is the one square to the normal in the plane
+     *  of its two largest components (the frame scripts and saved drawings were made with). */
+    _projectionFrame(normal:Vector):{ x:Vector, y:Vector }
+    {
+        const n = normal.normalized();
+        const [a, b, c] = [n.x, n.y, n.z];
+        const [aa, ba, ca] = [Math.abs(a), Math.abs(b), Math.abs(c)];
+        const x = (ba <= aa && ba <= ca)
+            ? ((aa > ca) ? new Vector(-c, 0, a) : new Vector(c, 0, -a))
+            : (aa <= ba && aa <= ca)
+                ? ((ba > ca) ? new Vector(0, -c, b) : new Vector(0, c, -b))
+                : ((aa > ba) ? new Vector(-b, a, 0) : new Vector(b, -a, 0));
+        x.normalize();
+        return { x: x, y: n.crossed(x) };
+    }
 
+    /** The lines of a drawing joined end to end, as the mesh kernel draws them as polylines: a
+     *  Wire for every run of Edges between the points where lines branch (where other than two
+     *  Edges meet), a closed Wire for a loop, a lone Edge where nothing continues it. So a box's
+     *  elevation is one closed Wire, not four Edges, and an outline with a T in it stops at the T. */
+    _chainedLines(edges:Array<Edge>):Array<Edge|Wire>
+    {
+        if (edges.length < 2){ return edges; }
+        try
+        {
+            const tol = this._k.SHAPE_TOLERANCE;
+            const keyOf = (v:Vertex) => [v.x, v.y, v.z].map(c => Math.round(c / tol)).join(',');
+            const ends = edges.map(e => [keyOf(e.start()), keyOf(e.end())]);
+            const atNode = ends.reduce((m, [a, b], i) =>
+            {
+                m.set(a, [...(m.get(a) ?? []), i]);
+                if (b !== a){ m.set(b, [...(m.get(b) ?? []), i]); }
+                return m;
+            }, new Map<string, Array<number>>());
+            const passesThrough = (node:string) => atNode.get(node)?.length === 2;
+            const used = new Set<number>();
 
-        */
-        
-        let ocHiddenLineRemoval = new this._oc.HLRBRep_Algo_1();
-        ocHiddenLineRemoval.Add_2(this._ocShape, 0); // Shape and number of isoparameters
-        const ocProjectorFrame = new this._oc.gp_Ax2_3(new Point()._toOcPoint(), (planeNormal as Vector)._toOcDir());
-        let ocProjector = new this._oc.HLRAlgo_Projector_2(ocProjectorFrame);
-        // The drawing is in the frame's own coordinates: a point p lands at (p·X, p·Y)
-        const [ocX, ocY] = [ocProjectorFrame.XDirection(), ocProjectorFrame.YDirection()];
-        const screen = { u: [ocX.X(), ocX.Y(), ocX.Z()], v: [ocY.X(), ocY.Y(), ocY.Z()] };
-        ocHiddenLineRemoval.Projector_1(ocProjector); // NOTE: different between OC versions
-        ocHiddenLineRemoval.Update(); // compute outlines
-        ocHiddenLineRemoval.Hide_1(); // compute hidden lines
+            // from `node` along Edge `i` and on through every node only two Edges meet at
+            const walk = (i:number, node:string):Array<number> =>
+            {
+                used.add(i);
+                const next = (ends[i][0] === node) ? ends[i][1] : ends[i][0];
+                const onward = passesThrough(next) ? atNode.get(next).find(j => !used.has(j)) : undefined;
+                return (onward === undefined) ? [i] : [i, ...walk(onward, next)];
+            };
+            // runs start where lines branch or end; what is left after them are closed loops
+            const runs = [...atNode.entries()]
+                .filter(([node]) => !passesThrough(node))
+                .flatMap(([node, incident]) => incident.filter(i => !used.has(i)).map(i => walk(i, node)));
+            const loops = edges.map((_, i) => i).filter(i => !used.has(i)).flatMap(i => used.has(i) ? [] : [walk(i, ends[i][0])]);
+
+            return [...runs, ...loops].map(run =>
+            {
+                if (run.length === 1){ return edges[run[0]]; }
+                const kWire = this._k.chainEdges(run.map(i => edges[i]._kShape), tol)[0];
+                return new Wire()._fromKWire(kWire, false, false);
+            });
+        }
+        catch(e)
+        {
+            return edges; // chaining is only for tidiness: the Edges are the same lines
+        }
+    }
+
+    /** Hidden line drawing of kernel shapes seen from the side `normal` points to, as Edges on
+     *  the XY plane in groups: 'sharp', 'smooth' and 'outlines' (together 'visible') and, with
+     *  `all`, 'hiddenedges' and 'hiddenoutlines' (together 'hidden'). Shapes hide one another. */
+    _projectKShapes(kShapes:Array<KShape>, normal:Vector, all?:boolean):AnyShapeCollection
+    {
+        const frame = this._projectionFrame(normal);
+        const eye = normal.normalized().reversed(); // the kernel looks from the eye into the scene
+        const records = this._k.project(kShapes.filter(s => s && s.shapeType() !== 'Vertex'),
+                            eye.toArray(), frame.x.toArray(), !!all, PROJECTION_TOLERANCE);
+
+        // One record after another: [visible, class, kind, n, n values]
+        const starts:Array<number> = [];
+        let at = 0;
+        while (at < records.length)
+        {
+            starts.push(at);
+            at += 4 + records[at + 3];
+        }
+
+        const TOL = this._k.SHAPE_TOLERANCE;
+        const toEdge = (start:number):Edge =>
+        {
+            const kind = records[start + 2];
+            const v = Array.from(records.subarray(start + 4, start + 4 + records[start + 3]));
+            try
+            {
+                if (kind === 0) // a line: x0 y0 x1 y1
+                {
+                    if (Math.hypot(v[2] - v[0], v[3] - v[1]) < TOL){ return null; }
+                    return new Edge()._fromKEdge(this._k.makeLine([v[0], v[1], 0], [v[2], v[3], 0]));
+                }
+                if (kind === 1) // an arc: cx cy r sx sy mx my ex ey full
+                {
+                    return new Edge()._fromKEdge((v[9] === 1)
+                        ? this._k.makeCircle(v[2], [v[0], v[1], 0], [0, 0, 1], 0, 360)
+                        : this._k.makeArc([v[3], v[4], 0], [v[5], v[6], 0], [v[7], v[8], 0]));
+                }
+                // a curve as points on it
+                const points = Array.from({ length: v.length / 2 }, (_, i) => [v[i*2], v[i*2 + 1], 0])
+                    .filter((p, i, all) => i === 0 || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 1e-9);
+                if (points.length < 2){ return null; }
+                if (points.length === 2){ return new Edge()._fromKEdge(this._k.makeLine(points[0], points[1])); }
+                const closed = Math.hypot(points[0][0] - points[points.length - 1][0], points[0][1] - points[points.length - 1][1]) < 1e-9;
+                return new Edge()._fromKEdge(this._k.makeSpline((closed ? points.slice(0, -1) : points).flat(), closed));
+            }
+            catch(e)
+            {
+                return null; // a piece too small to be an Edge
+            }
+        };
+
+        const edgesOf = (visible:boolean, edgeClass:Array<number>):ShapeCollection =>
+            new ShapeCollection(this._chainedLines(starts
+                .filter(s => (records[s] === 1) === visible && edgeClass.includes(records[s + 1]))
+                .map(toEdge).filter(e => e != null)));
 
         let groupedProjectedEdges = new ShapeCollection();
 
-        let ocHiddenLinesToShape =  new this._oc.HLRBRep_HLRToShape(new this._oc.Handle_HLRBRep_Algo_2(ocHiddenLineRemoval));
-        
-        let visibleOutlines = new Shape()._fromOcShape(ocHiddenLinesToShape.OutLineVCompound_1()); // outlines are edges that are not lying on existing edges of the shape (like the outline of a sphere)
-        let visibleSharpEdges = new Shape()._fromOcShape(ocHiddenLinesToShape.VCompound_1()); // sharp edges are between discontinuous faces
-        if (visibleSharpEdges){ groupedProjectedEdges.addGroup('sharp', visibleSharpEdges) };
-        let visibleSmoothEdges = new Shape()._fromOcShape(ocHiddenLinesToShape.Rg1LineVCompound_1()); // smooth edges are between continuous surfaces
-        if(visibleSmoothEdges){ groupedProjectedEdges.addGroup('smooth', visibleSmoothEdges) }; 
-
-        if(visibleOutlines)
-        {  
+        const visibleSharpEdges = edgesOf(true, [0]); // sharp edges are between discontinuous faces
+        if (visibleSharpEdges.length){ groupedProjectedEdges.addGroup('sharp', visibleSharpEdges) };
+        const visibleSmoothEdges = edgesOf(true, [1]); // smooth edges are between continuous surfaces
+        if (visibleSmoothEdges.length){ groupedProjectedEdges.addGroup('smooth', visibleSmoothEdges) };
+        const visibleOutlines = edgesOf(true, [2]); // outlines lie on no edge of the shape (like the outline of a sphere)
+        if (visibleOutlines.length)
+        {
             visibleOutlines.attribute('outline', true); // for later reference (toSVG())
             groupedProjectedEdges.addGroup('outlines', visibleOutlines);
         };
-        
+
         // main two groups (hidden and visible)
-        const visibleEdges = new ShapeCollection(visibleSharpEdges,visibleSmoothEdges,visibleOutlines);        
+        const visibleEdges = new ShapeCollection(visibleSharpEdges, visibleSmoothEdges, visibleOutlines);
         groupedProjectedEdges._defineGroup('visible', visibleEdges);
         visibleEdges.attribute('visible', true); // for later reference (toSVG())
-        
+
         // add invisible too
         if(all)
         {
-            let hiddenEdges = new Shape()._fromOcShape(ocHiddenLinesToShape.HCompound_1());
-            if (hiddenEdges)
-            { 
+            const hiddenEdges = edgesOf(false, [0, 1]);
+            if (hiddenEdges.length)
+            {
                 hiddenEdges.attribute('hidden', true);
                 groupedProjectedEdges.addGroup('hiddenedges', hiddenEdges);
             }
-            
-            let hiddenOutlines = new Shape()._fromOcShape(ocHiddenLinesToShape.OutLineHCompound_1());
-            if (hiddenOutlines)
-            { 
+
+            const hiddenOutlines = edgesOf(false, [2]);
+            if (hiddenOutlines.length)
+            {
                 hiddenOutlines.attribute('hidden', true);
                 hiddenOutlines.attribute('outline', true);
                 groupedProjectedEdges.addGroup('hiddenoutlines', hiddenOutlines);
-            }   
-            
-            groupedProjectedEdges._defineGroup('hidden', new ShapeCollection(hiddenEdges,hiddenOutlines));
+            }
+
+            groupedProjectedEdges._defineGroup('hidden', new ShapeCollection(hiddenEdges, hiddenOutlines));
         }
 
-        // IMPORTANT: For some reason we need to fix the Edges, otherwise OC crashes when using the Edges
-        groupedProjectedEdges.forEach( edge => (edge as Edge)._buildCurves());
+        groupedProjectedEdges._setScreen(frame.x.toArray(), frame.y.toArray()); // for toScreen()
 
-        // clean up OC classes
-        ocHiddenLineRemoval.delete();
-        ocProjector.delete();
-        ocHiddenLinesToShape.delete();
-
-        groupedProjectedEdges._setScreen(screen.u, screen.v); // for toScreen()
-        
         return groupedProjectedEdges;
     }
 
@@ -5153,7 +5141,7 @@ export class Shape
     /** Orthographic elevation of this Shape: its visible edges as seen from `from` (a side like
      *  'front', a plane name or a direction), added to the Scene. With `{ hiddenLines: true }`
      *  the hidden edges too, in a 'hidden' group. Same API as meshup Mesh.elevation(from, options);
-     *  OpenCascade's hidden-line removal is exact, so the method and its settings do not apply. */
+     *  the brep kernel's hidden-line removal is exact, so the method and its settingsdo not apply. */
     @sceneAdd
     elevation(from:Side|PointLike='front', options?:ProjectionOptions):AnyShapeCollection
     {
@@ -5260,37 +5248,46 @@ export class Shape
         // projection draws needs no turning afterwards.
         const upOnPlane = new Vector(0,0,1).subtracted(view.scaled(view.z));
         const up = (upOnPlane.length() > 1e-6) ? upOnPlane.normalized() : new Vector(0,1,0);
-        const ocToFrame = new this._oc.gp_Trsf_1();
-        ocToFrame.SetTransformation_2(new this._oc.gp_Ax3_3(new Point(pivot)._toOcPoint(), view._toOcDir(), up.crossed(view)._toOcDir()));
+        const frameRight = up.crossed(view);
         const inFrame = new Shape();
-        inFrame._ocShape = new this._oc.BRepBuilderAPI_Transform_2(this._ocShape, ocToFrame, true).Shape();
+        inFrame._kShape = this._kShape.transformed(
+            trsfToLocal(new Point(pivot).toArray(), frameRight.toArray(), view.crossed(frameRight).toArray(), view.toArray()));
 
         // What lies beyond the cut, drawn as seen from the cut
         const bounds = inFrame.bbox();
+        const [min, max] = [bounds.min(), bounds.max()];
         let drawing = new ShapeCollection();
-        if(bounds.min().z < -this._oc.SHAPE_TOLERANCE)
+        if(min.z < -this._k.SHAPE_TOLERANCE)
         {
-            const [min, max] = [bounds.min(), bounds.max()];
-            const ocBeyondCut = new this._oc.BRepPrimAPI_MakeBox_4(
-                new Point(min.x - 1, min.y - 1, min.z - 1)._toOcPoint(), new Point(max.x + 1, max.y + 1, 0)._toOcPoint()).Shape();
-            const ocCommon = new this._oc.BRepAlgoAPI_Common_3(inFrame._ocShape, ocBeyondCut, new this._oc.Message_ProgressRange_1());
-            ocCommon.Build(new this._oc.Message_ProgressRange_1());
-            if(ocCommon.HasErrors())
+            try
+            {
+                const kBeyondCut = this._k.makeBox(max.x - min.x + 2, max.y - min.y + 2, -min.z + 1, [min.x - 1, min.y - 1, min.z - 1]);
+                const kBeyond = this._k.common(inFrame._kShape, [kBeyondCut]);
+                if(new Shape()._fromKShape(kBeyond))
+                {
+                    drawing = this._projectKShapes([kBeyond], new Vector(0,0,1), hiddenLines) as ShapeCollection;
+                }
+            }
+            catch(e)
             {
                 console.warn('Shape::section(): Could not take the part beyond the cut: only the cut itself is drawn');
-            }
-            else if(new Shape()._fromOcShape(ocCommon.Shape()))
-            {
-                const beyond = new Shape();
-                beyond._ocShape = ocCommon.Shape();
-                drawing = beyond._project([0,0,1], hiddenLines) as ShapeCollection;
             }
         }
 
         // The cut itself: where the plane meets the Shape
-        const ocCut = new this._oc.BRepAlgoAPI_Section_5(inFrame._ocShape, new this._oc.gp_Pln_1(), true); // the XY plane
-        const cut = new Shape()._fromOcShape(ocCut.Shape());
-        const cutEdges = cut ? new ShapeCollection(cut).toArray().filter(s => s.type === 'Edge') : [];
+        let cutEdges:Array<AnyShape> = [];
+        try
+        {
+            const kPlane = this._k.makeFace(this._k.makePolygon([
+                min.x - 1, min.y - 1, 0,  max.x + 1, min.y - 1, 0,  max.x + 1, max.y + 1, 0,  min.x - 1, max.y + 1, 0], true), []);
+            const kCut = this._kSection(inFrame._kShape, kPlane);
+            const cut = (kCut) ? new Shape()._fromKShape(kCut) : null;
+            cutEdges = cut ? this._chainedLines(new ShapeCollection(cut).toArray().filter(s => s.type === 'Edge') as Array<Edge>) : [];
+        }
+        catch(e)
+        {
+            // the plane misses the Shape: no cut
+        }
         if(cutEdges.length){ drawing.addGroup('cut', new ShapeCollection(cutEdges)) } // one collection: a group per entity would keep only the last
 
         // In the drawing's frame a point p lies at ((p - pivot)·x, (p - pivot)·y): for toScreen()
@@ -5403,57 +5400,24 @@ export class Shape
 
         const deflection = this._meshingDeflection(quality);
 
-        // TODO: introduce caching of results for speedup
-        edges.forEach( (curEdge, curEdgeIndex) => 
-        {   
-            let vertexCoords = [];
-            let ocLocation = new this._oc.TopLoc_Location_1(); // see OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_top_loc___location.html
-
-            if(curEdge._ocShape == null)
+        edges.forEach( (curEdge, curEdgeIndex) =>
+        {
+            if(curEdge._kShape == null)
             {
                 console.warn(`Shape::toMeshEdges: null Edge detected!`);
+                return;
             }
-            /*
-            // DISABLED GC
-            else if (!curEdge.valid())
-            {
-                console.warn(`Shape::toMeshEdges: Invalid Edge detected!`);
-            }
-            */
-            else 
-            {   
-                const ocAdaptorCurve = new this._oc.BRepAdaptor_Curve_2(curEdge._ocShape);
-                // Relative: to the size of this Edge, as BRepMesh does for the Faces (see toMeshFaces)
-                const edgeDeflection = (deflection.relative) 
-                    ? deflection.linear * curEdge.bbox().maxSize() || MESHING_TOLERANCE // degenerate Edge (cone apex): size 0
-                    : deflection.linear;
-                const ocTangDef = new this._oc.GCPnts_TangentialDeflection_2(ocAdaptorCurve, 
-                    edgeDeflection, 
-                    deflection.angular, 
-                    quality?.edgeMinimalPoints || MESHING_MINIMUM_POINTS, 
-                    quality?.tolerance || MESHING_TOLERANCE, 
-                    quality?.edgeMinimalLength || MESHING_EDGE_MIN_LENGTH ); // see OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_g_c_pnts___tangential_deflection.html
+            // Relative: to the size of this Edge, as for the Faces (see toMeshFaces)
+            const edgeDeflection = (deflection.relative)
+                ? deflection.linear * curEdge.bbox().maxSize() || MESHING_TOLERANCE // degenerate Edge (cone apex): size 0
+                : deflection.linear;
 
-                vertexCoords = new Array(ocTangDef.NbPoints() * 3);
-                for(let j = 0; j < ocTangDef.NbPoints(); j++) 
-                {
-                    const ocVertex = ocTangDef.Value(j+1).Transformed(ocLocation.Transformation()); // world coords
-                    vertexCoords[(j * 3) + 0] = ocVertex.X();
-                    vertexCoords[(j * 3) + 1] = ocVertex.Y();
-                    vertexCoords[(j * 3) + 2] = ocVertex.Z();
-                    ocVertex.delete();
-                }
-                // Output all Edges data as sequential vertices
-                meshEdges.push({ 
-                    vertices : vertexCoords, 
-                    objId: this._id, 
-                    ocId: curEdge._hashcode(), 
-                    indexInShape: curEdgeIndex });
-
-                // clean up
-                ocAdaptorCurve.delete();
-                ocTangDef.delete();
-            }
+            // Output all Edges data as sequential vertices
+            meshEdges.push({
+                vertices : Array.from(curEdge._kShape.polyline(edgeDeflection)),
+                objId: this._id,
+                ocId: curEdge._hashcode(),
+                indexInShape: curEdgeIndex });
         });
 
         this._meshCache.edges = meshEdges;
@@ -5472,205 +5436,64 @@ export class Shape
     /** Output triangulated Mesh of Faces of this Shape */
     toMeshFaces(quality:MeshingQualitySettings): Array<FaceMesh>
     {
-        // OC Faces to meshed Faces:
-
-        /* OC Docs:
-            - BREPMesh_IncrementalMesh Docs: https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_b_rep_mesh___incremental_mesh.html
-            - BRep_Tool: https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_b_rep___tool.html
-            - Poly_Connect: https://dev.opencascade.org/doc/occt-7.6.0/refman/html/class_poly___connect.html
-        
-            Here the core of the meshing takes place - it converts the Shape into a Mesh. 
-             Data is placed on the Faces of the Shape and retrieved by BRep_Tool.Triangulation(face)
-            By cloning we can greatly reduce the calculations here
-
-            This works by registering the cloning with Shape.clone() and then when meshing fall back to original 
-                Shape, which is probably already is meshed. We use the fact that OpenCascade already keeps 
-                topology mostly the same and just applies transformations for operations like move, rotate and mirror
-            
-            WARNING: Mirroring a cloned object does not work yet
-        */
-        
-        let meshedShape = this as AnyShape;
-        let ocMesher = null;
-
         // Check cache first to avoid double calculations
         if(this._meshCache.faces)
         {
             return this._meshCache.faces;
         }
 
-        if(this._cloned && this._checkCloned())
+        const deflection = this._meshingDeflection(quality);
+        // Relative: to the size of the Shape
+        const linear = (deflection.relative)
+            ? deflection.linear * this.bbox().maxSize() || MESHING_TOLERANCE
+            : deflection.linear;
+
+        let kMesh:KMesh;
+        try
         {
-            meshedShape = this._cloned.from;
+            kMesh = this._kShape.tessellate(linear, deflection.angular);
         }
-        else {
-            const deflection = this._meshingDeflection(quality);
-            ocMesher = new this._oc.BRepMesh_IncrementalMesh_2(
-                this._ocShape, 
-                deflection.linear, 
-                deflection.relative, // relative to the size of each Edge and Face
-                deflection.angular,
-                false);  // NOTE: this is needed to start triangulation
-        }
-
-        const meshFaces: Array<FaceMesh> = [];
-        const faces = meshedShape.faces();
-
-        faces.forEach( (curFace, curFaceIndex) => 
+        catch(e)
         {
-            const ocLocation = new this._oc.TopLoc_Location_1();
-            const ocTriangulation = new this._oc.BRep_Tool.Triangulation(curFace._ocShape, ocLocation, 0); // Poly_MeshPurpose.Poly_MeshPurpose_NONE
-            const faceTransformation = ocLocation.Transformation();
-            const clonedShapeTransformation = (this._cloned) ? this._ocShape.Location_1().Transformation() : null;
+            console.warn(`Shape:toMeshFaces: Could not mesh this ${this.type}: ${e?.message || e}`);
+            this._meshCache.faces = [];
+            return [];
+        }
 
-            if (ocTriangulation.IsNull()) 
-            { 
-                console.warn(`Shape:toMeshShape: Got Null Face: skipped!`)    
-            }
-            else 
-            {
-                const faceMesh = {
-                    ocId: curFace._ocId,
-                    objId : this._id,
-                    vertices: [],
-                    uvCoords: [],
-                    normals: [],
-                    triangleIndices: [],
-                    numTriangles: 0,
-                    indexInShape: curFaceIndex,
-                };
-    
-                const numNodes = ocTriangulation.get().NbNodes();    
-                // Write vertex buffer ////
-                faceMesh.vertices = new Array(numNodes * 3);
-                for(let i = 0; i < numNodes; i++) 
+        const [positions, normals, indices, triangleFaces] = [kMesh.positions(), kMesh.normals(), kMesh.indices(), kMesh.triangleFaces()];
+        const faces = this.faces().toArray();
+
+        // The kernel gives one mesh of the whole Shape with the Face of each triangle:
+        // hand it out per Face, each with its own vertices
+        const trianglesByFace = Array.from(triangleFaces).reduce((byFace, faceIndex, triangle) =>
+        {
+            if (!byFace.has(faceIndex)){ byFace.set(faceIndex, []); }
+            byFace.get(faceIndex).push(triangle);
+            return byFace;
+        }, new Map<number, Array<number>>());
+
+        const meshFaces:Array<FaceMesh> = Array.from(trianglesByFace.keys()).sort((a, b) => a - b).map(faceIndex =>
+        {
+            const own = new Map<number, number>(); // vertex of the whole mesh -> vertex of this Face
+            const triangleIndices = trianglesByFace.get(faceIndex).flatMap(triangle =>
+                [0, 1, 2].map(corner =>
                 {
-                    const p = ocTriangulation.get().Node(i+1); // gp_Pnt
-                    // NOTE: One of the transformations is enough (either just the face, or for main cloned Shape )
-                    if(clonedShapeTransformation)
-                    { 
-                        // TODO: Still problem with Shapes that are mirorred - can't transform correctly. 
-                        // For now cloning is cancelled when doing these operations
-                        p.Transform(clonedShapeTransformation);
-                    }
-                    else {
-                        p.Transform(faceTransformation);
-                    }
-                    
-                    faceMesh.vertices[(i * 3) + 0] = p.X();
-                    faceMesh.vertices[(i * 3) + 1] = p.Y();
-                    faceMesh.vertices[(i * 3) + 2] = p.Z();
-                }
-    
-                //// UV coordinate buffer ////
-
-                // Important: Face orientation will be used in coming calculations
-                const faceOrientation = curFace._ocShape.Orientation_1().value; // 0 = forward, 1 = backward
-
-                if (ocTriangulation.get().HasUVNodes()) 
-                {
-                    // Get UV Bounds
-                    let UMin = 0, UMax = 0, VMin = 0, VMax = 0;
-            
-                    // let UVNodes = ocTriangulation.get().InternalUVNodes();
-                    let UVNodesLength = ocTriangulation.get().NbNodes();
-
-                    faceMesh.uvCoords = new Array(UVNodesLength * 2);
-
-                    for(let i = 0; i < UVNodesLength; i++)
-                    {
-                        //let p = UVNodes.Value(i + 1);
-                        let p = ocTriangulation.get().UVNode(i + 1);
-                        let x = p.X(), y = p.Y();
-                        faceMesh.uvCoords[(i * 2) + 0] = x;
-                        faceMesh.uvCoords[(i * 2) + 1] = y;
-            
-                        // Compute UV Bounds
-                        if(i == 0){ UMin = x; UMax = x; VMin = y; VMax = y; }
-                        if (x < UMin) { UMin = x; } else if (x > UMax) { UMax = x; }
-                        if (y < VMin) { VMin = y; } else if (y > VMax) { VMax = y; }
-                    }
-            
-                    // Normalize each face's UVs to 0-1
-                    for (let i = 0; i < UVNodesLength; i++) 
-                    {
-                        let x = faceMesh.uvCoords[(i * 2) + 0],
-                            y = faceMesh.uvCoords[(i * 2) + 1];
-                        
-                        x = ((x - UMin)/(UMax - UMin));
-                        y = ((y - VMin)/(VMax - VMin));
-            
-                        faceMesh.uvCoords[(i * 2) + 0] = x;
-                        faceMesh.uvCoords[(i * 2) + 1] = y;
-                    }
-
-                }
-            
-                // Face Vertex normals
-
-                // We create a TColgp_Array10fDir here, which is a subclass of NCollection_Array1
-                // Which has a constructor documented here: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_n_collection___array1.html
-                const myNormal = new this._oc.TColgp_Array1OfDir_2(1, numNodes); // see: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/classgp___dir.html
-                const ocTriangulateTool = this._oc.StdPrs_ToolTriangulatedShape.prototype.constructor; // OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_std_prs___tool_triangulated_shape.html
-                const ocPolyConnect = new this._oc.Poly_Connect_2(ocTriangulation); // OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_poly___triangulation.html 
-                ocTriangulateTool.Normal(curFace._ocShape, ocPolyConnect, myNormal);
-                faceMesh.normals = new Array(myNormal.Length() * 3);
-
-                for(let i = 0; i < myNormal.Length(); i++)
-                {
-                    let p = myNormal.Value(i + 1);
-
-                    if(clonedShapeTransformation)
-                    { 
-                            p.Transform(clonedShapeTransformation);
-                    }
-                    else {
-                            p.Transform(faceTransformation);
-                    }
-
-                    faceMesh.normals[(i * 3)+ 0] = p.X();
-                    faceMesh.normals[(i * 3)+ 1] = p.Y();
-                    faceMesh.normals[(i * 3)+ 2] = p.Z();
-                }
-            
-                // Face triangles
-                const triangles = ocTriangulation.get().Triangles();
-                faceMesh.triangleIndices = new Array(triangles.Length() * 3);
-                let validFaceTriCount = 0;
-
-                for(let nt = 1; nt <= ocTriangulation.get().NbTriangles(); nt++) 
-                {
-                    let t = triangles.Value(nt);
-                    let n1 = t.Value(1);
-                    let n2 = t.Value(2);
-                    let n3 = t.Value(3);
-
-                    // Reverse order of Face Vertices if orientation of Face is Backward
-                    if(faceOrientation == 1)
-                    { 
-                        let tmp = n1;
-                        n1 = n2;
-                        n2 = tmp;
-                    }
-                    faceMesh.triangleIndices[(validFaceTriCount * 3) + 0] = n1 - 1;
-                    faceMesh.triangleIndices[(validFaceTriCount * 3) + 1] = n2 - 1;
-                    faceMesh.triangleIndices[(validFaceTriCount * 3) + 2] = n3 - 1;
-                    validFaceTriCount++;
-                }
-                
-                faceMesh.numTriangles = validFaceTriCount;
-                meshFaces.push(faceMesh);
-                
-                // clean up Face data
-                ocTriangulation.delete(); // NOTE: Do we need to delete this? Clone does not seem to work
-                ocPolyConnect.delete();
-
-            } // end not null Face
-            
-        }); // end faces iteration
-
-        // clean up
-        ocMesher?.delete()
+                    const v = indices[triangle*3 + corner];
+                    if (!own.has(v)){ own.set(v, own.size); }
+                    return own.get(v);
+                }));
+            const used = Array.from(own.keys()); // in order of their new index
+            return {
+                ocId: faces[faceIndex]?._kId ?? `${this._kId}-f${faceIndex}`,
+                objId: this._id,
+                vertices: used.flatMap(v => [positions[v*3], positions[v*3 + 1], positions[v*3 + 2]]),
+                uvCoords: [],
+                normals: used.flatMap(v => [normals[v*3], normals[v*3 + 1], normals[v*3 + 2]]),
+                triangleIndices: triangleIndices,
+                numTriangles: triangleIndices.length / 3,
+                indexInShape: faceIndex,
+            } as FaceMesh;
+        });
 
         this._meshCache.faces = meshFaces;
 
@@ -5682,14 +5505,14 @@ export class Shape
      *  To avoid clear seperation between AY Geom library and Three we output here raw data
      *  There are interfaces defined in ExportModels.ts for clarity
      */
-    @protectOC()
+    @protectKernel()
     toMeshShape(quality:MeshingQualitySettings): MeshShape
     {
         // As taken from https://github.com/zalo/CascadeStudio/blob/e90565990bc4131a6bbc2aa5334341bb350c8467/js/CADWorker/CascadeStudioShapeToMesh.js
         
         if (this.isEmpty())
         {
-            console.error(`Shape::toMeshShape: null wrapped ocShape! Aborted mesh output`);
+            console.error(`Shape::toMeshShape: empty Shape! Aborted mesh output`);
             return null;
         }
     
@@ -5730,7 +5553,7 @@ export class Shape
     toTableData():Object
     {
         return {
-            ocId : this._ocId,
+            ocId : this._kId,
             objId : this._id,
             // typing
             isCollection: false,

@@ -1,0 +1,15 @@
+77 API reference examples, each run on mesh and on brep
+  same on both kernels  72
+  differ                4
+  fail on brep only     0
+  fail on mesh only     0
+  fail on both          1
+
+== differ (4)
+all                                  Scene/Solid:Sphere: volume mesh=890339.416 brep=904778.684
+collection                           Scene/b: volume mesh=890339.416 brep=904778.684
+sphere                               Scene/Solid:Sphere: volume mesh=2110434.1713 brep=2144660.585
+Make.foldoutView #2                  Scene/foldoutView/projectionLines/Curve:Line[0]: bbox.depth mesh=852 brep=352; only brep: Scene/foldoutView/front/Edge:Line [Edge]; only brep: Scene/foldoutView/front/Wir
+
+== fail on both (1)
+Calc.records                         Unexpected identifier 'the'

@@ -9,10 +9,7 @@ import type { MainAxis, PointLike  } from './types'
 import { Point, Vertex } from './index'
 import { isPointLike  } from './typeguards' // typeguards
 import { toDeg, toRad, roundToTolerance } from '.' // utils
-
-// import { targetOcForGarbageCollection } from '.' // TODO AFTER REFACTOR
-
-
+import { SHAPE_TOLERANCE } from './kernel'
 
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
 // run at class-definition time, before it has finished initialising.
@@ -33,22 +30,10 @@ export class Vector extends Point
         set z()
     */
     
-    _ocVector:any; // OC gp_Vec https://dev.opencascade.org/doc/occt-7.4.0/refman/html/classgp___vec.html
-
     //// CREATION METHODS ////
     constructor (p?:PointLike, ...args)
     {
         super(p, ...args);
-
-        this._updateOcVector();
-        // targetOcForGarbageCollection(this, this._ocVector);
-    }
-
-    _clearOcVector()
-    {
-        this?._ocVector?.delete();
-        this._ocVector = undefined;
-        // TODO: untarget gc
     }
 
     /* Test if a given object is a Vector */
@@ -64,11 +49,9 @@ export class Vector extends Point
 
         if (point)
         {
-            // IMPORTANT: we need to set the private properties here, because the setter needs the OcVector being set
             this._x = point.x;
             this._y = point.y;
             this._z = point.z;
-            this._updateOcVector();
             return this;
         }
         
@@ -79,37 +62,6 @@ export class Vector extends Point
     static fromPointLike(v:any, ...args):Vector
     {
         return new Vector().fromPointLike(v, ...args);
-    }
-
-    /** Sets OC Vector from x,y,z coordinates  */
-    _updateOcVector():Vector
-    {
-        // Don't make OC zero Vector: difficult to control
-        this._ocVector = (this._oc) ? new this._oc.gp_Vec_4(
-                this._x || 0,  // avoid nulls
-                this._y || 0,  
-                this._z || 0
-                ) : null; // Allow null as _ocVector if OC is not loaded
-
-        // targetOcForGarbageCollection(this, this._ocVector); // New instance, register too
-
-        return this;
-    }
-
-    /** Update properties from _ocVector */
-    _updateFromOcVector():Vector
-    {
-        return this._fromOcVec(this._ocVector);
-    }
-
-    _toOcLocation():any // TODO OC type
-    {
-        const ocTransform = new this._oc.gp_Trsf_1();
-        ocTransform.SetTranslationPart(this._ocVector);
-        const ocLocation = new this._oc.TopLoc_Location_2(ocTransform);
-
-        return ocLocation;
-        // TODO: target for garbage collection
     }
 
     //// CREATION METHODS ////
@@ -135,53 +87,6 @@ export class Vector extends Point
             return null;
         }
         
-    }
-
-    /** Set internal properties x,y,z from a given or already wrapped OC gp_Vec instance */
-    _fromOcVec(ocVec:any=null):Vector
-    {
-        // If any existing gp_Vec giving, first set that
-        if (ocVec != null)
-        {
-            this._ocVector = ocVec; // TODO: research if a reference to OC instance can be problematic when carbage collecting
-            // targetOcForGarbageCollection(this, this._ocVector);
-        }
-
-        if(this._ocVector)
-        {
-            // Update internal coords
-            // NOTE: Don't round automatically because Vectors need more accuracy than Shapes
-            this._x = this._ocVector.X();
-            this._y = this._ocVector.Y();
-            this._z = this._ocVector.Z();
-        }
-        else {
-            console.warn(`Vector::_fromOcVec(): Can not set internals from empty _ocVector. You got a undefined Vector instance!`);
-        }
-
-        return this;
-    }
-
-    /** Copy OC Vector from given Vector */
-    _copyOcFromVec(vector:Vector)
-    {
-        if (vector && vector._ocVector)
-        {
-            this._ocVector = vector._ocVector;
-            this._fromOcVec();
-        }
-    }
-
-    /** Create Vector from OC Point instance */
-    _fromOcPoint(ocPoint:any):Vector
-    {
-        return new Vector(ocPoint.X(),ocPoint.Y(), ocPoint.Z());
-    }
-
-    /** Create Vector from OC Direction instance */
-    _fromOcDir(ocDir:any):Vector 
-    {
-        return new Vector(ocDir.X(),ocDir.Y(), ocDir.Z());
     }
 
     /** Random Vector in a circle of given radius */
@@ -216,16 +121,6 @@ export class Vector extends Point
         return [this._x,this._y,this._z];
     }
 
-    /*
-         _toOcPoint():any
-         inherited from Point
-    */
-
-    _ocGeom():any // TODO: OC typing
-    {
-        return this._ocVector;
-    }
-
 
     //// SETTING PROPERTIES ////
 
@@ -233,7 +128,10 @@ export class Vector extends Point
     @checkInput( 'PointLike', 'Vector')
     set(vector:PointLike, y?:number, z?:number):Vector
     {
-        this._copyOcFromVec(Point.fromPointLike(vector, y, z).toVector());
+        const v = Point.fromPointLike(vector, y, z);
+        this._x = v.x;
+        this._y = v.y;
+        this._z = v.z;
         return this;
     }   
 
@@ -243,7 +141,6 @@ export class Vector extends Point
     setX(x:number):Vector
     {
         this._x = x;
-        this._ocVector.SetX(x);
         return this;
     }
 
@@ -253,7 +150,6 @@ export class Vector extends Point
     setY(y:number):Vector
     {
         this._y = y;
-        this._ocVector.SetY(y);
         return this;
     }
 
@@ -263,7 +159,6 @@ export class Vector extends Point
     setZ(z:number):Vector
     {
         this._z = z;
-        this._ocVector.SetZ(z);
         return this;
     }
 
@@ -277,7 +172,7 @@ export class Vector extends Point
     /** Return the magnitude/length of this Vector */
     magnitude()
     {
-        return this._ocVector.Magnitude();
+        return Math.sqrt(this.squareMagnitude());
     }
 
     /** Return the magnitude/length of this Vector */
@@ -289,14 +184,51 @@ export class Vector extends Point
     /** Return the squared magnitude/length of this Vector */
     squareMagnitude()
     {
-        return this._ocVector.SquareMagnitude();
+        return this._x*this._x + this._y*this._y + this._z*this._z;
     }
 
-    /** Check if this Vector is normal to the another: abs(<me>.Angle(Other) - PI/2.) <= AngularToleranc */
+    /** Check if this Vector is normal to another: their angle is a quarter turn, within the
+     *  tolerance (in radians). A zero length Vector is normal to nothing. */
     @checkInput('PointLike', Vector)
     isNormalTo(other:PointLike, y?:number, z?:number):boolean
     {
-        return this._ocVector.IsNormal( Point.fromPointLike(other, y, z).toVector()._ocVector, this._oc.SHAPE_TOLERANCE);
+        const angle = this._angleRad(Point.fromPointLike(other, y, z).toVector());
+        return (angle === null) ? false : Math.abs(Math.PI/2 - angle) <= SHAPE_TOLERANCE;
+    }
+
+    /** The angle with another Vector in radians [0, PI], or null when one of them has no length.
+     *  Near 0 and PI the sine is used and elsewhere the cosine, which keeps small angles accurate. */
+    _angleRad(other:Vector):number|null
+    {
+        const [a, b] = [this._unit(), other._unit()];
+        if(!a || !b){ return null; }
+        const cosinus = a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+        if(cosinus > -0.70710678118655 && cosinus < 0.70710678118655)
+        {
+            return Math.acos(cosinus);
+        }
+        const sinus = Math.sqrt(
+            (a[1]*b[2] - a[2]*b[1])**2 + (a[2]*b[0] - a[0]*b[2])**2 + (a[0]*b[1] - a[1]*b[0])**2);
+        return (cosinus < 0) ? Math.PI - Math.asin(Math.min(1, sinus)) : Math.asin(Math.min(1, sinus));
+    }
+
+    /** This Vector at unit length as numbers, or null when it has no length */
+    _unit():[number,number,number]|null
+    {
+        const d = this.magnitude();
+        return (d > 0) ? [this._x/d, this._y/d, this._z/d] : null;
+    }
+
+    /** This Vector as a unit axis direction. A zero Vector has no direction: the z axis is taken. */
+    _axisDir():[number,number,number]
+    {
+        const dir = this._unit();
+        if(!dir)
+        {
+            console.error(`Vector::_axisDir: Cannot use a [0,0,0] Vector as direction: defaulted to [0,0,1]!`);
+            return [0,0,1];
+        }
+        return dir;
     }
 
     /** Return the angles around the different axis
@@ -324,68 +256,6 @@ export class Vector extends Point
     }
 
 
-    // !!!! NOT WORKING PROPERTY FOR NOW IN COMBINATION WITH ROTATE EULER IN SHAPE !!!!
-    
-    /** Returns the angles of rotation (intrinsic YZX Euler angles) around each axis that transform the given normalized Vector to the normalized other
-     *  Important: When rotation around axis apply in order YZX
-     *  docs: 
-     *      - https://dev.opencascade.org/content/get-euler-angles-gptrsf-gpquaterniongeteulerangles
-     *      - https://dev.opencascade.org/content/gpquaternion-changes-regarding-euler-angles-700
-     *      - https://en.wikipedia.org/wiki/Euler_angles
-     *      - https://www.mathworks.com/matlabcentral/answers/407489-rotate-vectors-onto-each-other-and-euler-angles
-     *      - http://www.euclideanspace.com/maths/geometry/rotations/conversions/quaternionToEuler/index.htm
-    */
-    /*
-    eulerAngles(other:Vector|Array<number>):Array<number>
-    {
-        console.error(`Vector::eulerAngles might not work!`);
-
-        let quaternion = new this._oc.gp_Quaternion_3(this._ocVector, (other as Vector)._ocVector).Normalized();
-        
-        // ==== Of course this is not working, because OC cannot write to references ====
-        // let eulerOrder = this._oc.gp_EulerSequence.gp_Intrinsic_XYZ;
-        // let angles = { alpha : -1.0, beta: -1.0, gamma: -1.0 };
-        // quaternion.GetEulerAngles(eulerOrder, angles.alpha, angles.beta, angles.gamma);
-
-        // ==== We got this Quaternion to Euler angles from : http://www.euclideanspace.com/maths/geometry/rotations/conversions/quaternionToEuler/index.htm ====
-
-        let qx = quaternion.X();
-        let qy = quaternion.Y();
-        let qz = quaternion.Z();
-        let qw = quaternion.W();
-
-        let heading; // y
-        let attitude; // z
-        let bank; // x
-        
-        let test = qx*qy + qz*qw;
-        if (test > 0.499) { // singularity at north pole
-            heading = 2 * Math.atan2(qx,qw);
-            attitude = Math.PI/2;
-            bank = 0;
-        }
-        if (test < -0.499) 
-        { 
-            // singularity at south pole
-            heading = -2 * Math.atan2(qx,qw);
-            attitude = - Math.PI/2;
-            bank = 0;
-        }
-        else {
-            // the normal calculations
-            let sqx = qx*qx;
-            let sqy = qy*qy;
-            let sqz = qz*qz;
-            heading = Math.atan2(2*qy*qw-2*qx*qz , 1 - 2*sqy - 2*sqz);
-            attitude = Math.asin(2*test);
-            bank = Math.atan2(2*qx*qw-2*qy*qz , 1 - 2*sqx - 2*sqz);
-        }
-
-        // looks likes the example as a left-handed orientation around Y-axis - change
-        return [-roundToTolerance(toDeg(bank)),roundToTolerance(toDeg(heading)),roundToTolerance(toDeg(attitude))];
-    }
-    */
-
     /** Return a new Vector with all its coordinates positive */
     abs():Vector
     {
@@ -402,7 +272,6 @@ export class Vector extends Point
         this._x += moveVec.x;
         this._y += moveVec.y;
         this._z += moveVec.z;
-        this._updateOcVector();
         return this;
     }
 
@@ -417,8 +286,9 @@ export class Vector extends Point
     add(vector:PointLike, y?:number, z?:number):Vector
     {
         const v = Point.fromPointLike(vector, y, z).toVector();
-        this._ocVector.Add(v._ocVector);
-        this._fromOcVec();
+        this._x += v.x;
+        this._y += v.y;
+        this._z += v.z;
         return this;
     }
 
@@ -434,8 +304,9 @@ export class Vector extends Point
     subtract(vector:PointLike, y?:number, z?:number):Vector
     {
         const v = Point.fromPointLike(vector, y, z).toVector();
-        this._ocVector.Subtract(v._ocVector);
-        this._fromOcVec();
+        this._x -= v.x;
+        this._y -= v.y;
+        this._z -= v.z;
         return this;
     }
 
@@ -452,7 +323,7 @@ export class Vector extends Point
     @checkInput('PointLike', 'auto') // let through and figure out, because we need to detect single number or Vector input
     multiply(scalar:number|PointLike, ...args):Vector // NOTE: args to signify that checkInput will gather them and avoid TS warnings
     {
-        /* OC does not offer scaling in multiple axis: do this manually
+        /*
          
         Depending on inputs we see input as general scalar or per axis scalar:
 
@@ -469,8 +340,6 @@ export class Vector extends Point
         this._y *= singleScalar ? scalarVec.x : scalarVec.y;
         this._z *=  singleScalar ? scalarVec.x : scalarVec.z;
         
-        
-        this._updateOcVector();
         
         return this;
     }
@@ -505,7 +374,6 @@ export class Vector extends Point
         this._x /= scalarVec.x;
         this._y /= singleScalar ? scalarVec.x : scalarVec.y;
         this._z /= singleScalar ? scalarVec.x : scalarVec.z;
-        this._updateOcVector();
         return this;
     }
 
@@ -526,10 +394,23 @@ export class Vector extends Point
             console.warn(`Vector::crossed: Vectors are the same. Returned null`)
             return null;
         }
-        let v:Vector = this.copy();
-        v._ocVector.Cross(otherVec._ocVector);
-        v._fromOcVec();
-        return v;
+        return new Vector(
+            this._y*otherVec.z - this._z*otherVec.y,
+            this._z*otherVec.x - this._x*otherVec.z,
+            this._x*otherVec.y - this._y*otherVec.x);
+    }
+
+    /** Make this Vector the cross product of itself and another (in place, as meshup's
+     *  Vector.cross(); crossed() gives a new Vector) */
+    @checkInput('PointLike', 'Vector')
+    cross(other:PointLike, y?:number, z?:number):Vector
+    {
+        const o = Point.fromPointLike(other, y, z).toVector();
+        const [x1, y1, z1] = [this._x, this._y, this._z];
+        this._x = y1*o.z - z1*o.y;
+        this._y = z1*o.x - x1*o.z;
+        this._z = x1*o.y - y1*o.x;
+        return this;
     }
 
     /** Calculate Dot / Inner product with this and other Vector */
@@ -537,7 +418,7 @@ export class Vector extends Point
     dot(other:PointLike, y?:number, z?:number):number
     {
         const otherVec = Point.fromPointLike(other, y, z).toVector();
-        return this._ocVector.Dot(otherVec._ocVector);
+        return this._x*otherVec.x + this._y*otherVec.y + this._z*otherVec.z;
     }
 
     /** Normalize current Vector and return */
@@ -549,8 +430,10 @@ export class Vector extends Point
         }
         else 
         {
-            this._ocVector.Normalize();
-            this._fromOcVec(); // update internals from ocVector
+            const d = this.magnitude();
+            this._x /= d;
+            this._y /= d;
+            this._z /= d;
         }
         
         return this;
@@ -565,8 +448,9 @@ export class Vector extends Point
     /** Reverse current Vector and return current Vector */
     reverse():this 
     {
-        this._ocVector.Reverse();
-        this._fromOcVec();
+        this._x = -this._x;
+        this._y = -this._y;
+        this._z = -this._z;
         return this;
     }
 
@@ -576,20 +460,21 @@ export class Vector extends Point
         return this.copy().reverse();
     }
 
-    /** Mirror current Vector
+    /** Mirror current Vector about an axis: a half turn around it.
+        A Vector is a direction without a place, so the position of the axis has no effect.
         @param position position of mirror axis - default [0,0,0]
         @param direction direction of mirror axis - default Y axis [0,1,0]
     */
     @checkInput( [ ['PointLike',[0,0,0]] , ['PointLike',[0,1,0]] ], [Vector, Vector]) // default values in checkInput
     mirror(position?:PointLike, direction?:PointLike):Vector
     {
-        const positionPoint = Point.fromPointLike(position ?? [0,0,0]).toVector().toPoint();
-        const directionVec  = Point.fromPointLike(direction  ?? [0,1,0]).toVector();
-
-        const ocAxis = new this._oc.gp_Ax1_2( positionPoint._toOcPoint(), directionVec._toOcDir() );
-        this._ocVector.Mirror_2(ocAxis);
-        this._fromOcVec(); // sync internals with Oc instance
-        ocAxis?.delete(); // clear ocAxis
+        const [a, b, c] = Point.fromPointLike(direction ?? [0,1,0]).toVector()._axisDir();
+        const [x, y, z] = [this._x, this._y, this._z];
+        // twice the part along the axis, minus the Vector itself
+        const [m1, m2, m3] = [2.0*a*b, 2.0*a*c, 2.0*b*c];
+        this._x = ((2.0*a*a) - 1.0)*x + m1*y + m2*z;
+        this._y = m1*x + ((2.0*b*b) - 1.0)*y + m3*z;
+        this._z = m2*x + m3*y + ((2.0*c*c) - 1.0)*z;
         return this;
     }
 
@@ -605,10 +490,33 @@ export class Vector extends Point
     @checkInput('PointLike', 'Vector')
     rotationBetween(other:PointLike):{ x:number, y:number, z:number, w:number }
     {
-        const q = new this._oc.gp_Quaternion_3(this._ocVector, (other as Vector)._ocVector).Normalized();
-        const out = { x: q.X(), y: q.Y(), z: q.Z(), w: q.W() };
-        q.delete?.();
-        return out;
+        const to = Point.fromPointLike(other).toVector();
+        const TINY = 2.2250738585072014e-308; // smallest length a quaternion can be divided by
+        const norm = (q:Array<number>) => Math.sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+        /* A quaternion [x,y,z,w] at unit length. One that is too short to divide by is first
+            scaled by the sum of its parts, and is the identity when it has none. */
+        const normalized = (q:Array<number>):Array<number> =>
+        {
+            const sum = Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2]) + Math.abs(q[3]);
+            const stable = (norm(q) >= TINY) ? q : (sum > 0) ? q.map(c => c/sum) : [0,0,0,1];
+            const scale = 1.0/norm(stable);
+            return stable.map(c => c*scale);
+        }
+        // The rotation over twice the angle (cross and dot product), halved by adding 1 to w
+        const double = normalized([
+            this._y*to.z - this._z*to.y,
+            this._z*to.x - this._x*to.z,
+            this._x*to.y - this._y*to.x,
+            this._x*to.x + this._y*to.y + this._z*to.z]);
+        const w = double[3] + 1.0;
+        // Opposite Vectors: a half turn about any axis normal to this one
+        const half = (w > TINY)
+                        ? [double[0], double[1], double[2], w]
+                        : (this._z*this._z > this._x*this._x)
+                            ? [0.0, this._z, -this._y, w]
+                            : [this._y, -this._x, 0.0, w];
+        const q = normalized(normalized(half));
+        return { x: q[0], y: q[1], z: q[2], w: q[3] };
     }
 
     /**
@@ -620,11 +528,20 @@ export class Vector extends Point
     @checkInput( [['PointLike',[0,0,1]], Number], ['Vector', Number])
     rotate(axis:PointLike, angle:number):this
     {
-        const dirVec = Point.fromPointLike(axis ?? [0,0,1]).toVector();
-        const ocAxis = new this._oc.gp_Ax1_2( new Point(0,0,0)._toOcPoint(), dirVec._toOcDir() );
-        this._ocVector.Rotate(ocAxis,toRad(angle));
-        this._fromOcVec(); // sync internals from oc instance
-        ocAxis?.delete(); // clean
+        const v = Point.fromPointLike(axis ?? [0,0,1]).toVector()._axisDir();
+        const [sin, cos] = [Math.sin(toRad(angle)), Math.cos(toRad(angle))];
+        // Rotation matrix: the part along the axis stays, the part square to it turns
+        const cross = [
+            [0, -v[2], v[1]],
+            [v[2], 0, -v[0]],
+            [-v[1], v[0], 0],
+        ];
+        const m = [0,1,2].map(r => [0,1,2].map(c =>
+            (cross[r][c]*sin + (((r === c) ? 1 : 0) - v[r]*v[c])*cos) + v[r]*v[c]));
+        const [x, y, z] = [this._x, this._y, this._z];
+        this._x = m[0][0]*x + m[0][1]*y + m[0][2]*z;
+        this._y = m[1][0]*x + m[1][1]*y + m[1][2]*z;
+        this._z = m[2][0]*x + m[2][1]*y + m[2][2]*z;
         return this;
     }
 
@@ -684,7 +601,9 @@ export class Vector extends Point
     @checkInput('PointLike', 'Vector')
     isOpposite(other:PointLike, y?:number, z?:number):boolean
     {
-        return this._ocVector.IsOpposite(Point.fromPointLike(other, y, z).toVector()._ocVector, this._oc.SHAPE_TOLERANCE);
+        // the angle between them is a half turn, within the tolerance (in radians)
+        const angle = this._angleRad(Point.fromPointLike(other, y, z).toVector());
+        return (angle === null) ? false : Math.PI - angle <= SHAPE_TOLERANCE;
     }
 
     /** Check if this Vector is parallel to another Vector */
@@ -697,7 +616,9 @@ export class Vector extends Point
             console.warn(`Vector::isParallel: Cannot check parallelism with zero length Vector`)
             return null;
         }
-        return this._ocVector.IsParallel(otherVec._ocVector, this._oc.SHAPE_TOLERANCE);
+        // same or opposite direction, within the tolerance (in radians)
+        const angle = this._angleRad(otherVec);
+        return angle <= SHAPE_TOLERANCE || Math.PI - angle <= SHAPE_TOLERANCE;
     }
 
     /** Get the axis that this Vector could represent, if not null */
@@ -726,7 +647,7 @@ export class Vector extends Point
             console.warn(`Vector::angle: Cannot calculate angle with a zero length Vector. Returned null`)
             return null;
         }
-        return roundToTolerance(toDeg(this._ocVector.Angle(otherVec._ocVector)));
+        return roundToTolerance(toDeg(this._angleRad(otherVec)));
     }
 
     /** Angle [0-360] on XY plane 
@@ -776,14 +697,19 @@ export class Vector extends Point
         const otherVec = Point.fromPointLike(other).toVector();
         const refVec   = Point.fromPointLike(ref).toVector();
 
-        if( this.normalized().equals(otherVec.normalized())){  return 0 } // avoid error in OC
+        if( this.normalized().equals(otherVec.normalized())){  return 0 }
 
-        // see: https://dev.opencascade.org/doc/refman/html/classgp___vec.html
-        /* theVRef defines the positive sense of rotation: the angular value is positive, 
-        if the cross product this ^ theOther has the same orientation as theVRef relative to the plane 
-        defined by the vectors this and theOther. Otherwise, the angular value is negative. 
-        */
-        return roundToTolerance(toDeg(this._ocVector.AngleWithRef(otherVec._ocVector, refVec._ocVector)));
+        const angle = this._angleRad(otherVec);
+        if(angle === null || refVec.magnitude() === 0)
+        {
+            console.warn(`Vector::angleRef: Cannot calculate angle with a zero length Vector. Returned null`)
+            return null;
+        }
+        /* ref defines the positive sense of rotation: the angle is positive if the cross product
+            of this and other points to the same side as ref, otherwise it is negative */
+        const [a, b] = [this._unit(), otherVec._unit()];
+        const side = (a[1]*b[2] - a[2]*b[1])*refVec.x + (a[2]*b[0] - a[0]*b[2])*refVec.y + (a[0]*b[1] - a[1]*b[0])*refVec.z;
+        return roundToTolerance(toDeg((side >= 0.0) ? angle : -angle));
     }
 
     @checkInput('PointLike', 'Vector')
@@ -808,7 +734,15 @@ export class Vector extends Point
     equals(other:PointLike, y?:number, z?:number):boolean
     {
         const otherVec = Point.fromPointLike(other, y, z).toVector();
-        return this._ocVector.IsEqual(otherVec._ocVector, this._oc.SHAPE_TOLERANCE, this._oc.SHAPE_TOLERANCE);
+        // Same length within the tolerance, and (unless one is as good as zero) the same
+        // direction within the tolerance in radians
+        const [length, otherLength] = [this.magnitude(), otherVec.magnitude()];
+        const sameLength = Math.abs(length - otherLength) <= SHAPE_TOLERANCE;
+        if(length <= SHAPE_TOLERANCE || otherLength <= SHAPE_TOLERANCE)
+        {
+            return sameLength;
+        }
+        return sameLength && this._angleRad(otherVec) <= SHAPE_TOLERANCE;
     }
 
     /** Returns distance between current Vector with another */
@@ -822,7 +756,7 @@ export class Vector extends Point
     @checkInput('PointLike', 'Vector') // convert input to Vector
     sharedPlanes(other:PointLike, y?:number, z?:number):Array<string>
     {
-        const TOLERANCE = this._oc.SHAPE_TOLERANCE;
+        const TOLERANCE = SHAPE_TOLERANCE;
         const otherVec = Point.fromPointLike(other, y, z).toVector();
 
         const planes = [];
@@ -840,7 +774,6 @@ export class Vector extends Point
         this._x = roundToTolerance(this._x);
         this._y = roundToTolerance(this._y);
         this._z = roundToTolerance(this._z);
-        this._updateOcVector();
 
         return this;
     }

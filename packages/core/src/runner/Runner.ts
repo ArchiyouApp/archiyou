@@ -1155,10 +1155,10 @@ export class Runner
     */
     async _executeLocal(request: RunnerScriptExecutionRequest, startRun:boolean=true, output:boolean=true):Promise<RunnerScriptExecutionResult|null>
     {
-        // First Check if OpenCascade is loaded
+        // First check that the kernels are loaded
         if(!this.loaded())
         { 
-            console.warn(`Runner::_executeLocal(): OpenCascade WASM module not loaded yet. The request is executed once it is!`);
+            console.warn(`Runner::_executeLocal(): kernel WASM not loaded yet. The request is executed once it is!`);
 
             return new Promise((resolve, reject) => {
                 const checkLoaded = () => {
@@ -1246,8 +1246,8 @@ export class Runner
 
     /** Describe whatever was thrown.
      *
-     *  Not everything that reaches here is an Error: the OpenCascade WASM throws a raw
-     *  exception POINTER (a number), and kernel bindings sometimes throw plain strings. Those
+     *  Not everything that reaches here is an Error: a WASM module can throw a raw
+     *  exception POINTER (a number), and kernel bindings sometimes throw plain strings.Those
      *  have no `.message`, which is how a real geometry failure used to surface to the user as
      *  the famously unhelpful "ERROR: undefined". */
     _describeThrown(e:any):string
@@ -1257,13 +1257,8 @@ export class Runner
 
         if (typeof e === 'number')
         {
-            // An OpenCascade exception pointer. Ask OC for the real failure text when the
-            // kernel is loaded; the raw number is meaningless on its own.
-            const ocMessage = (this._modeler?.kernel?.() as any)?.getOc?.()
-                ?.OCJS?.getStandard_FailureData?.(e)?.GetMessageString?.();
-            return ocMessage
-                ? `geometry kernel error: ${ocMessage}`
-                : `geometry kernel error (OpenCascade exception ${e})`;
+            // A bare number: a trap inside a WebAssembly kernel, with no text of its own
+            return `geometry kernel error (${e})`;
         }
 
         if (e && typeof e === 'object')

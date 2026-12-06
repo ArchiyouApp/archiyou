@@ -614,7 +614,7 @@ function asCollection(o: any): any
 function asBrepCollection(o: any): any
 {
     const shapes: Array<any> = o?.toArray?.() ?? []
-    if (!shapes.length || !shapes.every((s: any) => s?._ocShape !== undefined)) return null
+    if (!shapes.length || !shapes.every((s: any) => s?._kShape !== undefined)) return null
 
     const modeler = o?._modeler ?? shapes.find((s: any) => s?._modeler)?._modeler
     const Col = (modeler?.mode?.() === 'brep') ? modeler?.classes?.ShapeCollection : null

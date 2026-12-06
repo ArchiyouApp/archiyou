@@ -5,7 +5,7 @@
 
 import type { PointLike } from './types'
 import { Point, Vector, Shape, Edge } from './index'
-import { targetOcForGarbageCollection, roundToTolerance } from './utils'
+import { roundToTolerance } from './utils'
 
 // this can disable TS errors when subclasses are not initialized yet
 type IEdge = Edge
@@ -19,9 +19,9 @@ export class Vertex extends Shape
 {
     /* 
         Inherited from Shape:
-        _oc
-        _ocShape
-        _ocId
+        _k
+        _kShape
+        _kId
 
         move()
         
@@ -30,15 +30,12 @@ export class Vertex extends Shape
     _y = 0; 
     _z = 0;
 
-    // for TopoDS_Vertex see: see: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_topo_d_s___vertex.html
-
     constructor(p?:PointLike, ...args)
     {   
         /* NOTE: because a constructor cannot return null this always returns at least Vertex[0,0,0]
             fromPointLike will give an error message if the input is wrong */
         super(); // this sets up basic Shape structure, but not much else
         this.fromPointLike(p, ...args); 
-        targetOcForGarbageCollection(this, this._ocShape);
     }
 
     /** Create Vertex from PointLike input */
@@ -48,11 +45,11 @@ export class Vertex extends Shape
 
         if (point) // error message is already given in fromPointLike
         {
-            // IMPORTANT: set private properties because setters need _ocShape
+            // IMPORTANT: set private properties because setters need _kShape
             this._x = point.x;
             this._y = point.y;
             this._z = point.z;
-            this._updateOcShape();
+            this._updateKShape();
             return this;
         }
         
@@ -75,68 +72,54 @@ export class Vertex extends Shape
        return this.fromPointLike(v, ...args);
     }
 
-    /** 
-     *   Create Vertex from given ocVertex
-     *      We take some effort to round the Vertex because OC native rounding with Shape.round() does not work for Vertices?
+    /**
+     *   Create Vertex from a given kernel vertex
+     *      With round the Vertex is made anew at its rounded position, so it is no longer
+     *      the same kernel shape: don't round where the original is needed (selections)
      */
-    _fromOcVertex(ocVertex?:any, round:boolean=false):Vertex
-    {   
-        // IMPORTANT: Rounding here is a bad idea since it makes a copy of the original OC Shape, this makes it unsuitable in selections
-        if (ocVertex && (ocVertex instanceof this._oc.TopoDS_Vertex || ocVertex instanceof this._oc.TopoDS_Shape) && !ocVertex.IsNull())
+    _fromKVertex(kVertex?:any, round:boolean=false):Vertex
+    {
+        if (kVertex && typeof kVertex.shapeType === 'function' && kVertex.shapeType() === 'Vertex')
         {
-            // First clear previous if any
-            this._clearOcShape();
+            this._kShape = kVertex;
+            this._updateFromKShape(); // set internal properties from _kShape
 
-            // For easy debug, always make sure the wrapped OC Shape is TopoDS_Vertex
-            ocVertex = this._makeSpecificOcShape(ocVertex, 'Vertex');
-
-            if(!round)
+            if(round)
             {
-                this._ocShape = ocVertex;
-                this._updateFromOcShape(); // set internal properties from _ocShape
+                this._updateKShape(roundToTolerance(this._x), roundToTolerance(this._y), roundToTolerance(this._z));
             }
-            else {
-                // NOTE: we take a little bit of a strange path here - not assigning ocVertex directly and calling updating properties from here
-                // TODO: Allow to disable copying and rounding for methods like vertices() where we need to keep the original Shapes
-                const ocPoint = this._oc.BRep_Tool.Pnt(ocVertex); // converts a TopoDS_Vertex to a OC Point
-                const point = new Point()._fromOcPoint(ocPoint); // The Point is rounded here
-                [this._x, this._y, this._z] = point.toArray();
-                this._updateOcShape();
-            }
-            this._ocId = this._hashcode();
+            this._kId = this._hashcode();
         }
         else {
-            throw new Error('Vertex::_fromOcVertex: No valid ocVertex given! Check if null, empty or the right OC Shape type!');
+            throw new Error('Vertex::_fromKVertex: No valid kernel vertex given! Check if null, empty or the right Shape type!');
         }
-    
-        return this;
-    }
-
-    /** Set OC Shape from given [x,y,z] or if not present the existing [x,y,z] */
-    _updateOcShape(x:number=null,y:number=null,z:number=null):Vertex   
-    {
-        x = (x === null) ? this._x : x;
-        y = (y === null) ? this._y : y;
-        z = (z === null) ? this._z : z;
-
-        let ocPoint = new Point(x,y,z)._toOcPoint(); 
-        let newOcVertex = new this._oc.BRepBuilderAPI_MakeVertex(ocPoint).Vertex();
-        this._ocShape = newOcVertex;
 
         return this;
     }
 
-    /** Updates properties from this._ocShape */
-    _updateFromOcShape():Vertex
+    /** Make a new kernel vertex from given [x,y,z] or if not present the existing [x,y,z] */
+    _updateKShape(x:number=null,y:number=null,z:number=null):Vertex
     {
-        if (this._ocShape)
+        this._x = (x === null) ? this._x : x;
+        this._y = (y === null) ? this._y : y;
+        this._z = (z === null) ? this._z : z;
+
+        this._kShape = this._k.makeVertex(this._x, this._y, this._z);
+
+        return this;
+    }
+
+    /** Updates properties from this._kShape */
+    _updateFromKShape():Vertex
+    {
+        if (this._kShape)
         {
-            const ocPoint = this._oc.BRep_Tool.prototype.constructor.Pnt(this._ocShape)
-            this._x = ocPoint.X();
-            this._y = ocPoint.Y();
-            this._z = ocPoint.Z();
+            const position = this._kShape.center();
+            this._x = position[0];
+            this._y = position[1];
+            this._z = position[2];
         }
-        
+
         return this;
     }
 
@@ -145,7 +128,7 @@ export class Vertex extends Shape
     fromVector(v:Vector):Vertex
     {
         console.warn('Vertex::fromVector: **** To be deprecated ****. Use constructor directly: new Vertex(PointLike)');
-        this._updateOcShape(v.x,v.y,v.z);
+        this._updateKShape(v.x,v.y,v.z);
 
         return this;
     }
@@ -155,19 +138,11 @@ export class Vertex extends Shape
     fromPoint(p:Point)
     {
         console.warn('Vertex::fromPoint: **** To be deprecated ****. Use constructor directly: new Vertex(PointLike)');
-        this._updateOcShape(p.x,p.y,p.z);
+        this._updateKShape(p.x,p.y,p.z);
 
         return this;
     }
     
-
-    _fromOcPoint(ocPoint:any):Vertex
-    {
-        let newOcVertex = new this._oc.BRepBuilderAPI_MakeVertex(ocPoint).Vertex();
-        this._fromOcVertex(newOcVertex);
-
-        return this;
-    }
 
     //// GETTERS AND SETTERS ////
     // NOTE: Internally we always use the direct private properties _x, _y, _z, outside always the getters/setters x,y,z
@@ -207,7 +182,7 @@ export class Vertex extends Shape
     setX(x:number):Vertex
     {
         this._x = x;
-        this._updateOcShape();
+        this._updateKShape();
         return this;
     }
 
@@ -217,7 +192,7 @@ export class Vertex extends Shape
     setY(y:number):Vertex
     {
         this._y = y;
-        this._updateOcShape();
+        this._updateKShape();
         return this;
     }
 
@@ -227,7 +202,7 @@ export class Vertex extends Shape
     setZ(z:number):Vertex
     {
         this._z = z;
-        this._updateOcShape();
+        this._updateKShape();
         return this;
     }
 
@@ -245,12 +220,7 @@ export class Vertex extends Shape
 
     toPoint():Point
     {
-        return new Point(this._x, this._y, this._z).rounded(); // round to OC tolerance
-    }
-
-    _toOcPoint():any // TODO: OC typing
-    {
-        return this.toPoint()._toOcPoint();
+        return new Point(this._x, this._y, this._z).rounded(); // round to tolerance
     }
 
     //// COMPUTED PROPERTIES  ////
@@ -275,7 +245,6 @@ export class Vertex extends Shape
 
 
     /** Rounds this Vertex (avoids very small values like 2.0e-15 */
-    // NOTE: We need to figure out the OC native way to do this
     rounded():Vertex
     {    
         return new Vertex( roundToTolerance(this._x), roundToTolerance(this._y), roundToTolerance(this._z) );

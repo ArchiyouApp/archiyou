@@ -8,13 +8,12 @@ import type { AnyShape, PointLike, MainAxis, Side } from './types' // types
 import { Brep, Point, Vector, Shape, Vertex, Edge, 
         Face, Solid, AnyShapeOrCollection } from '.'
 
-//import { targetOcForGarbageCollection } from './internal'  // TODO AFTER REFACTOR
-
 import { roundTo } from '../../utils' // utils
 import { SIDES, SIDE_TO_AXIS } from './constants'
 
-import { getOc } from './index'
-import { addResultToScene } from '@archiyou/meshup'
+import { SHAPE_TOLERANCE } from './kernel'
+import { addResultToScene, carryToResult } from '@archiyou/meshup'
+import { hostModeler } from './host'
 
 
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
@@ -27,9 +26,7 @@ export class Bbox
 
     //// PROPERTIES
 
-    _oc:any;
     _brep:Brep;
-    _ocBbox:any = null;
     _parent:AnyShapeOrCollection;
     /** The Shape this Bbox was measured from - lets shape()/box()/rect()/line() land in its scene */
     _source:AnyShapeOrCollection = null;
@@ -40,25 +37,11 @@ export class Bbox
     /** Create 2D or 3D Bbox from two Point spanning up the box */
     constructor(min:PointLike=null, max:PointLike=null)
     {
-        this._oc = getOc();
-        if (!min && !max)
-        {
-            // console.warn('Bbox:contructor: Created empty Bbox instance! Make sure you set it later');
-            this._ocBbox = new this._oc.Bnd_Box_1();
-            this._ocBbox.SetGap(0.0);
-        }
-        else
+        // Without points this is an empty Bbox: fill it later with create() or _fromKBounds()
+        if (min || max)
         {
             this.create(min,max);
         }
-
-        //targetOcForGarbageCollection(this, this._ocBbox)
-    }
- 
-    _clearOcBbox()
-    {
-        this?._ocBbox?.delete();
-        this._ocBbox = undefined;
     }
 
     /** Link to Shape or ShapeCollection
@@ -123,37 +106,27 @@ export class Bbox
         }
 
         // We can continue creating the bbox
-        this._ocBbox = new this._oc.Bnd_Box_2(minVec._toOcPoint(), maxVec._toOcPoint());
-        this._ocBbox.SetGap(0.0)
-        this.setBounds();
-
-        // checks
-        if (this._ocBbox.IsVoid())
-        {
-            console.warn(`Bbox: Created bad Bbox: please supply a min and max Vector!`);
-        }
-        else {
-            this.updateFromOcBbox();
-            //console.info(`Bbox::constructor: Successfully created ${(is2D) ? '2D' : '3D'} Bbox with size [${this.width()},${this.depth()},${this.height()}] `);
-        }
-
+        this.setBounds(minVec, maxVec);
     }
 
-    /** Set boundaries of Bbox from OC Bbox */
-    setBounds()
+    /** Fill this Bbox from the bounds the kernel measured on a shape: [xmin,ymin,zmin,xmax,ymax,zmax].
+     *  Any box is taken as it is, also one without a size along one or more axes
+     *  (a Vertex, a straight Edge, a flat Face). */
+    _fromKBounds(b:ArrayLike<number>):this
     {
-        // WORKAROUND FOR BUG in OPENCASCADE.JS: this._ocBbox.Get(xmin, ymin, zmin, xmax, ymax, zmax); // this gives an Error: RuntimeError: function signature mismatch11
+        this.setBounds(new Point(b[0], b[1], b[2]), new Point(b[3], b[4], b[5]));
+        return this;
+    }
 
-        const min = new Vector()._fromOcPoint(this._ocBbox.CornerMin()).round(); // Correct bbox calculation very small numbers (e1-7)
-        const max = new Vector()._fromOcPoint(this._ocBbox.CornerMax()).round();
-        
-        /* IMPORTANT: Sometimes we get inaccurate results. 
-            For example X=[-1,1] for Shapes that are on XY plane
-            For now we accept it in the raw Bbox OC instance, but correct in methods like is2D()
-        */
+    /** Set boundaries and position of Bbox from its minimum and maximum corner */
+    setBounds(min:Point|Vector, max:Point|Vector):Array<number>
+    {
+        // Round to correct very small numbers (e1-7)
+        const [minR, maxR] = [new Point(min).round(), new Point(max).round()];
 
-        this.bounds = [min.x,max.x,min.y,max.y,min.z,max.z];
-        
+        this.bounds = [minR.x,maxR.x,minR.y,maxR.y,minR.z,maxR.z];
+        this.position = this.center();
+
         return this.bounds;
     }
 
@@ -167,13 +140,6 @@ export class Bbox
     copy()
     {
         return new Bbox(this.min(), this.max());
-    }
-
-    /** Update properties (bounds and position) based on _ocBbox */
-    updateFromOcBbox()
-    {        
-        this.setBounds();
-        this.position = this.center();   
     }
 
     /** Get Point of left, front, bottom corner */
@@ -454,9 +420,9 @@ export class Bbox
     /** Check if Bounding Box of zero size so a Point */
     isPoint():boolean
     {
-        return (this.width() <= this._oc.SHAPE_TOLERANCE 
-                    && this.depth() <= this._oc.SHAPE_TOLERANCE 
-                    && this.height() <= this._oc.SHAPE_TOLERANCE);
+        return (this.width() <= SHAPE_TOLERANCE 
+                    && this.depth() <= SHAPE_TOLERANCE 
+                    && this.height() <= SHAPE_TOLERANCE);
     }
 
      /** Checks if sizes along axis are zero */
@@ -464,9 +430,9 @@ export class Bbox
      {
          const TOLERANCE = 0.4;
          return [
-             (this.width() <= TOLERANCE + this._oc.SHAPE_TOLERANCE),
-             (this.depth() <= TOLERANCE + this._oc.SHAPE_TOLERANCE), 
-             (this.height() <= TOLERANCE + this._oc.SHAPE_TOLERANCE)
+             (this.width() <= TOLERANCE + SHAPE_TOLERANCE),
+             (this.depth() <= TOLERANCE + SHAPE_TOLERANCE), 
+             (this.height() <= TOLERANCE + SHAPE_TOLERANCE)
          ];
      }
 
@@ -483,9 +449,9 @@ export class Bbox
         // We introduce this TOLERANCE_2D
         const TOLERANCE_2D = 0.4;
         
-        return (this.width() <= TOLERANCE_2D + this._oc.SHAPE_TOLERANCE 
-                    || this.depth() <= TOLERANCE_2D + this._oc.SHAPE_TOLERANCE 
-                    || this.height() <= TOLERANCE_2D + this._oc.SHAPE_TOLERANCE);
+        return (this.width() <= TOLERANCE_2D + SHAPE_TOLERANCE 
+                    || this.depth() <= TOLERANCE_2D + SHAPE_TOLERANCE 
+                    || this.height() <= TOLERANCE_2D + SHAPE_TOLERANCE);
         
     }
 
@@ -501,11 +467,11 @@ export class Bbox
     {
         if(!this.is2D()){ return null;}
 
-        if (this.height() <= this._oc.SHAPE_TOLERANCE)
+        if (this.height() <= SHAPE_TOLERANCE)
         {
             return 'z';
         }
-        else if(this.width() <= this._oc.SHAPE_TOLERANCE)
+        else if(this.width() <= SHAPE_TOLERANCE)
         {
             return 'x';
         }
@@ -531,9 +497,9 @@ export class Bbox
     hasAxes():Array<MainAxis>
     {
         const axes:Array<MainAxis> = [];
-        if(this.width() >= this._oc.SHAPE_TOLERANCE){ axes.push('x'); }
-        if(this.depth() >= this._oc.SHAPE_TOLERANCE){  axes.push('y'); }
-        if(this.height() >= this._oc.SHAPE_TOLERANCE){ axes.push('z'); }
+        if(this.width() >= SHAPE_TOLERANCE){ axes.push('x'); }
+        if(this.depth() >= SHAPE_TOLERANCE){  axes.push('y'); }
+        if(this.height() >= SHAPE_TOLERANCE){ axes.push('z'); }
         return axes;
     }
 
@@ -828,7 +794,15 @@ export class Bbox
             sideShape = bboxSolid.directionMinMaxSelector(bboxSolid.faces(), axisWithDir).specific() as Vertex|Edge|Face;
         }   
 
-        sideShape._parent = this._parent ?? this._shapeRaw(); // set parent shape so for example knows what the main bbox shape is
+        // The parent chain and the host, as meshup's Bbox._carry() does: a dimension on the side
+        // (`shape.bbox().left().dim()`) links to the measured Shape and reaches its annotator,
+        // without the throwaway side shape being added to the scene.
+        sideShape._parent = this._source ?? this._parent ?? this._shapeRaw();
+        if (this._source)
+        {
+            carryToResult(this._source, sideShape);
+            (sideShape as any)._modeler ??= hostModeler(this._source);
+        }
         return sideShape;
     }
 

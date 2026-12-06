@@ -4,7 +4,7 @@
  *
  * `weldFaces()` is what makes a baked mesh a closed solid in every faceted format, so its contract is
  * checked directly here: closedness, outward orientation, T-junction repair, hole winding, degenerate
- * input. The FreeCAD tests (fcstd.test.ts) check the same code once more through OpenCascade.
+ * input. The FreeCAD tests (fcstd.test.ts) check the same code once more through the brep kernel.
  */
 
 import { describe, it, expect, beforeAll } from 'vitest'

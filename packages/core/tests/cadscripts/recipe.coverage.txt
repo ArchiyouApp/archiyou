@@ -23,10 +23,10 @@ tomy                        4 solids     0 procedural   0%    3 baked   1 unreco
                           3 × made by copy()
 ur_floor                   16 solids    16 procedural 100%    0 baked   0 unrecorded
 ur_floor_foundation        53 solids    53 procedural 100%    0 baked   0 unrecorded
-ur_house_sketch            30 solids    28 procedural  93%    1 baked   1 unrecorded
+ur_house_sketch            26 solids    24 procedural  92%    1 baked   1 unrecorded
                           1 × extrude of a surface with # faces
 ur_roof                   116 solids   104 procedural  90%   12 baked   0 unrecorded
                           12 × made by subtract()
 workbench                  23 solids    23 procedural 100%    0 baked   0 unrecorded
 
-corpus                    543 solids   504 procedural  93%
+corpus                    539 solids   500 procedural  93%

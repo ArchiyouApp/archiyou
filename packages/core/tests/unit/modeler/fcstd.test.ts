@@ -16,7 +16,7 @@ import { buildFCStd, writePlanarBRep, writePolylineBRep, type FCStdParam, type B
  *  - zip entries in read order, sizes in the local headers
  *  - every Count/count attribute equal to its children
  *  - every link pointing at an object that exists
- *  - every .brp read back by OpenCascade (the same kernel FreeCAD uses) and checked valid
+ *  - every .brp read back by the brep kernel (cadrs reads OpenCascade's BRep text, which FreeCAD writes) and checked valid
  * and the parametric description is checked against the real geometry: FreeCAD's placement
  * conventions applied to the written properties must land on the mesh's own vertices.
  */
@@ -144,25 +144,17 @@ function placementApply(o: FcObjectView, p: V3): V3
     ]
 }
 
-//// helpers: OpenCascade ////
+//// helpers: reading a .brp back ////
 
-let oc: any
-let fileCounter = 0
+let kernel: any
 
+/** Read OpenCascade BRep text with the brep kernel's own reader: what the file holds, whether
+ *  it is sound, and its volume. */
 function readBrep(text: string): { shape: any; valid: boolean; volume: number; type: string }
 {
-    const file = `/fcstd_test_${fileCounter++}.brp`
-    oc.FS.writeFile(file, text)
-    const shape = new oc.TopoDS_Shape()
-    const ok = oc.BRepTools.Read_2(shape, file, new oc.BRep_Builder(), new oc.Message_ProgressRange_1())
-    oc.FS.unlink(file)
-    expect(ok, 'OpenCascade reads the .brp').toBeTruthy()
-    expect(shape.IsNull()).toBe(false)
-    const props = new oc.GProp_GProps_1()
-    oc.BRepGProp.VolumeProperties_1(shape, props, false, false, false)
-    const types = ['TopAbs_COMPOUND', 'TopAbs_COMPSOLID', 'TopAbs_SOLID', 'TopAbs_SHELL', 'TopAbs_FACE', 'TopAbs_WIRE', 'TopAbs_EDGE', 'TopAbs_VERTEX']
-    const type = types.find(t => shape.ShapeType() === oc.TopAbs_ShapeEnum[t]) ?? 'unknown'
-    return { shape, valid: !!new oc.BRepCheck_Analyzer(shape, true, false).IsValid_2(), volume: props.Mass(), type }
+    const shape = kernel.importBrep(text)
+    expect(shape, 'the kernel reads the .brp').toBeTruthy()
+    return { shape, valid: shape.valid(), volume: shape.volume(), type: shape.shapeType() }
 }
 
 //// tests ////
@@ -174,7 +166,7 @@ describe('FCStd export', () =>
     beforeAll(async () =>
     {
         await brep.init()
-        oc = brep.getOc()
+        kernel = brep.getKernel()
         modeler = new Modeler() // mesh kernel, 'mm'
         await modeler.load()
         modeler.setArchiyou({ modeler } as unknown as ArchiyouModules)
@@ -217,7 +209,7 @@ describe('FCStd export', () =>
             const b = writePlanarBRep(faces(meshup.Mesh.Box(10, 20, 30)))!
             expect(b.kind).toBe('solid')
             const read = readBrep(b.text)
-            expect(read.type).toBe('TopAbs_SOLID')
+            expect(read.type).toBe('Solid')
             expect(read.valid).toBe(true)
             expect(read.volume).toBeCloseTo(6000, 6)
         })
@@ -284,7 +276,7 @@ describe('FCStd export', () =>
             for (const mesh of [meshup.Mesh.Cylinder(5, 20), meshup.Mesh.Sphere(8)])
             {
                 const read = readBrep(writePlanarBRep(faces(mesh))!.text)
-                expect(read.type).toBe('TopAbs_SOLID')
+                expect(read.type).toBe('Solid')
                 expect(read.valid).toBe(true)
                 expect(read.volume).toBeCloseTo(mesh.volume()!, 4)
             }
@@ -293,7 +285,7 @@ describe('FCStd export', () =>
         it('writes polylines as a compound of wires', () =>
         {
             const read = readBrep(writePolylineBRep([[[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 0, 0]], [[0, 0, 5], [0, 0, 15]]])!.text)
-            expect(read.type).toBe('TopAbs_COMPOUND')
+            expect(read.type).toBe('Compound')
             expect(read.valid).toBe(true)
         })
     })
@@ -606,7 +598,7 @@ describe('FCStd export', () =>
         const objects = objectsOf(parseXml(entries[0].text))
         expect(objects.map(o => o.type)).toEqual(expect.arrayContaining(['Part::Cut', 'Part::Box', 'Part::Cylinder']))
 
-        // The cut's cache is OpenCascade's own exact solid
+        // The cut's cache is the brep kernel's own exact solid
         const cut = objects.find(o => o.type === 'Part::Cut')!
         const read = readBrep(entries.find(e => e.name === cut.props.Shape.children[0].attrs.file)!.text)
         expect(read.valid).toBe(true)
@@ -625,7 +617,7 @@ describe('FCStd export', () =>
         }
     }, 60000)
 
-    it('bakes brep kernel shapes as exact OpenCascade geometry', async () =>
+    it('bakes brep kernel shapes as exact BRep geometry', async () =>
     {
         const solid = new brep.Solid().makeCylinder(10, 30)
         const root = new meshup.SceneNode('Scene')

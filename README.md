@@ -68,7 +68,7 @@ Here are the most important components:
 * **Editor** - [`apps/editor`](./apps/editor/) - The web interface in which to create and publish CAD scripts
 * **Configurator** - [`packages/ui/src/configator`](./packages/ui/con) - This allows end-users to configure a parametric model. Configurators can be embedded inside other websites like a Youtube video. Please note that it's served together with the rest of the stack.
 * **Server** - [`apps/server`](./apps/server/) - The entire backend for the Archiyou platform which serves the Editor to persist and manage scripts and execute scripts on the backend. `Fastify, BullMQ, PostgreSQL, Drizzle ORM, Redis`
-* **Core** - [`packages/core`](./packages/core) - The core modeling for executing CAD script to create models with styling, hierarchy, calculations and documentation. We use two kernels: [`Meshup`](https://github.com/ArchiyouApp/meshup) (mesh based: speed) and a BREP one based on `OpenCascade` (slow but advanced). 
+* **Core** - [`packages/core`](./packages/core) - The core modeling for executing CAD script to create models with styling, hierarchy, calculations and documentation. We use two kernels: [`Meshup`](https://github.com/ArchiyouApp/meshup) (mesh based: speed) and a BREP one based on [`cadrs`](https://github.com/netrondev/cadrs) (a B-rep kernel in pure Rust: exact surfaces, slower but advanced).
 * **UI** - [`packages/ui`](./packages/ui) - All UI components that make up the editor and configurator. `Lit, WebAwesome`
 * **Extendability**: Look at [`modules`](./modules) - *work in progress*
 * **Rust-based powertools** - [`packages/gdrr2bp-wasm`](./packages/gdrr2bp-wasm/) and [`collada-wasm`](./packages/collada-wasm/)   
@@ -269,10 +269,7 @@ Since September 2026 every unit of AI-assisted work has a record (prompts, revie
 
 Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-Bundled WebAssembly binaries carry their own licenses. The significant one is
-Open CASCADE Technology 7.6 (LGPL-2.1 with the Open CASCADE exception), which the
-optional `brep` kernel loads; the default `mesh` kernel does not use it.
-[ATTRIBUTION.md](ATTRIBUTION.md) records every third-party component, and for
-OpenCascade also the exact source revision, how to rebuild and substitute the
-binary, and a written offer for the corresponding source — read it before
-redistributing.
+Bundled WebAssembly binaries carry their own licenses. The optional `brep`
+kernel is [cadrs](https://github.com/netrondev/cadrs) (MIT OR Apache-2.0).
+[ATTRIBUTION.md](ATTRIBUTION.md) records every third-party component and the
+exact revisions they are built from; read it before redistributing.

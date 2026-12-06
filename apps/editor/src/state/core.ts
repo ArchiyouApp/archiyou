@@ -261,11 +261,11 @@ export const perStatement     = signal<boolean>(true);
 export const autoRun          = signal<boolean>(true);
 
 /** Geometry kernel for the next run: the fast, robust mesh kernel (meshup/csgrs) or the
- *  accurate BREP kernel (OpenCascade). Toggled in the Run options menu, applied per whole
+ *  accurate BREP kernel (cadrs). Toggled in the Run options menu, applied per whole
  *  run — a script cannot switch mid-way.
  *
  *  Session-only, deliberately: this is a testing/comparison switch, not a property of the
- *  script (unlike units, which live on the Script). Note the brep kernel loads a ~10MB WASM
+ *  script (unlike units, which live on the Script). Note the brep kernel loads a ~7MB WASM
  *  on first use, so the first brep run is slower. */
 export const kernel           = signal<ModelMode>('mesh');
 

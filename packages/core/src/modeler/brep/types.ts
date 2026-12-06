@@ -49,7 +49,7 @@ export type SideZ = 'top'|'bottom'
 export type Side = SideX|SideY|SideZ
 
 /** Options of ShapeCollection elevation() and project(), as on meshup (its ProjectionOptions).
- *  OpenCascade's hidden-line removal is exact, so method, samples, featureAngle and fallback
+ *  The brep kernel's hidden-line removal is exact, so method, samples, featureAngle and fallback
  *  are taken but have nothing to act on here. */
 export interface ProjectionOptions
 {

@@ -14,7 +14,7 @@
     "dev": "vite",
     "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsup && pnpm build:types",
     "typecheck": "tsc --noEmit",
-    "typecheck:budget": "node ../../scripts/typecheck-budget.mjs packages/core 156",
+    "typecheck:budget": "node ../../scripts/typecheck-budget.mjs packages/core 8",
     "build:types": "tsc -p tsconfig.build.json --emitDeclarationOnly || true",
     "check:pack": "tsx buildscripts/check-pack.ts",
     "sync:sdk-types": "tsx buildscripts/sync-sdk-types.ts",
@@ -77,6 +77,7 @@
   },
   "dependencies": {
     "@archiyou/collada-wasm": "workspace:^",
+    "@archiyou/cadrs-wasm": "workspace:^",
     "@archiyou/gdrr2bp-wasm": "workspace:^",
     "@archiyou/meshup": "workspace:^",
     "@archiyou/pack3d-wasm": "workspace:^",

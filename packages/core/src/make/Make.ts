@@ -348,28 +348,20 @@ export class Make
     /**
      *  Get the Modeler module.
      *
-     *  Typed as MeshModeler, not Modeler: Make only ever builds MESH geometry (walls, studs,
-     *  sheet packing), while the Modeler's primitives are now typed for both kernels and hand
-     *  back a mesh-or-brep union. Narrowing here — rather than at ~40 call sites — keeps this
-     *  module type-checking against the concrete meshup classes it actually works with.
-     *  Running Make in brep mode is not supported.
+     *  Typed as MeshModeler, not Modeler: the Modeler's primitives are typed for both kernels
+     *  and hand back a mesh-or-brep union. Narrowing here — rather than at ~40 call sites —
+     *  keeps this module type-checking against the meshup API. In brep mode the same calls
+     *  reach brep shapes, whose API matches it for everything Make uses (see the
+     *  kernel-divergences test "the make module builds on brep too").
      */
     get modeler(): MeshModeler
     {
-        const m = this._anyKernelModeler;
-        // Fail at the first make.*() call rather than half-way through a wall: on brep the
-        // meshup-typed code below builds partial structures and dies somewhere downstream.
-        if ((m as any).mode?.() === 'brep')
-            throw new Error(
-                'Make: the make module (walls, boarding, part lists, sheet packing) is only available ' +
-                'in mesh mode — it builds mesh geometry. Run this script with kernel: \'mesh\' (the default).'
-            );
-        return m as unknown as MeshModeler;
+        return this._anyKernelModeler as unknown as MeshModeler;
     }
 
     /** The Modeler for the make.*() builders that only use its kernel-neutral API (point,
      *  boxBetween, copy, move, group), so they work in brep mode too, like frame(). Everything
-     *  else goes through `modeler`, which refuses brep. */
+     *  else goes through `modeler`, the same Modeler typed as mesh. */
     private get _anyKernelModeler(): Modeler
     {
         const m = this._modules ? this._modules.modeler : this._modeler;
@@ -692,7 +684,7 @@ export class Make
             .name('bottomplate');
 
         // Top plates are more complex if ridge is defined
-        const topPlates = new ShapeCollection();
+        const topPlates = this.modeler.collection();
         let roofLine; 
         let roofLineInside; // used to cut of studs and insulation if ridge
 
@@ -833,12 +825,13 @@ export class Make
                 .extrude(depth*2).moveY(-depth) // make solid 2x bigger
                 .removeFromScene();
 
-            // in place, instead of Collection.intersections() - which is non-replacing and
-            // would add the trimmed volumes to the scene alongside the untrimmed studs.
-            primaryStuds.forEach((shape) => 
-                shape._intersection(wallRidgeContourSolid));
-            insulation.forEach((shape) => 
-                shape._intersection(wallRidgeContourSolid));
+            // in place (intersect() keeps the Shape, on both kernels), instead of
+            // Collection.intersections() - which is non-replacing and would add the trimmed
+            // volumes to the scene alongside the untrimmed studs.
+            primaryStuds.forEach((shape) =>
+                shape.intersect(wallRidgeContourSolid));
+            insulation.forEach((shape) =>
+                shape.intersect(wallRidgeContourSolid));
           
         }
 
@@ -1058,7 +1051,7 @@ export class Make
                         if (frameBox.maxZ() < studBox.maxZ() - 1e-6)
                         {
                             const crippleTop = cripple(frameBox.maxZ(), studBox.maxZ()).name('crippleTop');
-                            if (ridge) crippleTop._intersection(wallRidgeContourSolid);
+                            if (ridge) crippleTop.intersect(wallRidgeContourSolid);
                             crippleStudsTop.add(crippleTop);
                         }
                         // the primary stud itself makes way for the opening
@@ -1276,9 +1269,9 @@ export class Make
         if(ridge)
         {
             openingKingStuds.add(
-                openingKingStuds.forEach((s) => s._intersection(wallRidgeContourSolid)));
+                openingKingStuds.forEach((s) => s.intersect(wallRidgeContourSolid)));
             openingJackStuds.add(
-                openingJackStuds.forEach((s) => s._intersection(wallRidgeContourSolid)));
+                openingJackStuds.forEach((s) => s.intersect(wallRidgeContourSolid)));
             /*
             insulation.forEach((s) => {
                 s.subtract(openingKingStuds);

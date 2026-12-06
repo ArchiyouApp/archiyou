@@ -766,7 +766,7 @@ describe('Recipe', () =>
 })
 
 /**
- * The same capture for the brep kernel. Moves and rotations are not rows there: OpenCascade changes
+ * The same capture for the brep kernel. Moves and rotations are not rows there: the kernel changes
  * a shape's Location in place, and the recorder reads it back as a placement.
  */
 describe('Recipe on the brep kernel', () =>
@@ -886,7 +886,7 @@ describe('Recipe on the brep kernel', () =>
         expectOnLeaf(box)
     })
 
-    it('records subtract in place, and union and intersect as new shapes', () =>
+    it('records subtract, union and intersect in place', () =>
     {
         const plate = modeler.box(100, 50, 20) as any
         plate.subtract(modeler.cylinder(5, 40, [10, 0, -20]))

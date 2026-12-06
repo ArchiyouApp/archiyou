@@ -10,44 +10,30 @@ licenses live in their own packages and are resolved by `pnpm install`.
 These are committed binaries (or base64 strings), so they are redistributed by
 this repository and by anything built from it.
 
-### OpenCascade — `packages/core/src/modeler/brep/wasm/`
+### cadrs — the brep kernel, `packages/cadrs-wasm/`
 
-`archiyou-opencascade.wasm` (~11 MB) is **Open CASCADE Technology 7.6**, compiled to
-WebAssembly through [opencascade.js](https://github.com/donalffons/opencascade.js).
-OCCT is distributed under the **LGPL-2.1 with the Open CASCADE exception**;
-opencascade.js is itself **LGPL-2.1**.
-
-Both license texts sit beside the binary — `LICENSE_LGPL_21.txt` and
-`OCCT_LGPL_EXCEPTION.txt` in `packages/core/src/modeler/brep/wasm/`, taken from the OCCT
-source revision this binary was built from. They ship in the `@archiyou/core` package too,
-at `src/modeler/brep/wasm/`.
-
-**What this binary was built from**
+The brep kernel is [cadrs](https://github.com/netrondev/cadrs), a B-rep CAD kernel in pure
+Rust, Copyright (c) 2026 Rouan van der Ende, under **MIT OR Apache-2.0** (at your option).
+Its sources are not vendored in this repository: `packages/cadrs-wasm/fetch-kernel.sh`
+fetches them at a pinned commit and applies the small patches in
+`packages/cadrs-wasm/patches/` (they widen what its shape layer exposes to the binding).
+`packages/cadrs-wasm/build.sh` compiles the kernel and Archiyou's binding (`src/lib.rs`,
+Apache-2.0) to WebAssembly, which ships base64-inlined in
+`packages/cadrs-wasm/ts/cadrs-wasm-binary.ts` and in the `@archiyou/cadrs-wasm` package.
 
 | | |
 | --- | --- |
-| OCCT source revision | `bb368e271e24f63078129283148ce83db6b9670a` ([mirror](https://github.com/Open-Cascade-SAS/OCCT/commit/bb368e271e24f63078129283148ce83db6b9670a), or `git.dev.opencascade.org/gitweb/?p=occt.git`) |
-| opencascade.js | commit `b5ff984`, docker image `donalffons/opencascade.js:2.0.0-beta.b5ff984` |
-| Build configuration | `build-scripts/archiyou-opencascade.yml` — the exported symbol list and emcc flags |
-| Build command | `build-scripts/run_build.py` |
+| cadrs revision | `457433cffc6eca1363a77ef722b16e26282d2638` |
+| Patches | `packages/cadrs-wasm/patches/*.patch` |
+| Build | `packages/cadrs-wasm/build.sh` (wasm-pack, `--target web`) |
 
-FreeType is *not* linked into this build, despite the `-sUSE_FREETYPE=1` flag in the
-configuration — the binary contains no FreeType symbols.
+The compiled binary also contains the Rust crates the kernel depends on (nalgebra,
+serde and others, each MIT and/or Apache-2.0) and wasm-bindgen glue (MIT or Apache-2.0).
 
-**Rebuilding and relinking.** The four rows above are everything needed to reproduce the
-binary: install docker, run `run_build.py`, and it fetches that exact OCCT revision and
-recompiles. To use a modified OCCT instead, change `OCCT_COMMIT_HASH_FULL` in the
-opencascade.js image (or build the image yourself), rebuild, and replace
-`archiyou-opencascade.wasm` — Archiyou loads it as an ordinary asset at runtime through
-`OcLoader`, so nothing else has to be recompiled. That is the LGPL relink right, in the
-form WebAssembly allows.
-
-**Written offer.** For three years from the date you received this software, Archiyou will
-provide the complete corresponding source of the OCCT build, on a physical medium or by
-download, for no more than the cost of distribution. Write to **info@archiyou.com**.
-
-Note that the brep kernel is optional: it is reached only through `getOc()`, and the
-default kernel is meshup.
+Until December 2026 the brep kernel was Open CASCADE Technology 7.6 (LGPL-2.1 with the Open
+CASCADE exception), compiled through opencascade.js. It is no longer in the repository or in
+any package built from it; earlier releases that shipped it kept its license texts and the
+written offer for its source beside the binary.
 
 ### meshup — `packages/meshup/` (git submodule)
 
