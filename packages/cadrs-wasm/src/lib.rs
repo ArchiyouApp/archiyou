@@ -597,22 +597,35 @@ pub fn export_stl(shapes: Vec<KShape>) -> R<Vec<u8>>
 /// Hidden-line removal of shapes seen along `dir` (2D x along `x_dir`).
 ///
 /// Returns the projected edges as numbers, one record after another:
-/// `[visible (1|0), class (0 sharp, 1 smooth, 2 outline), kind (0 line, 1 arc, 2 polyline), n,
-/// then n values]`: a line's `x0 y0 x1 y1`; an arc's `cx cy r sx sy mx my ex ey full`; a
-/// polyline's `x y` pairs.
+/// `[visible (1|0), class (0 sharp, 1 smooth, 2 outline), contour (1|0), shape, kind (0 line,
+/// 1 arc, 2 polyline), n, then n values]`: a line's `x0 y0 x1 y1`; an arc's
+/// `cx cy r sx sy mx my ex ey full`; a polyline's `x y` pairs.
+///
+/// `contour` marks the lines that bound the shape as seen: the outlines of curved faces, the
+/// free edges of faces, and sharp edges between a face turned to the viewer and one turned
+/// away (the outer edges of a box seen corner-on). `shape` is the index in `shapes` of the
+/// shape the line came from, -1 if unknown.
 #[wasm_bindgen]
 pub fn project(shapes: Vec<KShape>, dir: &[f64], x_dir: &[f64], hidden: bool, tol: f64)
 -> R<Vec<f64>>
 {
-    let guards: Vec<ext::BodyGuard> = shapes
+    let kept: Vec<usize> = shapes
         .iter()
-        .filter(|s| s.s.shape_type() != ShapeType::Vertex)
-        .map(|s| s.body())
-        .collect::<R<_>>()?;
+        .enumerate()
+        .filter(|(_, s)| s.s.shape_type() != ShapeType::Vertex)
+        .map(|(i, _)| i)
+        .collect();
+    let guards: Vec<ext::BodyGuard> = kept.iter().map(|&i| shapes[i].body()).collect::<R<_>>()?;
     let ids: Vec<BodyId> = guards.iter().map(|g| g.id()).collect();
     let frame = ViewFrame::new(v3(dir)?.into(), v3(x_dir)?.into());
     let opts = ProjectOptions { tolerance: tol, hidden };
-    let p = ext::with_kernel(|k| k.project(&ids, &frame, &opts)).map_err(kerr)?;
+    let (p, contours) = ext::with_kernel(|k| -> Result<_, cadrs_kernel::KernelError>
+    {
+        let p = k.project(&ids, &frame, &opts)?;
+        let contours = contour_edges(k, &ids, &p.edges, &frame.dir);
+        Ok((p, contours))
+    })
+    .map_err(kerr)?;
     let mut out = Vec::new();
     p.edges.iter().for_each(|e| {
         out.push(if e.visibility == ProjVisibility::Visible { 1.0 } else { 0.0 });
@@ -622,6 +635,11 @@ pub fn project(shapes: Vec<KShape>, dir: &[f64], x_dir: &[f64], hidden: bool, to
             ProjClass::Smooth => 1.0,
             ProjClass::Outline => 2.0,
         });
+        let contour = e.class == ProjClass::Outline
+            || e.source.and_then(|src| src.edge.map(|ed| contours.contains(&(src.body, ed))))
+                .unwrap_or(false);
+        out.push(if contour { 1.0 } else { 0.0 });
+        out.push(e.source.and_then(|src| kept.get(src.body)).map_or(-1.0, |&i| i as f64));
         match &e.curve
         {
             ProjCurve::Line { start, end } =>
@@ -644,6 +662,51 @@ pub fn project(shapes: Vec<KShape>, dir: &[f64], x_dir: &[f64], hidden: bool, to
         }
     });
     Ok(out)
+}
+
+/// The sharp edges among `edges` that are part of the contour seen along `dir`: the free edges of
+/// faces and shells, and edges between a face turned to the viewer and one turned away (their normals at the edge's
+/// middle on either side of the view). As `(body index, edge)`.
+fn contour_edges(
+    k: &impl Kernel,
+    ids: &[BodyId],
+    edges: &[cadrs_kernel::ProjEdge],
+    dir: &nalgebra::Vector3<f64>,
+) -> std::collections::HashSet<(usize, EdgeId)>
+{
+    let wanted: std::collections::HashSet<(usize, EdgeId)> = edges
+        .iter()
+        .filter(|e| e.class == ProjClass::Sharp)
+        .filter_map(|e| e.source.and_then(|src| src.edge.map(|ed| (src.body, ed))))
+        .collect();
+    let bodies: std::collections::HashSet<usize> = wanted.iter().map(|(b, _)| *b).collect();
+    // Facing within a margin, so a face seen exactly edge-on counts as turned away.
+    let front = |n: &nalgebra::Vector3<f64>| n.dot(dir) < -1e-9;
+    bodies
+        .into_iter()
+        .flat_map(|b| {
+            let infos = k.edges_light(ids[b]).unwrap_or_default();
+            let wanted = &wanted;
+            infos.into_iter().filter_map(move |info| {
+                if !wanted.contains(&(b, info.id))
+                {
+                    return None;
+                }
+                let is_contour = match info.faces
+                {
+                    [Some(f0), Some(f1)] if f0 != f1 =>
+                    {
+                        let n0 = k.face_normals_at(ids[b], f0, &[info.mid]).ok()?;
+                        let n1 = k.face_normals_at(ids[b], f1, &[info.mid]).ok()?;
+                        front(n0.first()?) != front(n1.first()?)
+                    }
+                    [Some(_), None] | [None, Some(_)] => true, // the free edge of a face or shell
+                    _ => false, // a seam, or a wire's edge: it bounds nothing
+                };
+                is_contour.then_some((b, info.id))
+            })
+        })
+        .collect()
 }
 
 //// METHODS ////

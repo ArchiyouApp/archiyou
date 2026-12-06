@@ -21,7 +21,7 @@ fi
 wasm-pack build --target web --release --out-dir pkg "$@"
 
 # Keep the generated glue tracked; a nested manifest inside a package confuses npm.
-rm -f pkg/.gitignore pkg/package.json pkg/README.md pkg/LICENSE
+rm -f pkg/.gitignore pkg/package.json pkg/README.md pkg/LICENSE pkg/LICENSE-cadrs-MIT
 
 # ts/index.ts passes the module itself (pkg/cadrs_wasm_bg.wasm by its own URL, else the
 # base64 below), so the glue's default URL to a sibling .wasm goes: bundlers would emit, or

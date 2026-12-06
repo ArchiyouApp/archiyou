@@ -94,6 +94,10 @@ export class Shape
 
     /** The SceneNode holding this Shape, or null when it is not in a scene. */
     _node:SceneNode|null = null;
+    /** The Shapes a projection of this Shape draws, each as itself, instead of this Shape's own
+     *  kernel shape: a ShapeCollection projects through a stand-in Shape (see
+     *  ShapeCollection._isometry()), and its members keep their styles that way. */
+    _projectionSources:Array<AnyShape>|null = null;
     /** The scene root this Shape belongs to, kept even while detached (`_node` null), so a
      *  sub-shape handed back by an accessor can still resolve the active layer. Cleared by
      *  removeFromScene(). */
@@ -4922,7 +4926,17 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
      @checkInput([['PointLike',[0,1,0]], ['Boolean', false]],['Vector', 'auto'])
     _project(planeNormal?:PointLike, all?:boolean):AnyShapeCollection
     {
-        return this._projectKShapes([this._kShape], planeNormal as Vector, all);
+        const sources = this._projectionSources ?? [this];
+        return this._projectKShapes(sources.map(s => s._kShape), planeNormal as Vector, all, sources);
+    }
+
+    /** The style the line work of this Shape carries in a projection: what it has in the scene
+     *  (its layers' style with its own on top), visibility left out: a drawing of a hidden
+     *  layer's model still shows. As meshup ShapeCollection._sceneStyle() */
+    _projectionStyle():StyleData
+    {
+        const { visible: _visible, ...style } = this._effectiveStyle().explicitData() as StyleData;
+        return style as StyleData;
     }
 
     /** The drawing frame of a view from the side `normal` points to: the sheet's x and y in the
@@ -4992,28 +5006,38 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
 
     /** Hidden line drawing of kernel shapes seen from the side `normal` points to, as Edges on
      *  the XY plane in groups: 'sharp', 'smooth' and 'outlines' (together 'visible') and, with
-     *  `all`, 'hiddenedges' and 'hiddenoutlines' (together 'hidden'). Shapes hide one another. */
-    _projectKShapes(kShapes:Array<KShape>, normal:Vector, all?:boolean):AnyShapeCollection
+     *  `all`, 'hiddenedges' and 'hiddenoutlines' (together 'hidden'). Shapes hide one another.
+     *  The visible lines that bound a shape as seen (the outlines of its curved faces, and the
+     *  edges between a face turned to the viewer and one turned away) are also in 'outline', as
+     *  meshup has it. With `sources` (the Shapes `kShapes` are of, in the same order) each line
+     *  carries the style of the Shape it came from, its layers' included. */
+    _projectKShapes(kShapes:Array<KShape>, normal:Vector, all?:boolean, sources?:Array<AnyShape|null>):AnyShapeCollection
     {
         const frame = this._projectionFrame(normal);
         const eye = normal.normalized().reversed(); // the kernel looks from the eye into the scene
-        const records = this._k.project(kShapes.filter(s => s && s.shapeType() !== 'Vertex'),
+        const drawn = kShapes
+            .map((kShape, i) => ({ kShape, source: sources?.[i] ?? null }))
+            .filter(d => d.kShape && d.kShape.shapeType() !== 'Vertex');
+        const records = this._k.project(drawn.map(d => d.kShape),
                             eye.toArray(), frame.x.toArray(), !!all, PROJECTION_TOLERANCE);
 
-        // One record after another: [visible, class, kind, n, n values]
+        // One record after another: [visible, class, contour, shape, kind, n, n values]
+        const HEADER = 6;
         const starts:Array<number> = [];
         let at = 0;
         while (at < records.length)
         {
             starts.push(at);
-            at += 4 + records[at + 3];
+            at += HEADER + records[at + HEADER - 1];
         }
+        const isContour = (start:number) => records[start + 2] === 1;
+        const sourceOf = (start:number) => drawn[records[start + 3]]?.source ?? null;
 
         const TOL = this._k.SHAPE_TOLERANCE;
         const toEdge = (start:number):Edge =>
         {
-            const kind = records[start + 2];
-            const v = Array.from(records.subarray(start + 4, start + 4 + records[start + 3]));
+            const kind = records[start + 4];
+            const v = Array.from(records.subarray(start + HEADER, start + HEADER + records[start + 5]));
             try
             {
                 if (kind === 0) // a line: x0 y0 x1 y1
@@ -5041,10 +5065,27 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             }
         };
 
+        // The lines of a class, chained per source shape and per contour or not: a chain never
+        // runs across two styles, nor half into the outline
+        const contourLines = new Set<AnyShape>();
         const edgesOf = (visible:boolean, edgeClass:Array<number>):ShapeCollection =>
-            new ShapeCollection(this._chainedLines(starts
-                .filter(s => (records[s] === 1) === visible && edgeClass.includes(records[s + 1]))
-                .map(toEdge).filter(e => e != null)));
+        {
+            const picked = starts.filter(s => (records[s] === 1) === visible && edgeClass.includes(records[s + 1]));
+            const runs = picked.reduce((m, s) =>
+            {
+                const key = `${records[s + 3]}:${records[s + 2]}`;
+                m.set(key, [...(m.get(key) ?? []), s]);
+                return m;
+            }, new Map<string, Array<number>>());
+            return new ShapeCollection([...runs.values()].flatMap(run =>
+            {
+                const lines = this._chainedLines(run.map(toEdge).filter(e => e != null));
+                const style = sourceOf(run[0])?._projectionStyle?.();
+                if (style && Object.keys(style).length){ lines.forEach(l => l.style.merge(style)); }
+                if (visible && isContour(run[0])){ lines.forEach(l => contourLines.add(l)); }
+                return lines;
+            }));
+        };
 
         let groupedProjectedEdges = new ShapeCollection();
 
@@ -5063,6 +5104,14 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         const visibleEdges = new ShapeCollection(visibleSharpEdges, visibleSmoothEdges, visibleOutlines);
         groupedProjectedEdges._defineGroup('visible', visibleEdges);
         visibleEdges.attribute('visible', true); // for later reference (toSVG())
+        // the contour: the same lines again, as meshup tags its outline (toSVG() draws them heavier)
+        const outline = visibleEdges.filter(l => contourLines.has(l));
+        if (outline.length)
+        {
+            const outlineEdges = new ShapeCollection(outline);
+            outlineEdges.attribute('outline', true);
+            groupedProjectedEdges._defineGroup('outline', outlineEdges);
+        }
 
         // add invisible too
         if(all)

@@ -9,7 +9,7 @@
 all                                  Scene/Solid:Sphere: volume mesh=890339.416 brep=904778.684
 collection                           Scene/b: volume mesh=890339.416 brep=904778.684
 sphere                               Scene/Solid:Sphere: volume mesh=2110434.1713 brep=2144660.585
-Make.foldoutView #2                  Scene/foldoutView/projectionLines/Curve:Line[0]: bbox.depth mesh=852 brep=352; only brep: Scene/foldoutView/front/Edge:Line [Edge]; only brep: Scene/foldoutView/front/Wir
+Make.foldoutView #2                  Scene/foldoutView/projectionLines/Curve:Line[0]: bbox.depth mesh=852 brep=352; only mesh: Scene/foldoutView/plan/Curve:Polyline[2] [Curve]; only brep: Scene/foldoutView/f
 
 == fail on both (1)
 Calc.records                         Unexpected identifier 'the'

@@ -1446,8 +1446,9 @@ import type { Kernel, KShape } from "./kernel"
       _project(planeNormal?:PointLike, all?:boolean):ShapeCollection
       {
          const visibleShapes = new ShapeCollection(this.filter( shape => shape.visible() === true)); // filter can return single Shape
-         // All Shapes in one drawing: they hide one another
-         return new Shape()._projectKShapes(visibleShapes.toKShapes(), planeNormal as Vector, all) as ShapeCollection;
+         // All Shapes in one drawing: they hide one another, and each line keeps its Shape's style
+         return new Shape()._projectKShapes(visibleShapes.toKShapes(), planeNormal as Vector, all,
+                  visibleShapes.toArray().filter(s => s._kShape != null)) as ShapeCollection;
       }
 
       /** Plain orthographic projection: every edge as seen from `from`, the ones at the back
@@ -1473,9 +1474,19 @@ import type { Kernel, KShape } from "./kernel"
       {
          const o = projectionOptions(options, 'ShapeCollection.elevation(from, options)');
          // Again: We are hacking the Shape class a bit here - to use Shape._elevationFrom() on a compound
-         const tmpShape = new Shape();
-         tmpShape._kShape = this._projectedShapes(o.includeHiddenShapes).toKCompound();
+         const tmpShape = this._projectionStandIn(o.includeHiddenShapes);
          return tmpShape._elevationFrom(from, !!o.hiddenLines) as ShapeCollection;
+      }
+
+      /** A Shape standing in for the collection in a projection (to use Shape._isometry() and
+       *  friends): it projects the members each as itself, so their lines keep their styles. */
+      _projectionStandIn(includeHiddenShapes?:boolean):Shape
+      {
+         const shapes = this._projectedShapes(includeHiddenShapes);
+         const tmpShape = new Shape();
+         tmpShape._kShape = shapes.toKCompound();
+         tmpShape._projectionSources = shapes.toArray().filter(s => s._kShape != null);
+         return tmpShape;
       }
 
       /** The shapes a projection draws: the visible ones, or all with includeHiddenShapes */
@@ -1520,8 +1531,7 @@ import type { Kernel, KShape } from "./kernel"
       {
          const o = projectionOptions(options, 'ShapeCollection.isometry(cam, options)');
          // Again: We are hacking the Shape class a bit here
-         const tmpShape = new Shape();
-         tmpShape._kShape = this._projectedShapes(o.includeHiddenShapes).toKCompound(); // combine all Shapes as CompoundShape
+         const tmpShape = this._projectionStandIn(o.includeHiddenShapes);
          return tmpShape._isometry(viewpoint, !!o.hiddenLines) as ShapeCollection;
       }
 

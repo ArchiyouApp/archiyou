@@ -463,9 +463,14 @@ export function makeWire(edges: KShape[]): KShape;
  * Hidden-line removal of shapes seen along `dir` (2D x along `x_dir`).
  *
  * Returns the projected edges as numbers, one record after another:
- * `[visible (1|0), class (0 sharp, 1 smooth, 2 outline), kind (0 line, 1 arc, 2 polyline), n,
- * then n values]`: a line's `x0 y0 x1 y1`; an arc's `cx cy r sx sy mx my ex ey full`; a
- * polyline's `x y` pairs.
+ * `[visible (1|0), class (0 sharp, 1 smooth, 2 outline), contour (1|0), shape, kind (0 line,
+ * 1 arc, 2 polyline), n, then n values]`: a line's `x0 y0 x1 y1`; an arc's
+ * `cx cy r sx sy mx my ex ey full`; a polyline's `x y` pairs.
+ *
+ * `contour` marks the lines that bound the shape as seen: the outlines of curved faces, the
+ * free edges of faces, and sharp edges between a face turned to the viewer and one turned
+ * away (the outer edges of a box seen corner-on). `shape` is the index in `shapes` of the
+ * shape the line came from, -1 if unknown.
  */
 export function project(shapes: KShape[], dir: Float64Array | number[], x_dir: Float64Array | number[], hidden: boolean, tol: number): Float64Array;
 
