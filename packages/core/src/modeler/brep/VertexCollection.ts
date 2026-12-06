@@ -18,7 +18,7 @@ export class VertexCollection extends ShapeCollection
     /*
         Inherited properties from ShapeCollection:
 
-        _oc
+        _k
         _obj
         shapes
 

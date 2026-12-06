@@ -1,5 +1,5 @@
 import { defineConfig, type Options } from 'tsup';
-import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, readdir, readFile, writeFile } from 'node:fs/promises';
 
 /**
  *  Build config for the published @archiyou/core package.
@@ -18,8 +18,9 @@ import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
  *      pointing at packages nobody could install. They are published now, and ordinary
  *      dependencies here.
  *    - `splitting: true` is load-bearing. The base64-inlined WASM blobs (gdrr2bp ~330 KB,
- *      collada ~171 KB) and the brep/OpenCascade kernel are reached through dynamic imports
- *      so they land in lazy chunks. With splitting off, esbuild inlines them back into the
+ *      collada ~171 KB) and the brep kernel's classes are reached through dynamic imports
+ *      so they land in lazy chunks. (The brep kernel itself, @archiyou/cadrs-wasm, is a
+ *      dependency and stays external.)With splitting off, esbuild inlines them back into the
  *      entry and every consumer downloads them whether or not they nest parts or export .dae.
  */
 const browser: Options = {
@@ -44,17 +45,10 @@ const browser: Options = {
 
     /**
      *  Stub Node builtins out to an empty module, the way the old vite build did via its
-     *  `__vite-browser-external` shim.
-     *
-     *  Two places in the brep kernel reach for them:
-     *    - the Emscripten glue (src/modeler/brep/wasm/archiyou-opencascade.js) has a dead
-     *      `if (ENVIRONMENT_IS_NODE) require('fs')` branch that esbuild still has to resolve;
-     *    - OcLoader._getAbsPath() dynamically imports 'url'/'path' on its Node-only path.
-     *
-     *  A browser bundle cannot resolve either, and leaving them external makes webpack 5 fail
-     *  the consumer's build. Stubbing keeps parity with what core already shipped — with the
-     *  same consequence: this bundle runs brep in browsers/workers, not in Node. Node gets
-     *  the second build below (`dist/node/`, the `node` export condition).
+     *  `__vite-browser-external` shim: code with a Node-only path (the exporters that write
+     *  files, the font loader) still has to resolve them, and leaving them external makes
+     *  webpack 5 fail the consumer's build. Node gets the second build below (`dist/node/`,
+     *  the `node` export condition).
      */
     esbuildPlugins: [
         {
@@ -88,29 +82,25 @@ const browser: Options = {
         }
         await writeFile(entry, after);
 
-        // Both of these are addressed with `new URL(..., import.meta.url)` from code that ends
-        // up in dist/, so the files have to sit alongside the chunks. Consumer bundlers resolve
-        // those URLs at BUILD time — a missing file is their build error, not a runtime fallback.
-        //   - textures: src/materials/MaterialManager.ts
-        //   - opencascade wasm: src/modeler/brep/OcLoader.js (lands in the lazy brep chunk)
+        // The textures are addressed with `new URL(..., import.meta.url)` from code that ends
+        // up in dist/ (src/materials/MaterialManager.ts), so they have to sit alongside the
+        // chunks. Consumer bundlers resolve those URLs at BUILD time — a missing file is their
+        // build error, not a runtime fallback. (The brep kernel's wasm is inlined in
+        // @archiyou/cadrs-wasm: nothing to copy.)
         await cp('src/materials/textures', 'dist/textures', { recursive: true });
-        await mkdir('dist/wasm', { recursive: true });
-        await cp('src/modeler/brep/wasm/archiyou-opencascade.wasm', 'dist/wasm/archiyou-opencascade.wasm');
     },
 };
 
 /**
  *  The Node build: `dist/node/`, picked by the `node` export condition. For the `archiyou` CLI
  *  and anything else that runs core in plain Node, which the browser build cannot: it stubs
- *  the Node builtins, so the brep kernel has no way to load there.
+ *  the Node builtins.
  *
  *    - Node builtins stay real imports (platform 'node'); dependencies stay external as above.
  *    - A `require` for the ESM output: esbuild turns a require() in bundled code into a shim
  *      that throws in ESM unless one exists.
- *    - No second copy of the 21 MB of textures or the 11 MB wasm: the Node chunks point one
- *      directory up, at the browser build's dist/textures and dist/wasm. The brep kernel loads
- *      in Node through wasm/node.js (OcLoader._loadOcNodeAsync), which imports the Emscripten
- *      glue next to it and finds the wasm next to itself, so both go into dist/wasm.
+ *    - No second copy of the 21 MB of textures: the Node chunks point one directory up, at
+ *      the browser build's dist/textures.
  */
 const node: Options = {
     entry: { 'index': 'src/index.ts' },
@@ -129,8 +119,9 @@ const node: Options = {
         // Each specifier must be found exactly once across the Node chunks: a refactor that
         // changes how one is spelled fails the build here instead of the first Node run
         const REWRITES: Array<[string, string]> = [
-            ['`./wasm/node.js`', '`../wasm/node.js`'],      // OcLoader.ocJsNodeModulePath
-            ['`./textures/${', '`../textures/${'],          // MaterialManager.textureUrl()
+            // MaterialManager.textureUrl(); only that URL: materials/appearance.ts spells image
+            // paths the same way, as plain strings that must stay as they are
+            ['new URL(`./textures/${', 'new URL(`../textures/${'],
         ];
         const files = (await readdir('dist/node')).filter(f => f.endsWith('.js')).map(f => `dist/node/${f}`);
         const sources = await Promise.all(files.map(f => readFile(f, 'utf8')));
@@ -148,10 +139,6 @@ const node: Options = {
             const after = REWRITES.reduce((src, [from, to]) => src.replaceAll(from, to), sources[i]);
             return after === sources[i] ? Promise.resolve() : writeFile(f, after);
         }));
-
-        await mkdir('dist/wasm', { recursive: true });
-        await cp('src/modeler/brep/wasm/node.js', 'dist/wasm/node.js');
-        await cp('src/modeler/brep/wasm/archiyou-opencascade.js', 'dist/wasm/archiyou-opencascade.js');
     },
 };
 

@@ -717,20 +717,15 @@ const FC_DEFAULT_RGB = [0x99, 0x99, 0x99] as const;
 
 async function brepShapeText(shape: any, mm: number): Promise<string | null>
 {
-    const { getOc } = await import('../modeler/brep/index');
-    const oc = getOc();
-    let ocShape = shape._ocShape;
-    if (!ocShape) return null;
+    const { getKernel, trsfScale } = await import('../modeler/brep/index');
+    let kShape = shape._kShape;
+    if (!kShape) return null;
     if (mm !== 1)
     {
-        const trsf = new oc.gp_Trsf_1();
-        trsf.SetScale(new oc.gp_Pnt_3(0, 0, 0), mm);
-        ocShape = new oc.BRepBuilderAPI_Transform_2(ocShape, trsf, true).Shape();
+        kShape = kShape.transformed(trsfScale(mm));
     }
-    const file = `/archiyou_fcstd_${Math.random().toString(36).slice(2)}.brp`;
-    oc.BRepTools.Write_3(ocShape, file, new oc.Message_ProgressRange_1());
-    try { return oc.FS.readFile(file, { encoding: 'utf8' }); }
-    finally { try { oc.FS.unlink(file); } catch { /* already gone */ } }
+    // The shape in OpenCascade's BRep text format, which is what a FreeCAD document holds
+    return getKernel().exportBrep([kShape]);
 }
 
 /** Build a FreeCAD document from a scene. Returns null when nothing exportable was found. */

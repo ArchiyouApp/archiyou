@@ -64,16 +64,17 @@ import { gridCounts, moveUntilTouching } from '@archiyou/meshup'
 // run at class-definition time, before it has finished initialising.
 import { checkInput } from './decorators'
 import { hostModeler, hostUnits, hostAnnotator, nextName } from './host'
-import { getOc } from './index' // OC global getter
+import { getKernel } from "./index"
+import type { Kernel, KShape } from "./kernel"
 
  export class ShapeCollection
  {
       /*  ShapeCollection cannot contain other ShapeCollections. Hierarchies live in the
           meshup SceneNode graph — see _layer. */
-      /** The OpenCascade module. A lazy getter, not a field: ShapeCollections are constructed
-       *  constantly (including before OC is initialised) and only a handful of methods —
-       *  toOcCompound() and friends — actually need the kernel. */
-      get _oc():any { return getOc() }
+      /** The brep kernel. A lazy getter, not a field: ShapeCollections are constructed
+       *  constantly (including before the kernel is loaded)and only a handful of methods —
+       *  toKCompound() and friends — actually need the kernel. */
+      get _k():Kernel { return getKernel() }
       /** Opaque back-reference to the host Modeler — see Shape._modeler and ./host.ts */
       _modeler:any = null;
       /** The scene layer node holding this collection's Shapes, when it is scene-backed.
@@ -106,12 +107,10 @@ import { getOc } from './index' // OC global getter
          }
       }
 
-      /** Manually clear OC Shapes instances - used to make sure memory is released 
-       *  NOTE: Please use automatic garbageCollection.targetOcForGarbageCollection() for more generic approach
-      */
-      _clearOcShapes()
+      /** Drop the kernel shapes of all Shapes */
+      _clearKShapes()
       {
-         this.shapes.forEach(s => s._clearOcShape());
+         this.shapes.forEach(s => s._clearKShape());
       }
 
       /** Try to convert anything to a ShapeCollection */
@@ -181,6 +180,14 @@ import { getOc } from './index' // OC global getter
                this.shapes = this.shapes.concat(shapes);
                this.annotations = this.annotations.concat((es as ShapeCollection).annotations); // Merge annotations of incoming ShapeCollection too
                addedShapes = addedShapes.concat(shapes);
+            }
+            // one of the Modeler's own collections (meshup's: they carry the scene in brep mode
+            // too, holding brep Shapes): its shapes, collections within it flattened
+            else if(typeof (es as any)?.isShapeCollection === 'function' && (es as any).isShapeCollection())
+            {
+               const before = this.shapes.length;
+               this._addEntities((es as any).toArray());
+               addedShapes = addedShapes.concat(this.shapes.slice(before));
             }
             else if(isPointLikeSequence(es)) // NOTE: this needs to be later than single ShapeCollection
             {
@@ -375,40 +382,16 @@ import { getOc } from './index' // OC global getter
 
       //// TRANFORMATIONS ////
 
-      /** Export to OC ListOfStype, used for Splitter algoritm */
-      _toOcListOfShape()
+      /** The kernel shapes of the Shapes */
+      toKShapes():Array<KShape>
       {
-         /* OC docs:
-               - https://dev.opencascade.org/doc/refman/html/class_n_collection___list.html
-         */
-         let ocShapeList = new this._oc.TopTools_ListOfShape_1();
-         this.shapes.forEach( shape => ocShapeList.Append_1(shape._ocShape));
-
-         return ocShapeList;
+         return this.shapes.map( shape => shape._kShape ).filter(k => k != null);
       }
 
-      toOcShapes():Array<any>
+      /** Combine all children Shapes into one compound kernel shape (for export) */
+      toKCompound():KShape
       {
-         return this.shapes.map( shape => shape._ocShape );
-      }
-
-      /** Combine all children Shapes into one Compund Shape (for export) */
-      toOcCompound()
-      {
-         /* OC docs: 
-            - https://dev.opencascade.org/doc/refman/html/class_topo_d_s___compound.html
-            -
-         */
-         let ocCompound = new this._oc.TopoDS_Compound(); 
-         let ocSceneBuilder = new this._oc.BRep_Builder();
-         let ocShapes = this.toOcShapes();
-         ocSceneBuilder.MakeCompound(ocCompound);
-         
-         ocShapes.forEach(ocShape => {
-            ocSceneBuilder.Add(ocCompound, ocShape);
-         })
-         
-         return ocCompound;
+         return this._k.makeCompound(this.toKShapes());
       }
 
       getShapes():Array<AnyShape>
@@ -1333,6 +1316,41 @@ import { getOc } from './index' // OC global getter
          return allSolids;
       }
 
+      //// THE MESH KERNEL'S NAMES (meshup ShapeCollection) ////
+
+      /** The Solids of the collection: the mesh kernel's name for solids() */
+      meshes():ShapeCollection
+      {
+         return this.solids();
+      }
+
+      /** The lines in the collection, its Edges and Wires (meshup's Curves) */
+      curves():ShapeCollection
+      {
+         return new ShapeCollection(this.shapes.filter(s => ['Edge', 'Wire'].includes(s.type)));
+      }
+
+      /** Move every Shape: the mesh kernel's name for move() */
+      translate(vector:PointLike, ...args):AnyShapeCollection
+      {
+         return this.move(vector, ...args);
+      }
+
+      /** Every Shape back to the default style */
+      resetStyle():this
+      {
+         this.shapes.forEach(s => s.resetStyle());
+         return this;
+      }
+
+      /** The Solids of the collection united into one: meshup's mergeAll() */
+      mergeAll():AnyShape|AnyShapeCollection
+      {
+         const solids = this.solids();
+         if (!solids.length){ console.warn('ShapeCollection::mergeAll(): No solids.'); return null; }
+         return solids.union();
+      }
+
       /** Return new ShapeCollection with only the visible Shapes.
        *  Named onlyVisible() to match meshup's ShapeCollection, where the plain
        *  name would shadow the 'visible' group shortcut of a projection. */
@@ -1356,20 +1374,20 @@ import { getOc } from './index' // OC global getter
          if (this.length === 0){ return this; }
          if (this.length === 1){ return this.first().select(selectString); }
 
-         // A bare Shape over the compound — NOT _fromOcShape(), which would explode the compound
+         // A bare Shape over the compound — NOT _fromKShape(), which would explode the compound
          // back into this collection. The Selector only needs edges()/vertices()/faces() and bbox().
          const compound = new Shape();
-         (compound as any)._ocShape = this.toOcCompound();
+         (compound as any)._kShape = this.toKCompound();
          const raw = new ShapeCollection(compound.select(selectString));
 
          const mapped = raw.toArray().map(hit =>
          {
             // the collection's own member, when the hit IS one (a whole Edge of a Wire collection)
-            const member = this.toArray().find(s => s._ocShape?.IsSame(hit._ocShape));
+            const member = this.toArray().find(s => s._kShape?.isSame(hit._kShape));
             if (member){ return member; }
             // otherwise the member's sub-shape the hit was taken from
-            const owner = this.toArray().find(s => s.getSubShapes(hit.type).toArray().some(sub => sub._ocShape.IsSame(hit._ocShape)));
-            const sub = owner?.getSubShapes(hit.type).toArray().find(sub => sub._ocShape.IsSame(hit._ocShape));
+            const owner = this.toArray().find(s => s.getSubShapes(hit.type).toArray().some(sub => sub._kShape?.isSame(hit._kShape)));
+            const sub = owner?.getSubShapes(hit.type).toArray().find(sub => sub._kShape?.isSame(hit._kShape));
             const found = sub ?? hit;
             // a sub-shape is a fresh wrapper: give it the host its owner has, so dim()/label()
             // and the scene still reach it
@@ -1399,11 +1417,20 @@ import { getOc } from './index' // OC global getter
       }
       
       /** Shape API */
-      removeFromScene()
+      removeFromScene():this
       {
          this.shapes.forEach( shape => {
             shape.removeFromScene();
          })
+         return this;
+      }
+
+      /** Mark every Shape in the collection temporary (see Shape.tmp()): out of the scene, and
+       *  kept out. As meshup's ShapeCollection.tmp() */
+      tmp():this
+      {
+         this.shapes.forEach(shape => shape.tmp());
+         return this;
       }
 
       /** Shape API */
@@ -1419,18 +1446,14 @@ import { getOc } from './index' // OC global getter
       _project(planeNormal?:PointLike, all?:boolean):ShapeCollection
       {
          const visibleShapes = new ShapeCollection(this.filter( shape => shape.visible() === true)); // filter can return single Shape
-         const ocCompoundShape = visibleShapes.toOcCompound(); // combine all Shapes in ShapeCollection as CompoundShape
-         // We are hacking the Shape class a bit here to be able to use Shape._project on CompoundShape
-         const tmpShape = new Shape();
-         tmpShape._ocShape = ocCompoundShape; 
-         return tmpShape._project(planeNormal,all);
+         // All Shapes in one drawing: they hide one another
+         return new Shape()._projectKShapes(visibleShapes.toKShapes(), planeNormal as Vector, all) as ShapeCollection;
       }
 
       /** Plain orthographic projection: every edge as seen from `from`, the ones at the back
        *  too, with nothing hidden (as meshup ShapeCollection.project()).
        *
-       *  NOTE: OpenCascade has no projection without its hidden-line removal, so this runs it and
-       *  takes the visible and hidden edges together. Unlike meshup, lines at the back that fall
+       *  NOTE: this runs the hidden-line removal and takes the visible and hidden edges together.Unlike meshup, lines at the back that fall
        *  on lines at the front are not merged. This used to be project(planeNormal, all), a
        *  projection along a normal; a direction still projects that way. */
       project(from:Side|PointLike='front', options?:ProjectionOptions):ShapeCollection
@@ -1451,7 +1474,7 @@ import { getOc } from './index' // OC global getter
          const o = projectionOptions(options, 'ShapeCollection.elevation(from, options)');
          // Again: We are hacking the Shape class a bit here - to use Shape._elevationFrom() on a compound
          const tmpShape = new Shape();
-         tmpShape._ocShape = this._projectedShapes(o.includeHiddenShapes).toOcCompound();
+         tmpShape._kShape = this._projectedShapes(o.includeHiddenShapes).toKCompound();
          return tmpShape._elevationFrom(from, !!o.hiddenLines) as ShapeCollection;
       }
 
@@ -1479,7 +1502,7 @@ import { getOc } from './index' // OC global getter
          if(!shapes.length){ return new ShapeCollection() }
          // Again: We are hacking the Shape class a bit here - to use Shape._section() on a compound
          const tmpShape = new Shape();
-         tmpShape._ocShape = shapes.toOcCompound();
+         tmpShape._kShape = shapes.toKCompound();
          return tmpShape._section(pivot, normal, !!o.hiddenLines) as ShapeCollection;
       }
 
@@ -1498,7 +1521,7 @@ import { getOc } from './index' // OC global getter
          const o = projectionOptions(options, 'ShapeCollection.isometry(cam, options)');
          // Again: We are hacking the Shape class a bit here
          const tmpShape = new Shape();
-         tmpShape._ocShape = this._projectedShapes(o.includeHiddenShapes).toOcCompound(); // combine all Shapes as CompoundShape
+         tmpShape._kShape = this._projectedShapes(o.includeHiddenShapes).toKCompound(); // combine all Shapes as CompoundShape
          return tmpShape._isometry(viewpoint, !!o.hiddenLines) as ShapeCollection;
       }
 
@@ -1589,25 +1612,7 @@ import { getOc } from './index' // OC global getter
       */
       boundary():Wire
       {
-         /*
-         console.log('=========== BOUNDARY ===========');
-         console.log(this._oc.TopTools_HSequenceOfShape);
-         console.log(this._oc.TopTools);
-         console.log(this._oc.TopTools.HSequenceOfShape);
-         console.log(this._oc.Handle_TopTools_HSequenceOfShape);
-         console.log(new this._oc.TopTools().TopTools_HSequenceOfShape);
-         */
-
-         const ocShapeSequence = new this._oc.Handle_TopTools_HSequenceOfShape_1();
-         const ocEdges = new this._oc.Handle_TopTools_HSequenceOfShape_1();
-         this.edges().forEach( e => ocEdges.Append_1(e._ocShape));
-
-         this._oc.ShapeAnalysis_FreeBounds.ConnectEdgesToWires(
-                  ocEdges, 
-                  0.1, 
-                  false,
-                  ocShapeSequence);
-
+         // Not implemented
          return null;
       }
 
@@ -1856,7 +1861,7 @@ import { getOc } from './index' // OC global getter
       groupTouching():this
       {
          const touchGroups = [] as Array<ShapeCollection>;
-         const shapeTolerance = this._oc.SHAPE_TOLERANCE;
+         const shapeTolerance = this._k.SHAPE_TOLERANCE;
 
          this.shapes.forEach((curShape,i) => {
             if(i === 0)
@@ -1905,7 +1910,7 @@ import { getOc } from './index' // OC global getter
       @checkInput([['Number',null]], ['auto'])
       unique(tolerance?:number):ShapeCollection 
       {
-         const UNIQUE_TOLERANCE = 0.1; // OC tolerance is 0.001 (see _oc.SHAPE_TOLERANCE)
+         const UNIQUE_TOLERANCE = 0.1; // the kernel's tolerance is 0.001 (see kernel.ts SHAPE_TOLERANCE)
          tolerance = tolerance || UNIQUE_TOLERANCE;
          // first use distinct to filter out Shapes with same hash
          const shapes = this.distinct();
@@ -1950,33 +1955,22 @@ import { getOc } from './index' // OC global getter
       /** Try to sew Shapes (like Edges, Wires, Faces, Shells) together to create a Face, Shell, Solid or Compound  */
       _sewed():AnyShapeOrCollection
       {
-         // !!!! ShapeUpgrade_UnifySameDomain 
-         /* ocDocs:
-               - BRepBuilder_Sewing: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep_builder_a_p_i___sewing.html
-               - general: https://dev.opencascade.org/doc/overview/html/occt_user_guides__modeling_algos.html#occt_modalg_8
-               - ProcessIndicator: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_message___progress_indicator.html
-               - C++ code: https://github.com/i2e-haw-hamburg/opencascade/blob/master/src/BRepBuilderAPI/BRepBuilderAPI_Sewing.cxx
-         */
-         let ocSew = new this._oc.BRepBuilderAPI_Sewing(1e-6, true, true, true, false);
-         this.shapes.forEach( curShape => ocSew.Add(curShape._ocShape));
-
-         ocSew.Perform( new this._oc.Message_ProgressRange_1());
-         let ocSewedShapeOrCompound = ocSew.SewedShape();
-         if (!ocSewedShapeOrCompound.IsNull())
+         const kFaces = this.shapes.flatMap(curShape => (curShape._kShape) ? curShape._kShape.subShapes('Face') : []);
+         if (kFaces.length === 0)
          {
-            // We can have single Shape or a Compound
-            let newOcType = new Shape()._getShapeTypeFromOcShape(ocSewedShapeOrCompound);
-            if (newOcType != 'Compound')
-            {
-               // sewing created one new Shape of one type
-               let sewedShape = new Shape()._fromOcShape(ocSewedShapeOrCompound);
-               return sewedShape as AnyShape;
-            }
-            else {
-               // we got a Compound Shape: make a ShapeCollection out of it!
-               let newShapeCollection = new Shape()._extractShapesFromOcCompound(ocSewedShapeOrCompound);
-               return newShapeCollection as ShapeCollection;
-            }
+            return this; // nothing with a surface: unchanged
+         }
+
+         try
+         {
+            // one Shape (a Face, Shell or Solid), or a ShapeCollection of the pieces that do not meet
+            const kSewed = this._k.makeShell(kFaces);
+            const sewed = new Shape()._fromKShape(kSewed);
+            if (sewed){ return sewed; }
+         }
+         catch(e)
+         {
+            console.warn(`ShapeCollection::_sewed: Could not sew the Shapes: ${e?.message || e}`);
          }
 
          // unchanged Shape or ShapeCollection

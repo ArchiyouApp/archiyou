@@ -11,7 +11,6 @@
  */
 
 import { Color } from '@archiyou/meshup'
-import { paramAtLengthPerc } from './utils'
 import { SHAPE_DEFAULT_STYLE } from '@archiyou/meshup'
 // import { DxfBlock, point3d } from '@tarikjabiri/dxf'
 
@@ -33,10 +32,9 @@ import type { DimensionLine } from '../../annotator/AnnotatorDimensionLine'
 
 import { isPointLike } from '.' // typeguards
 
-import { targetOcForGarbageCollection, removeOcTargetForGarbageCollection } from '.'
-
 // utils
 import { toRad, roundToTolerance } from '.'
+import { isKShape, trsfScale, triples } from './kernel'
 import { fromMM } from '../../units/UnitConverter'
 // decorators
 
@@ -52,21 +50,19 @@ type IDimensionLine = DimensionLine
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
 // run at class-definition time, before it has finished initialising.
 import { sceneAdd, sceneCarry } from '@archiyou/meshup'
-import { checkInput } from './decorators'
+import { checkInput, flatSceneUpdate } from './decorators'
 import { hostUnits, hostAnnotator } from './host'
 
 export class Edge extends Shape
 {
-    /* OC docs:
-         https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_topo_d_s___edge.html#ae1422a3d162365b40d12e941c216f0d0
-    
+    /*
         Inherited from Shape:
-        _oc
+        _k
         _brep
         _obj
         _parent
-        _ocShape
-        _ocId
+        _kShape
+        _kId
     */
 
     //// SETTINGS ////
@@ -90,51 +86,25 @@ export class Edge extends Shape
 
     //// CREATION METHODS ////
 
-    _fromOcEdge(ocEdge:any, round:boolean=true):this
+    /** Take a kernel edge as this Edge.
+     *  NOTE: `round` is kept for older callers: the kernel needs no rounding pass */
+    _fromKEdge(kEdge:any, round:boolean=true):this
     {
-        if (ocEdge && (ocEdge instanceof this._oc.TopoDS_Edge || ocEdge instanceof this._oc.TopoDS_Shape) && !ocEdge.IsNull() )
+        if (isKShape(kEdge) && kEdge.shapeType() === 'Edge')
         {
-            // First clear existing if any
-            this._clearOcShape();
-
-            // For easy debug, always make sure the wrapped OC Shape is TopoDS_Edge
-            ocEdge = this._makeSpecificOcShape(ocEdge, 'Edge');
-            this._ocShape = ocEdge;
-            this._ocId = this._hashcode();
-            if (round){ this.round(); } // round to tolerance - !!!! look like not really working
-
-            targetOcForGarbageCollection(this, this._ocShape);
+            this._kShape = kEdge;
+            this._kId = this._hashcode();
 
             return this;
         }
         else {
-            throw new Error('Edge::_fromOcEdge: Could not make an Edge, no valid ocEdge given! Check for nulls, the right ocShape type or empty Edge!')
+            throw new Error('Edge::_fromKEdge: Could not make an Edge, no valid kernel edge given! Check for nulls, the right shape type or empty Edge!')
         }
     }
 
-    /**
-     * Create Edge from given OC Curve
-     * @param ocCurve Geom_Curve
-     * @param ocStartPnt gp_Pnt
-     * @param ocEndPnt gp_Pnt
-     */
-    _fromOcCurve(ocCurve:any): Edge
+    _ocGeom():any
     {
-        let ocStartPnt = ocCurve.Value(ocCurve.FirstParameter());
-        let ocEndPnt = ocCurve.Value(ocCurve.LastParameter());
-        
-        let ocCurveHandle = new this._oc.Handle_Geom_Curve_2(ocCurve);
-        let ocEdgeCreator = new this._oc.BRepBuilderAPI_MakeEdge_25(ocCurveHandle, ocStartPnt, ocEndPnt ); // see: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep_builder_a_p_i___make_edge.html#a424f7c2f5b8c3588e88e83789a7a5446
-        let ocEdge = ocEdgeCreator.Edge();
-        
-        this._fromOcEdge(ocEdge);
-
-        return this;
-    }
-
-    _ocGeom():Edge 
-    {
-        return this._ocShape;
+        return this._kShape;
     }
 
     /** Convert Edge to one Vector */
@@ -153,21 +123,6 @@ export class Edge extends Shape
     toWire():IWire
     {
         return this._toWire()
-    }
-
-    _toOcCurve():any
-    {
-        /** OC docs 
-         * BRep_Tool: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep___tool.html 
-         * Adaptor3d_Curve: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_adaptor3d___curve.html
-         * */
-
-        return new this._oc.BRepAdaptor_Curve_2(this._ocShape);
-    }
-    
-    _toOcCurveHandle():any
-    {
-        return new this._oc.Handle_Geom_Curve_2(this._toOcCurve().Curve().Curve().get());
     }
 
     //// CURSOR ////
@@ -190,8 +145,7 @@ export class Edge extends Shape
             throw new Error(`Edge::makeLine: Start and End point are the same! Please provide different start and end points to create a valid Line Edge!`);
         }
 
-        const creator =  new this._oc.BRepBuilderAPI_MakeEdge_3(start._toOcPoint(), end._toOcPoint() );
-        this._fromOcEdge(creator.Edge());
+        this._fromKEdge(this._k.makeLine(this._xyz(start), this._xyz(end)));
         
         return this;
     }
@@ -201,16 +155,8 @@ export class Edge extends Shape
     @checkInput([ [Number, EDGE_DEFAULT_CIRCLE_RADIUS], ['PointLike', [0,0,0]] ], ['auto', 'Point' ])
     makeCircle(radius?:number, center?:PointLike):Edge
     {
-        /* OC docs:
-         *      - gp_Circ: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/classgp___circ.html
-         *      - gp_Ax2: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/classgp___ax2.html
-         *      - gp_Dir: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/classgp___dir.html
-         */
-
         center = center as Point; // auto converted
-        const ocCircle = new this._oc.gp_Circ_2(new this._oc.gp_Ax2_3(center._toOcPoint(),new this._oc.gp_Dir_4(0, 0, 1)), radius); 
-        const ocEdge = new this._oc.BRepBuilderAPI_MakeEdge_8(ocCircle).Edge();
-        this._fromOcEdge(ocEdge);
+        this._fromKEdge(this._k.makeCircle(radius, center.toArray(), [0,0,1], 0, 360));
         
         return this;
     }
@@ -219,16 +165,6 @@ export class Edge extends Shape
     @checkInput('PointLikeSequence', 'VertexCollection')
     makeSpline(points:PointLikeSequence, ...args):Edge
     {
-        /* OC docs: 
-            - tcolgp: https://dev.opencascade.org/doc/occt-6.9.0/refman/html/package_tcolgp.html
-            - Tcolgp_Array1OfPnt: https://dev.opencascade.org/doc/occt-6.9.0/refman/html/class_t_colgp___array1_of_pnt.html
-            - BRepBuilderAPI_MakeEdge: https://dev.opencascade.org/doc/occt-6.9.0/refman/html/class_b_rep_builder_a_p_i___make_edge.html#ae764242a5e522c151e72befe06fc4b0a
-            - GeomAPI_PointsToBSpline: https://dev.opencascade.org/doc/occt-6.9.0/refman/html/class_geom_a_p_i___points_to_b_spline.html
-            - BRepBuilderAPI_MakeEdge: https://dev.opencascade.org/doc/occt-6.9.0/refman/html/class_b_rep_builder_a_p_i___make_edge.html
-            - Handle<Curve>: https://dev.opencascade.org/doc/occt-6.9.0/refman/html/_standard___macro_8hxx.html#a36a133daea9be10d2f88008f94ebb445
-        
-        */
-
         // TODO AFTER REFACTOR - decorators autoconvert
         let vertices = points as VertexCollection; // auto converted
 
@@ -238,15 +174,9 @@ export class Edge extends Shape
             return null;
         }
 
-        let ocPointList = new this._oc.TColgp_Array1OfPnt_2(1, vertices.length);
-        vertices.forEach( (v,i) => ocPointList.SetValue(i+1, (v as Vertex)._toOcPoint()) );
-        let geomSplineCurveHandle = new this._oc.GeomAPI_PointsToBSpline_2(ocPointList, 3, 8, this._oc.GeomAbs_Shape.GeomAbs_C2, 1.0e-3 ).Curve();
-        /* WORKAROUND: Expected null or instance of Handle_Geom_Curve, got an instance of Handle_Geom_BSplineCurve
-            We resolve the handle (basically an dynamic pointer in OCE) and make a new Curve Handle from the BezierCurve */
-        const geomCurveHandle = new this._oc.Handle_Geom_Curve_2(geomSplineCurveHandle.get());
-        const ocEdge = new this._oc.BRepBuilderAPI_MakeEdge_24( geomCurveHandle ).Edge(); 
-
-        this._fromOcEdge(ocEdge);
+        // the cubic spline that goes through every point
+        const flatPoints = vertices.toArray().flatMap( v => this._xyz(v as Vertex));
+        this._fromKEdge(this._k.makeSpline(flatPoints, false));
 
         return this;
         
@@ -262,132 +192,130 @@ export class Edge extends Shape
         mid = new Point(mid).toVertex() as Vertex;
         end = new Point(end).toVertex() as Vertex;
 
-        // check if midVec is on the line (startVec,endVec) - meaning we don't have an arc but a straight line ( also avoids error in OC )
+        // check if mid is on the line (start,end) - meaning we don't have an arc but a straight line
         if ( new Edge(start, end).intersects(mid))
         {
             console.warn('Edge::makeArc: created a straight Edge instead!');
-            const lineEdge = new Edge(start, end);
-            removeOcTargetForGarbageCollection(lineEdge._ocShape);
-            this._fromOcEdge(lineEdge._ocShape);
+            this._fromKEdge(new Edge(start, end)._kShape);
         }
         else 
         { 
             type = (type != "threepoint" && type != "tangent" ) ? 'threepoint' : type; // check inputs
 
-            const geomTrimmedCurveHandle = (type == 'threepoint') ? 
-                                    new this._oc.GC_MakeArcOfCircle_4(start._toOcPoint(), mid._toOcPoint(), end._toOcPoint()).Value() : // mid point is a point
-                                    new this._oc.GC_MakeArcOfCircle_5(start._toOcPoint(), new Point(mid)._toOcVector(), end._toOcPoint()).Value(); // mid point is a tangent
+            // threepoint: mid is a point on the arc. tangent: mid is the direction the arc leaves start in
+            const through = (type == 'threepoint')
+                                ? this._xyz(mid)
+                                : this._arcMidFromTangent(this._xyz(start), this._xyz(mid), this._xyz(end));
 
-            const geomCurveHandle = new this._oc.Handle_Geom_Curve_2(geomTrimmedCurveHandle.get());
-            const newOcEdge = new this._oc.BRepBuilderAPI_MakeEdge_24(geomCurveHandle).Edge();
-            this._fromOcEdge(newOcEdge);
-
+            this._fromKEdge(this._k.makeArc(this._xyz(start), through, this._xyz(end)));
         }
 
         return this;
+    }
+
+    /** The exact (not rounded) coordinates of a Vertex or Point */
+    _xyz(p:Vertex|Point|Vector):Array<number>
+    {
+        return [p.x, p.y, p.z];
+    }
+
+    /** The point halfway the arc that leaves `start` in direction `tangent` and arrives at `end` */
+    _arcMidFromTangent(start:Array<number>, tangent:Array<number>, end:Array<number>):Array<number>
+    {
+        const s = new Vector(start);
+        const t = new Vector(tangent).normalized();
+        const chord = new Vector(end).subtracted(s);
+        // the part of the chord square to the tangent points from start to the centre
+        const toCenter = chord.subtracted(t.scaled(chord.dot(t)));
+
+        if(toCenter.length() < this._k.SHAPE_TOLERANCE)
+        {
+            throw new Error(`Edge::makeArc: The tangent points straight at (or away from) the end point: that is no arc!`);
+        }
+
+        const u = toCenter.normalized();
+        const radius = chord.dot(chord) / (2 * chord.dot(u));
+        const center = s.added(u.scaled(radius));
+        const fromCenter = new Vector(end).subtracted(center);
+        // angle from start to end around the centre, turning the way the tangent goes
+        const sweep = (Math.atan2(fromCenter.dot(t), fromCenter.dot(u.reversed())) + 2*Math.PI) % (2*Math.PI);
+
+        return center
+                .added(u.reversed().scaled(radius * Math.cos(sweep/2)))
+                .added(t.scaled(radius * Math.sin(sweep/2)))
+                .toArray();
     }
 
     /** Make Bezier curve from given points. One control point for Quadratic. Two for Cubic */
     @checkInput('PointLikeSequence', 'VertexCollection')
     makeBezier(points:PointLikeSequence, ...args):Edge // NOTE: handles (start,controlpoint,end) too
     {
-        /* OC docs:
-            - Geom_Bezier_Curve: https://dev.opencascade.org/doc/refman/html/class_geom___bezier_curve.html
-        */
-
         const bezierPoints = points as VertexCollection;
-        
-        const ocPointList = new this._oc.TColgp_Array1OfPnt_2(1,bezierPoints.length);
-        bezierPoints.forEach( (v,i) => ocPointList.SetValue(i+1, (v as Vertex)._toOcPoint()));
+        const flatPoints = bezierPoints.toArray().flatMap( v => this._xyz(v as Vertex));
 
-        const ocCurve = new this._oc.Geom_BezierCurve_1(ocPointList);
-        const ocEdge = new this._oc.BRepBuilderAPI_MakeEdge_24(new this._oc.Handle_Geom_Curve_2(ocCurve)).Edge();
-        const bezierEdge = this._fromOcEdge(ocEdge);
-        return bezierEdge;
+        return this._fromKEdge(this._k.makeBezier(flatPoints, []));
     }
 
     /** Make weighted Bezier Curve by supplying (control)points and weights */
-    /* // NOT WORKING. crashes OC
     @checkInput(['PointLikeSequence', 'Array'], ['VertexCollection', 'auto'])
     makeWeightedBezier(points:PointLikeSequence, weights:Array<number>):Edge
     {
-        // some sanity checks
-        let bezierPoints = points as VertexCollection; // auto converted
-        if (weights.length != bezierPoints.length/3 && weights.length != bezierPoints.length/2)
+        const bezierPoints = points as VertexCollection; // auto converted
+        if (weights.length != bezierPoints.length)
         {
             throw new Error(`makeWeightedBezier::Please supply a weight for each control point!`);
         }
 
-        let ocPointList = new this._oc.TColgp_Array1OfPnt_2(1,bezierPoints.length);
-        bezierPoints.forEach( (v,i) => ocPointList.SetValue(i+1, v._toOcPoint()));
-        let ocWeightList = new this._oc.TColStd_Array1OfReal_2(1,weights.length);
-        weights.forEach( (w,i) => ocWeightList.SetValue(i+1, w));
-        let ocCurve = new this._oc.Geom_BezierCurve_2(ocPointList, ocWeightList);
-        let ocEdge = new this._oc.BRepBuilderAPI_MakeEdge_24(new this._oc.Handle_Geom_Curve_2(ocCurve)).Edge();
-        let bezierEdge = this._fromOcEdge(ocEdge);
-        return bezierEdge;
+        const flatPoints = bezierPoints.toArray().flatMap( v => this._xyz(v as Vertex));
+
+        return this._fromKEdge(this._k.makeBezier(flatPoints, weights));
     }
-    */
     
     //// COMPUTED PROPERTIES ////
 
-    /** Get first Vertex of Edge */
+    /** Get first Vertex of Edge (in the Edge's own direction) */
     start():Vertex
     {
-        // NOTE: _firstVertex already takes care of possible this._oc.TopAbs_Orientation.TopAbs_REVERSED
         return this._firstVertex();
     }
 
-    /** Get last Vertex of Edge */
+    /** Get last Vertex of Edge (in the Edge's own direction) */
     end():Vertex
     {
-        // NOTE: _lastVertex already takes care of possible this._oc.TopAbs_Orientation.TopAbs_REVERSED
         return this._lastVertex();
     } 
 
     _firstVertex():Vertex
     {
-        return new Vertex()._fromOcVertex((new this._oc.ShapeAnalysis_Edge()).FirstVertex(this._ocShape));
+        return new Vertex(Array.from(this._kShape.start()) as PointLike);
     }
 
     _lastVertex():Vertex
     {
-        return new Vertex()._fromOcVertex((new this._oc.ShapeAnalysis_Edge()).LastVertex(this._ocShape));
+        return new Vertex(Array.from(this._kShape.end()) as PointLike);
     }
 
-    /** Get Edge Type: Line, Circle, Ellipse, Hyperbola, Parabola, BezierCurve, BSplineCurve, OffsetCurve, OtherCurve 
-     *  IMPORTANT: Because it generates a lot of confusion we add here the distinction Circle/Arc that is not in OpenCascade
+    /** Get Edge Type: Line, Circle, Arc, Ellipse, BSplineCurve or OtherCurve
+     *  IMPORTANT: Because it generates a lot of confusion we make the distinction Circle/Arc here:
+     *  an Arc is an open part of a circle
     */
     edgeType():string
     {
-        const LOOKUP_INT_TO_TYPE = {
-            '0' : 'Line',
-            '1' : 'Circle',
-            '2' : 'Ellipse',
-            '3' : 'Hyperbola ',
-            '4' : 'Parabola',
-            '5' : 'BezierCurve',
-            '6' : 'BSplineCurve',
-            '7' : 'OffsetCurve',
-            '8' : 'OtherCurve'
+        const GEOM_TYPE_TO_EDGE_TYPE = {
+            'LINE' : 'Line',
+            'CIRCLE' : 'Circle',
+            'ELLIPSE' : 'Ellipse',
+            'BSPLINE' : 'BSplineCurve',
         }
         
-        let edgeType = LOOKUP_INT_TO_TYPE[String(this._toOcCurve().GetType().value)];
+        const edgeType = GEOM_TYPE_TO_EDGE_TYPE[this._kShape.geomType()] || 'OtherCurve';
 
-        if(edgeType === 'Circle')
-        {
-            if (!this.start().equals(this.end()))
-            {
-                edgeType = 'Arc'
-            }
-        }
-
-        return edgeType;
+        return (edgeType === 'Circle' && !this._kShape.closed()) ? 'Arc' : edgeType;
     }
 
     is2DXY(): boolean 
     {
-        return this.start().z <= this._oc.SHAPE_TOLERANCE && this.end().z <= this._oc.SHAPE_TOLERANCE
+        return this.start().z <= this._k.SHAPE_TOLERANCE && this.end().z <= this._k.SHAPE_TOLERANCE
     }
 
     /** TODO: Make this more robust? */
@@ -396,36 +324,40 @@ export class Edge extends Shape
         return ['Circle', 'Ellipse'].includes(this.edgeType())
     }
 
+    /** Whether the Edge ends where it starts (a full circle), as meshup Curve.isClosed() */
+    isClosed():boolean
+    {
+        return this._kShape?.closed() === true;
+    }
+
+    /** Whether the Edge lies in one plane: a line or a circle always does */
+    isPlanar():boolean
+    {
+        return ['Line', 'Circle', 'Arc', 'Ellipse'].includes(this.edgeType()) || this.toWire().planar();
+    }
+
+    /** Whether the Edge is a straight line */
+    isStraight():boolean
+    {
+        return this.edgeType() === 'Line';
+    }
+
     /** Get length of Edge */
     length():number 
     {
-        // Generic Shape method. See: https://dev.opencascade.org/content/how-find-arc-length-part-curve
-
         if (this.isEmpty())
         { 
             console.error(`Edge::length: Could not get length of empty Edge. Check if the Edge is properly created!`);
             return null 
         };
 
-        const ocProps = new this._oc.GProp_GProps_1();
-        this._oc.BRepGProp.LinearProperties(this._ocShape, ocProps, false, false);
-        const l = roundToTolerance(ocProps.Mass());
-        ocProps?.delete(); // clear OC instance
-        return l;
+        return roundToTolerance(this._kShape.length());
     }
 
     /** Calculate the center of this Edge and return a Point */
     center():Point
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep_g_prop.html
-        const ocProps = new this._oc.GProp_GProps_1();
-        const BRepGProp = this._oc.BRepGProp.prototype.constructor;
-        BRepGProp.LinearProperties(this._ocShape, ocProps, false, false);
-
-        const center = new Point()._fromOcPoint(ocProps.CentreOfMass()).round(); // also round it to avoid very small numbers
-        ocProps?.delete(); // clear OC instance
-
-        return center;
+        return new Point(Array.from(this._kShape.center()) as PointLike).round(); // also round it to avoid very small numbers
     }
 
     /** Return middle of Edge */
@@ -478,34 +410,10 @@ export class Edge extends Shape
         return v2.crossed(v1).normalize();
     }
 
-    _reverseOcEdge(ocEdge:any):any // TODO: OC typing
-    {
-        // see: https://dev.opencascade.org/content/reverse-edge
-
-        const ocCurve = new this._oc.BRepAdaptor_Curve_2(ocEdge);
-        const uMin = ocCurve.FirstParameter();
-        const uMax = ocCurve.LastParameter();
-        
-        const ocGeomCurve = new this._oc.Handle_Geom_Curve_2(ocCurve.Curve().Curve().get()).get();
-        
-        const uMinRev = ocGeomCurve.ReversedParameter(uMin);
-        const uMaxRev = ocGeomCurve.ReversedParameter(uMax);
-
-        const ocEdgeCreator = new this._oc.BRepBuilderAPI_MakeEdge_25(ocGeomCurve.Reversed(), uMaxRev, uMinRev);
-        return ocEdgeCreator.Edge();
-    }
-
     /** Reverse Edge in place */
     reverse():Edge
     {
-        /* see OC docs: 
-            - https://dev.opencascade.org/doc/refman/html/class_geom___curve.html
-            - https://dev.opencascade.org/doc/refman/html/class_b_rep_builder_a_p_i___make_edge.html
-
-            !!!! WARNING / TODO: this could lead to weird results !!!!
-        */
-
-        this._fromOcEdge(this._reverseOcEdge(this._ocShape));
+        this._fromKEdge(this._kShape.reversed());
 
         return this;
     }
@@ -579,20 +487,16 @@ export class Edge extends Shape
             return this.direction();
         }
 
-        const paramAtPoint = this.getParamAt(point);
+        // the unit tangent at the place on the Edge nearest the point
+        const [, , , tx, ty, tz] = Array.from(this._kShape.curveAt(this.getParamAt(at)));
+        
+        return this._roundedVector(tx, ty, tz);
+    }
 
-        let ocClProps = new this._oc.GeomLProp_CLProps_2(
-            this._toOcCurveHandle(), 
-            paramAtPoint,
-            1, // 2 is needed for normal
-            0.0001 // resolution
-        );
-        
-        let ocDir = new Point(1,0,0)._toOcDir(); // tmp ofDir
-        ocClProps.Tangent(ocDir); // filled with tangent
-        let direction = new Vector()._fromOcDir(ocDir).normalize().rounded();
-        
-        return direction;
+    /** A Vector rounded to tolerance, without negative zeros */
+    _roundedVector(x:number, y:number, z:number):Vector
+    {
+        return new Vector(roundToTolerance(x) + 0, roundToTolerance(y) + 0, roundToTolerance(z) + 0);
     }
 
     /** Get direction Vector at start Vertex */
@@ -669,68 +573,112 @@ export class Edge extends Shape
     @checkInput([ [Number,EDGE_DEFAULT_OFFSET], [String, null],['PointLike', null]], [Number, 'auto','Vector'])
     _offsetted(amount?:number, type?:string, onPlaneNormal?:PointLike):Edge|Wire
     {
-        /* OC docs: 
-            - MakeOffset: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_offset_a_p_i___make_offset.html
-            - Geom_OffsetCurve - https://dev.opencascade.org/doc/refman/html/class_geom___offset_curve.html
-            - https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_builder_a_p_i___make_edge.html#a424f7c2f5b8c3588e88e83789a7a5446
-        */
-      
-        /* NOTE: We use MakeOffset on Wires/Faces
-            - This works without any problems on 2D Edges (Arcs,Splines) - offset will also be on the same Plane
-            - But not one Line Edges - avoid this by doing very simple offset
-        */
+        const edgeType = this.edgeType();
 
-        if (this.edgeType() != 'Line')
+        if (edgeType === 'Line')
         {
-            let wire = this._toWire();
-            let ocMakeOffset = new this._oc.BRepOffsetAPI_MakeOffset_3(wire._ocShape, this._oc.GeomAbs_JoinType.GeomAbs_Tangent, true); // isOpenResult (false actually thickens the Edge into a closed Wire)
-            ocMakeOffset.Perform(amount,0); // Alt altitude
-            let newOcShape = ocMakeOffset.Shape();
-            
-            let offsetShape = new Shape()._fromOcShape(newOcShape) as Edge|Wire;
-
-            if(!offsetShape){
-                throw new Error('Edge::_offsetted: Offsetting failed. Check if the offset amount does not lead to self-intersection!')
-            }
-
-            // Sometimes the offsetted Shape becomes a Wire (like in Spline), check if we can downcast to Edge
-            offsetShape = (offsetShape.type === 'Wire') ? offsetShape.checkDowngrade() as Edge|Wire : offsetShape;
-            // OC always offsets from origin - correct to offset from center of Edge
-            if(offsetShape.type === 'Edge')
-            {
-                ((offsetShape as Edge).edgeType() === 'Circle') ? offsetShape.move(this.center().toVector().reversed())
-                    : offsetShape.move(0,0,-this.start().z)
-            }            
-            
-            return offsetShape as Edge
-        }
-        else {
-            // Line offset
-            let offsetVec = (onPlaneNormal) ? (onPlaneNormal as Vector).crossed(this.directionAtStart()).normalize() : this.normalAt(this.start());
-            let newEdge = this.copy().move(offsetVec.scaled(amount));
+            // Line offset: sideways in the plane
+            const offsetVec = (onPlaneNormal)
+                ? (onPlaneNormal as Vector).crossed(this.directionAtStart()).normalize()
+                : (this._lineOffsetDirection() ?? this.normalAt(this.start()));
+            const newEdge = this._copy().move(offsetVec.scaled(amount)); // not in the scene: offset() takes its geometry
 
             return newEdge as Edge;
         }
-        
+
+        if (edgeType === 'Circle' || edgeType === 'Arc')
+        {
+            // the same circle with another radius: a positive amount makes it bigger
+            const [cx, cy, cz, , , , radius] = Array.from(this._kShape.circle());
+            if (radius + amount <= this._k.SHAPE_TOLERANCE)
+            {
+                throw new Error('Edge::_offsetted: Offsetting failed. The offset amount is bigger than the radius of the Edge!')
+            }
+
+            return new Edge()._fromKEdge(this._kShape.transformed(trsfScale((radius + amount)/radius, [cx, cy, cz])));
+        }
+
+        // Any other curve: move points of it sideways in its plane and put a spline through them
+        const OFFSET_SAMPLES = 64;
+        const normal = this._offsetPlaneNormal(onPlaneNormal as Vector);
+        const closed = this._kShape.closed();
+
+        const offsetPoints = Array.from({ length: OFFSET_SAMPLES + 1 }, (_,i) => Array.from(this._kShape.curveAt(i/OFFSET_SAMPLES)))
+                                .map( ([px, py, pz, tx, ty, tz]) =>
+                                        new Vector(px, py, pz).added(normal.crossed(new Vector(tx, ty, tz)).normalize().scaled(amount)))
+                                .filter( (p,i) => !closed || i < OFFSET_SAMPLES ) // a closed curve returns to its first point by itself
+                                .flatMap( p => p.toArray());
+
+        try
+        {
+            return new Edge()._fromKEdge(this._k.makeSpline(offsetPoints, closed));
+        }
+        catch (e)
+        {
+            throw new Error(`Edge::_offsetted: Offsetting failed. Check if the offset amount does not lead to self-intersection! (${e?.message ?? e})`)
+        }
+    }
+
+    /** The side a straight Edge is offset to without a plane given, as on the mesh kernel
+     *  (meshup Curve.offset()): in the coordinate plane the line lies in (a constant z names XY,
+     *  then y XZ, then x YZ), square to the line, toward the positive side of X (then Y, then
+     *  Z). A positive amount then offsets a line the same way whichever way it runs. Null for
+     *  a line in no coordinate plane. */
+    _lineOffsetDirection():Vector|null
+    {
+        const [s, e] = [this.start(), this.end()];
+        const tol = 1e-6;
+        const planeNormal = (Math.abs(s.z - e.z) <= tol) ? new Vector(0,0,1)
+                          : (Math.abs(s.y - e.y) <= tol) ? new Vector(0,1,0)
+                          : (Math.abs(s.x - e.x) <= tol) ? new Vector(1,0,0)
+                          : null;
+        if (!planeNormal){ return null; }
+        const d = planeNormal.crossed(this.directionAtStart());
+        if (!d || d.length() <= tol){ return null; }
+        d.normalize();
+        const lead = [d.x, d.y, d.z].find(c => Math.abs(c) > 1e-9) ?? 1;
+        return (lead < 0) ? d.reversed() : d;
+    }
+
+    /** The normal of the plane an Edge is offset in: the given one, or that of the plane the
+     *  curve lies in, turned to the positive side of the Z axis (then Y, then X) so the side an
+     *  offset goes to is the same as for a Line */
+    _offsetPlaneNormal(onPlaneNormal?:Vector):Vector
+    {
+        if (onPlaneNormal){ return onPlaneNormal.normalized(); }
+
+        const plane = Array.from(this._k.makeWire([this._kShape]).plane()); // [origin, normal, x axis]
+        if (plane.length < 6)
+        {
+            throw new Error(`Edge::_offsetted: Cannot offset a ${this.edgeType()} Edge that is not flat without the normal of the plane to offset in!`);
+        }
+
+        const n = new Vector(plane[3], plane[4], plane[5]);
+        const leading = n.toArray().slice().reverse().find( c => Math.abs(c) > this._k.SHAPE_TOLERANCE) ?? 1;
+
+        return (leading < 0) ? n.reversed() : n;
     }
 
 
     /** Offset Edge a given amount into normal direction or reversed with '-amount' */
+    @flatSceneUpdate
     @checkInput([ [Number,EDGE_DEFAULT_OFFSET], [String, null], ['PointLike', null]], [Number, 'auto','Vector'])
     offset(amount?:number, type?:string, onPlaneNormal?:PointLike):Edge|Wire
     {
         let offsetShape = this._offsetted(amount, type, onPlaneNormal); 
-        // Open Shapes sometimes become bigger (after -amount): Check and corrent
+        // Open Shapes sometimes become bigger (after -amount): Check and corrent. Not a line
+        // that has its side from its plane (see _lineOffsetDirection()): that side is fixed.
+        const sideFixed = this.edgeType() === 'Line' && (onPlaneNormal || this._lineOffsetDirection());
         const growth = offsetShape.bbox().area() - this.bbox().area();
-        if( (amount > 0 && growth < 0) || (amount < 0 && growth > 0) ){ offsetShape = this._offsetted(-amount, type, onPlaneNormal);}
+        if( !sideFixed && ((amount > 0 && growth < 0) || (amount < 0 && growth > 0)) ){ offsetShape = this._offsetted(-amount, type, onPlaneNormal);}
 
         if (offsetShape.type === 'Edge')
         {
-            this._fromOcEdge(offsetShape._ocShape); // replace old OC Edge with new
+            this._fromKEdge(offsetShape._kShape); // take the new kernel edge
             return this;
         }
         else {
-            // IMPORTANT: Splines can turn into Wires after offsetted - so we can't update 
+            // An offset that is not one Edge any more cannot be taken in place 
             console.warn('Edge::offset: A Spline Edge turned into a Wire after offset!')
             this.replaceShape(offsetShape)
             return offsetShape;
@@ -738,19 +686,20 @@ export class Edge extends Shape
         
     }
 
-    /** Get start value of Edge parameter range */
+    /** Get start value of Edge parameter range.
+     *  NOTE: the parameter of an Edge is the fraction of its length: 0 at its start, 1 at its end */
     paramStart():number
     {
-        return this._toOcCurve().FirstParameter();
+        return 0;
     }
 
-    /** Get end value of Edge parameter range */
+    /** Get end value of Edge parameter range (see paramStart) */
     paramEnd():number
     {
-        return this._toOcCurve().LastParameter();
+        return 1;
     }
 
-    /** 
+    /**
      * Generate a Point at specific percentage of this Edge
      *  @param perc: number between 0 and 1
      */
@@ -762,15 +711,26 @@ export class Edge extends Shape
             console.warn(`Edge:pointAt: Please supply a number in range [0.0-1.0]. Reverted to closest value!`);
             perc = (perc < 0) ? 0.0 : 1.0;
         }
-        
-        const uMin = this.paramStart();
-        const uMax = this.paramEnd();
-        // Lines and circular arcs are parameterised proportionally to length already; any other
-        // curve (a spline) is walked by arc length, as the mesh kernel does (item 12)
-        const linear = ['Line', 'Circle', 'Arc'].includes(this.edgeType());
-        const atU = linear ? uMin + perc * (uMax - uMin)
-                           : paramAtLengthPerc((u:number) => this._toOcCurve().Value(u), uMin, uMax, perc, this.length());
-        return this.pointAtParam(atU);
+
+        // the kernel walks every curve by its length
+        return this.pointAtParam(perc);
+    }
+
+    /** Point at a fraction of the length, as meshup's Curve.pointAtPerc() */
+    @checkInput(Number, 'auto')
+    pointAtPerc(perc:number):Point|null
+    {
+        return (this.length() === 0) ? null : new Point(this.pointAt(perc));
+    }
+
+    /** Point at a length along this linear Shape from its start, as meshup's
+     *  Curve.pointAtLength(); null outside of it */
+    @checkInput(Number, 'auto')
+    pointAtLength(length:number):Point|null
+    {
+        const total = this.length();
+        if (total === 0 || length < -this._k.SHAPE_TOLERANCE || length > total + this._k.SHAPE_TOLERANCE){ return null; }
+        return new Point(this.pointAt(Math.min(Math.max(length / total, 0), 1)));
     }
 
     /** The area a closed Edge (a circle, an ellipse) encloses, as the mesh kernel answers for a
@@ -780,12 +740,19 @@ export class Edge extends Shape
         return this._toWire().area();
     }
     
-    /** Get Point at specific param value */
+    /** Get Point at specific param value: the fraction of the Edge's length (see paramStart).
+     *  A Line or Arc continues along its own curve outside [0,1], any other Edge stops at its ends */
     @checkInput(Number, Number)
     pointAtParam(param:number):Point
     {
-        let p = new Point()._fromOcPoint(this._toOcCurve().Value(param)); 
-        return p.rounded();
+        const fraction = this._isExtendable() ? param : Math.min(Math.max(param, 0), 1);
+        return new Point(Array.from(this._kShape.pointAt(fraction)) as PointLike).rounded();
+    }
+
+    /** Whether the curve of this Edge continues past its ends (a Line or an Arc) */
+    _isExtendable():boolean
+    {
+        return ['Line', 'Arc'].includes(this.edgeType());
     }
 
     /** Check if Edge has a Vertex that equals the given Vertex */
@@ -807,20 +774,10 @@ export class Edge extends Shape
             return this.normal();
         }
 
-        /* New method with GeomLProp_CLProps 
-            see docs: https://dev.opencascade.org/doc/refman/html/class_geom_l_prop___c_l_props.html    
-        */
-        let ocClProps = new this._oc.GeomLProp_CLProps_2(this._toOcCurveHandle(), 
-            this.getParamAt(point),
-            2, // 2 is needed for normal
-            0.0001 // resolution
-        );
-        
-        let ocDir = new Point(1,0,0)._toOcDir(); // tmp ofDir
-        ocClProps.Normal(ocDir); // filled with normal
-        let normal = new Vector()._fromOcDir(ocDir).rounded();
-        
-        return normal;
+        // the unit normal (towards the centre of curvature) at the place on the Edge nearest the point
+        const [, , , , , , nx, ny, nz] = Array.from(this._kShape.curveAt(this.getParamAt(at)));
+
+        return this._roundedVector(nx, ny, nz);
     }
 
     /** Get normal of Edge at percentage of length */
@@ -865,11 +822,9 @@ export class Edge extends Shape
 
     //// OPERATIONS ON EDGE ////
 
-    /** Needed to fix some Edges, for example after projecting */
+    /** Kept for older callers: the kernel's edges always carry their 3D curve */
     _buildCurves()
     {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_b_rep_lib.html#a4f676a67ca12ad407faa3e88a7e72aaa
-        this._oc.BRepLib.BuildCurves3d_1(this._ocShape, this._oc.SHAPE_TOLERANCE, this._oc.GeomAbs_Shape.GeomAbs_C1, 14, 0);
     }
 
     /** Extend Edge into a given direction (start or end) 
@@ -880,41 +835,12 @@ export class Edge extends Shape
     {
         if(!['Line','Arc'].includes(this.edgeType())){ throw new Error(`Edge::extend(): Extend with edge type "${this.edgeType()}" not yet implemented!`)}
 
-        // A straight Edge is rebuilt from its WORLD-SPACE ends. The parameter route below works
-        // on the underlying Geom curve, which does not carry the Edge's Location: a rotated line
-        // would grow along the direction it was built with (kernel-divergences item 5).
-        if(this.edgeType() === 'Line')
-        {
-            const s = this.start().toPoint(), e = this.end().toPoint();
-            const d = e.toVector().subtracted(s).normalized().scaled(amount);
-            const [ns, ne] = (direction === 'start') ? [s.toVector().subtracted(d).toPoint(), e] : [s, e.toVector().added(d).toPoint()];
-            this._fromOcEdge(new Edge().makeLine(ns, ne)._ocShape);
-            return this;
-        }
-
-        // NOTE: we need to normalize U with the length because Arcs have U based on angle, not distance
-        let uMin:number, uMax:number;
-        [uMin,uMax] = this.getParamMinMax();
-        const edgeLength = this.length(); 
-        
-        const amountToU = (uMax - uMin) / edgeLength;
-        const normalizedAmount = amountToU * amount;
-        const extendFrom = (direction === 'start') ? 'end' : 'start';
-        const extendFromVertex = this[extendFrom](); // original stable Vertex
-
-        const ocEdgeCreator = (direction == 'end') ? 
-                new this._oc.BRepBuilderAPI_MakeEdge_25(this._toOcCurveHandle(), uMin, uMax+normalizedAmount)
-                : new this._oc.BRepBuilderAPI_MakeEdge_25(this._toOcCurveHandle(), uMin-normalizedAmount, uMax);
-        const ocEdge = ocEdgeCreator.Edge();
-        this._fromOcEdge(ocEdge);
-        ocEdgeCreator.delete();
-
-        // Moving before extending with Params can result in wrong results: correct using the stable (non-extended) Vertex
-        const extendFromVertexAfter = this[extendFrom]();
-        if(!extendFromVertex.equals(extendFromVertexAfter))
-        {
-            this.move(extendFromVertex.toVector().subtracted(extendFromVertexAfter));
-        }
+        // The curve is continued by a part of its own length: for a Line and an Arc the fraction
+        // of the length is linear along the curve
+        const extendFraction = amount / this._kShape.length();
+        this._fromKEdge((direction === 'start')
+                            ? this._kShape.trimmed(-extendFraction, 1)
+                            : this._kShape.trimmed(0, 1 + extendFraction));
 
         return this;
     }
@@ -927,70 +853,112 @@ export class Edge extends Shape
     }
 
 
-    /** Extend Edge to nearest point that is shared by other Shape (if any!)
+    /** Extend Edge to where it first meets another Shape, as meshup's Curve.extendTo(): from
+     *  each end (or only the given one) the curve is continued forwards, and the end that
+     *  reaches the other Shape soonest is extended up to it. Places behind an end (on the Edge
+     *  itself, or past its other end) never count, so an Edge never gets shorter.
      *  @param other
-     *  @param direction Extend at start or end. If not given pick closest
+     *  @param direction Extend at start or end. If not given, the end that reaches other first
      */
     @checkInput(['AnyShape', ['LinearShapeTail', null]], ['auto', 'auto'])
     extendTo(other:AnyShape, direction?:LinearShapeTail):this
     {
-        const TEST_EXTEND_NON_CIRCULAR_PERC_DISTANCE = 2;
+        if (this.isCircular()){ return this; } // a whole circle or ellipse has no end to extend
 
-        direction = direction || (
-                        (this.end().distance(other) < this.start().distance(other)) 
-                            ? 'end' : 'start');
-        
-        const extendAtVertex = this[direction](); // .start() or end()
-        const extendFrom = (direction === 'start') ? 'end' : 'start';
-        const extendFromVertex = this[extendFrom]();
-        const distance = other.distance(extendAtVertex)
+        const length = this.length();
+        const tolerance = this._k.SHAPE_TOLERANCE / Math.max(length, this._k.SHAPE_TOLERANCE);
+        // far enough to cross anything the other Shape spans
+        const probeLength = this.bbox().maxSize() + other.bbox().maxSize()
+                                + this.start().distance(other) + this.end().distance(other) + length;
 
-        if(distance === 0)
+        const sides:Array<LinearShapeTail> = (direction) ? [direction] : ['end', 'start'];
+        const reaches = sides.map(side =>
         {
-            console.warn(`Edge::extendTo: Don't need to extend. Already touching!`)
-            return null; 
-        }
+            const probe = this._extended(probeLength, side);
+            const hits = (probe?._intersections(other)?.toArray?.() ?? []) as Array<AnyShape>;
+            // how far past this end (as a fraction of the length) each hit is
+            const past = hits
+                    .flatMap(h => (h.type === 'Vertex') ? [h as Vertex] : (h.vertices().toArray() as Array<Vertex>))
+                    .map(v => this._fractionOnCurve(v.toPoint(), side))
+                    .filter(f => f !== null)
+                    .map(f => ({ f, beyond: (side === 'end') ? f - 1 : -f }))
+                    .filter(r => r.beyond > tolerance)
+                    .sort((a, b) => a.beyond - b.beyond);
+            return (past.length) ? { side, ...past[0] } : null;
+        }).filter(r => r !== null)
+          .sort((a, b) => a.beyond - b.beyond);
 
-        const extendedTestShape =  (!this.isCircular()) 
-                                ? this._extended(distance*TEST_EXTEND_NON_CIRCULAR_PERC_DISTANCE, direction)
-                                : this._maxCircularShape();
-    
-        const testIntersection = extendedTestShape._intersection(other);
-
-        if(!testIntersection)
-        { 
-            console.warn(`Edge::extendTo: Can't extend to Shape because they never intersect!`)
-            return this; 
-        }
-        
-        const testIntVertex = (testIntersection.type === 'Vertex') 
-                                ? (testIntersection as Vertex)
-                                : testIntersection.vertices()
-                                    .sort((v1,v2) => v1.distance(extendAtVertex) - v2.distance(extendAtVertex)).first() as Vertex // pick Vertex closest (if multiple)
-
-        // NOTE: using BRepBuilderAPI_MakeEdge_26 with Points is not robust, use with params instead
-        const paramStart = this.getParamAt(extendFromVertex);
-        const paramEnd = this.getParamAt(testIntVertex)
-
-        if(paramStart === paramEnd)
+        if (reaches.length === 0)
         {
-            console.error(`Edge::extendTo(): Extended Vertex is same as starting Vertex. This should not happen! Check any complex Edge! Returned original`);
+            console.warn(`Edge::extendTo: Can't extend to Shape: no end meets it when continued. Returned original`);
             return this;
         }
 
-        const ocEdgeCreator = new this._oc.BRepBuilderAPI_MakeEdge_25(
-                this._toOcCurveHandle(), paramStart, paramEnd);
-
-        this._fromOcEdge(ocEdgeCreator.Edge())
-        ocEdgeCreator.delete(); // OC destructor
-
-        // And again like in extend check if Edge still has the position  
-        const extendFromVertexAfter = this[extendFrom]();
-        if(!extendFromVertex.equals(extendFromVertexAfter))
-        {
-            this.move(extendFromVertex.toVector().subtracted(extendFromVertexAfter));
-        }
+        const { side, f } = reaches[0];
+        this._fromKEdge((side === 'end') ? this._kShape.trimmed(0, f) : this._kShape.trimmed(f, 1));
         return this;
+    }
+
+    /** Split this Edge by other lines (Edges, Wires) at the points where they cross it. The
+     *  kernel's split does not cut an Edge with an Edge, so the pieces are trimmed from this
+     *  Edge between those points. Other cutters (Faces, Solids) go to the kernel. */
+    override _splitted(others:AnyShapeOrCollection, excludeOverlapping?:boolean):AnyShapeOrCollection
+    {
+        const cutters = new ShapeCollection(others).toArray();
+        const allLinear = cutters.length > 0 && cutters.every(c => ['Edge','Wire'].includes(c.type));
+        if (!allLinear || this._kShape.closed()){ return super._splitted(others, excludeOverlapping); }
+
+        const fractions = cutters
+                .flatMap(c => (this._intersections(c)?.toArray?.() ?? []) as Array<AnyShape>)
+                .filter(s => s?.type === 'Vertex')
+                .map(v => this._kShape.closestOnEdge((v as Vertex).toPoint().toArray())[0] as number)
+                .filter(f => f > 1e-9 && f < 1 - 1e-9)
+                .sort((a, b) => a - b)
+                .filter((f, i, all) => i === 0 || (f - all[i-1]) * this._kShape.length() > this._k.SHAPE_TOLERANCE);
+
+        if (fractions.length === 0){ return super._splitted(others, excludeOverlapping); }
+
+        const bounds = [0, ...fractions, 1];
+        const pieces = bounds.slice(1).map((to, i) => new Edge()._fromKEdge(this._kShape.trimmed(bounds[i], to)));
+        return new ShapeCollection(pieces).checkSingle();
+    }
+
+    /** The fraction of this Edge's length at which a Point is on its curve, where the curve of a
+     *  Line or Arc continues past its ends: below 0 before the start, above 1 after the end.
+     *  @param direction for an Arc: the end the curve is followed past to get to the Point
+     */
+    _fractionOnCurve(point:Point, direction:LinearShapeTail='end'):number|null
+    {
+        const edgeType = this.edgeType();
+        const p = new Vector(point.x, point.y, point.z);
+        const start = new Vector(Array.from(this._kShape.start()) as PointLike);
+
+        if (edgeType === 'Line')
+        {
+            const along = new Vector(Array.from(this._kShape.end()) as PointLike).subtracted(start);
+            return p.subtracted(start).dot(along) / along.dot(along);
+        }
+
+        if (edgeType === 'Arc')
+        {
+            const [cx, cy, cz, nx, ny, nz, radius] = Array.from(this._kShape.circle());
+            const [, , , tx, ty, tz] = Array.from(this._kShape.curveAt(0));
+            const center = new Vector(cx, cy, cz);
+            const fromCenter = start.subtracted(center);
+            const tangent = new Vector(tx, ty, tz);
+            // the axis the arc turns around, counter clockwise from its start
+            const axis = (fromCenter.crossed(tangent).dot(new Vector(nx, ny, nz)) < 0) ? new Vector(-nx, -ny, -nz) : new Vector(nx, ny, nz);
+            const toPoint = p.subtracted(center);
+            const angle = (Math.atan2(fromCenter.crossed(toPoint).dot(axis), fromCenter.dot(toPoint)) + 2*Math.PI) % (2*Math.PI);
+            const sweep = this._kShape.length() / radius;
+            const onArc = angle <= sweep + 1e-9;
+
+            // not on the arc itself: after its end, or (going back a turn) before its start
+            return (onArc || direction === 'end') ? angle/sweep : (angle - 2*Math.PI)/sweep;
+        }
+
+        // other curves do not continue: the place on the Edge itself
+        return this.getParamAt(point);
     }
 
     @checkInput(['AnyShape', ['LinearShapeTail', null]], ['auto', 'auto'])
@@ -1000,12 +968,16 @@ export class Edge extends Shape
         return this._copy().extendTo(other,direction);
     }
 
+    /** The whole of a circular Edge: the full circle (or ellipse) */
     _maxCircularShape():Edge|null
     {
-        const paramMinMax = this.getParamMinMax()
-        return (this.isCircular())
-            ? new this._oc.BRepBuilderAPI_MakeEdge_25(this._toOcCurveHandle(), paramMinMax[0], paramMinMax[1])
-            : null;
+        if (!this.isCircular()){ return null; }
+
+        const [cx, cy, cz, nx, ny, nz, radius] = Array.from(this._kShape.circle());
+
+        return (radius === undefined)
+                    ? this._copy() as Edge // an ellipse is whole already
+                    : new Edge()._fromKEdge(this._k.makeCircle(radius, [cx, cy, cz], [nx, ny, nz], 0, 360));
     }
 
 
@@ -1028,19 +1000,17 @@ export class Edge extends Shape
         return w._toEdge();
     }
 
-    /** Get parameter (U) on Edge for given Point. If not on Edge will pick closest */ 
+    /** Get parameter on Edge for given Point: the fraction [0-1] of the Edge's length at which
+     *  the Point is (see paramStart). If not on Edge will pick closest */
     @checkInput('PointLike', 'Point')
     getParamAt(point:PointLike):number|null
     {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_geom_a_p_i___project_point_on_curve.html
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_shape_analysis___curve.html
         try {
-            const ocProjectPoint = new this._oc.GeomAPI_ProjectPointOnCurve_2( (point as Point)._toOcPoint(), this._toOcCurveHandle());
-            return ocProjectPoint.LowerDistanceParameter();
+            return this._kShape.closestOnEdge((point as Point).toArray())[0];
         }
         catch (e)
         {
-            console.error(`Edge::getParamAt(): Could not find param for Edge of type "${this.edgeType()}". This is probably a OpenCascade bug. Returned start parameter`);
+            console.error(`Edge::getParamAt(): Could not find param for Edge of type "${this.edgeType()}". Returned start parameter`);
             return this.paramStart();
         }
     }
@@ -1076,52 +1046,51 @@ export class Edge extends Shape
     /** All perpendicular feet from a Point onto this Edge, sorted by distance ascending */
     _perpendicularFeet(at:Point):Array<Point>
     {
-        // OC docs: https://dev.opencascade.org/doc/refman/html/class_geom_a_p_i___project_point_on_curve.html
-        let ocProjector = null;
-        try {
-            const [uMin,uMax] = this.getParamMinMax();
-            // NOTE: a Handle_Geom_Curve is the Edge's *basis* geometry, without the placement that
-            // the TopoDS Edge carries — so take the point into that local frame and bring the feet
-            // back out again. Point.project() skips this and patches moved circles up afterwards
-            const ocTrsf = this._ocShape.Location_1().Transformation();
-            const ocLocalPoint = at._toOcPoint().Transformed(ocTrsf.Inverted());
-            // NOTE: the _3 overload limits the projection to this Edge's own parameter range. The _2
-            // overload used by Point.project() reports feet on the whole basis curve, which for a
-            // trimmed Edge (an Arc) includes points that are not on the Edge at all
-            ocProjector = new this._oc.GeomAPI_ProjectPointOnCurve_3(ocLocalPoint, this._toOcCurveHandle(), uMin, uMax);
+        const FOOT_TOLERANCE = 1e-6;
 
-            return Array.from({ length: ocProjector.NbPoints() },
-                        (_,i) => new Point()._fromOcPoint(ocProjector.Point(i+1).Transformed(ocTrsf)).rounded() ) // OC indices are 1-based
+        try {
+            const onto = at.toArray();
+            const isFoot = (p:Array<number>, tangent:Array<number>) =>
+            {
+                const connector = new Vector(onto).subtracted(new Vector(p));
+                // a point that is on the Edge already is its own foot
+                return connector.length() < FOOT_TOLERANCE
+                        || Math.abs(connector.normalized().dot(new Vector(tangent))) < FOOT_TOLERANCE;
+            }
+
+            // feet along the Edge: [fraction, x, y, z] each
+            const feet = Array.from(this._kShape.perpendicularFeet(onto))
+                            .reduce( (rows, n, i) =>
+                            {
+                                if (i % 4 === 0){ rows.push([]) }
+                                rows[rows.length-1].push(n);
+                                return rows;
+                            }, [] as Array<Array<number>>)
+                            .map( row => row.slice(1));
+
+            // The ends of an open Edge count when the Edge is perpendicular right there
+            const ends = this._kShape.closed() ? [] :
+                            [0,1].map( f => Array.from(this._kShape.curveAt(f)))
+                                .filter( c => isFoot(c.slice(0,3), c.slice(3,6)))
+                                .map( c => c.slice(0,3));
+
+            return [...feet, ...ends]
+                    .filter( (p,i,all) => all.findIndex( o => Math.hypot(o[0]-p[0], o[1]-p[1], o[2]-p[2]) < FOOT_TOLERANCE) === i) // each once
+                    .map( p => new Point(p as PointLike).rounded())
                     .sort( (a,b) => a.distance(at) - b.distance(at)); // distance ascending
         }
         catch (e)
         {
-            console.error(`Edge::perpendicularPointTo(): Could not project onto Edge of type "${this.edgeType()}". This is probably a OpenCascade bug. Returned no points`);
+            console.error(`Edge::perpendicularPointTo(): Could not project onto Edge of type "${this.edgeType()}". Returned no points`);
             return [];
-        }
-        finally
-        {
-            ocProjector?.delete(); // clear OC instance
         }
     }
 
-    /** Bring a basis-curve parameter onto this Edge. Periodic curves (a Circle) hand back parameters
-     *  a whole turn away from the Edge's own range, so shift those back before clamping. */
+    /** Bring a parameter onto this Edge: into the range [0,1] of the fraction of its length */
     _clampParam(param:number):number
     {
         const [uMin,uMax] = this.getParamMinMax();
-        const ocCurve = this._toOcCurve();
-        let u = param;
-
-        if(ocCurve.IsPeriodic())
-        {
-            const period = ocCurve.Period();
-            u = uMin + (((u - uMin) % period) + period) % period;
-            // a parameter just past the end of an Arc is closer to its end than to its start
-            if(u > uMax && (u - uMax) > (uMin + period - u)){ u -= period; }
-        }
-
-        return Math.min(Math.max(u, uMin), uMax);
+        return Math.min(Math.max(param, uMin), uMax);
     }
 
     /** Generate a Collection of a given number of Vertices equally spaced over this Edge including the start and end of the Edge */
@@ -1150,7 +1119,6 @@ export class Edge extends Shape
     segmentize(angle?:number, size?:number):LinearShape // Wire
     {
         const MINIMUM_POINTS = 2;
-        const MIN_LENGTH = 1;
 
         if (this.edgeType() == 'Line')
         {
@@ -1158,18 +1126,14 @@ export class Edge extends Shape
             return this;
         }
 
-        let ocLocation = new this._oc.TopLoc_Location_1(); // see OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_top_loc___location.html
-        let adaptorCurve = this._toOcCurve();
-        let angularDeflection = toRad(angle);
-        let tangDef = new this._oc.GCPnts_TangentialDeflection_2(adaptorCurve, angularDeflection, size, MINIMUM_POINTS,  this._oc.SHAPE_TOLERANCE, MIN_LENGTH ); // see OC docs: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_g_c_pnts___tangential_deflection.html
+        // Points within `size` of the curve, and enough of them to turn at most `angle` from one segment to the next
+        const byDeflection = this._polylinePoints(size);
+        const numByAngle = Math.ceil(this._turnedAngle() / toRad(angle));
+        const points = (numByAngle > byDeflection.length - 1)
+                            ? triples(this._kShape.pointsAlong(Math.max(numByAngle, MINIMUM_POINTS - 1)))
+                            : byDeflection;
 
-        let vertices = [];
-
-        for(let j = 0; j < tangDef.NbPoints(); j++) 
-        {
-            let ocPoint = tangDef.Value(j+1).Transformed(ocLocation.Transformation()); // world coords
-            vertices.push( new Vertex()._fromOcPoint(ocPoint));
-        }
+        const vertices = points.map( p => new Vertex(p as PointLike));
 
         if (vertices.length == 0)
         {
@@ -1181,32 +1145,63 @@ export class Edge extends Shape
         }
     }
 
-    /** Get distributed points on Edge according to QuasiUniformDeflection method  
-     *  See: https://dev.opencascade.org/doc/refman/html/class_g_c_pnts___quasi_uniform_deflection.html#details
+    /** How far (in radians) the direction of this Edge turns from its start to its end */
+    _turnedAngle():number
+    {
+        const SAMPLES = 64;
+        const tangents = Array.from({ length: SAMPLES + 1 }, (_,i) => Array.from(this._kShape.tangentAt(i/SAMPLES)));
+
+        return tangents.slice(1).reduce( (sum, t, i) =>
+        {
+            const prev = tangents[i];
+            const cos = Math.min(Math.max(t[0]*prev[0] + t[1]*prev[1] + t[2]*prev[2], -1), 1);
+            return sum + Math.acos(cos);
+        }, 0);
+    }
+
+    /** Points along this Edge so that the straight segments between them stay within the
+     *  given distance (deflection) of the curve */
+    _polylinePoints(deflection:number):Array<[number,number,number]>
+    {
+        const MAX_SEGMENTS = 4096;
+        const START_SEGMENTS = 16;
+
+        // Lines, circles and arcs: the kernel keeps to the deflection itself
+        if (this._kShape.geomType() !== 'BSPLINE')
+        {
+            return triples(this._kShape.polyline(deflection));
+        }
+
+        // Other curves: points evenly along the length, twice as many until the points halfway
+        // between are within the deflection of the segments
+        const refine = (segments:number):Array<[number,number,number]> =>
+        {
+            const fine = triples(this._kShape.pointsAlong(segments * 2));
+            const deviation = fine.reduce( (max, p, i) =>
+            {
+                if (i % 2 === 0){ return max; }
+                const a = fine[i-1], b = fine[i+1];
+                return Math.max(max, Math.hypot((a[0]+b[0])/2 - p[0], (a[1]+b[1])/2 - p[1], (a[2]+b[2])/2 - p[2]));
+            }, 0);
+
+            return (deviation <= deflection || segments * 2 >= MAX_SEGMENTS)
+                        ? ((deviation <= deflection) ? fine.filter( (p,i) => i % 2 === 0) : fine)
+                        : refine(segments * 2);
+        }
+
+        return refine(START_SEGMENTS);
+    }
+
+    /** Get distributed points on Edge: the segments between them stay within a deflection of the curve.
+     *  NOTE: the deflection is the given number of degrees in radians, taken as a distance in model units
      *  Used in toSVG()
     */
     _segmentizeToPoints(angularDeflection:number=10, force2D:boolean=true):Array<Point>
     {
         const deflection = toRad(angularDeflection);
 
-        const curve = this._toOcCurve();
-        const [start,end] = this.getParamMinMax();
-
-        const ocPointGenerator = new this._oc.GCPnts_QuasiUniformDeflection_4(curve, deflection, start,end, this._oc.GeomAbs_Shape.GeomAbs_C1);
-        const points = [] as Array<Point>
-
-        if(ocPointGenerator.IsDone())
-        {
-            for(let p = 0; p < ocPointGenerator.NbPoints(); p++)
-            {
-                const ocPoint = ocPointGenerator.Value(p+1); // NOTE: index start = 1
-                const newPoint = new Point()._fromOcPoint(ocPoint);
-                if(force2D){ newPoint.setZ(0) }
-                points.push(newPoint);
-            }
-        }
-        
-        return points;
+        return this._polylinePoints(deflection)
+                    .map( p => new Point(p[0], p[1], (force2D) ? 0 : p[2]));
     }
 
     //// CONTEXT PREDICATES ////
@@ -1215,55 +1210,77 @@ export class Edge extends Shape
     @checkInput('Edge', 'Edge')
     _intersectionsWithEdge(other:Edge):Vertex|Edge|ShapeCollection
     {
-        // if edges are the same instance return itself (OC returns null)
+        // if edges are the same instance return itself
         if(this.same(other))
         {
             return this;
         }
 
-        // see OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_int_tools___edge_edge.html#a60cf5b162b732d577b38c2890387a4ba
-        const ocIntTool = new this._oc.IntTools_EdgeEdge_2(this._ocShape, other._ocShape);
-        ocIntTool.Perform();
-        if(!ocIntTool.IsDone())
+        // Parts the Edges run along each other (collinear Lines, Arcs of one circle) first
+        const overlaps = this._overlapsWithEdge(other);
+        const onOverlap = (p:[number,number,number]) => overlaps.some( o =>
+        {
+            const closest = o._kShape.closestOnEdge(p);
+            return Math.hypot(closest[1]-p[0], closest[2]-p[1], closest[3]-p[2]) < this._k.SHAPE_TOLERANCE;
+        });
+
+        // then the points where they cross or touch
+        const vertices = triples(this._kShape.edgeIntersections(other._kShape, this._k.SHAPE_TOLERANCE))
+                            .filter( p => !onOverlap(p))
+                            .filter( (p,i,all) => all.findIndex( o => Math.hypot(o[0]-p[0], o[1]-p[1], o[2]-p[2]) < this._k.SHAPE_TOLERANCE) === i) // each once
+                            .map( p => new Point(p as PointLike).rounded()._toVertex());
+
+        const intersectingShapes = new ShapeCollection();
+        [...overlaps, ...vertices].forEach( s => intersectingShapes.push(s));
+
+        if (intersectingShapes.length === 0)
         {
             console.warn(`Edge::_intersectionWithEdge: No intersection between the two Edges!`);
-            return null;
         }
-        else 
+
+        return intersectingShapes.collapse() as any; // avoid TS errors here: collapse can return all kind of Shapes but here only Edge,Vertex or ShapeCollection
+    }
+
+    /** The parts of this Edge that run along another Edge, as Edges */
+    _overlapsWithEdge(other:Edge):Array<Edge>
+    {
+        const tolerance = this._k.SHAPE_TOLERANCE;
+
+        // only curves of the same kind can run along each other
+        if (this._kShape.geomType() !== other._kShape.geomType()){ return []; }
+
+        // the fraction on an Edge of a point, if the point is on it
+        const fractionOn = (edge:Edge, p:ArrayLike<number>):number|null =>
         {
-            let ocShapeSequence = ocIntTool.CommonParts();
-            let intersectingShapes = new ShapeCollection();
-
-            for ( let i = 1; i <= ocShapeSequence.Size(); i++)
-            {
-                let curOcCommonPrt = ocShapeSequence.Value(i); // CommonPrt: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_int_tools___common_prt.html#a93c689d62c52c4f09288c68de13e1ce0
-                
-                if (curOcCommonPrt)
-                {
-                    let intersectionType = this._shapeTypeEnumLookup(curOcCommonPrt.Type());
-
-                    // parameters of intersection on Edge 1
-                    let paramStart = curOcCommonPrt.Range1_1().First();
-                    let paramEnd = curOcCommonPrt.Range1_1().Last();
-
-                    let p1 = this.pointAtParam(paramStart); // get intersection point from parameter
-                    let p2 = this.pointAtParam(paramEnd);
-
-                    let intersection = (intersectionType == 'Vertex') ? p1._toVertex() : new Edge(p1,p2);
-                    intersectingShapes.push(intersection);
-                }
-            }
-
-            ocIntTool?.delete(); // clear OC instance
-            return intersectingShapes.collapse() as any; // avoid TS errors here: collapse can return all kind of Shapes but here only Edge,Vertex or ShapeCollection
+            const closest = edge._kShape.closestOnEdge(Array.from(p));
+            return (Math.hypot(closest[1]-p[0], closest[2]-p[1], closest[3]-p[2]) < tolerance) ? closest[0] : null;
         }
-    }   
+
+        // Where an overlap can start or end: the ends of each Edge that are on the other one
+        const ownEnds = [0,1].filter( f => fractionOn(other, this._kShape.pointAt(f)) !== null);
+        const otherEnds = [other._kShape.start(), other._kShape.end()]
+                                .map( p => fractionOn(this, p))
+                                .filter( f => f !== null)
+                                // the seam of a closed Edge is both its start and its end
+                                .flatMap( f => (this._kShape.closed() && (f < 1e-9 || f > 1 - 1e-9)) ? [0,1] : [f]);
+
+        const fractions = [...ownEnds, ...otherEnds]
+                                .sort( (a,b) => a - b)
+                                .filter( (f,i,all) => i === 0 || f - all[i-1] > 1e-9);
+
+        // Between two such places the Edges overlap when the point halfway is on the other too
+        return fractions.slice(1)
+                    .map( (f,i) => [fractions[i], f])
+                    .filter( ([from,to]) => (to - from) * this._kShape.length() > tolerance
+                                            && fractionOn(other, this._kShape.pointAt((from + to)/2)) !== null)
+                    .map( ([from,to]) => new Edge()._fromKEdge(this._kShape.trimmed(from, to)));
+    }
 
     /** Test if an Edge shares a Vertex with another */
     @checkInput('Edge', 'Edge')
     connected(other:Edge)
     {
-        // NOTE: this uses tolerance via Vector.equals() - and gp_Vec3.Equals()
+        // NOTE: this uses tolerance via Vector.equals()
         return ( 
                 this.start().equals(other.start())
                 || this.end().equals(other.start()) 
@@ -1324,8 +1341,12 @@ export class Edge extends Shape
             .dimensionLine().fromShape(this, options) as IDimensionLine|Array<IDimensionLine>;
 
         // A CLOSED Edge (circle, ellipse) cannot be one dimension line: fromShape() hands back
-        // the several lines that describe it instead. Link them all to the parent Shape.
-        (Array.isArray(dimLines) ? dimLines : [dimLines]).forEach(d => (d as any)?.link(this._parent));
+        // the several lines that describe it instead. Link them all to the parent Shape; an Edge
+        // on its own has none, and fromShape() already linked its lines to the Edge itself.
+        if (this._parent)
+        {
+            (Array.isArray(dimLines) ? dimLines : [dimLines]).forEach(d => (d as any)?.link(this._parent));
+        }
 
         return dimLines
     }
@@ -1365,10 +1386,6 @@ export class Edge extends Shape
     */
     toSVG():string
     {
-        /* OC docs: 
-            - GCPnts_QuasiUniformDeflection: https://dev.opencascade.org/doc/refman/html/class_g_c_pnts___quasi_uniform_deflection.html
-        */
-        
         let svgPathD = '' // d attribute of SVG Path
         const segmPoints = this._segmentizeToPoints(EDGE_DEFAULT_SEGMENTS_ANGLE_SVG);
 
@@ -1541,20 +1558,11 @@ export class Edge extends Shape
     
     //// UTILS ////
 
-    /** Getting U min and max of Curve 
-     *  IMPORTANT: For Line Curves the parameters are the same as the length
-     *  For Arc Curves and Circles the U is the angle ( in radians ) - Half a circle: U = [0, PI] - Circle [0,PI*2]
-     */
+    /** The parameter range of this Edge: the fraction of its length, so always [0,1] (see paramStart) */
     getParamMinMax():Array<number>
     {
-        let umin = this._toOcCurve().FirstParameter();
-        let umax = this._toOcCurve().LastParameter();
-
-        return [umin,umax];
+        return [this.paramStart(), this.paramEnd()];
     }
-
-    
-
 
     //// MESH-KERNEL API PARITY ////
 
@@ -1580,10 +1588,11 @@ export class Edge extends Shape
     }
 
     /** Join another linear Shape onto this Edge, forming a Wire. Mesh-kernel name. */
+    @flatSceneUpdate
     @checkInput('LinearShape', 'auto')
     connect(other:LinearShape):IWire
     {
-        const joined = new Wire().fromEdges(new ShapeCollection([this, ...(other as any).edges().toArray()]));
+        const joined = Wire._connected(this as any, other);
         this.replaceShape(joined);
         return joined as IWire;
     }

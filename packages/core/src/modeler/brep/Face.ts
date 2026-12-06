@@ -31,9 +31,10 @@ import { Vector, Point, Shape, Vertex, Edge, Wire, Shell, Solid,
         ShapeCollection, VertexCollection } from '.'
 import type { DimensionLine } from '../../annotator/AnnotatorDimensionLine'
 
-import { targetOcForGarbageCollection, removeOcTargetForGarbageCollection } from '.';
-
 import { flattenEntities, toRad, roundToTolerance } from '.' // utils
+
+import { trsfIdentity, triples } from './kernel'
+import type { KShape } from './kernel'
 
 // this can disable TS errors when subclasses are not initialized yet
 type IShell = Shell
@@ -43,18 +44,45 @@ type ISolid = Solid
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
 // run at class-definition time, before it has finished initialising.
 import { sceneAdd, sceneCarry } from '@archiyou/meshup'
-import { checkInput, protectOC } from './decorators'
+import { checkInput, protectKernel, flatSceneUpdate } from './decorators'
 import { hostAnnotator } from './host'
 
+type Vec3 = Array<number>
+
+// Plain vector maths on [x,y,z] arrays
+const vSub = (a:ArrayLike<number>, b:ArrayLike<number>):Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vAdd = (a:ArrayLike<number>, b:ArrayLike<number>):Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vDot = (a:ArrayLike<number>, b:ArrayLike<number>):number => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const vCross = (a:ArrayLike<number>, b:ArrayLike<number>):Vec3 => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const vLength = (a:ArrayLike<number>):number => Math.hypot(a[0], a[1], a[2]);
+const vScaled = (a:ArrayLike<number>, f:number):Vec3 => [a[0]*f, a[1]*f, a[2]*f];
+const vUnit = (a:ArrayLike<number>):Vec3 => vScaled(a, 1 / (vLength(a) || 1));
+
+/** The x and y axes of the plane with a given (unit) normal: the world x and y axes turned by
+ *  the smallest rotation that takes +z to the normal, as the mesh kernel's plane() turns its
+ *  rectangle (meshup Vector.rotationBetween). A normal straight down turns half a turn about y.
+ *  The rotation is R = I + [w]× + [w]×²/(1 + c), with w = z × n and c = z · n. */
+function planeAxes(n:Vec3):[Vec3, Vec3]
+{
+    const c = n[2];
+    if (c > 1 - 1e-12) return [[1, 0, 0], [0, 1, 0]];
+    if (c < -1 + 1e-12) return [[-1, 0, 0], [0, 1, 0]];
+    const f = 1 / (1 + c);
+    return [
+        [1 - n[0]*n[0]*f, -n[0]*n[1]*f, -n[0]],
+        [-n[0]*n[1]*f, 1 - n[1]*n[1]*f, -n[1]],
+    ];
+}
+
 export class Face extends Shape
-{   
-    
-    /* 
+{
+
+    /*
         Inherited from Obj:
-            + _oc
-        Inherited from Shape:
-            + _ocShape
-            + _ocId
+            + _k
+Inherited from Shape:
+            + _kShape
+            + _kId
     */
 
     constructor(entities?:any, ...args:Array<any>)
@@ -88,7 +116,7 @@ export class Face extends Shape
 
         if (isAnyShape(o) && o.type == 'Face')
         {
-            this._fromOcFace( (o as unknown as Face).copy()._ocShape);
+            this._fromKFace( (o as unknown as Face).copy()._kShape);
         }
         else if(isAnyShape(o) && o.type == 'Wire')
         {
@@ -118,31 +146,21 @@ export class Face extends Shape
     @checkInput('Wire', 'Wire')
     fromWire(wire: Wire):Face|Shell
     {   
-        /*
-         - BREPBuilderAPI_MakeFace: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_builder_a_p_i___make_face.html#a8a9938b47aeace1c59ee3af7fea43919
-         - Non planar with BRepFill_Filling: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_fill___filling.html
-         - more info: https://dev.opencascade.org/content/create-face-non-planar-wire-using-ocgcmakearcofcircle-and-straight-lines
-        */
-        wire.close(); 
+        wire.close();
 
         if (wire.planar())
         {
-            let faceBuilder = new this._oc.BRepBuilderAPI_MakeFace_15(wire._ocShape, false); // OnlyPlane = Standard_False 
-            
-            faceBuilder.Build(new this._oc.Message_ProgressRange_1());
-
-            if (!faceBuilder.IsDone())
+            try
             {
-                throw new Error(`Face::fromWire: Cannot build Face: "${faceBuilder.Error().constructor.name}". Check if the Wire describes a space!`);
+                this._fromKFace(this._k.makeFace(wire._kShape, []));
             }
-            else 
+            catch(e)
             {
-                let face = faceBuilder.Face();
-                this._fromOcFace(face);
-                return this;
+                throw new Error(`Face::fromWire: Cannot build Face: "${e?.message ?? e}". Check if the Wire describes a space!`);
             }
+            return this;
         }
-        else 
+        else
         {
             let wireEdges = wire.edges();
             if (wireEdges.length > 4)
@@ -152,10 +170,8 @@ export class Face extends Shape
             else {
                 // use Shell.fromEdges to make non-planar Face
                 const newShape = new Shell().fromEdges(wireEdges).checkDowngrade();
-                removeOcTargetForGarbageCollection(newShape._ocShape); // Avoid any sharing of OC instances
-                this._fromOcFace(newShape._ocShape);
-                
-                
+                this._fromKFace(newShape._kShape);
+
                 if(newShape.type != 'Face')
                 {
                     // !!!! This results in a Face class with a Shell Shape inside it !!!!
@@ -164,7 +180,7 @@ export class Face extends Shape
 
                 return this;
             }
-            
+
         }
     }
 
@@ -199,22 +215,19 @@ export class Face extends Shape
         return this.fromWire(wire) as Face;
     }
 
-    /** Create a Face from a OC Face instance */
-    _fromOcFace(ocFace:any, round:boolean=true):Face
+    /** Take a kernel Face as this Face
+     *  @param round - kept for callers; the kernel's shapes need no rounding pass */
+    _fromKFace(kFace:KShape, round:boolean=true):Face
     {
-        if(ocFace && (ocFace instanceof this._oc.TopoDS_Face || ocFace instanceof this._oc.TopoDS_Shape) && !ocFace.IsNull())
+        if(!kFace)
         {
-            this._ocShape = ocFace;
-            this._ocId = this._hashcode();
-            if (round){ this.round(); } // round to tolerance
-
-            targetOcForGarbageCollection(this, this._ocShape);
-
-            return this;
+            throw new Error(`Face::_fromKFace: Could not make a valid Face. Check if the kernel Shape is not null!`)
         }
-        else {
-            throw new Error(`Face::_fromOcFace: Could not make a valid Face. Check if not null, is the right OC Shape and is not null!`)
-        }
+        this._clearKShape();
+        this._kShape = kFace;
+        this._kId = this._hashcode();
+
+        return this;
     }
 
     //// CURSOR ////
@@ -231,24 +244,20 @@ export class Face extends Shape
     @checkInput([ [Number,FACE_PLANE_WIDTH], [Number, FACE_PLANE_DEPTH],  ['PointLike',FACE_PLANE_POSITION], ['PointLike',FACE_PLANE_NORMAL]],[Number, Number, 'Point', 'Vector'])
     makePlane(width?:number, depth?:number, position?:PointLike, normal?:PointLike):Face
     {
-        /**
-         *  OC docs:
-         *      - https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep_builder_a_p_i___make_face.html
-         * 
-         *      NOTE: When we use normals to rotate the plane the width and depth can be turned around. See also planeBetween.
-         */
-        position = position as Point; // auto converted
-        normal = normal as Vector; 
+        // NOTE: When we use normals to rotate the plane the width and depth can be turned around. See also planeBetween.
+        const origin = (position as Point).toArray(); // auto converted
+        const n = vUnit((normal as Vector).toArray());
+        const [xDir, yDir] = planeAxes(n);
+        const corner = (u:number, v:number) => vAdd(origin, vAdd(vScaled(xDir, u), vScaled(yDir, v)));
+        const w = width * 0.5;
+        const d = depth * 0.5;
 
-        const ocPlane = new this._oc.gp_Pln_3(position._toOcPoint(), normal._toOcDir());
-        const ocFace = new this._oc.BRepBuilderAPI_MakeFace_9(
-            ocPlane, -width * 0.5, width * 0.5, -depth * 0.5, depth * 0.5
-        ).Face();
-
-        this._fromOcFace(ocFace);
+        // the rectangle runs counter-clockwise seen against the normal: the Face faces along it
+        const kWire = this._k.makePolygon([...corner(-w, -d), ...corner(w, -d), ...corner(w, d), ...corner(-w, d)], true);
+        this._fromKFace(this._k.makeFace(kWire, []));
 
         return this;
-        
+
         // TODO: test for zero width/depth
     }
 
@@ -342,58 +351,37 @@ export class Face extends Shape
     makeCircle(radius?:number, center?:PointLike ):Face
     {
         const circleFace = new Face().fromWire(new Edge().makeCircle(radius, center)._toWire());
-        removeOcTargetForGarbageCollection(circleFace._ocShape); // Avoid sharing OC instances
-        this._fromOcFace(circleFace._ocShape);
+        this._fromKFace(circleFace._kShape);
 
         return this;
     }
 
-    /** 
-     *  docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_offset_a_p_i___make_filling.html#a50e5b1deb08a18908eb8c8dde15dcefd
-     *  NOTE: Taken from code by Roger Maitland for CadQuery: https://github.com/CadQuery/cadquery/issues/562 */
+    /** Make a Face that fills a closed chain of Edges that need not lie in one plane:
+     *  a planar chain gives a planar Face, three or four Edges a smooth patch between them.
+     *  NOTE: a non-planar boundary of more than four Edges is not supported */
     @checkInput(['AnyShapeOrCollection', ['PointLikeSequence', null], ['AnyShapeOrCollection',null]], ['ShapeCollection', 'auto', 'ShapeCollection'])
     makeNonPlanar(wireOrEdges:AnyShapeOrCollection, surfacePoints?:PointLikeSequence, holes?:AnyShapeOrCollection):this|AnyShapeOrCollection
     {
-        const ocMakeFilling = new this._oc.BRepOffsetAPI_MakeFilling(3,15,2,false, 0.0001, 0.0001, 0.01, 0.1, 8, 9)
         const allEdges = new ShapeCollection();
         (wireOrEdges as ShapeCollection).forEach(s => { if(['Wire','Edge'].includes(s.type)){ allEdges.add(s.edges()) }}); // wireOrEdges auto converted to ShapeCollection
-        allEdges.forEach(e => ocMakeFilling.Add_1(e._ocShape, this._oc.GeomAbs_Shape.GeomAbs_C0, true)) // Add to MakeFilling - NOTE: this changes depending on OC version
-        ocMakeFilling.Build(new this._oc.Message_ProgressRange_1());
-        if(ocMakeFilling.IsDone())
+
+        const kWire = this._k.makeWire(allEdges.toArray().map(e => e._kShape));
+        if (allEdges.length > 4 && kWire.plane().length === 0)
         {
-            const newShapeOrCollection = new Shape()._fromOcShape(ocMakeFilling.Shape())
-            if(Shape.isShape(newShapeOrCollection) && newShapeOrCollection.type === 'Face')
-            {
-                removeOcTargetForGarbageCollection((newShapeOrCollection as Shape)._ocShape); // Avoid sharing OC instances
-                this._fromOcFace((newShapeOrCollection as Shape)._ocShape);
-                return this;
-            }
-            else {
-                console.warn(`Face::makeNonPlanar: Result not a Face. Returned new Shape or ShapeCOllection, but did not update original Face`)
-                return newShapeOrCollection
-            }
+            throw new Error(`Face::makeNonPlanar: Cannot fill a non-planar boundary of more than 4 Edges. Got ${allEdges.length}. Split the boundary into patches of 3 or 4 Edges!`);
         }
-        ocMakeFilling.delete();
+
+        const newShapeOrCollection = new Shape()._fromKShape(this._k.makeFilledFace(kWire));
+        if(Shape.isShape(newShapeOrCollection) && (newShapeOrCollection as Shape).type === 'Face')
+        {
+            this._fromKFace((newShapeOrCollection as Shape)._kShape);
+            return this;
+        }
+        else {
+            console.warn(`Face::makeNonPlanar: Result not a Face. Returned new Shape or ShapeCOllection, but did not update original Face`)
+            return newShapeOrCollection
+        }
         // TODO: implement holes and surface points
-    }
-    
-    _setToOc()
-    {
-        // we only direct OC creation methods
-    }
-
-    _toOcSurface():any
-    {
-        // NOTE: returns handle
-        let ocFace = this._makeSpecificOcShape(this._ocShape, 'Face');
-        return new this._oc.BRep_Tool.prototype.constructor.Surface_2(ocFace);
-    }
-
-    _ocGeom():any 
-    {
-        /** This returns the most specified subclass of Shape */
-        let s = this._makeSpecificOcShape(this._ocShape, 'Face');
-        return s;
     }
 
     /** Create Wire of Face without adding to scene */
@@ -414,9 +402,9 @@ export class Face extends Shape
         return new Shell().fromFaces([this], true) as Shell;
     }
 
-    _toShellWhenOcShell():Face|Shell
+    _toShellWhenKShell():Face|Shell
     {
-        return (this.type === 'Shell') ? new Shell()._fromOcShell(this._ocShape) : this;
+        return (this.type === 'Shell') ? new Shell()._fromKShell(this._kShape) : this;
     }
 
     //// CALCULATED PROPERTIES ////
@@ -437,7 +425,7 @@ export class Face extends Shape
 
     is2DXY(): boolean 
     {
-        return this.vertices().every(v => (v as Vertex).z <= this._oc.SHAPE_TOLERANCE)
+        return this.vertices().every(v => (v as Vertex).z <= this._k.SHAPE_TOLERANCE)
     }
 
     /** Alias for isPlanar */
@@ -454,44 +442,67 @@ export class Face extends Shape
 
     outerWire():Wire
     {
-        const OcBRepTools = this._oc.BRepTools.prototype.constructor;
-        const w = new Wire()._fromOcWire(OcBRepTools.OuterWire(this._ocShape));
-        return w;
+        return new Wire()._fromKWire(this._kShape.outerWire());
     }
 
     innerWires():ShapeCollection
     {
-        const outerWire = this.outerWire();
-        const innerWires = new ShapeCollection(this.wires().filter(w => !w.same(outerWire))); // filter can return single Shape
-        return innerWires;
+        return new ShapeCollection(this._kShape.innerWires().map(kWire => new Wire()._fromKWire(kWire)));
+    }
+
+    //// THE MESH KERNEL'S NAMES (meshup Polygon) ////
+
+    /** The length of the outer boundary */
+    perimeter():number
+    {
+        return this.outerWire().length();
+    }
+
+    /** How many holes the Face has */
+    holeCount():number
+    {
+        return this._kShape.innerWires().length;
+    }
+
+    /** Whether the Face has holes */
+    hasHoles():boolean
+    {
+        return this.holeCount() > 0;
+    }
+
+    /** The outer boundary as a closed Wire (meshup Polygon.toCurve()) */
+    toCurve():Wire
+    {
+        return this.outerWire();
+    }
+
+    /** Turn the Face to face the other way: the mesh kernel's name for reverse() */
+    flip():this
+    {
+        this.reverse();
+        return this;
     }
 
      /** Get min U, max U, min V and max V parameters of current Face */
     uvBounds()
     {
-        /* 
-            OC docs: 
-            - BRepTools: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_tools.html
-            - Bnd_Box2d: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_bnd___box2d.html
-
-            See solution for references to javascript variables: https://github.com/donalffons/opencascade.js/blob/master/doc/README.md#references-to-built-in-data-types
-        */
-
-        const umin= { current: 0 };
-        const umax = { current: 0 };
-        const vmin = { current: 0 };
-        const vmax = { current: 0 };
-
-        const ocFace = this._makeSpecificOcShape(this._ocShape, 'Face');        
-        this._oc.BRepTools.UVBounds_1(ocFace, umin,umax, vmin, vmax); // Although it does not crash these values still don't get updated!
-
-        return [umin.current,umax.current, vmin.current, vmax.current];
+        return Array.from(this._kShape.uvBounds());
     }
 
-    /** Reverse Face */
+    /** Reverse Face: it then faces the other way */
     reverse():Face
     {
-        this._ocShape.Reverse();
+        if (this._kShape.plane().length > 0)
+        {
+            // a planar Face faces the way its outer Wire turns: build it on the Wire run backwards
+            const kFace = this._k.makeFace(this._kShape.outerWire().reversed(), this._kShape.innerWires());
+            this._fromKFace(kFace);
+        }
+        else
+        {
+            // the same surface and boundary with the normal turned around
+this._fromKFace(this._kShape.reversed());
+        }
         return this;
     }
 
@@ -516,9 +527,7 @@ export class Face extends Shape
      *  surface's uv range) on any face that is not a parallelogram. */
     _areaCentroid():Point
     {
-        const ocProps = new this._oc.GProp_GProps_1();
-        this._oc.BRepGProp.prototype.constructor.SurfaceProperties_1(this._ocShape, ocProps, false, false);
-        return new Point()._fromOcPoint(ocProps.CentreOfMass());
+        return new Point(Array.from(this._kShape.center()));
     }
 
     /** Get normal of Plane Face - use normalAt for curved surfaces */
@@ -529,8 +538,9 @@ export class Face extends Shape
             console.warn(`Face::normal: Face is not planar. Use normalAt to get normal at specific location! Returned normal at first Vertex`);
         }
 
-        let startVertex = this.vertices().first() as Vertex;
-        return this.normalAt(startVertex);
+        // a planar Face has one normal; a curved one answers at its first Vertex
+        const at = (this.isPlanar()) ? [] : (this.vertices().first() as Vertex).toArray();
+        return new Vector(Array.from(this._kShape.normalAt(at)));
     }
 
     /** Get the normal at a certain Point location on the Face */
@@ -539,29 +549,20 @@ export class Face extends Shape
     {
         const point = Point.fromPointLike(p); // auto converted by @checkInput
 
-        if(point == null || !this.intersects(point._toVertex()))
+        if(point == null || !this._hasPoint(point.toArray()))
         {
             console.warn(`Face::normalAt: Given point ${point} does not lie on this Face! Returned null`);
             return null;
         }
 
-        let uv = this.uvAt(point);
-        if (uv)
-        {
-            return this.normalAtUv(uv[0],uv[1]);
-        }
-        else {
-            console.error(`normalAt: Could not find UV coordinates. Check Point (${point}) and Face!`)
-            return null;
-        }
+        // the kernel answers at the point of the Face nearest the given one, pointing out of the material
+        return new Vector(Array.from(this._kShape.normalAt(point.toArray())));
     }
 
     /** Get normal at given uv coordinates */
     @checkInput([Number,Number],[Number,Number])
     normalAtUv(u:number, v:number):Vector
     {
-        // OC docs: GeomLProp_SLProps - https://dev.opencascade.org/doc/refman/html/class_geom_l_prop___s_l_props.html
-
         // check if uv parameters are within bounds
         if(!this._testUvToBounds(u,v))
         {
@@ -569,23 +570,13 @@ export class Face extends Shape
             return null;
         }
 
-        let ocSurface = this._toOcSurface();
-        let ocSurfaceProps = new this._oc.GeomLProp_SLProps_1(ocSurface, u, v, 2, 0.001);
-        if (ocSurfaceProps.IsNormalDefined())
+        try
         {
-            let normal = new Vector()._fromOcDir( ocSurfaceProps.Normal() );
-            // To be sure: check orientation - reversed Faces we are trying to avoid in creation methods
-
-            if(this._ocShape.Orientation_1() === this._oc.TopAbs_Orientation.TopAbs_REVERSED)
-            {
-                // console.warn(`Face::normalAtUv: Encoutered a reversed Face: flipped outputted normal!`)
-                return normal.reversed();
-            } 
-            else {
-                return normal;
-            }
+            // already pointing out of the material: no orientation to correct
+            return new Vector(Array.from(this._kShape.normalAt(this._kShape.pointAtUv(u, v))));
         }
-        else {
+        catch(e)
+        {
             console.error(`Face::normalAtUv: Could not get normal of this Face.`)
             return null;
         }
@@ -601,15 +592,9 @@ export class Face extends Shape
     /** Calculate the area of this Face */
     area():number
     {
-        const ocProps = new this._oc.GProp_GProps_1();
-        const BRepGProp = this._oc.BRepGProp.prototype.constructor;
-
-        BRepGProp.SurfaceProperties_1(this._ocShape, ocProps, false, false);
-        const area = roundToTolerance(ocProps.Mass());
-        ocProps?.delete(); // clear OC instance
-        return area;
+        return roundToTolerance(this._kShape.area());
     }
-    
+
 
     //// OPERATIONS ON FACE ////
 
@@ -642,13 +627,20 @@ export class Face extends Shape
     @checkInput([ [Number, FACE_EXTRUDE_AMOUNT], ['PointLike',null]], [Number, 'auto']) // don't check direction
     _extruded(amount?:number, direction?:PointLike):ISolid
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_prim_a_p_i___make_prism.html
-        let directionVec = (direction) ? new Vector(direction) : this.normal();
+        let directionVec= (direction) ? new Vector(direction) : this.normal();
         
         let extrudeVec = directionVec.normalized().scaled(amount);
 
-        let ocSolid = new this._oc.BRepPrimAPI_MakePrism_1(this._ocShape, extrudeVec._toOcVector(), true, true).Shape(); // make a copy 
-        let newSolid = new Solid()._fromOcSolid(ocSolid);
+        // A Face that is not planar gets its thickness along its own normals: the kernel
+        // sweeps planar Faces only
+        if (!this.isPlanar())
+        {
+            if (direction){ console.warn(`Face::_extruded: A Face that is not planar is thickened along its normals: direction is not used`); }
+            const kThick = (amount > 0) ? this._kShape.thickened(amount, 0, false) : this._kShape.thickened(0, -amount, false);
+            return new Solid()._fromKSolid(kThick);
+        }
+
+        let newSolid = new Solid()._fromKSolid(this._kFlatFace().extruded(extrudeVec.toArray()));
 
         return newSolid;
     }
@@ -664,8 +656,8 @@ export class Face extends Shape
             console.error(`Face::extrude: Failed. Kept original Face. Check given amount (${amount}) and direction (${direction})`);
             return null;
         }
-        
-        this.replaceShape(extrudedFace);
+
+        this.replaceShape(extrudedFace, false); // not hidden with its outline (see Shape.extrude())
         return extrudedFace;
     }
 
@@ -684,12 +676,7 @@ export class Face extends Shape
     @checkInput([[Number,FACE_OFFSET_AMOUNT],[String, FACE_OFFSET_TYPE],['PointLike',null]], ['auto', 'auto', 'Vector'])
     _offsetted(amount?:number, type?:string, onPlaneNormal?:PointLike):this
     {
-        /*
-            OC docs:
-                - https://dev.opencascade.org/doc/refman/html/class_b_rep_offset_a_p_i___make_offset.html
-        */                   
-
-        if (!this.isPlanar())
+if (!this.isPlanar())
         {
             console.warn(`Face::offsetted: Cannot offset non-planar Face! You can try to convert to Shell and offset.`);
             return this;
@@ -710,6 +697,7 @@ export class Face extends Shape
 
 
     /** Make the Face bigger (+amount) or smaller (-amount) */
+    @flatSceneUpdate
     @checkInput([[Number,FACE_OFFSET_AMOUNT],[String, FACE_OFFSET_TYPE],['PointLike',null]], ['auto', 'auto', 'Vector'])
     offset(amount?:number, type?:string, onPlaneNormal?:PointLike):this
     {
@@ -720,10 +708,7 @@ export class Face extends Shape
             console.warn(`Face::offset: Could not offset Face. Returned original!`);
        }
        else {
-            // IMPORTANT: We can't directly set _ocShape from offsetFace because 
-            // it will create a shared instance that might be deleted when offsetFace is garbage collected
-            removeOcTargetForGarbageCollection(offsetFace._ocShape); // Avoid sharing OC instances
-            this._ocShape = offsetFace._ocShape;
+            this._updateFromKShape(offsetFace._kShape);
        }
 
        return this;
@@ -805,11 +790,10 @@ export class Face extends Shape
     }
 
     /** Round corners of Wire with given radius, at given Vertex (same or equals) or VertexCollection or all if given none */
-    @protectOC('Size of fillet may not exceed length of neighboring Edges')
+    @protectKernel('Size of fillet may not exceed length of neighboring Edges')
     @checkInput([[Number,FACE_FILLET_RADIUS],['PointLikeOrAnyShapeOrCollectionOrSelectionString', null]],['auto','auto'])
     fillet(radius?:number, at?:PointLikeOrAnyShapeOrCollectionOrSelectionString )
     {
-        // OC docs: BRepFilletAPI_MakeFillet2d: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_fillet_a_p_i___make_fillet2d.html
         if(this.isEmpty() || !this.planar())
         {
             console.warn(`Face::fillet: Cannot fillet a empty or non-planar Face!`);
@@ -876,25 +860,81 @@ export class Face extends Shape
         let filletAtVertices = ((checkedVertices && checkedVertices.length > 0) ? checkedVertices : faceVertices) as VertexCollection;
         filletAtVertices = filletAtVertices.unique() as VertexCollection; // remove double vertices for more robustness
 
-        let ocMakeFillet = new this._oc.BRepFilletAPI_MakeFillet2d_2(this._ocShape);
-
-        filletAtVertices.forEach( v => 
+        const corners = this._cornerPoints(this._kShape, filletAtVertices.toArray().map(v => (v as Vertex).toArray()));
+        if (corners.length === 0)
         {
-            ocMakeFillet.AddFillet(v._ocShape, radius)
+            console.warn(`Face::fillet: No corners to fillet at the given Vertices!`);
+            return this;
+        }
+
+        try
+        {
+            const kFace = this._workedCorners(this._kFlatFace(), corners, Math.max(radius, 1), (prism, kEdges) => prism.filleted(radius, kEdges));
+            this._fromKFace(kFace);
+        }
+        catch(e)
+        {
+            throw new Error(`Face::fillet: Could not fillet Face with radius ${radius}: "${e?.message ?? e}". Size of fillet may not exceed length of neighboring Edges`);
+        }
+
+        return this;
+    }
+
+    /** The given points that are real corners of a kernel Face: where two of its Edges meet
+     *  (not the seam Vertex of a single closed Edge like a Circle) */
+    _cornerPoints(kFace:KShape, points:Array<Array<number>>):Array<Array<number>>
+    {
+        const tol = this._k.SHAPE_TOLERANCE;
+        const ends = kFace.subShapes('Edge').map(kEdge => [Array.from(kEdge.start()), Array.from(kEdge.end())]);
+        const near = (a:ArrayLike<number>, b:ArrayLike<number>) => vLength(vSub(a, b)) < tol;
+        return points.filter(p => ends.filter(([s, e]) => near(s, p) || near(e, p)).length >= 2);
+    }
+
+    /** Work the corners of a planar kernel Face with an operation on Solids (the kernel rounds
+     *  and chamfers the Edges of Solids, not the corners of Faces): the Face is swept a little
+     *  against its normal into a prism, the prism's Edges that stand on the corners are given
+     *  to `work`, and the cap of the worked prism in the Face's own plane is the new Face.
+     *  @returns a new kernel Face on its own (no part of the prism)
+     */
+    _workedCorners(kFace:KShape, corners:Array<Array<number>>, height:number, work:(prism:KShape, kEdges:Array<KShape>) => KShape):KShape
+    {
+        const tol = this._k.SHAPE_TOLERANCE;
+        const normal = Array.from(kFace.normalAt([]));
+        const origin = triples(kFace.plane())[0];
+        const near = (a:ArrayLike<number>, b:ArrayLike<number>) => vLength(vSub(a, b)) < tol;
+
+        // swept against the normal: the cap that stays in the Face's plane then faces as the Face does
+        const prism = kFace.extruded(vScaled(normal, -height));
+        const kEdges = prism.subShapes('Edge').filter(kEdge =>
+        {
+            const start = kEdge.start();
+            const end = kEdge.end();
+            const standing = kEdge.geomType() === 'LINE' && Math.abs(Math.abs(vDot(vUnit(vSub(end, start)), normal)) - 1) < 1e-6;
+            return standing && corners.some(c => near(c, start) || near(c, end));
         });
 
-        ocMakeFillet.Build(new this._oc.Message_ProgressRange_1());
-        this._fromOcFace(ocMakeFillet.Shape());
+        if (kEdges.length === 0)
+        {
+            throw new Error(`no corners of the Face found at the given points`);
+        }
 
-        return this;        
+        const kCap = work(prism, kEdges).subShapes('Face').find(f =>
+                        f.geomType() === 'PLANE'
+                        && Math.abs(vDot(vSub(f.center(), origin), normal)) < tol
+                        && vDot(f.normalAt([]), normal) > 0.99);
+        if (!kCap)
+        {
+            throw new Error(`the worked Face could not be found`);
+        }
+
+        return kCap.transformed(trsfIdentity()); // a body of its own
     }
 
      /** Chamfer two connected Edges at given Vertex and with and angle of given Edge */
-     @protectOC('Size of chamfer may not exceed length of neighboring Edges')
+     @protectKernel('Size of chamfer may not exceed length of neighboring Edges')
      @checkInput([[Number,FACE_CHAMFER_DISTANCE],[Number,FACE_CHAMFER_ANGLE],['PointLikeOrVertexCollection', null],['AnyShapeOrCollection',null]],['auto','auto', 'VertexCollection', 'ShapeCollection'])
      chamfer(distance?:number, angle?:number, vertices?:PointLikeOrVertexCollection, edges?:ShapeCollection )
      {
-         // OC docs: BRepFilletAPI_MakeFillet2d: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_fillet_a_p_i___make_fillet2d.html
          if(this.isEmpty() || !this.planar())
          {
              console.warn(`Face::chamfer: Cannot fillet a empty or non-planar Face!`);
@@ -930,36 +970,63 @@ export class Face extends Shape
  
          let chamferAtVertices = ((checkedVertices && checkedVertices.length > 0) ? checkedVertices : this.vertices()) as VertexCollection;
  
-         let ocMakeChamfer = new this._oc.BRepFilletAPI_MakeFillet2d_2(this._ocShape);
-         let allEdges = this.edges();
- 
-         chamferAtVertices.forEach( (vertex,i) => 
-         {   
-             let vertexIndex = faceVertices.indexOf( faceVertices.find( v => v.equals(vertex) ));
-            
-             let primaryEdge:Edge;
-             
-             if (edges && edges[i] && ( edges[i].start().equals(vertex) || edges[i].end().equals(vertex)) ) // check if given Edge is really aligning
+         const tol = this._k.SHAPE_TOLERANCE;
+         const near = (a:ArrayLike<number>, b:ArrayLike<number>) => vLength(vSub(a, b)) < tol;
+         const angleRad = toRad(angle);
+
+         // The corners are cut one after another: every cut gives a new Face, whose Edges are looked up again
+         const kChamfered = chamferAtVertices.toArray().reduce( (kFace:KShape, vertex, i) =>
+         {
+             const corner = (vertex as Vertex).toArray();
+             // the Edges of the Face at this corner, and their direction leaving it
+             const atCorner = kFace.subShapes('Edge')
+                                .map(kEdge => ({ kEdge: kEdge, atStart: near(kEdge.start(), corner), atEnd: near(kEdge.end(), corner) }))
+                                .filter(e => e.atStart || e.atEnd)
+                                .map(e => ({ ...e, leaving: (e.atStart) ? Array.from(e.kEdge.tangentAt(0)) : vScaled(e.kEdge.tangentAt(1), -1) }));
+
+             if (atCorner.length < 2)
              {
-                primaryEdge = edges[i];
-             }
-             else 
-             {
-                // automatically pick first Edge as primary
-                let edgeIndex = ( vertexIndex == 0 ) ? (allEdges.length - 1) : vertexIndex - 1;
-                primaryEdge = allEdges[edgeIndex];
+                 console.warn(`Face::chamfer: Skipped Vertex "${vertex}": no corner of the Face there!`);
+                 return kFace;
              }
 
-             // now add chamfer
-             ocMakeChamfer.AddChamfer_2(primaryEdge._ocShape, vertex._ocShape, distance, toRad(angle))
-         });
- 
-         ocMakeChamfer.Build(new this._oc.Message_ProgressRange_1());
-         let newOcFace = ocMakeChamfer.Shape();
- 
-         this._fromOcFace(newOcFace);
- 
-         return this;     
+             // The primary Edge: the given one if it really is at the corner, otherwise the Edge that arrives at the corner
+             const givenEdge = (edges && edges[i] && ( edges[i].start().equals(vertex) || edges[i].end().equals(vertex))) ? edges[i] as Edge : null;
+             const givenMid = (givenEdge) ? givenEdge._kShape.pointAt(0.5) : null;
+             const primary = ((givenMid) ? atCorner.find(e => near(e.kEdge.pointAt(0.5), givenMid)) : null)
+                                || atCorner.find(e => e.atEnd && !e.atStart)
+                                || atCorner[0];
+             const secondary = atCorner.find(e => e !== primary);
+
+             // distance along the primary Edge, the chamfer line at the given angle to it:
+             // that fixes the distance along the other Edge (sine rule in the cut off triangle)
+             const cornerAngle = Math.acos(Math.max(-1, Math.min(1, vDot(primary.leaving, secondary.leaving))));
+             if (cornerAngle + angleRad >= Math.PI - 1e-9)
+             {
+                 throw new Error(`Face::chamfer: A chamfer at angle ${angle} does not meet the other Edge at Vertex "${vertex}"`);
+             }
+             const otherDistance = distance * Math.sin(angleRad) / Math.sin(cornerAngle + angleRad);
+             const height = Math.max(distance, otherDistance, 1);
+
+             if (Math.abs(otherDistance - distance) < tol)
+             {
+                 return this._workedCorners(kFace, [corner], height, (prism, kEdges) => prism.chamfered(distance, -1, kEdges));
+             }
+
+             // Two different distances: the kernel does not say which side gets the first one,
+             // so check where the cut meets the primary Edge and turn the distances around if needed
+             const fraction = distance / primary.kEdge.length();
+             const onPrimary = primary.kEdge.pointAt((primary.atStart) ? fraction : 1 - fraction);
+             const candidates = [[distance, otherDistance], [otherDistance, distance]]
+                                    .map(([d1, d2]) => this._workedCorners(kFace, [corner], height, (prism, kEdges) => prism.chamfered(d1, d2, kEdges)));
+             return candidates.find(kCandidate => kCandidate.subShapes('Vertex').some(kVertex => near(kVertex.center(), onPrimary)))
+                        || candidates[0];
+
+         }, this._kFlatFace());
+
+         this._fromKFace(kChamfered);
+
+         return this;
     }
 
     /** Create a new Face by projecting current onto another Face, Shell or Solid 
@@ -984,50 +1051,49 @@ export class Face extends Shape
 
     _intersectionsWithFace(other:Face):Shape|Vertex|Edge|Vertex|Face|ShapeCollection
     {
-        // see OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_int_tools___face_face.html
-        let ocIntTool = new this._oc.IntTools_FaceFace();
-        // ocIntTool.SetParameters(true, true, true, 1e-3 );
-        
-        ocIntTool.Perform(this._ocShape, other._ocShape);
-        
-        let intersectionShapes = new ShapeCollection();
+        const tol = this._k.SHAPE_TOLERANCE;
+        const a = this._kShape;
+        const b = other._kShape;
+        const planeA = triples(a.plane());
+        const planeB = triples(b.plane());
 
-        if ( ocIntTool.IsDone())
+        if (planeA.length === 0 || planeB.length === 0)
         {
-            if (ocIntTool.TangentFaces())
-            {
-                // Faces lie directly on each other: return the smallest
-                console.warn(`Face::_intersectionWithFace: Faces are tangent: TODO a valid solution`);
-                return ( this.area() < other.area() ) ? this : other;
-            }
-            if (ocIntTool.Lines().Length() > 0)
-            {
-                // we can have multiple intersection Lines: iterate
-                let ocLineSequence = ocIntTool.Lines();
-
-                for ( let i = 1; i <= ocLineSequence.Size(); i++ )
-                {
-                    let ocCurveHandle = ocIntTool.ocLineSequence.Value(i); // Lines() returns IntTools_SequenceOfCurves
-                    let ocCurve = ocCurveHandle.Curve().get();
-                    
-                    let newEdge = new Edge()._fromOcEdge(ocCurve);
-                    intersectionShapes.push(newEdge);
-                }
-                
-            }
-            if (ocIntTool.Points().Length() > 0)
-            {
-                let ocPointSequence = ocIntTool.Points(); // see: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/_int_tools___sequence_of_pnt_on2_faces_8hxx.html#a0795e767e124ecc7741141e8dd12bfe3
-                for ( let i = 1; i <= ocPointSequence.Size(); i++ )
-                {
-                    let ocPntOn2Faces = ocPointSequence.Value(i); // https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_int_tools___pnt_on2_faces.html
-                    let ocPnt = ocPntOn2Faces.P1().Pnt() // PntOnFace: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_int_tools___pnt_on2_faces.html
-                    let vertex = new Vertex()._fromOcPoint(ocPnt);
-                    intersectionShapes.push(vertex);
-                }
-            }
-
+            // the curves where the two surfaces meet, trimmed to both Faces
+const kSection = this._kSection(a, b);
+            return (kSection) ? new Shape()._fromKShape(kSection) : null;
         }
+
+        const [originA, normalA] = planeA;
+        const [originB, normalB] = planeB;
+        const lineDir = vCross(normalA, normalB);
+
+        if (vLength(lineDir) < 1e-9)
+        {
+            // parallel planes: Faces in the same plane share an area, others nothing
+            if (Math.abs(vDot(vSub(originB, originA), normalA)) > tol){ return null; }
+            return new Shape()._fromKShape(this._k.common(a, [b]));
+        }
+
+        // Two planes meet in a line: take a piece of it longer than this Face,
+        // and keep what lies in this Face and then in the other
+        const dir = vUnit(lineDir);
+        const inA = vCross(normalA, dir); // in plane A, square to the line
+        const onLine = vAdd(originA, vScaled(inA, vDot(vSub(originB, originA), normalB) / vDot(inA, normalB)));
+        const bbox = a.bbox();
+        const reach = vLength(vSub(onLine, [(bbox[0] + bbox[3]) / 2, (bbox[1] + bbox[4]) / 2, (bbox[2] + bbox[5]) / 2]))
+                        + vLength(vSub([bbox[3], bbox[4], bbox[5]], [bbox[0], bbox[1], bbox[2]])) + 1;
+        const kLine = this._k.makeLine(vAdd(onLine, vScaled(dir, -reach)), vAdd(onLine, vScaled(dir, reach)));
+
+        const kInThis = this._k.common(kLine, [a]);
+        const kPieces = kInThis.subShapes('Edge');
+        const kShared = (kPieces.length > 0)
+                            ? kPieces.map(kPiece => this._k.common(kPiece, [b]))
+                                .flatMap(kPart => (kPart.subShapes('Edge').length > 0) ? kPart.subShapes('Edge') : kPart.subShapes('Vertex'))
+                            : kInThis.subShapes('Vertex').filter(kVertex => this._k.distance(kVertex, b)[0] < tol); // the line only touches this Face
+
+        const intersectionShapes = new ShapeCollection(
+                kShared.map(k => (k.shapeType() === 'Edge') ? new Edge()._fromKEdge(k) : new Vertex()._fromKVertex(k)));
 
         return intersectionShapes.collapse();
 
@@ -1042,38 +1108,52 @@ export class Face extends Shape
         return (u >= bounds[0] && u <= bounds[1] && v >= bounds[2] && v <= bounds[3])
     }
 
+    /** The kernel Face of this Face, on a plane whenever it is flat: the kernel holds some flat
+     *  Faces (that of an extruded line) on another kind of surface, and sweeps only Faces on a plane.
+     *  Such a Face is built again from its Wires, facing the same way. Others are given as they are. */
+    _kFlatFace():KShape
+    {
+        const kFace = this._kShape;
+        if (kFace.geomType() === 'PLANE' || kFace.plane().length === 0)
+        {
+            return kFace;
+        }
+        const normal = kFace.normalAt([]);
+        const kRebuilt = this._k.makeFace(kFace.outerWire(), kFace.innerWires());
+        return (vDot(kRebuilt.normalAt([]), normal) > 0)
+                    ? kRebuilt
+                    : this._k.makeFace(kFace.outerWire().reversed(), kFace.innerWires());
+    }
+
+    /** Whether a point lies on this Face (within tolerance) */
+    _hasPoint(point:Array<number>):boolean
+    {
+        return this._k.distance(this._k.makeVertex(point[0], point[1], point[2]), this._kShape)[0] <= this._k.SHAPE_TOLERANCE;
+    }
+
     /** Get position Vector at UV coords */
     @checkInput([Number,Number],[Number, Number])
     pointAtUv(u:number, v:number):Point
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_shape_analysis___surface.html#ad17aee92b394ed751cb743ba2c905192
-        let ocSurface = this._toOcSurface();
-        let ocSurfaceAnalysis = new this._oc.ShapeAnalysis_Surface(ocSurface);
-        let ocPoint = ocSurfaceAnalysis.Value_1(u,v);
-        return new Point()._fromOcPoint(ocPoint);
+        return new Point(Array.from(this._kShape.pointAtUv(u, v)));
     }
 
     /** Get UV coordinates of point on Face */
     @checkInput('PointLike', 'Vertex')
     uvAt(point:PointLike):Array<number>
     {
-        // OC docs - ShapeAnalysis_Surface: https://dev.opencascade.org/doc/refman/html/class_shape_analysis___surface.html#a7afb0a355d4e5cbddb8b9b66d71a4d7e
+        let vertex= point as Vertex; // auto converted
         
-        let vertex = point as Vertex; // auto converted
-        
-        if(!this.intersects(vertex))
+        if(!this._hasPoint(vertex.toArray()))
         {
             console.error(`Face::uvAt: Point ${vertex} is not on this Face!`);
             return null;
         }
         
-        let ocSurface = this._toOcSurface();
-        let ocSurfaceAnalysis = new this._oc.ShapeAnalysis_Surface(ocSurface);
-        let ocPointUV = ocSurfaceAnalysis.ValueOfUV(vertex._toOcPoint(), this._oc.SHAPE_TOLERANCE);  // prec
+        // the surface parameters of the point of the Face nearest the given one
+        let uv = Array.from(this._kShape.uvAt(vertex.toArray()));
 
-        let uv = (ocPointUV) ? [ ocPointUV.X(), ocPointUV.Y()] : null;  
-        
-        if (!uv || uv[0] == null || uv[1] == null ) // this actually never happens so it seems in OC: it even returns if outside bounds - not even on the same plane!
+        if (!uv || uv[0] == null || uv[1] == null )
         {
             console.warn(`uvAt: Given point [${vertex.toArray()}] not on Face!`);
             return null;

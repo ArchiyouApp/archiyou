@@ -8,7 +8,7 @@ beforeAll(async () => { await brep.init() });
 
 test("Shape OC", () =>
 {
-    expect(brep.Shape.prototype._oc).not.toBeNull();
+    expect(brep.getKernel()).toBeDefined();
 })
 
 test("Shape Basics", () =>

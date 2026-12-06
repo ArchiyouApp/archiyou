@@ -17,24 +17,25 @@ import type { AnyShapeOrCollection, PointLike, ThickenDirection,
 
 import { isMakeSolidInput, isSelectionString } from '.'; // typeguards
 import { Vector, Point, Shape, Vertex, Edge, Wire, Face, Shell, ShapeCollection } from '.'
-import { toRad } from '.'; // utils
-import { targetOcForGarbageCollection, removeOcTargetForGarbageCollection } from '.';
+
+import type { KShape } from './kernel'
+import { trsfTranslation } from './kernel'
 
 
 // Import decorators directly (not via the barrel) — the barrel is a cycle and decorators
 // run at class-definition time, before it has finished initialising.
-import { checkInput, protectOC } from './decorators'
+import { checkInput, protectKernel } from './decorators'
 
 export class Solid extends Shape
 {   
     
     /* 
     Inherited from Shape:
-    + _ocShape
-    + _ocId
+    + _kShape
+    + _kId
     Inheritec from Obj
     + _position:Vector
-    + _oc
+    + _k
     */
 
     constructor(o?:any, ...args)
@@ -69,95 +70,68 @@ export class Solid extends Shape
 
     /** Created an solid out of closed Shell */
     @checkInput(Shell, 'auto')
-    fromShell(shell: Shell) 
+    fromShell(shell: Shell)
     {
-        const ocSolid = new this._oc.ShapeFix_Solid_1().SolidFromShell(shell._ocShape);
-        return this._fromOcShape(ocSolid) as Solid;
+        try
+        {
+            return this._fromKSolid(this._k.makeSolid(shell._kShape));
+        }
+        catch(e)
+        {
+            throw new Error(`Solid::fromShell: Could not make a Solid of this Shell: "${e?.message ?? e}". Check if the Shell is closed!`);
+        }
     }
 
     /** Create Solid by sewing multiple Shells */
     @checkInput('AnyShapeOrCollection', 'ShapeCollection')
     fromShells(shells:AnyShapeOrCollection):Solid
     {
-        // We need to sew the Shells together to create a valid Solid
-        let ocSew = new this._oc.BRepBuilderAPI_Sewing(1e-6, true, true, true, true);
-        (shells as ShapeCollection).forEach( curShell => {
-            if(curShell.type == 'Shell')
-            {
-                ocSew.Add(curShell._ocShape);
-            }
-        });
-            
-        ocSew.Perform( new this._oc.Message_ProgressRange_1());
-        let ocSewedShapeOrCompound = ocSew.SewedShape();
+        // We need to sew the Faces of the Shells together into the one closed Shell that bounds the Solid
+        const kFaces = (shells as ShapeCollection).toArray()
+                            .filter(curShell => curShell.type == 'Shell')
+                            .flatMap(curShell => curShell._kShape.subShapes('Face'));
 
-        if( ocSewedShapeOrCompound.ShapeType() == 0) // Compound
+        try
         {
-            console.warn(`Solid::fromShells: Sew failed: we still got multiple Shapes (probably Shells). Output will be ShapeCollection!`);
+            const kSewedShape = this._k.makeShell(kFaces);
+            if (kSewedShape.shapeType() !== 'Shell')
+            {
+                console.warn(`Solid::fromShells: Sew failed: we still got multiple Shapes (probably Shells).`);
+            }
+            this._fromKSolid(this._k.makeSolid(kSewedShape));
+        }
+        catch(e)
+        {
+            console.warn(`Solid::fromShell: Could not create a Solid out of ${shells.length} Shells: "${e?.message ?? e}". Check if the Shells together close a space!`);
+            return null;
         }
 
-        let ocSolidBuilder = new this._oc.BRepBuilderAPI_MakeSolid_1();
-        let ocShapeShells = this._getOcShapesByType(ocSewedShapeOrCompound, 'Shell');
-        ocShapeShells.forEach( ocShell => 
-        {
-            // add to Solid
-            ocSolidBuilder.Add(ocShell);
-        });
-
-        let ocSolid = ocSolidBuilder.Solid();
-
-        let finalSolid = new Shape()._fromOcShape(ocSolid) as Solid;
-        
-        if(finalSolid.valid())
+        if(this.valid())
         {
             console.geom(`Solid::fromShell: Succesfully created a Solid out of ${shells.length} Shells!`);
-            return finalSolid;
+            return this;
         }
-        else 
+        else
         {
             console.warn(`Solid::fromShell: We created a Solid out of ${shells.length} Shells but validation was not succesfull. Be careful with this Solid!`);
             return null;
         }
-        
+
     }
 
-    _fromOcSolid(ocSolid:any, fix:boolean=true):Solid // TODO: TS typing
+    /** Take a kernel Solid as this Solid
+     *  @param fix - kept for callers; the kernel's Solids need no fixing pass */
+    _fromKSolid(kSolid:KShape, fix:boolean=true):Solid
     {
-        if (ocSolid && (ocSolid instanceof this._oc.TopoDS_Solid || ocSolid instanceof this._oc.TopoDS_Shape) && !ocSolid.IsNull())
+        if (!kSolid)
         {
-            // First clear previous if any
-            this._clearOcShape();
-            
-            // For easy debug, always make sure the wrapped OC Shape is TopoDS_Solid
-            ocSolid = this._makeSpecificOcShape(ocSolid, 'Solid');
-                
-            // NOTE: orientation is set to FORWARD automatically
-            this._ocShape = ocSolid;
-            this._ocId = this._hashcode();
-
-            if(fix)
-            {
-                this._fix();
-            }
-            targetOcForGarbageCollection(this, this._ocShape);
-
-            return this;
+            throw new Error(`Solid::_fromKSolid: Could not make a valid Solid. Check if the kernel Shape is not null!`)
         }
-        else {
-            throw new Error(`Solid::_fromOcSolid: Could not make a valid Solid. Check if not null, is the right OC Shape and is not null!`)
-        }
-    }
+        this._clearKShape();
+        this._kShape = kSolid;
+        this._kId = this._hashcode();
 
-    _setToOc()
-    {
-        // we only direct OC creation methods
-    }
-
-    ocGeom():any 
-    {
-        /** This returns the most specified subclass of Shape */
-        let s = this._makeSpecificOcShape(this._ocShape, 'Shell');
-        return s;
+        return this;
     }
 
 
@@ -168,20 +142,16 @@ export class Solid extends Shape
     @checkInput([ [Number,SOLID_MAKEBOX_SIZE], [Number, null], [Number, null], ['PointLike',[0,0,0]]], ['auto','auto','auto','PointLike'])
     makeBox(width?:number, depth?:number, height?:number, position?:PointLike):Solid
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_prim_a_p_i___make_box.html
         // NOTE: dropped Box(10) because of the structure with decorators now
         depth = depth || width;
         height = height || width;
 
-        const ocBox = new this._oc.BRepPrimAPI_MakeBox_2( width, depth, height).Shape();
-        this._fromOcSolid(ocBox);
-
-        // translate
-        if(position)
-        {
-            const centerVec = new Vector(width/2, depth/2, height/2);
-            this.move( (position as Point).toVector().subtracted(centerVec));
-        }
+        // the Box is centered on the given position
+        const center = (position) ? Point.fromPointLike(position).toArray() : [width/2, depth/2, height/2];
+        const corner = [center[0] - width/2, center[1] - depth/2, center[2] - height/2];
+        // made at the origin, then moved in place: the move is the placement a recipe reads
+        this._fromKSolid(this._k.makeBox(width, depth, height, [0, 0, 0]));
+        this._transform(trsfTranslation(corner));
 
         return this._setSubtype('Box'); // known, saves solidType() inspecting every Face
     }
@@ -200,8 +170,8 @@ export class Solid extends Shape
             return null;
         }
         
-        const ocBox = new this._oc.BRepPrimAPI_MakeBox_4( fromP._toOcPoint(), toP._toOcPoint() ).Shape();
-        this._fromOcSolid(ocBox);
+        const corner = [Math.min(fromP.x, toP.x), Math.min(fromP.y, toP.y), Math.min(fromP.z, toP.z)];
+        this._fromKSolid(this._k.makeBox(Math.abs(toP.x - fromP.x), Math.abs(toP.y - fromP.y), Math.abs(toP.z - fromP.z), corner));
 
         return this._setSubtype('Box');
     }  
@@ -211,26 +181,38 @@ export class Solid extends Shape
     @checkInput([ [Number,SOLID_MAKESPHERE_RADIUS],['PointLike',[0,0,0]],[Number,SOLID_MAKESPHERE_ANGLE]], ['auto', 'Point', 'auto']) // this automatically transforms Types
     makeSphere( radius?:number, position?:PointLike, angle?:number): Solid
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_prim___sphere.html
-        const angleRad = toRad(angle);
-        const ocSphere = (new this._oc.BRepPrimAPI_MakeSphere_6((position as Point)._toOcPoint(), radius, angleRad)).Shape();
-        this._fromOcSolid(ocSphere);
-        
+        const center = (position as Point).toArray();
+
+        if (angle == null || Math.abs(angle) >= 360)
+        {
+            this._fromKSolid(this._k.makeSphere(radius, center));
+        }
+        else
+        {
+            // A part of a Sphere: half a disc through the poles, turned the given angle about the vertical axis
+            const south = [center[0], center[1], center[2] - radius];
+            const north = [center[0], center[1], center[2] + radius];
+            const kHalfDisc = this._k.makeFace(
+                this._k.makeWire([
+                    this._k.makeArc(south, [center[0] + radius, center[1], center[2]], north),
+                    this._k.makeLine(north, south)
+                ]), []);
+            this._fromKSolid(kHalfDisc.revolved(angle, center, north));
+        }
+
         return this;
     }
-    
+
     /** Creates a Cone Solid */
     //@cacheOperation
     @checkInput([ [Number,SOLID_MAKECONE_BOTTOM_RADIUS],[Number, SOLID_MAKECONE_TOP_RADIUS],[Number, SOLID_MAKECONE_HEIGHT],['PointLike', [0,0,0]]], 
         ['auto','auto','auto', Point, 'auto'])
     makeCone( bottomRadius?:number, topRadius?:number, height?:number, position?:PointLike, angle?:number):Solid
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_prim_a_p_i___make_cone.html#afd899db3f2bc7e2b570305678ba8b40b
-        const angleRad = toRad(angle);
-        const ocCone = (new this._oc.BRepPrimAPI_MakeCone_2( bottomRadius, topRadius, height, angleRad)).Shape();
-        
-        this._fromOcSolid(ocCone);
-        this.move(position as Point); // auto converted to Point
+        // the Cone stands on the given position, along the Z axis
+        const base = Point.fromPointLike(position).toArray();
+        this._fromKSolid(this._k.makeCone(bottomRadius, topRadius, height, [0, 0, 0], [0, 0, 1], angle ?? 360));
+        this._transform(trsfTranslation(base));
 
         return this
     }
@@ -245,12 +227,10 @@ export class Solid extends Shape
         ) // TODO: these long parameter sequences are good candidates for using input models
     makeCylinder(radius?:number, height?:number, position?:PointLike, angle?:number):Solid
     {
-        // OC docs: https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_prim_a_p_i___make_cylinder.html
-        const angleRad = toRad(angle);
-        const ocCone = (new this._oc.BRepPrimAPI_MakeCylinder_2( radius, height, angleRad )).Shape();
-
-        this._fromOcSolid(ocCone);
-        this.move(position as Point) as Solid;
+        // the Cylinder stands on the given position, along the Z axis
+        const base = (position as Point).toArray();
+        this._fromKSolid(this._k.makeCylinder(radius, height, [0, 0, 0], [0, 0, 1], angle ?? 360));
+        this._transform(trsfTranslation(base));
 
         return this
     }
@@ -266,34 +246,24 @@ export class Solid extends Shape
         // Box
         if ( faces.length == 6 && faces.every(f => (f as Face).orthogonal())){ return 'Box' }
 
-        const edges = this.edges();
-        const numCircles = edges.filter( e => e.edgeType() == 'Circle').length;
+        // The other primitives by the kinds of surface of their Faces
+        const surfaces = this._kShape.subShapes('Face').map(kFace => kFace.geomType());
+        const only = (kind:string) => surfaces.includes(kind) && surfaces.every(s => s === kind || s === 'PLANE');
         // Sphere
-        if ( edges.length == 3 && numCircles > 0){ return 'Sphere' } // Sphere has actually 3 Edges with one of them a Circle
-        // Cylinder
-        else if ( numCircles == 2 && faces.length == 3 ){ return 'Cylinder' }
-        // Cone
-        else if ( numCircles == 1 && faces.length == 2 ){ return 'Cone' }
+        if ( surfaces.every(s => s === 'SPHERE') ){ return 'Sphere' }
+        // Cylinder: the side and two caps
+        else if ( only('CYLINDER') && surfaces.length == 3 ){ return 'Cylinder' }
+        // Cone: the side and one cap (or two when its top is cut off)
+        else if ( only('CONE') && surfaces.length <= 3 ){ return 'Cone' }
         // TODO: more
     }
 
     /** Get center of mass of Solid */
     center():Point
     {
-        /** OC docs: 
-         *      - GProps_GProps: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_g_prop___g_props.html 
-         *      - BRepGProp: https://dev.opencascade.org/doc/occt-7.4.0/refman/html/class_b_rep_g_prop.html#abd91b892df8d0f6b8571deed5562ca1f
-         * */
-
-        let ocProps = new this._oc.GProp_GProps_1();
-        let BRepGProp = this._oc.BRepGProp.prototype.constructor;
-
-        // Volume properties: the centre of MASS, as the mesh kernel answers. SurfaceProperties
-        // gave the area-weighted centroid, which drifts from it once a solid loses symmetry.
-        BRepGProp.VolumeProperties_1(this._ocShape, ocProps, false, false, false);
-
-        return new Point()._fromOcPoint(ocProps.CentreOfMass());
-        
+        // The centre of MASS (of the volume), as the mesh kernel answers. Not the area-weighted
+        // centroid of the Faces, which drifts from it once a solid loses symmetry.
+        return new Point(Array.from(this._kShape.center()));
     }
 
     /** Is 2D and on XY plane */
@@ -305,56 +275,38 @@ export class Solid extends Shape
 
     //// OPERATIONS ON SHAPE ////
 
+    /** Kept for callers: the kernel's Solids are sound, there is nothing to fix */
     _fix():Solid
     {
-        const ocSolid = this._makeSpecificOcShape(this._ocShape);
-        const ocShapeFix = new this._oc.ShapeFix_Solid_2(ocSolid);
-        ocShapeFix.SetPrecision(this._oc.SHAPE_TOLERANCE); // does not seem to work
-        ocShapeFix.SetMaxTolerance(this._oc.SHAPE_TOLERANCE);
-        ocShapeFix.SetMinTolerance(this._oc.SHAPE_TOLERANCE);
-
-        ocShapeFix.Perform(new this._oc.Message_ProgressRange_1());
-        const fixedOcSolid = this._makeSpecificOcShape(ocShapeFix.Shape()); // make sure it is a TopoDS_Solid 
-        this._fromOcSolid(fixedOcSolid, false); // avoid infinite loops by avoiding fix
         return this;
     }
 
+    /** Kept for callers: the Faces of the kernel's Solids always face out of the material */
     _fixReversedFaces():Solid
-    {   
-        // !!!! NOT WORKING !!!!
-        /*  OC docs:
-            - https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_tools___re_shape.html
-            - 
-        */
-        let ocReShape = new this._oc.BRepTools_ReShape();
-
-        this.faces().forEach( face => {
-            if( face._ocShape.Orientation_1() === this._oc.TopAbs_Orientation.TopAbs_REVERSED )
-            {
-                let newOcFace = face._ocShape.Complemented();
-                ocReShape.Replace(face._ocShape, newOcFace);
-            }
-        })
-        let newOcSolid = ocReShape.Apply(this._ocShape, this._oc.TopAbs_ShapeEnum.TopAbs_FACE );
-        
-        this._fromOcShape(newOcSolid); // Replace current with new Solid
-
+    {
         return this;
+    }
+
+    /** The kernel Edges of this Solid itself for the given Edges:
+     *  the kernel rounds and chamfers only Edges that it knows as part of the Solid */
+    _ownKEdges(edges:ShapeCollection):Array<KShape>
+    {
+        const kOwnEdges = this._kShape.subShapes('Edge');
+        return edges.toArray().map(edge => kOwnEdges.find(kOwn => kOwn.isSame(edge._kShape)) ?? edge._kShape);
+    }
+
+    /** The Solid in the result of a kernel operation on this Solid */
+    _kSolidOf(kResult:KShape):KShape
+    {
+        return (kResult.shapeType() === 'Solid') ? kResult : kResult.subShapes('Solid')[0];
     }
 
     /** Give the Solid rounded corners at its Edges with a given radius */
-    @protectOC(['Fillet size cannot be bigger then length of filleted Edge'])
+    @protectKernel(['Fillet size cannot be bigger then length of filleted Edge'])
     @checkInput([[Number,SOLID_FILLET_RADIUS], ['AnyShapeOrCollectionOrSelectionString',null]], ['auto','auto'])
     fillet(radius?:number, at?:null|AnyShapeOrCollectionOrSelectionString):this
     {
-        /* OC Docs: 
-            - https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_fillet_a_p_i___make_fillet.html
-            - https://dev.opencascade.org/doc/occt-7.5.0/refman/html/_ch_fi3d___fillet_shape_8hxx.html#a67d35e4ad580d2f3924c79d007e9a39aa8b47d35de13ac07a245aa220cd335d6d
-            
-            NOTE: interesting custom Shapes possible as fillet
-        */
-
-        // make an effort to check and include Edges
+// make an effort to check and include Edges
         let filletEdges = new ShapeCollection();
         let solidEdges = this.edges();
 
@@ -441,21 +393,23 @@ export class Solid extends Shape
             throw new Error(`Solid::fillet: ERROR\nCould not get any valid Edges for filleting. Check given edges!`)
         }
         
-        let ocMakeFillet = new this._oc.BRepFilletAPI_MakeFillet(this._ocShape, this._oc.ChFi3d_FilletShape.ChFi3d_Rational );
-        checkedOfShapeFilletEdges.forEach( edge => ocMakeFillet.Add_2(radius, edge._ocShape) );
-        ocMakeFillet.Build(new this._oc.Message_ProgressRange_1());
-        if (ocMakeFillet.IsDone())
+        let kSolid:KShape;
+        try
         {
-            const ocShape = ocMakeFillet.Shape();
-            const newSolid = this._fromOcShape(ocShape) as Solid; // automatically converts the returned Compound with only one Solid Shape to that Solid
-            removeOcTargetForGarbageCollection(newSolid._ocShape); // remove from garbage collection
-            this._fromOcSolid(newSolid._ocShape); // replace old Solid with new one            
-            
-            return this;
+            kSolid = this._kSolidOf(this._kShape.filleted(radius, this._ownKEdges(checkedOfShapeFilletEdges)));
         }
-        else {
+        catch(e)
+        {
+            throw new Error(`Solid::fillet: ERROR\nError generating filleted Solid: "${e?.message ?? e}". Check given Edge. Do the belong to Solid? Fillet size cannot be bigger then length of filleted Edge`);
+        }
+
+        if (!kSolid)
+        {
             throw new Error(`Solid::fillet: ERROR\nError generating filleted Solid. Check given Edge. Do the belong to Solid?`);
-        }   
+        }
+        this._fromKSolid(kSolid); // replace old Solid with new one
+
+        return this;
     }
 
 
@@ -463,10 +417,7 @@ export class Solid extends Shape
     @checkInput([[Number, SOLID_CHAMFER_DISTANCE],['AnyShapeOrCollectionOrSelectionString',null]], ['auto','auto'])
     chamfer(distance?:number, edges?:AnyShapeOrCollectionOrSelectionString, ):this
     {
-         /* OC Docs: 
-            - https://dev.opencascade.org/doc/occt-7.5.0/refman/html/class_b_rep_fillet_a_p_i___make_chamfer.html
-        */
-         // make an effort to check and include Edges
+// make an effort to check and include Edges
          let chamferEdges = new ShapeCollection();
          let solidEdges = this.edges();
  
@@ -553,22 +504,24 @@ export class Solid extends Shape
              throw new Error(`Solid::chamfer: ERROR\nCould not get any valid Edges for filleting. Check given edges!`)
          }
          
-        let ocMakeChamfer = new this._oc.BRepFilletAPI_MakeChamfer(this._ocShape );
-        checkedOfShapeChamferEdges.forEach( edge => ocMakeChamfer.Add_2(distance, edge._ocShape) );
-        ocMakeChamfer.Build(new this._oc.Message_ProgressRange_1());
-        if (ocMakeChamfer.IsDone())
+        let kSolid:KShape;
+        try
         {
-            let ocShape = ocMakeChamfer.Shape();
-            const newSolid = this._fromOcShape(ocShape) as Solid; // automatically converts the returned Compound with only one Solid Shape to that Solid
-            removeOcTargetForGarbageCollection(newSolid._ocShape); // avoid shared OC instances
-            this._fromOcSolid(newSolid._ocShape); // replace old Solid with new one
-            
-            return this;
+            // the same distance on both sides of every Edge
+            kSolid = this._kSolidOf(this._kShape.chamfered(distance, -1, this._ownKEdges(checkedOfShapeChamferEdges)));
         }
-        else {
-            throw new Error(`Solid::chamfer: ERROR: Error generating chamfered Solid`);
-        }   
+        catch(e)
+        {
+            throw new Error(`Solid::chamfer: ERROR: Error generating chamfered Solid: "${e?.message ?? e}"`);
+        }
 
+        if (!kSolid)
+        {
+            throw new Error(`Solid::chamfer: ERROR: Error generating chamfered Solid`);
+        }
+        this._fromKSolid(kSolid); // replace old Solid with new one
+
+        return this;
     }
 
 

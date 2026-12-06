@@ -6,7 +6,7 @@
  *
  * No CAD kernel is loaded here. This layout also wraps /browser, /projects/:id and
  * /admin, which show lists and records and never run a script on arrival; warming the
- * kernel for them (the core library plus ~40MB of meshup and OpenCascade) made opening a
+ * kernel for them (the core library plus the meshup and cadrs WASMs) made opening a
  * project wait on that download. The pages that run scripts warm it themselves: the
  * editor on mount, the configurator on connect, the share/publish and delivery dialogs
  * when they open, and RunnerWorker.run() initialises on first use regardless.

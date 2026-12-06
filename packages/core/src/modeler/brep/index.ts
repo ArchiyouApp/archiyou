@@ -1,49 +1,22 @@
 /** Main module for Archiyou Brep */
 
-import { OcLoader } from './OcLoader';
+import { loadKernel, getKernel } from './kernel'
 
-// global oc
-let _oc: any = null;
-
-export function getOc(): any 
-{
-  if(!_oc)
-  {
-    throw new Error('getOc(): OpenCascade not initialized. Call await init() first!');
-  }
-  return _oc;
-}
-
-export function setOc(oc: any): void
-{
-    _oc = oc;
-}
+export { getKernel }
 
 //// INIT FUNCTION ////
 
+/** Load the brep kernel (cadrs, WebAssembly). Safe to call more than once. */
 export async function init():Promise<any>
 {
-    // Check if already initialized
-    if (_oc)
-    {
-        console.warn('init(): Already initialized, skipping...');
-        return _oc;
-    }
-
-    const ocLoader = new OcLoader();
-    await ocLoader.loadAsync();
-
-    // Set basic global _oc 
-
-    setOc(ocLoader._oc);
-
-    return _oc;
+    return loadKernel();
 }
 
 
 //// RE-EXPORTS ////
 
 export * from './types'
+export * from './kernel'
 export * from './constants'
 export * from './utils'
 export * from './typeguards'

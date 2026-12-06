@@ -32,8 +32,8 @@ As a platform and vision we are focused on these things.
 
 Archiyou is inspired and powered by the following projects:
 
-* [OpenCascade](https://www.opencascade.com/) - The open source geometry kernel on which Archiyou is based
-* [OpenCascade.js](https://ocjs.org) by Sebastian Alff - The WASM port of OpenCascade on which Archiyou depends
+* [cadrs](https://github.com/netrondev/cadrs) - The B-rep kernel in pure Rust that runs Archiyou's BREP modeling
+* [OpenCascade](https://www.opencascade.com/) - The open source geometry kernel Archiyou was first built on, whose topology it still follows
 * [CadQuery](https://github.com/CadQuery/cadquery) by Dave Cowden and current CQ team - The script language that inspired the one of Archiyou
 * A lot of other open source projects. See list in the repo.
 

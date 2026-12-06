@@ -26,8 +26,8 @@
  *    the same Recipe, so meshup's shallow metadata copy (Mesh._copy) cannot leak state between
  *    instances, and a boolean tool's recipe is a snapshot by construction.
  *  - Change detection is exact, never measured. Every meshup op returns a new MeshJs, so the inner
- *    mesh object is a fingerprint. OpenCascade keeps a shape's TShape through moves and swaps it on
- *    rebuilds, so TShape identity is the fingerprint there, and the Location is the placement.
+ *    mesh object is a fingerprint. A brep Shape remembers the kernel shape its moves and rotations
+ *    started from (Shape._placed), so that is the fingerprint there, and the moves are the placement.
  *    Geometry that changed without a recorded op kills the recipe.
  *  - Unknown means baked. An op without a row either goes through recorded rows (composites such
  *    as moveTo or alignByPoints) or it changes the fingerprint and kills the recipe, with the
@@ -645,14 +645,14 @@ function sameBounds(a: Bounds, b: Bounds, tol: number): boolean
 
 const fullTurn = (angle: unknown) => angle === undefined || angle === null || Math.abs(Number(angle) - 360) < 1e-9;
 
-/** The OpenCascade (brep kernel) capture table. Moves and rotations need no rows: they change the
- *  shape's Location in place, which the brep adapter reads as a placement (section 4). Everything
+/** The brep kernel capture table. Moves and rotations need no rows: the Shape keeps them as a
+ *  placement of the geometry they started from, which the brep adapter reads (section 4).Everything
  *  here replaces the geometry itself. Defaults mirror brep/constants.ts. */
 export const BREP_OPS: Readonly<Record<string, OpRow<any>>> = {
 
-    //// leaves: BRepPrimAPI builds them in their own frames, the adapter adds the moves ////
+    //// leaves: the kernel builds them in their own frames, the adapter adds the moves ////
 
-    'Solid.makeBox': {   // BRepPrimAPI_MakeBox grows from its corner; makeBox then moves its centre
+    'Solid.makeBox': {   // made from its corner at the origin; makeBox then moves it in place
         on: b => [b.Solid.prototype, 'makeBox'],
         leaf: ([width, depth, height]) =>
         {
@@ -660,7 +660,7 @@ export const BREP_OPS: Readonly<Record<string, OpRow<any>>> = {
             return { step: { op: 'box', size: [w, d, h] }, then: [{ op: 'translate', v: [w / 2, d / 2, h / 2] }] };
         },
     },
-    'Solid.makeBoxBetween': {   // BRepPrimAPI_MakeBox between two corners, already in place
+    'Solid.makeBoxBetween': {   // a box between two corners, already in place
         on: b => [b.Solid.prototype, 'makeBoxBetween'],
         leaf: ([from, to]) =>
         {
@@ -722,6 +722,12 @@ export const BREP_OPS: Readonly<Record<string, OpRow<any>>> = {
             ? { op: 'fuse', tools: [toolRecipe(other)] }
             : PASS_THROUGH,
     },
+    'Shape.intersect': {   // in place, like union(): the receiver becomes the common part
+        on: b => [b.Shape.prototype, 'intersect'],
+        step: (self, [other]) => (adapterFor(other)?.name === 'brep' && other !== self)
+            ? { op: 'common', tools: [toolRecipe(other)] }
+            : PASS_THROUGH,
+    },
     'Shape._intersections': {
         on: b => [b.Shape.prototype, '_intersections'],
         derive: true,
@@ -761,8 +767,8 @@ const WATCH_SKIP: ReadonlySet<string> = new Set([
     'addMetaData', 'setMetaData', 'annotations', 'addAnnotations', 'tmp', 'dispose',
     'addToScene', 'removeFromScene',
     // brep plumbing
-    '_fromOcShape', '_fromOcSolid', '_fromOcFace', '_fromOcEdge', '_fromOcWire', '_fromOcShell', '_fromOcVertex',
-    '_makeSpecificOcShape', '_getShapeTypeFromOcShape', '_copyAttributes', '_updateFromOcShape', '_updateAnnotations',
+    '_fromKShape', '_fromKSolid', '_fromKFace', '_fromKEdge', '_fromKWire', '_fromKShell', '_fromKVertex',
+    '_makeSpecificOcShape', '_getShapeTypeFromKShape', '_copyAttributes', '_updateFromKShape', '_updateAnnotations',
     'type', 'isEmpty', 'same', 'distance', 'toMeshShape', 'pointAtAlignment',
 ]);
 
@@ -772,9 +778,9 @@ const WATCH_SKIP: ReadonlySet<string> = new Set([
  *
  *  meshup: every op returns a new MeshJs, so the inner mesh object is an exact fingerprint and
  *  every geometry change is visible by identity.
- *  OpenCascade: moves and rotations change a shape's Location in place and keep its TShape, while
- *  booleans and rebuilds swap the TShape. "Same geometry" is TShape identity (IsPartner), and a
- *  Location change since the last snapshot is recorded as a placement when the recipe is read. */
+ *  brep: a Shape keeps its moves and rotations as a placement of the kernel shape they started
+ *  from (Shape._placed); booleans and rebuilds start a new one. "Same geometry" is that starting
+ *  shape, and a placement change since the last snapshot is recorded when the recipe is read. */
 export interface KernelAdapter
 {
     name: 'mesh' | 'brep'
@@ -810,23 +816,16 @@ function meshAdapter(k: typeof meshup): KernelAdapter
 
 function brepAdapter(b: any): KernelAdapter
 {
-    const oc = () => b.getOc();
-    const location = (shape: any): Affine =>
-    {
-        const t = shape._ocShape.Location_1().Transformation();
-        const m: number[] = [];
-        for (let r = 1; r <= 3; r++) for (let c = 1; c <= 4; c++) m.push(t.Value(r, c));
-        return m;
-    };
+    // A brep Shape keeps its moves and rotations as a placement of the kernel shape they
+    // started from (Shape._placed): that shape is what "the same geometry" means here.
+    const placed = (shape: any) => (shape._placed && shape._placed.now === shape._kShape) ? shape._placed : null;
+    const base = (shape: any) => placed(shape)?.base ?? shape._kShape;
+    const location = (shape: any): Affine => placed(shape)?.trsf ?? IDENTITY;
     return {
         name: 'brep',
-        owns: o => !!o && typeof o === 'object' && !!(o as any)._ocShape && typeof (o as any).toMeshShape === 'function',
-        snapshot: (shape, fresh) =>
-        {
-            const ocShape = shape._ocShape;
-            return { ref: ocShape.Located(ocShape.Location_1(), false), location: fresh ? IDENTITY : location(shape) };
-        },
-        sameGeometry: (shape, snapshot: any) => !!shape._ocShape && !shape._ocShape.IsNull() && shape._ocShape.IsPartner(snapshot.ref),
+        owns: o => !!o && typeof o === 'object' && !!(o as any)._kShape && typeof (o as any).toMeshShape === 'function',
+        snapshot: (shape, fresh) => ({ ref: base(shape), location: fresh ? IDENTITY : location(shape) }),
+        sameGeometry: (shape, snapshot: any) => !!shape._kShape && base(shape) === snapshot.ref,
         placementSince: (shape, snapshot: any) =>
         {
             const now = location(shape);
@@ -835,13 +834,11 @@ function brepAdapter(b: any): KernelAdapter
         },
         bounds: shape =>
         {
-            const box = new (oc().Bnd_Box_1)();
-            oc().BRepBndLib.AddOptimal(shape._ocShape, box, false, false);
-            if (box.IsVoid()) return null;
-            const lo = box.CornerMin(), hi = box.CornerMax();
-            return { min: [lo.X(), lo.Y(), lo.Z()], max: [hi.X(), hi.Y(), hi.Z()] };
+            const b = shape._kShape?.bbox();
+            if (!b || b.length < 6) return null;
+            return { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] };
         },
-        // Exact surfaces; booleans run with a fuzzy value of 0.1 (Shape._subtracted)
+        // Exact surfaces; the bound of 0.1 on a boolean's result is kept from the first brep kernel
         tolerance: (node, span) => ({ outer: node.kind === 'leaf' ? 1e-6 * Math.max(1, span) : 0.1 + 1e-6 * span, inner: 1e-6 * Math.max(1, span) }),
     };
 }

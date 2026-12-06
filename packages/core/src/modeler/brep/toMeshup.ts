@@ -4,7 +4,7 @@
  *  brep → meshup (brepShapeToMeshup): brep geometry is exact (NURBS surfaces, analytic
  *  curves); meshup geometry is discrete. Every Archiyou output — GLB, SVG, DXF, STL, DAE — is
  *  produced by the meshup-side exporters walking a SceneNode graph. Rather than duplicate all
- *  of that for OpenCascade, a brep Shape is tessellated once (it already knows how:
+ *  of that for the brep kernel, a brep Shape is tessellated once(it already knows how:
  *  Shape.toMeshShape) and rebuilt as the equivalent meshup Shape. From there the existing
  *  pipeline runs unchanged, so brep runs get the same GLB extras, materials, edge-visibility
  *  extensions, scene paths and animations for free.
@@ -171,7 +171,7 @@ function triangleNormal(a: meshup.Point, b: meshup.Point, c: meshup.Point): [num
  *  The node NORMALS come along, and that matters: meshup's Mesh.fromPolygons() builds every
  *  polygon vertex with a zero normal, and a zero-normal surface takes no light — it renders
  *  as flat grey whatever colour it carries, while the (unlit) edge lines still show their
- *  colour. Carrying OpenCascade's own per-node normals also keeps curved surfaces smooth
+ *  colour. Carrying the kernel's own per-node normals also keepscurved surfaces smooth
  *  rather than faceted, which is what the tessellation computed them for. */
 function facesToMesh(faces: Array<FaceMesh>): meshup.Mesh | null
 {

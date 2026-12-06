@@ -154,12 +154,9 @@ the contract.
 Apache-2.0 — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
 
 This package redistributes third-party components with their own terms, and
-[ATTRIBUTION.md](./ATTRIBUTION.md) records all of them. The one to know about: the brep kernel is
-**Open CASCADE Technology 7.6**, under **LGPL-2.1 with the Open CASCADE exception**, shipped as
-`dist/wasm/archiyou-opencascade.wasm`. Its license texts travel with it in
-`src/modeler/brep/wasm/`, and ATTRIBUTION.md records the exact source revision it was built from,
-how to rebuild and substitute it, and a written offer for the corresponding source. Read it before
-redistributing.
+[ATTRIBUTION.md](./ATTRIBUTION.md) records all of them. The brep kernel is
+[cadrs](https://github.com/netrondev/cadrs) (MIT OR Apache-2.0), a B-rep kernel in pure Rust,
+compiled to WebAssembly in the `@archiyou/cadrs-wasm` package.
 
 ---
 

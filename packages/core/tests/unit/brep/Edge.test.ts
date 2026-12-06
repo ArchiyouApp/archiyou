@@ -8,7 +8,7 @@ beforeAll(async () => { await brep.init() });
 
 test("Edge OC", () =>
 {
-    expect(brep.Edge.prototype._oc).not.toBeNull();
+    expect(brep.getKernel()).toBeDefined();
 })
 
 test("Edge Basics", () =>

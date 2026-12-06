@@ -17,10 +17,10 @@
  *      were that case until they were published; @archiyou/module-sdk still is.
  *    - tsup `splitting` getting turned off, which inlines the base64 WASM blobs and the brep
  *      kernel into the entry — several MB that consumers who never touch them still download.
- *    - the two build-time asset trees going missing. src/materials/MaterialManager.ts and
- *      src/modeler/brep/OcLoader.js both resolve `new URL(..., import.meta.url)` against
- *      dist/, and consumer bundlers resolve those at BUILD time. A missing file is a
- *      "Module not found" in the consumer's build that no runtime fallback can rescue.
+ *    - the build-time textures going missing. src/materials/MaterialManager.ts resolves
+ *      `new URL(..., import.meta.url)` against dist/, and consumer bundlers resolve that at
+ *      BUILD time. A missing file is a "Module not found" in the consumer's build that no
+ *      runtime fallback can rescue.
  *    - the worker entry still pointing at ./runner.worker.ts (see tsup.config.ts onSuccess).
  *    - an exporter that is meant to load on demand (OpenSCAD, FreeCAD, IFC) becoming part of what
  *      every consumer loads up front. The entry itself is a small stub that statically imports shared
@@ -45,14 +45,8 @@ const MUST_INCLUDE = [
     'package/dist/index.js',
     'package/dist/index.d.ts',
     'package/dist/runner.worker.js',
-    'package/dist/wasm/archiyou-opencascade.wasm',
     // The module contract core owns a copy of — see buildscripts/sync-sdk-types.ts.
     'package/src/modules/sdkTypes.ts',
-    // OCCT ships in this tarball (dist/wasm/archiyou-opencascade.wasm) under LGPL-2.1, which
-    // obliges its license text to travel with it. `files` admits these through src/**/*.txt —
-    // drop that pattern and the tarball is out of compliance with nothing else to notice.
-    'package/src/modeler/brep/wasm/LICENSE_LGPL_21.txt',
-    'package/src/modeler/brep/wasm/OCCT_LGPL_EXCEPTION.txt',
     'package/src/index.ts',
     'package/LICENSE',
     'package/NOTICE',
@@ -99,7 +93,7 @@ const ENTRIES = ['index.js', 'runner.worker.js'];
 
 /** Published workspace packages core depends on. A `workspace:` protocol left in the packed
  *  manifest means pnpm did not rewrite it to a real version, and the tarball is uninstallable. */
-const MUST_BE_REAL_DEPS = ['@archiyou/meshup', '@archiyou/collada-wasm', '@archiyou/gdrr2bp-wasm', '@archiyou/pack3d-wasm'];
+const MUST_BE_REAL_DEPS = ['@archiyou/meshup', '@archiyou/cadrs-wasm', '@archiyou/collada-wasm', '@archiyou/gdrr2bp-wasm', '@archiyou/pack3d-wasm'];
 
 /** @archiyou/module-sdk is internal to the monorepo and never published, so nothing in the
  *  tarball may name it: an import of it resolves to nothing for a consumer, and every module

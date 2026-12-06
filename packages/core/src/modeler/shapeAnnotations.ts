@@ -492,16 +492,17 @@ for (const Proto of [meshup.ShapeCollection.prototype, meshup.SceneNode.prototyp
  *  `node()`, `_material`) and therefore work unchanged on brep Shapes. */
 const PORTABLE_SHAPE_METHODS = [
     'dimension', 'dim', 'label', 'material', 'weight', 'carbon', 'selected', 'onClick',
+    'product', 'component', 'partOf', // make: they reach it through the shape's modeler
 ] as const
 
-const PORTABLE_COLLECTION_METHODS = ['weight', 'carbon', 'materialTotals'] as const
+const PORTABLE_COLLECTION_METHODS = ['weight', 'carbon', 'materialTotals', 'product', 'component', 'partOf'] as const
 
 /**
  *  Give a second kernel's Shape/ShapeCollection classes the same app-level methods.
  *
  *  Called lazily from Modeler._loadBrep() rather than at import time: this module is loaded
- *  eagerly by Modeler, and reaching for the brep classes here would drag the 10MB OpenCascade
- *  barrel into every mesh-only run.
+ *  eagerly by Modeler, and reaching for the brep classes here would drag the brep barrel (and its
+ *  7MB kernel) into every mesh-only run.
  *
  *  `addToScene` is deliberately NOT copied — brep Shape has its own, which knows about the
  *  kernel's tmp() flag.
@@ -531,6 +532,108 @@ export function applyShapeAnnotations(ShapeCtor: any, ShapeCollectionCtor: any, 
         if (Object.prototype.hasOwnProperty.call(colProto, name)) continue
         colProto[name] = (meshup.ShapeCollection.prototype as any)[name]
     }
+
+    bridgeCollectionSubtract(ShapeCtor, ShapeCollectionCtor)
+    bridgeSceneNodeAdd(ShapeCtor, ShapeCollectionCtor)
+}
+
+/*  A layer (meshup's SceneNode, the scene in brep mode too) takes meshup Shapes in add();
+    `layer('diagram').add(shape)` hands it brep ones in brep mode. Those (and brep collections)
+    go in the same way, shape by shape, through addShape(), which takes any Shape.
+    Brep shapes are told by their own classes, never by "not a meshup class": a test runner can
+    load meshup twice, and the other copy's shapes are no instance of this one's. */
+const brepAddBridged = Symbol('brepAddBridged')
+
+function bridgeSceneNodeAdd(BrepShapeCtor: any, BrepCollectionCtor: any): void
+{
+    const proto = meshup.SceneNode.prototype as any
+    if (proto[brepAddBridged]) return
+    const meshAdd = proto.add
+    const isForeignShape = (o: any) => o instanceof BrepShapeCtor
+    const isForeignCollection = (o: any) => o instanceof BrepCollectionCtor
+    proto.add = function (this: any, ...items: Array<any>)
+    {
+        items.forEach(item =>
+        {
+            if (isForeignShape(item)) this.addShape(item)
+            else if (isForeignCollection(item)) item.toArray().forEach((s: any) => this.addShape(s))
+            else meshAdd.call(this, item)
+        })
+        return this
+    }
+    // addLayer(name, collection) - how a result in pieces goes into the scene (replaceInScene) -
+    // puts the members of a meshup collection in the new layer: a brep one too, not as one entity
+    const meshAddLayer = proto.addLayer
+    proto.addLayer = function (this: any, name: string, item: any)
+    {
+        if (!isForeignCollection(item)) return meshAddLayer.call(this, name, item)
+        const layer = meshAddLayer.call(this, name, new meshup.ShapeCollection())
+        item.toArray().forEach((s: any) => layer.addShape(s))
+        return layer
+    }
+    proto[brepAddBridged] = true
+}
+
+/*  The Modeler's collections are meshup ShapeCollections in every mode: they carry the scene.
+    In brep mode they hold brep Shapes, which meshup's subtract() does not know (it cuts Meshes
+    only). So subtract() takes the brep members on itself, with the same contract: every Solid
+    in the collection has the cutters taken out IN PLACE, and a member the cut splits is
+    replaced by its pieces, flat on its own layer (make.wall() cuts insulation like this). */
+const brepSubtractBridged = Symbol('brepSubtractBridged')
+
+function bridgeCollectionSubtract(BrepShapeCtor: any, BrepCollectionCtor: any): void
+{
+    const proto = meshup.ShapeCollection.prototype as any
+    if (proto[brepSubtractBridged]) return
+    const meshSubtract = proto.subtract
+    const isBrep = (s: any) => s instanceof BrepShapeCtor
+    const flatten = (o: any): Array<any> => (typeof o?.toArray === 'function') ? o.toArray().flatMap(flatten) : [o]
+
+    proto.subtract = function (this: any, other: any)
+    {
+        if (!this._shapes.some(isBrep)) return meshSubtract.call(this, other)
+
+        const cutters = flatten(other).filter(isBrep)
+        if (!cutters.length)
+        {
+            console.warn('ShapeCollection::subtract(): nothing to subtract. Returning original.')
+            return this
+        }
+        this._shapes = this._shapes.flatMap((shape: any) =>
+        {
+            if (!isBrep(shape) || shape.type !== 'Solid') return [shape]
+            const own = cutters.filter((c: any) => c !== shape) // a member is no cutter of itself
+            if (!own.length) return [shape]
+            // The cut without the scene, as meshup's collection uses _difference(): subtract()
+            // would put the pieces of a severed member in a group of their own
+            const result = shape._subtracted(new BrepCollectionCtor(...own))
+            if (!result) return [shape]
+            shape._kShape = (typeof result.toKCompound === 'function') ? result.toKCompound() : result._kShape
+            shape.clearMeshCache?.()
+            const pieces = shape.solids().toArray()
+            if (pieces.length <= 1) return [shape]
+            // Severed: its pieces take its place on its layer, each a Shape of its own
+            const layer = shape._node?.parent?.() ?? null
+            shape._node?.detach?.()
+            shape._node = null
+            return pieces.map((p: any) =>
+            {
+                p._modeler = shape._modeler
+                p._scene = shape._scene
+                p._name = shape._name
+                p._nameInherited = shape._nameInherited
+                p._material = shape._material
+                p._product = shape._product
+                const style = shape.style?.explicitData?.()
+                if (style && Object.keys(style).length) p.style?.merge?.(style)
+                layer?.addShape?.(p)
+                return p
+            })
+        })
+        this._setFakeArrayKeys()
+        return this
+    }
+    proto[brepSubtractBridged] = true
 }
 
 export {} // module marker

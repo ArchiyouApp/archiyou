@@ -1,0 +1,12 @@
+# Cargo build artifacts
+target/
+
+# The kernel's sources: fetched at the pinned commit and patched by ./fetch-kernel.sh
+vendor/
+
+# wasm-pack drops a `.gitignore` containing `*` into its --out-dir; ignore that file itself.
+pkg/.gitignore
+
+# pkg/cadrs_wasm_bg.wasm IS tracked and published: ts/index.ts fetches it first in a browser
+# (the base64 in ts/cadrs-wasm-binary.ts is the fallback), and bundlers resolve its URL at
+# build time, so a missing file breaks the consumer's build.

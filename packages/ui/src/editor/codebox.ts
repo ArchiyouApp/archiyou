@@ -670,7 +670,7 @@ export class CodeBox extends SignalWatcher(LitElement)
         <button
             class=${`kernel-seg-btn ${active === 'brep' ? 'active' : ''}`}
             @click=${() => kernel.set('brep')}
-            title="BREP (OpenCascade): exact geometry, slower — loads a large WASM on first use">
+            title="BREP (cadrs): exact geometry — loads its WASM on first use">
           BREP
         </button>
       </div>

@@ -62,8 +62,11 @@
  *       toward −x or −y answered the negative axis while extrude() went positive — now turned
  *       toward the positive axis like meshup Curve.normal() (ur_house_sketch's wall cutters)
  *
- *    6  a severing subtract() — brep keeps the pieces as one compound Shape, so volume() sums
- *       them like a Mesh does
+ *   22  the make module builds on brep too (walls, boarding, part lists): the Modeler's
+ *       collections take brep Shapes in subtract() and add() — a framed wall has the same parts
+ *    6  a severing subtract() — as meshup Solid.subtract(): the Shape keeps the pieces as one
+ *       compound, so volume() sums them, and the pieces replace it in the scene, grouped, and
+ *       come back as a collection
  *   12  brep pointAt()/middle() — by arc length now (sampled: no GCPnts in the bindings)
  *   10  (part) Wire/Edge.area() of a closed planar outline is the enclosed area
  *   11  (part) a closed brep Wire's end() is its start(); the seam corner still differs
@@ -88,8 +91,8 @@
  *
  *   10  area()/size()/length() answer for different shape families
  *   11  closed outlines are seamed differently, so start()/end()/middle() differ
- *   15  odds and ends: a line ∩ a closed outline, distanceTo(), fillet()/chamfer(), circle spans
- *   22  the make module (walls, boarding, part lists) is mesh-only — brep now says so up front
+ *   15  odds and ends: distanceTo(), fillet()/chamfer(), circle spans (a line ∩ a closed
+ *       outline is resolved: the piece inside, on both)
  */
 import { describe, it, expect, beforeAll } from 'vitest'
 import { Modeler } from '../../../../src/modeler/Modeler'
@@ -141,21 +144,19 @@ describe('mesh ↔ brep divergences (pinned, not accepted)', () =>
 
     //// ==== 11-12. WALKING ALONG A CURVE ==== ////
 
-    it('11. a closed outline is seamed differently, so start()/end() differ', () =>
+    it('11. a closed outline is seamed at the same corner (resolved), so start()/end() agree', () =>
     {
-        /*  brep's rect starts at a different corner and runs the other way round. (Its Wire.end()
-            used to be a different point from start() on a closed wire; it is the same now.)
-
-            SHOULD BE: the same seam corner and direction on both kernels — scripts that read
-                       start()/end() of an outline need it to be a stable one. */
+        /*  RESOLVED with the cadrs kernel: brep's rect is seamed at the same corner as mesh's.
+            (With OpenCascade it started at another corner and ran the other way round.)
+            Kept as a pin: scripts that read start()/end() of an outline need a stable seam. */
         const a = mesh.rect(100, 50) as any
         const b = brep.rect(100, 50) as any
 
         expect([r4(a.start().x), r4(a.start().y)]).toEqual([-50, -25])
         expect([r4(a.end().x), r4(a.end().y)], 'mesh: closed, so start === end').toEqual([-50, -25])
 
-        expect([r4(b.start().x), r4(b.start().y)], 'brep: seamed at another corner').toEqual([-50, 25])
-        expect([r4(b.end().x), r4(b.end().y)], 'brep: closed, so start === end now too').toEqual([-50, 25])
+        expect([r4(b.start().x), r4(b.start().y)], 'brep: seamed at the same corner').toEqual([-50, -25])
+        expect([r4(b.end().x), r4(b.end().y)], 'brep: closed, so start === end').toEqual([-50, -25])
 
         // an OPEN curve is fine on both — which is why shape-parity.test.ts compares ends there
         const openA = mesh.polyline([[0, 0, 0], [100, 0, 0], [100, 50, 0]]) as any
@@ -171,17 +172,19 @@ describe('mesh ↔ brep divergences (pinned, not accepted)', () =>
         // intersect() (replacing) / intersection() (non-replacing) / intersects() (predicate)
         // now mean the same on both kernels, so what used to sit here — intersect() being
         // brep-only, and meshup's Curve.intersect() being a point-getter — is gone.
-        // What is left is the RESULT of intersecting a line with a closed outline: mesh reads a
-        // closed Curve as a region (its own booleans already do), so the answer is the piece of
-        // the line inside the rect; brep reads a Wire as a curve, so the answer is the Vertex
-        // where the line crosses the outline.
-        // SHOULD BE: one reading of a closed outline, on both kernels.
+        // RESOLVED: a line intersected with a closed outline. Both kernels read a closed outline
+        // as the region it bounds (as their booleans do: union, subtract, cutoffBy), so the
+        // answer is the piece of the line inside the rect on both, and the crossing points are
+        // that piece's own vertices.
         const meshLine = () => mesh.line([-100, 0, 0], [100, 10, 0]) as any
         const brepLine = () => brep.line([-100, 0, 0], [100, 10, 0]) as any
-        expect((meshLine().intersection(mesh.rect(10, 20) as any) as any).type).toEqual('Curve')
-        expect((brepLine().intersection(brep.rect(10, 20) as any) as any).type).toEqual('Vertex')
-        // ... and the crossing points are one call away on both: the mesh piece's own vertices
-        expect((meshLine().intersection(mesh.rect(10, 20) as any) as any).vertices().length).toEqual(2)
+        const meshPiece = meshLine().intersection(mesh.rect(10, 20) as any) as any
+        const brepPiece = brepLine().intersection(brep.rect(10, 20) as any) as any
+        expect(meshPiece.type).toEqual('Curve')
+        expect(brepPiece.type).toEqual('Edge')
+        expect(brepPiece.length()).toBeCloseTo(meshPiece.length(), 2)
+        expect(meshPiece.vertices().length).toEqual(2)
+        expect(brepPiece.vertices().length).toEqual(2)
 
         // distanceTo() takes a bare point on brep but not on mesh
         // SHOULD BE: Mesh.distanceTo() accepts any PointLike, as its brep counterpart does.
@@ -201,21 +204,34 @@ describe('mesh ↔ brep divergences (pinned, not accepted)', () =>
         expect(r4((mesh.circle(40) as any).length())).toBeCloseTo(r4((brep.circle(40) as any).length()), 2)
     })
 
-    //// ==== 22. MESH-ONLY MODULES ==== ////
+    //// ==== 22. THE MAKE MODULE ON BOTH KERNELS ==== ////
 
-    it('22. the make module is mesh-only, and says so before building anything on brep', async () =>
+    it('22. the make module builds on brep too: a framed wall has the same parts as on mesh (resolved)', async () =>
     {
-        /*  Make (walls, studs, boarding, part lists, sheet packing) is written against the
-            concrete meshup classes. It used to run half-way on brep and fail somewhere inside
-            (an empty studs collection, "Please supply a valid ShapeCollection…"). It now refuses
-            at the first make.*() call with a message that names the fix.
-
-            SHOULD BE (eventually): Make builds through the Modeler API so it runs on both. */
+        /*  RESOLVED: Make (walls, studs, boarding, part lists) used to refuse brep up front. It
+            builds through the Modeler API, which hands out brep Shapes in brep mode, and the
+            Modeler's own collections (meshup's, which carry the scene) take brep Shapes in their
+            subtract() and add() — so a wall with an opening cuts its insulation the same way. */
         const { Runner } = await import('../../../../src/runner/Runner')
         const runner = await new Runner().load()
-        const code = `w = make.wall({ length: 1000, height: 1000 })`
-        const onBrep = await runner.execute({ kernel: 'brep', script: { code }, outputs: ['default/model/glb'], messages: ['error'] } as any)
-        expect(onBrep.status).toEqual('error')
-        expect(JSON.stringify(onBrep.errors)).toMatch(/only available in mesh mode/)
+        const code = `
+            w = make.wall(4000, 2500, 120, 38, 610, [{ left: 700, sill: 800, width: 1200, height: 1400 }]);
+            const solids = w.toArray().flatMap(g => (typeof g.toArray === 'function') ? g.toArray() : [g]).filter(s => s.type === 'Solid');
+            calc.metric('parts', solids.length, {});
+            calc.metric('volume', Math.round(solids.reduce((v, s) => v + s.volume(), 0) / 1000), {});
+        `
+        const metricsOf = async (kernel: string) =>
+        {
+            const result = await runner.execute({ kernel, script: { code }, outputs: ['default/metrics/*/json'] } as any)
+            expect(result.status, kernel).toEqual('success')
+            return Object.fromEntries((result.outputs ?? [])
+                .filter((o: any) => o.path.category === 'metrics')
+                .flatMap((o: any) => Object.values(o.output) as Array<{ name: string, data: number }>)
+                .map(m => [m.name, m.data]))
+        }
+        const [onMesh, onBrep] = [await metricsOf('mesh'), await metricsOf('brep')]
+        expect(onBrep.parts).toEqual(onMesh.parts)
+        expect(onBrep.volume).toEqual(onMesh.volume)
+        expect(onMesh.parts).toBeGreaterThan(20)
     }, 120_000)
 })

@@ -37,7 +37,7 @@ declare global {
 }
 
 
-import { getOc } from './index' // OC global getter
+import { getKernel } from './index' // OC global getter
 
 export class Exporter
 {
@@ -79,52 +79,23 @@ export class Exporter
     */
     exportToSTEP(shapes?:AnyShape|ShapeCollection, options:Record<string,any> = {}, filename?:string):string
     {
-        // Taken from: https://github.com/zalo/CascadeStudio/blob/1a0f44b4d7617cc9dfc1dd6833945e04e2dfc1c9/js/CADWorker/CascadeStudioFileUtils.js
-
-        /* 
-            OC docs:
-            - https://dev.opencascade.org/doc/refman/html/class_s_t_e_p_control___writer.html
-            - Output modes: https://dev.opencascade.org/doc/refman/html/_s_t_e_p_control___step_model_type_8hxx.html#a032affe8dae498d429a83225f8c5da4e
-        */
-
         const shapesToExport = new ShapeCollection(shapes as AnyShape);
 
-        filename = filename || this._getFileName() + '.step';
         // Export given shape(s) or all in Brep instance
-        const sceneShapes = (shapesToExport.length) 
-                                ? shapesToExport 
+        const sceneShapes = (shapesToExport.length)
+                                ? shapesToExport
                                 : this._visibleSceneShapes();
-        const sceneCompoundShape = new ShapeCollection(sceneShapes).toOcCompound(); // filter might return only one Shape
+        const kShapes = new ShapeCollection(sceneShapes).toKShapes(); // filter might return only one Shape
 
-        console.info(`Exporter::exportToSTEP: Output of ${sceneCompoundShape.NbChildren()} Shapes`);
+        console.info(`Exporter::exportToSTEP: Output of ${kShapes.length} Shapes`);
 
-        const oc = getOc();
-        
-        let ocWriter = new oc.STEPControl_Writer_1();
-        let ocTransferResult = ocWriter.Transfer(sceneCompoundShape, 0, true, new oc.Message_ProgressRange_1()); 
-        ocTransferResult = ocTransferResult.value; // return a struct: use value() to get real value
-        if (ocTransferResult === 1)
+        try
         {
-            // Write the STEP File to the virtual Emscripten Filesystem Temporarily
-            let writeResult = ocWriter.Write(filename);
-            writeResult = writeResult.value;
-            if (writeResult === 1)
-            {
-                // Read the STEP File from the filesystem and clean up
-                let stepFileText = oc.FS.readFile("/" + filename, { encoding:"utf8" });
-                oc.FS.unlink("/" + filename);
-
-                // Return the contents of the STEP File
-                return stepFileText;
-            }
-            else
-            {
-                console.error("Exporter::exportToSTEP: File Export Transfer to STEP failed");
-            }
+            return new TextDecoder().decode(getKernel().exportStep(kShapes));
         }
-        else 
+        catch(e)
         {
-            console.error("Exporter::exportToSTEP: File Export to STEP failed");
+            console.error(`Exporter::exportToSTEP: File Export to STEP failed: ${e?.message || e}`);
         }
     }
 
@@ -140,39 +111,26 @@ export class Exporter
     */
     exportToSTL(shapes?:AnyShape|ShapeCollection, options:Record<string,any> = {}, filename?:string):Uint8Array
     {
-        const oc = getOc();
-        
-        filename = (filename || this._getFileName());
-        if(!filename.includes(".stl")) filename += '.stl';
-
         const shapesToExport = new ShapeCollection(shapes);
 
-        const visibleShapes = (shapesToExport.length) 
-                                    ? shapesToExport 
+        const visibleShapes = (shapesToExport.length)
+                                    ? shapesToExport
                                     : this._visibleSceneShapes();
 
-        // IMPORTANT: Make sure all shapes are triangulated before exporting to STL
-        // TODO: avoid doing this multiple times if already done before GLTF
-        this._triangulateShapes(visibleShapes);
+        const kShapes = visibleShapes.toKShapes();
 
-        const sceneCompoundShape = visibleShapes.toOcCompound();
+        console.info(`Exporter::exportToSTL: Output of ${kShapes.length} Shapes`);
 
-        console.info(`Exporter::exportToSTEP: Output of ${sceneCompoundShape.NbChildren()} Shapes`);
-        const ocStlWriter = new oc.StlAPI_Writer();
-        ocStlWriter.ASCIIMode = false; // binary
-        const result = ocStlWriter.Write(sceneCompoundShape, filename, new oc.Message_ProgressRange_1()); // Shape, stream content, ASCI or not
-
-        if (!result)
+        try
         {
-            console.error(`Exporter::exportToSTL: Error exporting to STL. Try again, or another format!`);
+            // binary STL
+            return getKernel().exportStl(kShapes)?.buffer as any;
+        }
+        catch(e)
+        {
+            console.error(`Exporter::exportToSTL: Error exporting to STL (${e?.message || e}). Try again, or another format!`);
             return null;
         }
-        else {
-            const stlFileBinary = oc.FS.readFile("/" + filename, { encoding:"binary" });
-            oc.FS.unlink("/" + filename);
-            return stlFileBinary?.buffer;
-        }
-        
     }
 
     /** Open a window to save the STL file in browser */
@@ -182,50 +140,12 @@ export class Exporter
         await this._exportToFileWindow(stlContent, 'application/octet-stream', 'stl', 'STL file');
     }
 
-    /** Export Scene to GLTF 
-        
-        Export high-resolution GLTF with added loose Points and Lines. And optionally export seperate Vertices and Edges per Shape
-
-        OC docs: 
-        - RWGltf_CafWriter: https://dev.opencascade.org/doc/refman/html/class_r_w_gltf___caf_writer.html
-        - XCAFDoc_DocumentTool: - https://dev.opencascade.org/doc/refman/html/class_x_c_a_f_doc___document_tool.html
-        - ShapeTool: https://dev.opencascade.org/doc/refman/html/class_x_c_a_f_doc___shape_tool.html
-        - TDF_Label: https://dev.opencascade.org/doc/refman/html/class_t_d_f___label.html
-        - TDataStd_Name: https://dev.opencascade.org/doc/refman/html/class_t_data_std___name.html
-        - VisMaterialTool: https://dev.opencascade.org/doc/refman/html/class_x_c_a_f_doc___vis_material_tool.html#aaa1fb4d64b9eb24ed86bbe6d368010ab
-        - XCAFDoc_VisMaterial - https://dev.opencascade.org/doc/refman/html/class_x_c_a_f_doc___vis_material.html
-        - VisMaterialPBR: https://dev.opencascade.org/doc/refman/html/struct_x_c_a_f_doc___vis_material_p_b_r.html
-
-    */
     /**
-     *  GLB export for brep geometry now goes through the SHARED exporter, not OpenCascade's
-     *  RWGltf_CafWriter. See Shape.toGLTF() / ShapeCollection.toGLTF(), which tessellate into
-     *  meshup shapes (brep/toMeshup.ts) and write the file with the mesh kernel's GLTF builder.
-     *
-     *  The OpenCascade route that used to live here was already dead: it called four
-     *  GLTFBuilder methods (addPointsAndLines, addSeperatePointsAndLinesForShapes,
-     *  addArchiyouData, toGLTFBuffer) that no longer exist, so it threw on its default options.
-     *  Routing through one exporter also means brep and mesh runs emit the same extensions,
-     *  extras and node names.
+     *  GLB export for brep geometry goes through the SHARED exporter. See Shape.toGLTF() /
+     *  ShapeCollection.toGLTF(), which tessellate into meshup shapes (brep/toMeshup.ts) and
+     *  write the file with the mesh kernel's GLTF builder, so brep and mesh runs emit the
+     *  same extensions, extras and node names.
      */
-    /** Ensure every Shape carries a triangulation before an OC writer walks it. */
-    _triangulateShapes(shapes:ShapeCollection, meshingQuality?:MeshingQualitySettings):Array<any>
-    {
-        const oc = getOc();
-        meshingQuality = meshingQuality || this.DEFAULT_MESH_QUALITY;
-        const ocIncMeshes = [] as Array<any>;
-        new ShapeCollection(shapes)
-            .forEach(entity =>
-            {
-                if(Shape.isShape(entity))
-                {
-                    const ocShape = (entity as any)._ocShape;
-                    ocIncMeshes.push(new oc.BRepMesh_IncrementalMesh_2(
-                        ocShape, meshingQuality.linearDeflection, false, meshingQuality.angularDeflection, false));
-                }
-            })
-        return ocIncMeshes;
-    }
 
     /** Every visible Shape in the host Modeler's scene, or an empty collection when this
      *  Exporter has no host (a standalone brep session). Replaces the old Brep.all(). */

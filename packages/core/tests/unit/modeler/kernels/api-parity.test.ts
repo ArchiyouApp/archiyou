@@ -66,12 +66,9 @@ describe('mesh-kernel names on brep Shapes', () =>
         const a = new brep.Solid().makeBox(10)
         expect(a.distanceTo([100, 0, 0] as any)).toBeCloseTo(95, 0)
 
-        // KNOWN ISSUE (pre-existing, identical in the pre-monorepo sources): shape-to-shape
-        // distance goes through OC's BRepExtrema_DistShapeShape and comes back 0 for
-        // non-touching solids. distanceTo() is a faithful alias, so it inherits that —
-        // asserted here so the day it is fixed, this test says so.
+        // between two Solids apart: the gap between them (OpenCascade gave 0 here)
         const b = new brep.Solid().makeBox(10).move(100)
-        expect(a.distanceTo(b as any)).toEqual(0)
+        expect(a.distanceTo(b as any)).toBeCloseTo(90, 3)
     })
 
     test('grid() repeats on a 3D grid', () =>

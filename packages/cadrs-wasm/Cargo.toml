@@ -1,0 +1,40 @@
+[package]
+name = "cadrs-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "The cadrs B-rep kernel (pure Rust) for WebAssembly: shapes, booleans, sweeps, fillets, hidden-line projection and exchange behind a handle API, as Archiyou's brep kernel"
+license = "Apache-2.0"
+
+# Standalone crate: do not get absorbed into a parent cargo workspace.
+[workspace]
+exclude = ["vendor"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# wasm glue
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+console_error_panic_hook = { version = "0.1", optional = true }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+nalgebra = { version = "0.35", default-features = false, features = ["std"] }
+
+# The kernel: cadrs (https://github.com/netrondev/cadrs, MIT OR Apache-2.0), pinned to a commit.
+# Its `cadquery` feature is the OCCT-like shape layer (vertices, edges, wires, faces, shells,
+# solids, compounds) this crate binds.
+cadrs_kernel = { path = "vendor/cadrs/crates/cadrs_kernel", features = ["cadquery"] }
+
+# The kernel's uuid (operation ids) needs a source of randomness on wasm32: the host's.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["v4", "js"] }
+
+[features]
+default = ["console_error_panic_hook"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

@@ -48,7 +48,7 @@ export interface ArchiyouModules
      *  `recipeApi`). Set by the Runner for runs that record recipes. */
     recipes?: RecipeApi,
     // modeling kernels
-    oc?: any, // OpenCascade (BREP) 
+    oc?: any, // the brep kernel (cadrs)
     meshup?: any, // Meshup (mesh/curve) // TODO: TS typing
 }
 

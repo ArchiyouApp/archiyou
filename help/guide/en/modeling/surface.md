@@ -4,7 +4,7 @@ order: 308
 ---
 In the section [Modeling with Topology Primitives](/guide/modeling/topology/) we saw that you can easily create curved surfaces with Archiyou. In the future we intend to make this even easier to design beautiful curved shapes.
 
-Here are already some examples showing the strength of BREP modeling in OpenCascade:
+Here are already some examples showing the strength of BREP modeling:
 
 ![Surface modeling with Shelling](./modeling_adv_surfaces.png)
 
