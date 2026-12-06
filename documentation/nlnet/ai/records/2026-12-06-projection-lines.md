@@ -83,3 +83,6 @@ Then, on the third prompt:
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| meshup 53864fb | Silhouettes of smooth surfaces: a cylinder keeps its lengthwise outline | 18:50 |
+| 2289524 | Projections on cadrs: colours, outlines and dimension lines as on meshup | 18:50 |
+| (this commit) | brep as meshup: copies and unions keep their style, sections in colour | 19:27 |

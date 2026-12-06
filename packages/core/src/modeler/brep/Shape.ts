@@ -981,6 +981,9 @@ get type(): ShapeType
 
         newShape._copyAttributes(this);
         newShape._inheritSid(this);
+        // Its own explicit style, hidden or not included, as meshup Solid._copy(): only what was
+        // set explicitly, so the layer the copy lands in still cascades its colour
+        newShape.style.merge(this.style.explicitData() as StyleData);
 
         // Carry the scene context, exactly like meshup Shape.copy(): the copy belongs to the
         // same modeler/scene and inherits material and (inherited) name, so the host auto-namer
@@ -5298,12 +5301,16 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         const upOnPlane = new Vector(0,0,1).subtracted(view.scaled(view.z));
         const up = (upOnPlane.length() > 1e-6) ? upOnPlane.normalized() : new Vector(0,1,0);
         const frameRight = up.crossed(view);
-        const inFrame = new Shape();
-        inFrame._kShape = this._kShape.transformed(
-            trsfToLocal(new Point(pivot).toArray(), frameRight.toArray(), view.crossed(frameRight).toArray(), view.toArray()));
+        // Each Shape on its own (a collection's members, see _projectionSources), so its lines keep
+        // its style
+        const toFrame = trsfToLocal(new Point(pivot).toArray(), frameRight.toArray(), view.crossed(frameRight).toArray(), view.toArray());
+        const sources = (this._projectionSources ?? [this]).filter(s => s._kShape != null);
+        const inFrame = sources.map(s => s._kShape.transformed(toFrame));
+        const all = new Shape();
+        all._kShape = (inFrame.length === 1) ? inFrame[0] : this._k.makeCompound(inFrame);
 
         // What lies beyond the cut, drawn as seen from the cut
-        const bounds = inFrame.bbox();
+        const bounds = all.bbox();
         const [min, max] = [bounds.min(), bounds.max()];
         let drawing = new ShapeCollection();
         if(min.z < -this._k.SHAPE_TOLERANCE)
@@ -5311,10 +5318,21 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             try
             {
                 const kBeyondCut = this._k.makeBox(max.x - min.x + 2, max.y - min.y + 2, -min.z + 1, [min.x - 1, min.y - 1, min.z - 1]);
-                const kBeyond = this._k.common(inFrame._kShape, [kBeyondCut]);
-                if(new Shape()._fromKShape(kBeyond))
+                const beyond = inFrame.flatMap((kShape, i) =>
                 {
-                    drawing = this._projectKShapes([kBeyond], new Vector(0,0,1), hiddenLines) as ShapeCollection;
+                    try
+                    {
+                        const kPart = this._k.common(kShape, [kBeyondCut]);
+                        return new Shape()._fromKShape(kPart) ? [{ kShape: kPart, source: sources[i] }] : [];
+                    }
+                    catch(e)
+                    {
+                        return []; // nothing of this Shape beyond the cut
+                    }
+                });
+                if(beyond.length)
+                {
+                    drawing = this._projectKShapes(beyond.map(b => b.kShape), new Vector(0,0,1), hiddenLines, beyond.map(b => b.source)) as ShapeCollection;
                 }
             }
             catch(e)
@@ -5323,20 +5341,25 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             }
         }
 
-        // The cut itself: where the plane meets the Shape
-        let cutEdges:Array<AnyShape> = [];
-        try
+        // The cut itself: where the plane meets each Shape
+        const kPlane = this._k.makeFace(this._k.makePolygon([
+            min.x - 1, min.y - 1, 0,  max.x + 1, min.y - 1, 0,  max.x + 1, max.y + 1, 0,  min.x - 1, max.y + 1, 0], true), []);
+        const cutEdges:Array<AnyShape> = inFrame.flatMap((kShape, i) =>
         {
-            const kPlane = this._k.makeFace(this._k.makePolygon([
-                min.x - 1, min.y - 1, 0,  max.x + 1, min.y - 1, 0,  max.x + 1, max.y + 1, 0,  min.x - 1, max.y + 1, 0], true), []);
-            const kCut = this._kSection(inFrame._kShape, kPlane);
-            const cut = (kCut) ? new Shape()._fromKShape(kCut) : null;
-            cutEdges = cut ? this._chainedLines(new ShapeCollection(cut).toArray().filter(s => s.type === 'Edge') as Array<Edge>) : [];
-        }
-        catch(e)
-        {
-            // the plane misses the Shape: no cut
-        }
+            try
+            {
+                const kCut = this._kSection(kShape, kPlane);
+                const cut = (kCut) ? new Shape()._fromKShape(kCut) : null;
+                const lines = cut ? this._chainedLines(new ShapeCollection(cut).toArray().filter(s => s.type === 'Edge') as Array<Edge>) : [];
+                const style = sources[i]._projectionStyle();
+                if (Object.keys(style).length){ lines.forEach(l => l.style.merge(style)); }
+                return lines;
+            }
+            catch(e)
+            {
+                return []; // the plane misses this Shape: no cut
+            }
+        });
         if(cutEdges.length){ drawing.addGroup('cut', new ShapeCollection(cutEdges)) } // one collection: a group per entity would keep only the last
 
         // In the drawing's frame a point p lies at ((p - pivot)·x, (p - pivot)·y): for toScreen()

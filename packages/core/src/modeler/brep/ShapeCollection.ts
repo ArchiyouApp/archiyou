@@ -1511,9 +1511,11 @@ import type { Kernel, KShape } from "./kernel"
          // earlier elevation lying in the scene stay out of it
          const shapes = this._projectedShapes(o.includeHiddenShapes).filter(s => ['Face', 'Shell', 'Solid'].includes(s.type));
          if(!shapes.length){ return new ShapeCollection() }
-         // Again: We are hacking the Shape class a bit here - to use Shape._section() on a compound
+         // Again: We are hacking the Shape class a bit here - to use Shape._section() on the
+         // members, each as itself so their lines keep their styles
          const tmpShape = new Shape();
          tmpShape._kShape = shapes.toKCompound();
+         tmpShape._projectionSources = shapes.toArray().filter(s => s._kShape != null);
          return tmpShape._section(pivot, normal, !!o.hiddenLines) as ShapeCollection;
       }
 
@@ -2264,6 +2266,9 @@ import type { Kernel, KShape } from "./kernel"
          // A Shape made by a boolean has no host yet: take the one the collection's Shapes have
          // before they leave the scene, or _addToScene() below has no scene to go to
          (fused as any)._modeler ??= hostModeler(this);
+         // The style of the first Shape, hidden or not included: meshup fuses the others into a
+         // copy of the first, so `collection(a, b).hide().union()` stays hidden there
+         if (fused !== this.shapes[0]){ fused.style.merge(this.shapes[0].style.explicitData() as StyleData); }
 
          this.removeFromScene(); // Remove current Shapes
          this.empty();
