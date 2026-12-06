@@ -249,6 +249,8 @@ export interface DocTableColumn
     badge?: boolean
     /** A column written under this one, smaller and grey: { part: { under: 'product' } } */
     under?: string
+    /** How its numbers are written, as a spreadsheet's number format: '#,##0.00', '0.0' */
+    format?: string
 }
 
 /** How a table looks on a page: `.table(name, options)`. A Calc table's own style (Table.style():

@@ -26,6 +26,7 @@
  */
 
 import type { Table } from '../../calc/Table';
+import { clean } from '../../calc/formula';
 import { cutPlan, orderOf, noQuantities, DEFAULT_KERF, type OrderLine } from './order';
 import { collectRows, type CollectContext, type PartEntry } from './collect';
 import type { MakeTables } from './tables';
@@ -753,23 +754,33 @@ export class PartManager
             const key = Object.values(l.keys).join('|');
             groups.set(key, { keys: l.keys, lines: [...(groups.get(key)?.lines ?? []), l] });
         });
-        const totals = costsOf(lines, p);
-        const money = (v: number) => r(v);
+        /*  Worked out by formulas, so the offer can be played with where it ends up: in the
+            workbook and on its page the hours, material, rate, margins, surcharges and VAT can
+            be changed, and the prices and totals follow. The settings of the pricing (a
+            builder's) are the table's values. */
+        const price = `price (${s.currency})`;
+        const P = `col(${JSON.stringify(price)})`;
         const rows = [...groups.values()].map(g =>
         {
             const c = costsOf(g.lines, p);
             const last = Object.values(g.keys).map(k => k.split('/').pop() ?? k).pop();
-            return { ...g.keys, description: words(last && last !== '(none)' ? last : this.label()), hours: r(c.hours, 1), material: money(c.material), labor: money(c.labor), price: money(c.subtotal) };
+            return { ...g.keys, description: words(last && last !== '(none)' ? last : this.label()), hours: clean(c.hours), material: clean(c.material) };
         });
-        const price = `price (${s.currency})`;
         const columns = [...this._keyColumns(), 'description', 'hours', 'material', 'labor', price];
-        const table = this._table('offer', rows.map(row => ({ ...row, [price]: row.price })), columns);
-        const line = (label: string, value: number) => table.footer({ description: label, [price]: () => money(value) }, { line: false, bold: false });
-        table.footer({ description: 'Subtotal', hours: () => r(totals.hours, 1), material: () => money(totals.material), labor: () => money(totals.labor), [price]: () => money(totals.subtotal) });
-        Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) => line(`${words(k)} (${v} %)`, totals.surcharges[k] ?? 0));
-        table.footer({ description: 'Total excl. VAT', [price]: () => money(totals.excl_vat) });
-        line(`VAT (${s.vat} %)`, totals.vat);
-        return table.footer({ description: 'Total incl. VAT', [price]: () => money(totals.total) });
+        const table = this._table('offer', rows, columns);
+        const money = { format: '#,##0.00', align: 'right' as const };
+        table.vars({ rate: s.rate, margins: s.margins, surcharges: s.surcharges, vat: s.vat })
+            .formula('labor', '=hours * rate')
+            .formula(price, '=material * (1 + margins.material / 100) * (1 + margins.general / 100) + labor * (1 + margins.labor / 100) * (1 + margins.general / 100)')
+            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), hours: { format: '0.0', align: 'right' }, material: money, labor: money, [price]: money } });
+        const surcharges = Object.keys(s.surcharges).map(k => `surcharges.${k}`).join(' + ');
+        const exclVat = `${P} * (1 + (${surcharges || 0}) / 100)`;
+        table.footer({ description: 'Subtotal', hours: 'sum', material: 'sum', labor: 'sum', [price]: 'sum' });
+        Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) =>
+            table.footer({ description: `${words(k)} (${v} %)`, [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
+        table.footer({ description: 'Total excl. VAT', [price]: `=${exclVat}` });
+        table.footer({ description: `VAT (${s.vat} %)`, [price]: `=${exclVat} * vat / 100` }, { line: false, bold: false });
+        return table.footer({ description: 'Total incl. VAT', [price]: `=${exclVat} * (1 + vat / 100)` });
     }
 
     /** The price lines: per product (and group) its material, per operation its labour */

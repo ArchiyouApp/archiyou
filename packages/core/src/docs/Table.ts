@@ -17,6 +17,7 @@ import type { DataRows, ComputedFooterRow, TableStyle } from '../calc/types'
 import { convertTextHeightUnitsToFontPoints, pointsToMm, escapeXml, SVG_TEXT_FONT_FAMILY } from './utils'
 import { Color } from '@archiyou/meshup'
 import { isLengthUnit, formatFromUnit } from '../units/UnitConverter'
+import { formatNumber } from '../calc/numfmt'
 import type { UnitSystem } from '../units/UnitConverter'
 import type { ModelUnits } from '../modeler/types'
 import { DOC_UNIT_SYSTEM_DEFAULT } from '../constants'
@@ -66,6 +67,7 @@ interface DrawnColumn
     badge: boolean;
     under?: string;
     width?: number | string;
+    format?: string;
 }
 
 //// MAIN CLASS ////
@@ -211,7 +213,7 @@ export class Table extends Container
 
         // widths: given (mm, or a part of the table), a badge one row high, the rest by content
         const charW = 0.6;
-        const cellText = (c: DrawnColumn, v: any) => this._cellText(c.unit, v);
+        const cellText = (c: DrawnColumn, v: any) => this._cellText(c.unit, v, c.format);
         const headText = (c: DrawnColumn) => header.uppercase ? c.label.toUpperCase() : c.label;
         const natural = shown.map(c => c.badge ? sizeMm * 2.8 : PAD * 2 + charW * Math.max(
             headText(c).length * header.sizeMm,
@@ -349,19 +351,21 @@ export class Table extends Container
                 badge: c.badge === true,
                 under: under(key) && keys.includes(under(key)!) ? under(key) : undefined,
                 width: c.width,
+                format: c.format,
             };
         });
     }
 
     /** A cell as text. A number in a column with a unit is written the imperial way when the
      *  document is imperial; metric keeps it as it is, in the unit its header names. */
-    _cellText(unit:ModelUnits|undefined, val:any):string
+    _cellText(unit:ModelUnits|undefined, val:any, format?:string):string
     {
         if(isLengthUnit(unit) && typeof val === 'number' && this._unitSystem() === 'imperial')
         {
             return formatFromUnit(val, unit, 'imperial');
         }
-        return String(val ?? '');
+        // a number format of the column, as the workbook has it ('#,##0.00')
+        return (format ? formatNumber(val, format, this._tableStyle?.locale) : null) ?? String(val ?? '');
     }
 
     /** A column header. A metric length column names its unit, which its cells leave out:

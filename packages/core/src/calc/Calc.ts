@@ -142,6 +142,9 @@
         {
             newTable.setColumns(columns)
         }
+        // its formulas now have their columns: worked out, and a mistake in one stops here
+        newTable._name = name;
+        newTable._recompute();
         this.db.saveTable(newTable, name);
 
         return newTable;
