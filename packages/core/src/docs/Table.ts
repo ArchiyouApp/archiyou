@@ -15,7 +15,7 @@ import type { OutputTranslator } from '../i18n/output';
 import { Container } from './Container'
 import type { ContainerData, ContainerContent, TableContainerOptions, PageSVGContext, DocTableText, DocTableColumn, DocTableBorders } from './types'
 import type { DataRows, ComputedFooterRow, TableStyle } from '../calc/types'
-import { convertTextHeightUnitsToFontPoints, pointsToMm, escapeXml, SVG_TEXT_FONT_FAMILY } from './utils'
+import { convertTextHeightUnitsToFontPoints, convertValueFromToUnit, pointsToMm, escapeXml, SVG_TEXT_FONT_FAMILY } from './utils'
 import { Color } from '@archiyou/meshup'
 import { isLengthUnit, formatFromUnit } from '../units/UnitConverter'
 import { formatNumber } from '../calc/numfmt'
@@ -69,7 +69,14 @@ interface DrawnColumn
     under?: string;
     width?: number | string;
     format?: string;
+    small?: boolean;
+    wrap?: boolean;
+    /** Drawn grey: the column another is written over, in its own column when compact */
+    muted?: boolean;
 }
+
+/** The height of a compact row, as a factor of the text: one line with a little room */
+const COMPACT_ROW_HEIGHT = 1.75;
 
 //// MAIN CLASS ////
 
@@ -168,8 +175,9 @@ export class Table extends Container
             : `Table: no table '${this._ref}' for document "${doc?._name}": not in Calc, and its pipeline does not return it. Return it, like \`return { ${this._ref}: products.orderTable() }\``);
     }
 
-    /** How high its parts are, in mm: what both drawing it and sizing it to its rows need */
-    _metrics()
+    /** How high its parts are, in mm: what both drawing it and sizing it to its rows need.
+     *  @param compact one line a row (see TableContainerOptions.compact); default as it is drawn */
+    _metrics(compact:boolean = this._isCompact(), wMm:number = this._widthMm())
     {
         const rows = (this._data ?? []) as Array<Record<string, any>>;
         const o = this._options;
@@ -178,8 +186,9 @@ export class Table extends Container
         const headerOption = (typeof o.header === 'object') ? o.header : {};
         const headerMm = headerOption.size !== undefined ? pointsToMm(headerOption.size) : sizeMm * preset.header.size;
         const columns = rows.length ? this._columns(rows, preset) : [];
-        const anyUnder = columns.some(c => c.under);
-        const rowH = sizeMm * (o.rowHeight ?? (anyUnder ? Math.max(preset.rowHeight, 3.6) : preset.rowHeight));
+        const anyUnder = !compact && columns.some(c => c.under);
+        const rowH = sizeMm * (o.rowHeight ?? (compact ? Math.min(preset.rowHeight, COMPACT_ROW_HEIGHT)
+                                    : anyUnder ? Math.max(preset.rowHeight, 3.6) : preset.rowHeight));
         const headH = (o.header !== false) ? Math.max(headerMm * 2.2, sizeMm * preset.header.size * 2.2) : 0;
         const title = textOf(o.title ?? this._tableStyle?.title);
         const titleMm = title ? (title.size !== undefined ? pointsToMm(title.size) : sizeMm * 1.3) : 0;
@@ -187,9 +196,136 @@ export class Table extends Container
         const captionMm = caption ? (caption.size !== undefined ? pointsToMm(caption.size) : sizeMm * 0.8) : 0;
         const footer = (o.footer === false) ? [] : this._footerRows;
         const top0 = title ? titleMm * 1.9 : 0;
-        const end = top0 + headH + (rows.length + footer.length) * rowH;
-        return { preset, sizeMm, headerMm, columns, rowH, headH, title, titleMm, caption, captionMm, footer, top0, end,
+        const layout = this._layout(rows, columns, footer, { compact, wMm, sizeMm, headerMm, preset, rowH });
+        const end = top0 + headH + layout.rowHs.reduce((a, b) => a + b, 0) + footer.length * rowH;
+        return { preset, sizeMm, headerMm, columns, rowH, headH, title, titleMm, caption, captionMm, footer, top0, end, compact, ...layout,
             height: end + (caption ? captionMm * 2.4 : 0.5) };
+    }
+
+    /** Its width in mm, as placed on its page */
+    _widthMm():number
+    {
+        const page:any = this._page;
+        if(!page?._width){ return 0; }
+        const pageW = convertValueFromToUnit(page._width, page._units, 'mm');
+        const contentW = pageW - 2 * pageW * (page._padding?.[0] ?? 0);
+        return (this._width ?? 0) * (this._widthRelativeTo === 'page' ? pageW : contentW);
+    }
+
+    /** Which columns are drawn and how wide, and how high each row is (a wrapped cell makes it higher) */
+    _layout(rows:Array<Record<string, any>>, columns:Array<DrawnColumn>, footer:Array<ComputedFooterRow>,
+        m:{ compact:boolean, wMm:number, sizeMm:number, headerMm:number, preset:Preset, rowH:number })
+    {
+        const o = this._options;
+        const { compact, sizeMm, wMm } = m;
+        const subMm = sizeMm * 0.82;
+        const PAD = o.padding ?? sizeMm * 0.7;
+        const charW = 0.6;
+        const headerOption = (typeof o.header === 'object') ? o.header : {};
+        const uppercase = headerOption.uppercase ?? m.preset.header.uppercase;
+
+        // compact: a column written under another gets a column of its own, right after it, grey and small
+        const shown = compact
+            ? columns.filter(c => !columns.some(other => other.under === c.key)).flatMap(c =>
+            {
+                const under = c.under ? columns.find(u => u.key === c.under) : undefined;
+                return under ? [{ ...c, under: undefined }, { ...under, muted: true, small: true }] : [c];
+            })
+            : columns.filter(c => !columns.some(other => other.under === c.key));
+        const textMm = (c:DrawnColumn) => c.small ? subMm : sizeMm;
+        const cellText = (c: DrawnColumn, v: any) => this._cellText(c.unit, v, c.format);
+        const headText = (c: DrawnColumn) => uppercase ? c.label.toUpperCase() : c.label;
+        // a wrapped column asks for no more than its widest piece between commas
+        const widest = (c: DrawnColumn, v: string) => c.wrap ? Math.max(...v.split(/,\s*/).map(t => t.length + 1)) : v.length;
+
+        const natural = shown.map(c => c.badge ? sizeMm * (compact ? 2 : 2.8) : PAD * 2 + charW * Math.max(
+            headText(c).length * m.headerMm,
+            ...rows.map(r => widest(c, cellText(c, r[c.key])) * textMm(c) * (c.bold ? 1.08 : 1)),
+            ...footer.map(f => cellText(c, f.values?.[c.key]).length * sizeMm * 1.08),
+            ...(c.under ? rows.map(r => cellText(c, r[c.under!]).length * subMm) : [])));
+        const given = shown.map(c => widthMm(c.width, wMm));
+        const fixed = shown.reduce((s, c, i) => s + (given[i] ?? (c.badge ? natural[i]! : 0)), 0);
+        const flex = shown.reduce((s, c, i) => s + (given[i] === undefined && !c.badge ? natural[i]! : 0), 0);
+        // the rest share what is left by their content; when it is too little, a column that fits in
+        // its share keeps what it needs (a count, a size) and the wider ones share the rest
+        const room = Math.max(0, wMm - fixed);
+        const free = shown.map((c, i) => i).filter(i => given[i] === undefined && !shown[i]!.badge);
+        // a grey column (a part's product) is the first to give way
+        const weight = (i: number) => shown[i]!.muted ? 0.6 : 1;
+        const share = (open: Array<number>, left: number): Map<number, number> =>
+        {
+            const unit = left / Math.max(1e-9, open.reduce((t, i) => t + weight(i), 0));
+            const small = open.filter(i => natural[i]! <= unit * weight(i));
+            if(!small.length){ return new Map(open.map(i => [i, unit * weight(i)])); }
+            const rest = share(open.filter(i => !small.includes(i)), left - small.reduce((t, i) => t + natural[i]!, 0));
+            return new Map([...small.map(i => [i, natural[i]!] as [number, number]), ...rest]);
+        };
+        const fair = flex > room ? share(free, room) : null;
+        const colWs = shown.map((c, i) => given[i] ?? (c.badge ? natural[i]!
+            : fair ? fair.get(i)! : room * natural[i]! / (flex || 1)));
+        const colXs = colWs.map((_, i) => colWs.slice(0, i).reduce((a, b) => a + b, 0));
+        const width = colWs.reduce((a, b) => a + b, 0);
+
+        // the lines of a wrapped cell: its pieces between commas, as many on a line as fit
+        const linesOf = (c: DrawnColumn, value: string, colW: number): Array<string> =>
+        {
+            if(!c.wrap){ return [value]; }
+            const max = Math.max(4, Math.floor((colW - 2 * PAD) / (charW * textMm(c) * (c.bold ? 1.08 : 1))));
+            const pieces = value.split(/(?<=,)\s*/);
+            return pieces.reduce((lines: Array<string>, piece) =>
+            {
+                const last = lines[lines.length - 1];
+                return (last !== undefined && (last + ' ' + piece).length <= max) ? [...lines.slice(0, -1), last + ' ' + piece] : [...lines, piece];
+            }, []);
+        };
+        const lineMm = (c: DrawnColumn) => textMm(c) * 1.3;
+        const cellLines = rows.map(r => shown.map((c, i) => linesOf(c, cellText(c, r[c.key]), colWs[i]!)));
+        const rowHs = cellLines.map(cells => Math.max(m.rowH, ...cells.map((lines, i) => lines.length > 1
+            ? m.rowH + (lines.length - 1) * lineMm(shown[i]!) : 0)));
+        return { shown, colWs, colXs, width, rowHs, cellLines, subMm, PAD, charW, textMm, lineMm };
+    }
+
+    /** One line a row: when asked, or ('auto') when the table would not fit as it is */
+    _isCompact():boolean
+    {
+        const c = this._options?.compact;
+        if(c === true || c === false){ return c; }
+        if(!(this._data ?? []).length){ return false; }
+        return this._metrics(false, this._widthMm()).height > this._roomMm() + 1e-6;
+    }
+
+    /** The height the table has, in mm: its own, or with height 'auto' what is left between where it
+     *  is placed and what is under (and over) it: the next container in its columns (the title
+     *  block), else the edge of the page's content area */
+    _roomMm():number
+    {
+        const page:any = this._page;
+        if(!page?._height || !page?._width){ return Infinity; }
+        const pageH = convertValueFromToUnit(page._height, page._units, 'mm');
+        const pageW = convertValueFromToUnit(page._width, page._units, 'mm');
+        const contentH = pageH - 2 * pageH * (page._padding?.[1] ?? 0);
+        const contentW = pageW - 2 * pageW * (page._padding?.[0] ?? 0);
+        if(!this._heightAuto)
+        {
+            const base = (this._heightRelativeTo === 'page') ? pageH : contentH;
+            return (this._height ?? 0) * base || Infinity;
+        }
+        // as Container.toSVG places them, in mm from the top left of the content area (y down)
+        const boxOf = (c:any) =>
+        {
+            const w = (c._width ?? 0) * (c._widthRelativeTo === 'page' ? pageW : contentW);
+            const h = (c._height ?? 0) * (c._heightRelativeTo === 'page' ? pageH : contentH);
+            const ax = (c._position?.[0] ?? 0) * contentW, ay = (1 - (c._position?.[1] ?? 1)) * contentH;
+            const x0 = ax - (c._pivot?.[0] ?? 0) * w, y0 = ay - (1 - (c._pivot?.[1] ?? 1)) * h;
+            return { x0, x1: x0 + w, y0, y1: y0 + h, ay };
+        };
+        const me = boxOf(this);
+        const others = (page._containers ?? []).filter((c:any) => c !== this && !c._heightAuto && !c._widthAuto)
+            .map(boxOf).filter(b => b.x1 > me.x0 + 1e-6 && b.x0 < me.x1 - 1e-6);
+        const below = Math.min(contentH, ...others.filter(b => b.y0 >= me.ay - 1e-6).map(b => b.y0)) - me.ay;
+        const above = me.ay - Math.max(0, ...others.filter(b => b.y1 <= me.ay + 1e-6).map(b => b.y1));
+        const pivot = this._pivot?.[1] ?? 1;
+        return Math.min(pivot > 0 ? below / pivot : Infinity, pivot < 1 ? above / (1 - pivot) : Infinity);
     }
 
     /** height('auto'), the default: as high as its rows, title and caption */
@@ -197,7 +333,7 @@ export class Table extends Container
     {
         if(!this._heightAuto){ return [wMm, hMm]; }
         this._resolve();
-        return [wMm, this._metrics().height];
+        return [wMm, this._metrics(this._isCompact(), wMm).height];
     }
 
     async _toSVGContent(_ctx: PageSVGContext, wMm: number, _hMm: number): Promise<string>
@@ -208,8 +344,8 @@ export class Table extends Container
 
         const o = this._options;
         const presetName = o.style ?? 'clean';
-        const m = this._metrics();
-        const { preset, sizeMm, rowH, headH, footer, title, titleMm, caption, captionMm, top0, end } = m;
+        const m = this._metrics(this._isCompact(), wMm);
+        const { preset, sizeMm, rowH, headH, footer, title, titleMm, caption, captionMm, top0, end, compact } = m;
         const fmt = (n: number) => +n.toFixed(3);
         const font = SVG_TEXT_FONT_FAMILY;
 
@@ -229,26 +365,10 @@ export class Table extends Container
         };
         const borders = resolveBorders(o.borders, preset);
 
-        // columns: which, in what order, and how
-        const columns = m.columns;
-        const shown = columns.filter(c => !columns.some(other => other.under === c.key));
-        const subMm = sizeMm * 0.82;
-
-        // widths: given (mm, or a part of the table), a badge one row high, the rest by content
-        const charW = 0.6;
+        // columns: which, in what order, how wide (see _layout)
+        const { shown, colWs, colXs, width, rowHs, cellLines, subMm, charW, textMm, lineMm } = m;
         const cellText = (c: DrawnColumn, v: any) => this._cellText(c.unit, v, c.format);
         const headText = (c: DrawnColumn) => header.uppercase ? c.label.toUpperCase() : c.label;
-        const natural = shown.map(c => c.badge ? sizeMm * 2.8 : PAD * 2 + charW * Math.max(
-            headText(c).length * header.sizeMm,
-            ...rows.map(r => cellText(c, r[c.key]).length * sizeMm * (c.bold ? 1.08 : 1)),
-            ...footer.map(f => cellText(c, f.values?.[c.key]).length * sizeMm * 1.08),
-            ...(c.under ? rows.map(r => cellText(c, r[c.under!]).length * subMm) : [])));
-        const given = shown.map(c => widthMm(c.width, wMm));
-        const fixed = shown.reduce((s, c, i) => s + (given[i] ?? (c.badge ? natural[i]! : 0)), 0);
-        const flex = shown.reduce((s, c, i) => s + (given[i] === undefined && !c.badge ? natural[i]! : 0), 0);
-        const colWs = shown.map((c, i) => given[i] ?? (c.badge ? natural[i]! : Math.max(0, wMm - fixed) * natural[i]! / (flex || 1)));
-        const colXs = colWs.map((_, i) => colWs.slice(0, i).reduce((a, b) => a + b, 0));
-        const width = colWs.reduce((a, b) => a + b, 0);
 
         const out: Array<string> = [];
         const hLine = (y: number, w: number, stroke: string) =>
@@ -256,6 +376,12 @@ export class Table extends Container
         const text = (x: number, y: number, value: string, t: { size: number, color: string, bold?: boolean, align?: Align, cls: string }) =>
             out.push(`<text class="${t.cls}" x="${fmt(x)}" y="${fmt(y)}" font-family="${font}" font-size="${fmt(t.size)}" fill="${escapeXml(t.color)}"`
                 + `${t.bold ? ' font-weight="bold"' : ''}${t.align === 'right' ? ' text-anchor="end"' : t.align === 'center' ? ' text-anchor="middle"' : ''}>${escapeXml(value)}</text>`);
+        // a text no wider than `room` (mm): cut off with '…' where it would run into the next column
+        const fit = (value: string, room: number, size: number, bold?: boolean) =>
+        {
+            const max = Math.floor(room / (charW * size * (bold ? 1.08 : 1)));
+            return (value.length <= max || max < 2) ? value : value.slice(0, Math.max(1, max - 1)).trimEnd() + '…';
+        };
         const anchorX = (i: number, align: Align) => align === 'right' ? colXs[i]! + colWs[i]! - PAD : align === 'center' ? colXs[i]! + colWs[i]! / 2 : colXs[i]! + PAD;
         const baseline = (top: number, h: number, size: number) => top + h / 2 + size * 0.35;
 
@@ -276,34 +402,45 @@ export class Table extends Container
         const bodyTop = top0 + headH;
 
         // body
+        const rowTops = rowHs.map((_, ri) => bodyTop + rowHs.slice(0, ri).reduce((a, b) => a + b, 0));
         rows.forEach((row, ri) =>
         {
-            const top = bodyTop + ri * rowH;
-            if(o.zebra && ri % 2 === 1){ out.push(`<rect x="0" y="${fmt(top)}" width="${fmt(width)}" height="${fmt(rowH)}" fill="${escapeXml(o.zebra)}"/>`); }
+            const top = rowTops[ri]!, h = rowHs[ri]!;
+            if(o.zebra && ri % 2 === 1){ out.push(`<rect x="0" y="${fmt(top)}" width="${fmt(width)}" height="${fmt(h)}" fill="${escapeXml(o.zebra)}"/>`); }
             shown.forEach((c, i) =>
             {
                 const value = cellText(c, row[c.key]);
+                const size = textMm(c), colour = c.muted ? MUTED : c.color, cls = c.muted ? 'cell under' : 'cell';
                 if(c.badge)
                 {
                     if(!value){ return; }
-                    const cx = colXs[i]! + colWs[i]! / 2, cy = top + rowH / 2, letter = sizeMm * 0.92;
-                    out.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(sizeMm * 0.95)}" fill="${escapeXml(c.color)}"/>`);
+                    const cx = colXs[i]! + colWs[i]! / 2, cy = top + h / 2, letter = sizeMm * (compact ? 0.7 : 0.92);
+                    out.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="${fmt(sizeMm * (compact ? 0.68 : 0.95))}" fill="${escapeXml(c.color)}"/>`);
                     text(cx, cy + letter * 0.35, value, { size: letter, color: '#ffffff', bold: true, align: 'center', cls: 'cell badge' });
                     return;
                 }
                 if(c.under)
                 {
                     // the value, and under it the other column, smaller and grey
-                    text(anchorX(i, c.align), top + rowH * 0.44, value, { size: sizeMm, color: c.color, bold: c.bold, align: c.align, cls: 'cell' });
-                    text(anchorX(i, c.align), top + rowH * 0.44 + subMm * 1.35, cellText(c, row[c.under]), { size: subMm, color: MUTED, align: c.align, cls: 'cell under' });
+                    const mid = top + (h - rowH) / 2;
+                    text(anchorX(i, c.align), mid + rowH * 0.44, fit(value, colWs[i]! - 2 * PAD, sizeMm, c.bold), { size: sizeMm, color: c.color, bold: c.bold, align: c.align, cls: 'cell' });
+                    text(anchorX(i, c.align), mid + rowH * 0.44 + subMm * 1.35, fit(cellText(c, row[c.under]), colWs[i]! - 2 * PAD, subMm), { size: subMm, color: MUTED, align: c.align, cls: 'cell under' });
                     return;
                 }
-                text(anchorX(i, c.align), baseline(top, rowH, sizeMm), value, { size: sizeMm, color: c.color, bold: c.bold, align: c.align, cls: 'cell' });
+                const lines = cellLines[ri]![i]!;
+                if(lines.length > 1)
+                {
+                    // a list on more lines, as a block in the middle of the row
+                    const first = top + (h - lines.length * lineMm(c)) / 2 + lineMm(c) / 2 + size * 0.35;
+                    lines.forEach((line, k) => text(anchorX(i, c.align), first + k * lineMm(c), line, { size, color: colour, bold: c.bold, align: c.align, cls }));
+                    return;
+                }
+                text(anchorX(i, c.align), baseline(top, h, size), fit(value, colWs[i]! - 2 * PAD, size, c.bold), { size, color: colour, bold: c.bold, align: c.align, cls });
             });
         });
 
         // footers: the totals, bold
-        const bodyEnd = bodyTop + rows.length * rowH;
+        const bodyEnd = bodyTop + rowHs.reduce((a, b) => a + b, 0);
         footer.forEach((f, fi) =>
         {
             const top = bodyEnd + fi * rowH;
@@ -313,7 +450,7 @@ export class Table extends Container
         });
 
         // lines: between the rows, under the header, above the totals, between the columns, around
-        const rowLines = rows.map((_, ri) => bodyTop + ri * rowH).slice(1);
+        const rowLines = rowTops.slice(1);
         if(borders.horizontal){ rowLines.forEach(y => hLine(y, borders.width, borders.horizontalColor)); }
         footer.forEach((f, fi) =>
         {
@@ -375,6 +512,8 @@ export class Table extends Container
                 under: under(key) && keys.includes(under(key)!) ? under(key) : undefined,
                 width: c.width,
                 format: c.format,
+                small: c.small === true,
+                wrap: c.wrap === true,
             };
         });
     }

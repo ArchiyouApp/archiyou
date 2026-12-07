@@ -38,6 +38,7 @@ import { OutputTranslator } from '../../i18n/output';
 import { materialPrice } from './recipes';
 import { shapeMeasures, type ComponentData, type ComponentMeasures, type ComponentUnit } from './component';
 import { labelForIndex, measurePart } from '../../modeler/parts';
+import { collapseSingles, sizesText, COLLAPSE_LIMIT, type ListPart } from './collapse';
 
 export interface PartsContext
 {
@@ -543,14 +544,15 @@ export class PartManager
     {
         const pieces = this._pieces();
         const scheme = options.numbers ? 'numeric' : 'alpha';
-        const parts = this._grouped([...pieces.reduce((acc, piece) =>
+        // many sizes of one piece each (insulation between studs, studs under a gable): one line
+        const parts = collapseSingles(this._grouped([...pieces.reduce((acc, piece) =>
         {
             const key = `${Object.values(piece.keys).join('|')}|${piece.product}|${piece.size.join('x')}`;
             const part = acc.get(key) ?? { keys: piece.keys, product: piece.product, size: piece.size, names: [] as Array<string>, shapes: [] as Array<any> };
             part.names.push(piece.name);
             part.shapes.push(piece.shape);
             return acc.set(key, part);
-        }, new Map<string, { keys: Record<string, string>, product: string, size: Array<number>, names: Array<string>, shapes: Array<any> }>()).values()], p => p.keys)
+        }, new Map<string, ListPart>()).values()], p => p.keys), p => partName(p.names), options.collapse ?? COLLAPSE_LIMIT)
             .map((p, i) => ({ ...p, letter: labelForIndex(i, scheme) }));
 
         if (options.labels !== false) { labelParts(parts, options.each === true); }
@@ -560,7 +562,7 @@ export class PartManager
         const rows = [
             ...parts.map(p => ({
                 ...p.keys, label: p.letter, part: t.text(partName(p.names)), product: p.product ? description(p.product) : '',
-                size: p.size.join(' × '), qty: p.shapes.length,
+                size: p.sizes ? sizesText(p.sizes) : p.size.join(' × '), qty: p.shapes.length,
             })),
             ...this._addedProducts().map(a => ({
                 ...a.keys, label: '', part: (a.label ? t.text(words(a.label)) : '') || description(a.product), product: a.label ? description(a.product) : '',
@@ -572,7 +574,8 @@ export class PartManager
         return this._shown(table.style({
             columns: {
                 label: { badge: true, label: '' }, part: { under: 'product', bold: true },
-                size: { label: 'Size' }, qty: { label: 'Qty', align: 'right' },
+                // small, and a collapsed line with all its sizes on as many lines as they need
+                size: { label: 'Size', small: true, wrap: true }, qty: { label: 'Qty', align: 'right' },
             },
             caption: `${parts.length} ${t.word(parts.length === 1 ? 'part' : 'parts')}, ${pieceCount} ${t.word(pieceCount === 1 ? 'piece' : 'pieces')}`,
         }));
@@ -1214,6 +1217,9 @@ export interface PartListOptions
     each?: boolean;
     /** 1, 2, 3 instead of A, B, C */
     numbers?: boolean;
+    /** A part (a name and product) in more than this many sizes has its sizes of one piece each on
+     *  one line, listed. Default 4; false: a line for each size */
+    collapse?: number | false;
 }
 
 /** The look of a part's letter: a filled circle, on paper; the class lets a page restyle them */

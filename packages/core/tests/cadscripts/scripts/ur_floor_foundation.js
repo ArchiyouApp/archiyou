@@ -196,7 +196,7 @@ bays = spanBeamYs.concat([[INNER_Y, INNER_Y]])
 INSULATION_LAYERS = Math.ceil(BEAM_SECTION_HEIGHT/240);
 insulation = collection(bays.flatMap(([y0, y1], i) => Array.from({ length: INSULATION_LAYERS }, (n, l) =>
     boxBetween([-INNER_X, y0, l*BEAM_SECTION_HEIGHT/INSULATION_LAYERS], [INNER_X, y1, (l + 1)*BEAM_SECTION_HEIGHT/INSULATION_LAYERS])
-        .name(`insulation${i}_${l}`))));
+        .name('insulation'))));
 
 layer('bottomBoard').color('grey');
 BOTTOM_BOARD_THICKNESS = 12;
@@ -211,8 +211,11 @@ all().move($WIDTH/2, $DEPTH/2, -BEAM_SECTION_HEIGHT)
 
 function docPipeline()
 {
-    //const topview = all().elevation('top', { hiddenLines: true });
-    const topview = all().project('top');
+    // every part once, lettered, the letters on the parts: the plan has the list, the top view the
+    // letters (an elevation carries them along; project() does not)
+    parts = make.parts();
+    parts.list();
+    const topview = all().elevation('top', { hiddenLines: true });
     return { topview }
 }
 
@@ -228,10 +231,13 @@ docs.create('plan')
   .caption('Top view')
   .autoScale()  
   .shapes('topview')
-  .width(0.8)
+  .width(0.6)
   .height(0.9)
   .pivot('topright')
-  .position(0.8, 1)
+  .position(0.6, 1)
+  .table('parts list', { title: 'Parts' })
+  .position(0.64, 0.985)
+  .width(0.36)
 
 
 //// PRODUCTS ////

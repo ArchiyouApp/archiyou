@@ -256,6 +256,10 @@ export interface DocTableColumn
     under?: string
     /** How its numbers are written, as a spreadsheet's number format: '#,##0.00', '0.0' */
     format?: string
+    /** Its text smaller (sizes in a part list) */
+    small?: boolean
+    /** On more lines where it does not fit, broken after its commas (a list of sizes) */
+    wrap?: boolean
 }
 
 /** How a table looks on a page: `.table(name, options)`. A Calc table's own style (Table.style():
@@ -285,6 +289,10 @@ export interface TableContainerOptions
     padding?: number
     /** Every other row this colour ('#f5f5f7'). Default none */
     zebra?: string | false
+    /** One line a row: a smaller badge, a column written under another (a part's product) after it
+     *  on the same line. 'auto' (default): only when the table would not fit otherwise (in its
+     *  height, or with height 'auto' between its place and the edge of the page) */
+    compact?: boolean | 'auto'
     /** Old: the text size in points, or with units like '3mm'; font.size */
     fontsize?: number | string
     /** Old: the text colour; font.color */
