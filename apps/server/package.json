@@ -23,6 +23,8 @@
     "admin:translations": "tsx src/admin/translations.admin.ts",
     "admin:users": "tsx src/admin/users.admin.ts",
     "admin:signals": "tsx src/admin/signals.admin.ts",
+    "admin:pull": "tsx src/admin/pull.admin.ts",
+    "admin:save": "tsx src/admin/save.admin.ts",
     "docker:dev": "docker compose -f docker-compose.yml --env-file ../../.env up --force-recreate",
     "test": "vitest run ./tests/unit/",
     "test:unit": "vitest run ./tests/unit/",
