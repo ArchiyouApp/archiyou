@@ -728,7 +728,10 @@ calc.table(
 // path of their record (archiyou/builders/<builder>) given to $records(...):
 //   house.by('group').offer(make.pricing(vera), { phases: true })
 
-$pipeline('offer', function(scope)
+/** The parts of the house, as one part manager over its groups (the offer's lines). `scope` holds
+ *  what they are sized by: the openings, WIDTH and DEPTH, the floor, wall and roof areas, the
+ *  number of floors. Used by the offer (a pipeline) and by the price (a metric, on every run). */
+function houseParts(scope)
 {
     const isDoor = (o) => /door/i.test(o.name ?? '');
     const doorList = scope.openings.filter(isDoor);
@@ -792,7 +795,12 @@ $pipeline('offer', function(scope)
         upper = [upperFloor, stair];
     }
 
-    house = make.parts(foundation, walls, ...upper, roof, windows, doors, wetRooms, kitchen, installations);
+    return make.parts(foundation, walls, ...upper, roof, windows, doors, wetRooms, kitchen, installations);
+}
+
+$pipeline('offer', function(scope)
+{
+    house = houseParts(scope);
     return { offer: house.by('group').offer({ phases: true }) }; // labour per phase: onsite, preparation, assembly, installation, finishing
 });
 
@@ -818,13 +826,18 @@ doc
     .position(0,0.86)
 //// METRICS
 
-// on every run: the net floor area and volume, and the gutter height (lowest and highest: they
-// differ on a shed roof). The prices are in the pipeline 'offer'; more in the tables 'stats' and 'areas'
+// on every run: the net floor area and volume, the gutter height (lowest and highest: they differ
+// on a shed roof), and the price incl. VAT; the offer line by line is in the pipeline 'offer', more
+// in the tables 'stats' and 'areas'
 
 calc.metric('area (net)', floorAreaNet, { unit: 'm2', icon: 'square' });
 calc.metric('volume (net)', volumeNet, { unit: 'm3', icon: 'box' });
 calc.metric('gutter height', gutterHeightMin === gutterHeightMax ? gutterHeightMin : `${gutterHeightMin}-${gutterHeightMax}`,
     { label: 'gutter height (min-max)', unit: 'mm' });
+
+// the price for the client: the offer's total, incl. VAT (what a website shows as its price)
+houseCost = houseParts({ openings, WIDTH, DEPTH, floorAreaGross, areaWalls, areaRoof, NUM_FLOORS, upperFloorsArea }).cost();
+calc.metric('price', Math.round(houseCost.total), { label: 'price (incl. VAT)', unit: 'EUR', icon: 'currency-eur' });
 
 //// SPEC SHEET DOCUMENT ////
 
