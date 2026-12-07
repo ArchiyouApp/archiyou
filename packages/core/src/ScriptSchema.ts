@@ -196,6 +196,11 @@ export const ScriptPublishedSchema = Type.Object({
 
     fulfillments: Type.Optional(Type.Array(ScriptPublishedFulfillmentSchema)),
 
+    // The texts its documents show, read from their data when it was published (i18n/docTexts.ts):
+    // key (doc.<document>.<page>.<container>.<field>, text.<text>) → the text, its numbers as {0} {1}.
+    // Translated with the rest; a run shows a translation only while the text is still this one.
+    texts:       Type.Optional(Type.Record(Type.String(), Type.String())),
+
     // Machine translations of everything above that an end-user reads. Null/absent ⇒
     // the configurator is served in the language it was authored in.
     translations: Type.Optional(Type.Union([Type.Null(), ScriptTranslationsSchema])),

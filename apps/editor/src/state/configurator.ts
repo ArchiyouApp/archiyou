@@ -15,6 +15,7 @@ import type { ConsoleMessageType } from '@archiyou/core/src/console/types';
 
 import { editorScript } from './core';
 import { configuratorUnitSystemPick, scriptUnitSystemOverride } from './units';
+import { configuratorLocale, configuratorScriptData } from './locale';
 import type { ScriptPreset } from './types';
 
 //// DERIVED DEFINITIONS (read-only, from core script) ////
@@ -102,7 +103,8 @@ export function buildConfiguratorRequest(
 {
   // Definitions come from the core active script (already canonical via toData());
   // values are the configurator's runtime overrides.
-  const scriptData = editorScript.get()?.toData() as any;
+  // with its published translations in the editor's preview (a published configurator has them)
+  const scriptData = (configuratorScriptData() ?? editorScript.get()?.toData()) as any;
   const params = configuratorParams.get();
 
   const paramValues: Record<string, any> = Object.fromEntries(
@@ -118,6 +120,8 @@ export function buildConfiguratorRequest(
     // units(); the pick reaches the documents too (geometry stays in the model unit)
     unitSystem: configuratorUnitSystemPick.get() ?? scriptUnitSystemOverride.get(),
     docUnitSystem: configuratorUnitSystemPick.get(),
+    // the visitor's language: make's tables and the documents in it (core's i18n/output.ts)
+    locale: configuratorLocale.get(),
   } as RunnerScriptExecutionRequest;
 }
 

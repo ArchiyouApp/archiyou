@@ -457,7 +457,10 @@ export function forActivePipeline(path: string): string
  *  with the code and parameter values on screen, after the run going on. The result is not
  *  shown: it is the caller's. The page registers it; a tool calls it without knowing how a
  *  run is put together. */
-export type OutputRunner = (outputs: string[]) => Promise<RunnerScriptExecutionResult | undefined>;
+/** `asWritten`: without the output language (Documents tool), as the script writes it: what is
+ *  published as the source of its translations */
+export type OutputRunOptions = { asWritten?: boolean };
+export type OutputRunner = (outputs: string[], options?: OutputRunOptions) => Promise<RunnerScriptExecutionResult | undefined>;
 let _outputRunner: OutputRunner | null = null;
 
 export function registerOutputRunner(runner: OutputRunner | null): void
@@ -466,10 +469,10 @@ export function registerOutputRunner(runner: OutputRunner | null): void
 }
 
 /** A run of the script for just these output paths ('offerdoc/tables/offerte/html') */
-export function runOutputs(outputs: string[]): Promise<RunnerScriptExecutionResult | undefined>
+export function runOutputs(outputs: string[], options: OutputRunOptions = {}): Promise<RunnerScriptExecutionResult | undefined>
 {
   if (!_outputRunner) return Promise.reject(new Error('runOutputs(): no editor to run the script'));
-  return _outputRunner(outputs);
+  return _outputRunner(outputs, options);
 }
 
 /** Combined view — use when you need the full core shape. */

@@ -141,6 +141,11 @@ export type ContainerData = { // Combine all Container types for convenience
     
     caption?:string
     title?:string
+    /** A value, not words (the title block's parameters): never translated */
+    untranslated?:boolean
+    /** One of the documents' own words (the title block's labels): translated by the make
+     *  database's tab `translation`, not per script */
+    word?:boolean
 
     _domElem?:HTMLDivElement, // added on placement
 }
@@ -525,6 +530,9 @@ export interface LabelBlockOptions
     margin?:number|string // between label/text and outer block
     line?:boolean
     vars?:Array<string> // variable names for the texts, to set them later with set(name, value)
+    /** The labels are the documents' own words (the title block's 'designer', 'metrics'): in the
+     *  user's language from the make database's tab `translation`, not translated per script */
+    wordLabels?:boolean
 }
 
 

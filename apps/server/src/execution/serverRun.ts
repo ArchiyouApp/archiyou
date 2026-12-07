@@ -8,6 +8,7 @@
  * that exact version and SERVER_EXECUTION_VALIDATED is on.
  */
 
+import { baseLocale } from '@archiyou/core/src/i18n/locales';
 import type { RunnerScriptExecutionRequest } from '@archiyou/core/src/runner/types';
 import type { ScriptData } from '@archiyou/core/src/execution/types';
 import { isLengthUnit } from '@archiyou/core/src/units/UnitConverter';
@@ -36,6 +37,8 @@ export interface ServerRunOptions
   unitSystem?: 'metric' | 'imperial';
   docUnitSystem?: 'metric' | 'imperial';
   modelUnits?: string;
+  /** The user's locale ('nl'): make's tables and the documents in that language */
+  locale?: string;
 }
 
 /**
@@ -66,6 +69,9 @@ export async function serverRunRequest(scriptData: ScriptData, publishedScript: 
     unitSystem: options.unitSystem ?? scriptData.units,
     docUnitSystem: options.docUnitSystem,
     modelUnits: isLengthUnit(options.modelUnits) ? options.modelUnits : undefined,
+    // the user's language for what make and the documents show; the version's own translations
+    // come with its published data
+    ...(baseLocale(options.locale) ? { locale: options.locale } : {}),
     assetProxyUrl: internalApiUrl,
     componentLibraryUrl: internalApiUrl,
     moduleApiUrl: internalApiUrl,

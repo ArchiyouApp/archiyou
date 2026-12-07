@@ -109,6 +109,10 @@ export function extractTranslatableStrings(data: ScriptData): ExtractedStrings
     metricLabelsInCode(data.code).forEach(label => put(strings, metricKey(label), label))
 
     // ── Fulfillments ──
+    // The texts its documents show, as they were read on publish (i18n/docTexts.ts): their keys
+    // are already the grammar's (doc.*, text.*)
+    Object.entries(published?.texts ?? {}).forEach(([key, text]) => put(strings, key, text))
+
     const fulfillments = published?.fulfillments ?? []
     fulfillments.forEach((f, i) =>
     {

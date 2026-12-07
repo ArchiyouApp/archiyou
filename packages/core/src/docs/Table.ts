@@ -11,6 +11,7 @@
  *  here (TableContainerOptions).
  */
 
+import type { OutputTranslator } from '../i18n/output';
 import { Container } from './Container'
 import type { ContainerData, ContainerContent, TableContainerOptions, PageSVGContext, DocTableText, DocTableColumn, DocTableBorders } from './types'
 import type { DataRows, ComputedFooterRow, TableStyle } from '../calc/types'
@@ -88,6 +89,9 @@ export class Table extends Container
     _options:TableContainerOptions = {}
     /** The totals the Calc table computes (Table.footer()) */
     _footerRows:Array<ComputedFooterRow> = [];
+    /** The run's translator, set by Document._localize(): its rows are translated once they are there */
+    _translator:OutputTranslator|undefined;
+    _translated = false;
     /** The Calc table's own style */
     _tableStyle:TableStyle|null = null;
 
@@ -130,6 +134,25 @@ export class Table extends Container
     /** The rows of a table the document's pipeline made (see _ref), once: what the pipeline
      *  returned by that name, else the Calc table by that name */
     _resolve():void
+    {
+        this._resolveRows();
+        this._localizeRows();
+    }
+
+    /** Its text cells, footer labels and headers in the user's language, by what they say (a
+     *  group name 'Foundation', a header 'what'): see OutputTranslator.text(). Numbers stay. */
+    _localizeRows():void
+    {
+        const t = this._translator;
+        if(!t || this._translated || !this._data){ return; }
+        this._translated = true;
+        const cell = (v:any) => (typeof v === 'string') ? t.text(v) : v;
+        this._data = (this._data as Array<Record<string, any>>).map(row =>
+            Object.fromEntries(Object.entries(row).map(([k, v]) => [k, cell(v)])));
+        this._footerRows = this._footerRows.map(f => ({ ...f, values: Object.fromEntries(Object.entries(f.values ?? {}).map(([k, v]) => [k, cell(v)])) }));
+    }
+
+    _resolveRows():void
     {
         if(this._data || !this._ref){ return; }
         const doc = this._page?._doc;
@@ -343,7 +366,7 @@ export class Table extends Container
             const unit = (own[key]?.unit ?? o.units?.[key]) as ModelUnits | undefined;
             return {
                 key,
-                label: c.label ?? this._headerText(key, unit),
+                label: this._translator ? this._translator.text(c.label ?? this._headerText(key, unit)) : (c.label ?? this._headerText(key, unit)),
                 align: c.align ?? (preset.numbersRight && numeric(key) ? 'right' : 'left'),
                 color: colorOf(c.color) ?? color,
                 bold: c.bold ?? false,

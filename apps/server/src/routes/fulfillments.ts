@@ -1,7 +1,7 @@
 /**
  * routes/fulfillments.ts — a configurator visitor asks for a gated fulfillment.
  *
- *   POST /fulfillments              { versionId, fulfillment, values?, unitSystem?, email?, code?, website? }
+ *   POST /fulfillments              { versionId, fulfillment, values?, unitSystem?, locale?, email?, code?, website? }
  *   POST /fulfillments/downloaded   { versionId, fulfillment }   a free download happened (counted, nothing else)
  *
  * What a fulfillment's `access` asks for (core's FULFILLMENT_ACCESS):
@@ -51,6 +51,8 @@ const RequestSchema = Type.Object({
   fulfillment: Type.String({ minLength: 1, maxLength: 200 }),
   values: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
   unitSystem: Type.Optional(Type.Union([Type.Literal('metric'), Type.Literal('imperial'), Type.Null()])),
+  /** The visitor's language: make's tables and the documents in it */
+  locale: optionalText(20),
   email: optionalText(254),
   code: optionalText(200),
   /** Honeypot. */
@@ -163,7 +165,7 @@ export async function registerFulfillmentRoutes(fastify: FastifyInstance): Promi
     }
 
     const email = body.email!.trim().toLowerCase();
-    const key = configurationKey(values, body.unitSystem);
+    const key = configurationKey(values, body.unitSystem, body.locale);
     if (await eventStore.emailedRecently(script.id!, fulfillment.name, email, key))
     {
       reply.code(202);
@@ -176,7 +178,7 @@ export async function registerFulfillmentRoutes(fastify: FastifyInstance): Promi
     }
 
     const job = deliverByEmail(fastify, {
-      script, fulfillment, params, values, unitSystem: body.unitSystem ?? null, email, key,
+      script, fulfillment, params, values, unitSystem: body.unitSystem ?? null, locale: body.locale ?? null, email, key,
       who: 'who' in checked ? checked.who : { email },
       notClient: 'refusal' in checked,
     }).catch((err) => console.error(`fulfillments: emailing "${fulfillment.name}" failed:`, err));
@@ -220,6 +222,8 @@ interface EmailJob
   params: Record<string, unknown>;
   values: Record<string, unknown>;
   unitSystem: 'metric' | 'imperial' | null;
+  /** The visitor's language, for the files made */
+  locale: string | null;
   email: string;
   /** configurationKey() of the values, to recognise a repeat. */
   key: string;
@@ -304,6 +308,7 @@ async function makeFiles(fastify: FastifyInstance, job: EmailJob): Promise<Fulfi
     params: job.params,
     outputs,
     unitSystem: job.unitSystem ?? undefined,
+    locale: job.locale ?? undefined,
   });
   const response = await fastify.executionManager!.execute(request) as { success?: boolean; error?: string; data?: RunnerScriptExecutionResult } | null;
   if (!response?.success || !response.data) throw new Error(response?.error ?? 'no result');

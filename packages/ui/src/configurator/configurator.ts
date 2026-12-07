@@ -14,7 +14,7 @@ import { registerViewerParamStore, sendAnimationCommand, type AnimationLoopMode 
 import { applyConfiguratorQuery, configurationQuery, syncConfiguratorParamsToUrl } from '@archiyou/editor/src/state/configurator-url';
 import { configuratorDisplay } from '@archiyou/editor/src/state/configurator-display';
 import { isPresetKind } from '@archiyou/core/src/animator/standard';
-import { refreshPreviewTranslations, clearPreviewTranslations, configuratorLocale } from '@archiyou/editor/src/state/locale';
+import { refreshPreviewTranslations, clearPreviewTranslations, configuratorLocale, previewTranslationsVersion } from '@archiyou/editor/src/state/locale';
 import { setChromeLocale } from '@archiyou/editor/src/i18n/locale-config';
 import { sourceLocale } from '@archiyou/editor/src/i18n/locale-codes';
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult } from '@archiyou/core/src/runner/types';
@@ -48,7 +48,8 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     // Track the end-user's pick so a switch triggers a re-run (dims/docs are formatted at
     // execution time). The pick, not the display system: that also moves when a run
     // reports the model's units().
-    this._pendingUnitSystem = configuratorUnitSystemPick.get() ?? '';
+    // The language too: make's tables and the documents are made in it.
+    this._pendingUnitSystem = `${configuratorUnitSystemPick.get() ?? ''}/${configuratorLocale.get() ?? ''}/${previewTranslationsVersion.get()}`;
     // The buttons and labels follow the language picker, like the content does.
     this._pendingLocale = configuratorLocale.get();
     // What the link asked to show (state/configurator-display); the defaults in the preview.

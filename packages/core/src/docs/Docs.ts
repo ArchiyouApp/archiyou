@@ -26,6 +26,7 @@
  *
  */
 
+import type { OutputTranslator } from '../i18n/output';
 import { loadStylerHatchImages } from './styler/Styler'
 import type { StylerRule } from './styler/Styler'
 import { ArchiyouModules } from '../types';
@@ -408,6 +409,16 @@ export class Docs
 
     }
 
+    /** The run's translator with the make database's words (the title block's labels): make's
+     *  own, when the run has a make database; else the run's as it is (i18n/output.ts) */
+    _translator():OutputTranslator|undefined
+    {
+        const plain = this._archiyou?.translator;
+        if(!plain?.language()){ return plain; }
+        try { return (this._archiyou as any)?.modeler?.make?.translator?.() ?? plain; }
+        catch { return plain; }
+    }
+
     /** Export pure data */
     async toData(onlyDocs:string|Array<string>, noCache:boolean=false):Promise<{[key:string]:DocData} | undefined>
     {
@@ -425,7 +436,7 @@ export class Docs
             const doc = this._docs[d];
             if(!doFilter || (doFilter && onlyDocs.includes(doc._name)))
             {
-                const docData = await doc.toData(noCache ? this._assetsCache : undefined);
+                const docData = await doc._localize(this._translator()).toData(noCache ? this._assetsCache : undefined);
                 if(docData)
                 {
                     docs[doc._name] = docData;
@@ -456,7 +467,7 @@ export class Docs
     async toPDF(only:string|Array<string>=[]):Promise<ArrayBuffer | Record<string, ArrayBuffer>>
     {
         const onlyDocs = (Array.isArray(only)) ? only : (typeof only === 'string') ? [only] : [];
-        const docs = this.getDocs(onlyDocs);
+        const docs = this.getDocs(onlyDocs).map(doc => doc._localize(this._translator()));
 
         // PDF is a thin wrapper over SVG: render each page to a standalone SVG,
         // then let the exporter paint each into its own PDF page (see PDFExporter).
@@ -485,7 +496,7 @@ export class Docs
     async toSVGPages(only:string|Array<string>=[]):Promise<Array<DocSVGPage> | Record<string, Array<DocSVGPage>>>
     {
         const onlyDocs = (Array.isArray(only)) ? only : (typeof only === 'string') ? [only] : [];
-        const docs = this.getDocs(onlyDocs);
+        const docs = this.getDocs(onlyDocs).map(doc => doc._localize(this._translator()));
 
         await this._loadHatchImages(docs);
         const pagesByDocName: Record<string, Array<DocSVGPage>> = {};
@@ -507,7 +518,7 @@ export class Docs
     async toSVG(only:string|Array<string>=[]):Promise<string | Record<string, string>>
     {
         const onlyDocs = (Array.isArray(only)) ? only : (typeof only === 'string') ? [only] : [];
-        const docs = this.getDocs(onlyDocs);
+        const docs = this.getDocs(onlyDocs).map(doc => doc._localize(this._translator()));
 
         await this._loadHatchImages(docs);
         const svgStringsByDocName: Record<string, string> = {};

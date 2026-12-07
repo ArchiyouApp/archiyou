@@ -50,6 +50,8 @@ interface ExecuteBody {
   docUnitSystem?: 'metric' | 'imperial';
   /** The unit the script is authored in ('inch', 'mm' ...), see RunnerScriptExecutionRequest */
   modelUnits?: string;
+  /** The user's locale ('nl', 'de'): make's tables and the documents in that language */
+  locale?: string;
 }
 
 /** Resolve the caller's handle if a valid token is present, else null.
@@ -190,6 +192,7 @@ export async function registerExecuteRoutes(fastify: FastifyInstance): Promise<v
         unitSystem: body.unitSystem,
         docUnitSystem: body.docUnitSystem,
         modelUnits: body.modelUnits,
+        locale: body.locale,
       });
 
       try {
