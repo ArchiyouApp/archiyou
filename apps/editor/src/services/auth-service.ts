@@ -24,6 +24,37 @@ try { _token = localStorage.getItem(TOKEN_KEY); } catch { /* storage unavailable
 /** The signed-in user, or null when anonymous. */
 export const currentUser = signal<PublicUser | null>(null);
 
+//// ACCOUNT ////
+
+/** Called with the account in use when it changes: a handle, or null once signed out. */
+type AccountListener = (account: string | null) => void;
+const _accountListeners: AccountListener[] = [];
+/** The account last announced; undefined until it is known */
+let _account: string | null | undefined = undefined;
+
+/** Hear when the editor changes to another account, or to none (signed out). A token the
+ *  server could not check (offline) is no change: the account is unknown then, not gone.
+ *  Returns the function that stops listening. */
+export function onAccountChange(listener: AccountListener): () => void
+{
+  _accountListeners.push(listener);
+  return () =>
+  {
+    const i = _accountListeners.indexOf(listener);
+    if (i >= 0) _accountListeners.splice(i, 1);
+  };
+}
+
+/** Set the signed-in user, and tell the listeners when that makes another account */
+function setUser(user: PublicUser | null): void
+{
+  currentUser.set(user);
+  const account = user ? user.id : (_token ? undefined : null);
+  if (account === undefined || account === _account) return;
+  _account = account;
+  _accountListeners.forEach(listener => listener(account));
+}
+
 function setToken(t: string | null): void {
   _token = t;
   try {
@@ -51,7 +82,7 @@ export const authService = {
   async login(email: string, password: string): Promise<PublicUser> {
     const { token, user } = await post('/auth/login', { email, password });
     setToken(token);
-    currentUser.set(user);
+    setUser(user);
     return user;
   },
 
@@ -59,7 +90,7 @@ export const authService = {
   async register(email: string, password: string, name?: string): Promise<PublicUser> {
     const { token, user } = await post('/auth/register', { email, password, name });
     setToken(token);
-    currentUser.set(user);
+    setUser(user);
     return user;
   },
 
@@ -82,7 +113,7 @@ export const authService = {
   async resetPassword(token: string, password: string): Promise<PublicUser> {
     const { token: jwt, user } = await post('/auth/reset-password', { token, password });
     setToken(jwt);
-    currentUser.set(user);
+    setUser(user);
     return user;
   },
 
@@ -92,7 +123,7 @@ export const authService = {
   async verifyEmail(token: string): Promise<PublicUser> {
     const { token: jwt, user } = await post('/auth/verify-email', { token });
     setToken(jwt);
-    currentUser.set(user);
+    setUser(user);
     return user;
   },
 
@@ -132,23 +163,23 @@ export const authService = {
 
   /** Validate the stored token against /auth/me and refresh currentUser. */
   async refresh(): Promise<PublicUser | null> {
-    if (!_token) { currentUser.set(null); return null; }
+    if (!_token) { setUser(null); return null; }
     try {
       const res = await netFetch(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${_token}` } });
-      if (!res.ok) { setToken(null); currentUser.set(null); return null; }
+      if (!res.ok) { setToken(null); setUser(null); return null; }
       const user = (await res.json()) as PublicUser;
-      currentUser.set(user);
+      setUser(user);
       return user;
     } catch {
       // Network/server down — keep the token but stay anonymous for now.
-      currentUser.set(null);
+      setUser(null);
       return null;
     }
   },
 
   logout(): void {
     setToken(null);
-    currentUser.set(null);
+    setUser(null);
   },
 
   getToken(): Promise<string | null> {

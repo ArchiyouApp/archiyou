@@ -266,6 +266,14 @@ export function syncSaveActive(script: Script): void {
   saveTimers.set(fileId, { timer, script });
 }
 
+/** Drop every debounced save: the editor changes to another account, and those saves were
+ *  that account's. Their files stay marked as not yet saved (dirty), so the next pull of that
+ *  account pushes them. */
+export function cancelPendingSaves(): void
+{
+  [...saveTimers.keys()].forEach(fileId => cancelPendingSave(fileId));
+}
+
 /** Send a file's debounced save now instead of when its timer fires. A restore calls this
  *  first, so the state from just before it is kept as a row of its own. */
 export async function flushPendingSave(fileId: string): Promise<void>

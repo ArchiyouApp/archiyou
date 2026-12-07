@@ -92,6 +92,7 @@ vi.mock('../src/services/auth-service.js', async () =>
     currentUser,
     authService: { isAuthenticated: () => true, getUser: () => currentUser.get() },
     authReady,
+    onAccountChange: () => () => {},
   };
 });
 
