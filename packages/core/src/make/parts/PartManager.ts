@@ -143,6 +143,21 @@ interface PriceLine
 }
 
 const PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing'];
+
+/** How offer() lays out the offer */
+export interface OfferOptions
+{
+    /** The labour per phase of its work instead of one column. Default false */
+    phases?: boolean;
+    /** The prices: default the run's, the make database and make.settings() */
+    pricing?: Pricing;
+}
+
+/** A pricing (make.pricing()), not the options of offer() */
+function isPricing(value: unknown): value is Pricing
+{
+    return !!value && typeof (value as any).settings === 'function';
+}
 const QUANTITY_KEYS = ['pcs', 'length', 'area', 'volume', 'cut_length'] as const;
 const text = (v: unknown): string => String(v ?? '').trim();
 const r = (v: number, d = 2): number => Math.round(v * 10 ** d) / 10 ** d;
@@ -736,16 +751,30 @@ export class PartManager
     }
 
     /**
-     *  The parts as an offer: a line per group (by()) with its hours, material, labour and price
-     *  incl. margins; under it the subtotal, each surcharge, the total excl. VAT, VAT and the total.
-     *  Without by() one line for all.
+     *  The parts as an offer: a line per group (by()) with its hours, its material, its labour and
+     *  its price incl. margins; under it the subtotal, each surcharge, the total excl. VAT, VAT and
+     *  the total. Without by() one line for all. With `phases` the labour is split by the phase of
+     *  its work in the make database: onsite, preparation, assembly, installation, finishing.
      *
      *      house.by('group').offer()                // walls, roof, floors, ...
-     *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')))
+     *      house.by('group').offer({ phases: true })
+     *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')), { phases: true })
+     *
+     *  The price is worked out by a formula, so the offer can be played with where it ends up: in
+     *  the workbook and on its page the margins, surcharges and VAT can be changed, and the prices
+     *  and totals follow; without phases the rate too (labor = hours * rate). With phases the
+     *  labour of each phase is its hours at the pricing's rate: the hours of a phase are no column
+     *  of their own, so a formula cannot reach them.
+     *
+     *  @param options.phases - The labour per phase instead of one column (default false)
+     *  @param options.pricing - The prices, default the run's: the make database and make.settings()
      */
-    offer(pricing?: Pricing): Table
+    offer(pricing?: Pricing | OfferOptions, options: OfferOptions = {}): Table
     {
-        const p = pricing ?? this._ctx.pricing();
+        const given = isPricing(pricing) ? { ...options, pricing } : { ...(pricing ?? {}), ...options };
+        const unknown = Object.keys(given).filter(k => !['phases', 'pricing'].includes(k));
+        if (unknown.length > 0) { throw new Error(`offer(): '${unknown[0]}' is no option. There are: phases, pricing`); }
+        const p = given.pricing ?? this._ctx.pricing();
         const s = p.settings();
         const lines = this._priceLines(p);
         const groups = new Map<string, { keys: Record<string, string>, lines: Array<PriceLine> }>();
@@ -754,28 +783,34 @@ export class PartManager
             const key = Object.values(l.keys).join('|');
             groups.set(key, { keys: l.keys, lines: [...(groups.get(key)?.lines ?? []), l] });
         });
-        /*  Worked out by formulas, so the offer can be played with where it ends up: in the
-            workbook and on its page the hours, material, rate, margins, surcharges and VAT can
-            be changed, and the prices and totals follow. The settings of the pricing (a
-            builder's) are the table's values. */
         const price = `price (${s.currency})`;
         const P = `col(${JSON.stringify(price)})`;
-        const rows = [...groups.values()].map(g =>
+        const costs = [...groups.values()].map(g => ({ g, c: costsOf(g.lines, p) }));
+        // with phases: every phase in building order, also one with no work here (the same columns
+        // for every offer); a phase the make database has besides these after them
+        const phases = !given.phases ? [] : [...PHASES, ...new Set(costs.flatMap(({ c }) => Object.keys(c.phases))
+            .filter(k => k !== 'material' && !PHASES.includes(k)))];
+        const laborColumns = given.phases ? phases : ['labor'];
+        const rows = costs.map(({ g, c }) =>
         {
-            const c = costsOf(g.lines, p);
             const last = Object.values(g.keys).map(k => k.split('/').pop() ?? k).pop();
-            return { ...g.keys, description: words(last && last !== '(none)' ? last : this.label()), hours: clean(c.hours), material: clean(c.material) };
+            return {
+                ...g.keys, description: words(last && last !== '(none)' ? last : this.label()), hours: clean(c.hours), material: clean(c.material),
+                ...Object.fromEntries(phases.map(phase => [phase, clean(c.phases[phase] ?? 0)])),
+            };
         });
-        const columns = [...this._keyColumns(), 'description', 'hours', 'material', 'labor', price];
+        const columns = [...this._keyColumns(), 'description', 'hours', 'material', ...laborColumns, price];
         const table = this._table('offer', rows, columns);
         const money = { format: '#,##0.00', align: 'right' as const };
-        table.vars({ rate: s.rate, margins: s.margins, surcharges: s.surcharges, vat: s.vat })
-            .formula('labor', '=hours * rate')
-            .formula(price, '=material * (1 + margins.material / 100) * (1 + margins.general / 100) + labor * (1 + margins.labor / 100) * (1 + margins.general / 100)')
-            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), hours: { format: '0.0', align: 'right' }, material: money, labor: money, [price]: money } });
+        const labor = laborColumns.map(column => `col(${JSON.stringify(column)})`).join(' + ');
+        table.vars({ ...(given.phases ? {} : { rate: s.rate }), margins: s.margins, surcharges: s.surcharges, vat: s.vat });
+        if (!given.phases) { table.formula('labor', '=hours * rate'); }
+        table.formula(price, `=material * (1 + margins.material / 100) * (1 + margins.general / 100) + (${labor}) * (1 + margins.labor / 100) * (1 + margins.general / 100)`)
+            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), hours: { format: '0.0', align: 'right' }, material: money,
+                ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money } });
         const surcharges = Object.keys(s.surcharges).map(k => `surcharges.${k}`).join(' + ');
         const exclVat = `${P} * (1 + (${surcharges || 0}) / 100)`;
-        table.footer({ description: 'Subtotal', hours: 'sum', material: 'sum', labor: 'sum', [price]: 'sum' });
+        table.footer({ description: 'Subtotal', hours: 'sum', material: 'sum', ...Object.fromEntries(laborColumns.map(column => [column, 'sum'])), [price]: 'sum' });
         Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) =>
             table.footer({ description: `${words(k)} (${v} %)`, [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
         table.footer({ description: 'Total excl. VAT', [price]: `=${exclVat}` });
