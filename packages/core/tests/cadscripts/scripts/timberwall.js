@@ -5,7 +5,7 @@ $PARAMS.define('WIDTH', 'number', { label: "Width", group: "main", units: "mm", 
 $PARAMS.define('HEIGHT', 'number', { label: "Height", group: "main", units: "mm", order: 1, default: 2700, minimum: 1000, maximum: 3000, multipleOf: 1 });
 $PARAMS.define('DEPTH', 'options', { label: "Depth", group: "main", order: 2, default: 235, options: [120, 140, 184, 235] });
 $PARAMS.define('INSULATION', 'options', { label: "Insulation", group: "layers", order: 3, default: "woodwool", options: ["none", "glasswool", "woodwool", "hempflax"] });
-$PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "woodfiber16", options: ["none", "woodfiber16", "esb15"] });
+$PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "esb15", options: ["none", "woodfiber16", "esb15"] });
 $PARAMS.define('MEMBRANE', 'options', { label: "Vapour control (inside)", group: "layers", order: 5, default: "none", options: ["none", "vapor_control"] });
 $PARAMS.define('LINING', 'options', { label: "Lining (inside)", group: "layers", order: 6, default: "plasterboard12.5", options: ["none", "plasterboard12.5"] });
 $PARAMS.define('TOP_CONNECT', 'boolean', { label: "Double Top", group: "main", order: 7, default: true });
@@ -16,6 +16,7 @@ $PARAMS.define('OPENING_WIDTH', 'number', { label: "Opening width", group: "open
 $PARAMS.define('OPENING_HEIGHT', 'number', { label: "Opening height", group: "opening", units: "mm", order: 12, default: 1000, minimum: 300, maximum: 3000, multipleOf: 1 });
 $PARAMS.define('ROOF_HEIGHT', 'number', { label: "Ridge height", group: "roof", units: "mm", order: 13, default: 0, minimum: 0, maximum: 4000, multipleOf: 1 });
 $PARAMS.define('ROOF_RIDGE_CENTER', 'number', { label: "Ridge at %", group: "roof", order: 14, default: 0, minimum: 0, maximum: 100, multipleOf: 1 });
+$PARAMS.define('FASTENERS', 'boolean', { label: "Show fasteners", group: "layers", order: 15, default: false });
 
 //// SETTINGS ////
 
@@ -67,6 +68,8 @@ $PARAMS.OPENING_SILL.enableIf($OPENING);
 $PARAMS.OPENING_WIDTH.enableIf($OPENING);
 $PARAMS.OPENING_HEIGHT.enableIf($OPENING);
 $PARAMS.OPENING_START.enableIf($OPENING);
+// a wall with a gable (a roof on it) has no double top plate: it would run straight across the slope
+$PARAMS.TOP_CONNECT.enableIf($ROOF_HEIGHT == 0);
 
 ///// CALCULATED PARAMS ////
 
@@ -77,7 +80,8 @@ openings = [{
               height: $OPENING_HEIGHT }]
 
 ridge = { height: $ROOF_HEIGHT, center: $ROOF_RIDGE_CENTER/100 };
-FRAME_HEIGHT = $HEIGHT - $TOP_CONNECT*STUD_THICKNESS;   // make.wall's height; the double top plate goes on top
+TOP_DOUBLE = $TOP_CONNECT && !($ROOF_HEIGHT > 0);       // only on a wall that is level at the top
+FRAME_HEIGHT = $HEIGHT - TOP_DOUBLE*STUD_THICKNESS;     // make.wall's height; the double top plate goes on top
 
 //// WALL FRAME ////
 
@@ -108,7 +112,7 @@ if($INSULATION == 'none'){ wall.insulation.hide () };
 
 // make extra connecting top-plate
 topDouble = null;
-if($TOP_CONNECT)
+if(TOP_DOUBLE)
 {
     topDouble = boxbetween([0,-$DEPTH/2,0],[$WIDTH,$DEPTH/2, STUD_THICKNESS])
             .move(0,0,$HEIGHT-STUD_THICKNESS)
@@ -149,15 +153,16 @@ membrane = membraneSpec ? panel(membraneSpec.thickness, $DEPTH/2, 1).name('membr
 lining = liningSpec ? panel(liningSpec.thickness, $DEPTH/2 + (membraneSpec?.thickness ?? 0), 1).name('lining') : null;
 
 //// SCREWS ////
-// Drawn as a circle on the face each goes in at and a line along its length (make.fasten)
+// Drawn as a circle on the face each goes in at and a line along its length (make.fasten); only
+// shown with FASTENERS, as they make the model busy. Shown or not, they are counted in the parts.
 
 screws = [
-    make.fasten(horizontals, verticals, SCREWS.frame),
-    topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), SCREWS.double) : null,
+    make.fasten(horizontals, verticals, { ...SCREWS.frame, show: $FASTENERS }),
+    topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), { ...SCREWS.double, show: $FASTENERS }) : null,
     // the boards on the studs (as many as the wall is large) and on the plates (as long as it is)
     ...[[sheathing, SCREWS.sheathing], [lining, SCREWS.lining]].filter(([board]) => board).flatMap(([board, spec]) => [
-        make.fasten(board, verticals, spec),
-        make.fasten(board, horizontals, { ...spec, per: 'length' }),
+        make.fasten(board, verticals, { ...spec, show: $FASTENERS }),
+        make.fasten(board, horizontals, { ...spec, per: 'length', show: $FASTENERS }),
     ]),
 ].filter(Boolean);
 
@@ -226,7 +231,11 @@ if(INSULATION_PRODUCTS[$INSULATION])
 }
 if(sheathing) { sheathing.product(sheathingSpec.product, { label: 'sheathing', recipe: sheathingSpec.recipe }); }
 if(membrane) { membrane.product(membraneSpec.product, { label: 'vapor control membrane' }); }
-if(lining) { lining.product(liningSpec.product, { label: 'lining' }); }
+if(lining)
+{
+    lining.product(liningSpec.product, { label: 'lining' });
+    lining.material(lining.material()?.name ?? 'plasterboard', { color: '#4a4a4a', texture: false });   // plain dark grey
+}
 
 // Tape: the seams of the outside boards (lying, in rows) taped in the workshop, and the edges
 // of the element sealed on site

@@ -47,8 +47,10 @@ declare module '@archiyou/meshup' {
         autoDim(options?: DimensionOptions, strategy?: string): any
         /** Attach a free-text label at this shape's center (Annotator). */
         label(value: string, options?: LabelOptions): any
-        /** Assign (setter, chainable) or read (getter → BoundMaterial) this shape's material. */
-        material(name?: string): any
+        /** Assign (setter, chainable) or read (getter → BoundMaterial) this shape's material.
+         *  options.color: its colour on this shape only (the texture stays, tinted); texture: false
+         *  shows the colour only. */
+        material(name?: string, options?: { color?: string, texture?: boolean }): any
         /** Give this shape a product of the make database by name ('SLS', 'stud', 'osb 18'); its size
          *  chooses among what the name can mean. Chainable. Without a name: what it is. See make/catalog. */
         product(name?: string | Array<string>, options?: ProductForOptions): any
@@ -170,8 +172,13 @@ ShapeProto.label = function (this: any, value: string, options?: LabelOptions) {
  *  Setter (chainable): stores the material name and mirrors it onto the render style so the
  *  GLTF export can apply PBR + textures. Getter (no arg): returns a BoundMaterial with
  *  derived calculations (.weight(), .mass(), …), or null.
+ *  `options.color` gives the material another colour on this shape (a dark grey lining): what it
+ *  is stays, and so does its texture, which is a greyscale mask over the colour, unless
+ *  `options.texture` is false: then the colour only.
+ *
+ *      lining.material('plasterboard', { color: '#4a4a4a', texture: false })
  */
-ShapeProto.material = function (this: any, name?: string) {
+ShapeProto.material = function (this: any, name?: string, options?: { color?: string, texture?: boolean }) {
     const manager = this._ay?.materials
     if (name === undefined) {
         return manager?.resolve(this._material, this) ?? null
@@ -182,7 +189,13 @@ ShapeProto.material = function (this: any, name?: string) {
     const style = this.style
     if (style) {
         const spec = manager?.get(name) ? manager.renderSpec(manager.get(name)) : name
-        style.material = spec ?? name
+        // its own colour over the material's (the material's colour otherwise wins over .color())
+        const own = (spec && typeof spec === 'object') ? {
+            ...spec,
+            ...(options?.color ? { pbr: { ...(spec as any).pbr, color: options.color } } : {}),
+            ...(options?.texture === false ? { textures: undefined } : {}),
+        } : spec
+        style.material = own ?? name
         // and say what it is to drawings: `.osb`, `.wood` (see Styler)
         style.removeClass?.(...before)
         style.addClass?.(...materialClasses(manager, name))

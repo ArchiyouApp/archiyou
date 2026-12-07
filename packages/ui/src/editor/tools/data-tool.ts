@@ -156,7 +156,7 @@ export class EditorDataTool extends SignalWatcher(LitElement)
             <table class=${style ? 'styled' : ''}>
               <thead>
                 <tr>
-                  ${columns.map(col => html`<th class=${classes.get({ ...(style?.header ?? {}), width: style?.columns?.[col]?.width })}>${col}</th>`)}
+                  ${columns.map(col => html`<th class=${classes.get({ ...(style?.header ?? {}), width: style?.columns?.[col]?.width })}>${style?.columns?.[col]?.label ?? col}</th>`)}
                 </tr>
               </thead>
               <tbody>

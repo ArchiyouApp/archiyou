@@ -121,6 +121,20 @@ describe('classes on shapes', () =>
         expect(cut).toEqual(expect.arrayContaining(['line', 'cut', 'timber']))
     })
 
+    it('a material can have its own colour on a shape, its texture kept', async () =>
+    {
+        const { modeler } = await setup()
+        const plain = (modeler.box(100) as any).material('plasterboard')
+        const dark = (modeler.box(100) as any).material('plasterboard', { color: '#4a4a4a' })
+        expect(dark.style.material.pbr.color).toBe('#4a4a4a')
+        expect(plain.style.material.pbr.color).not.toBe('#4a4a4a')
+        expect(dark.style.material.textures).toEqual(plain.style.material.textures)
+        expect(dark.material().name).toBe('plasterboard')
+        const flat = (modeler.box(100) as any).material('plasterboard', { color: '#4a4a4a', texture: false })
+        expect(flat.style.material.textures).toBeUndefined()
+        expect(flat.style.material.pbr.color).toBe('#4a4a4a')
+    })
+
     it('come with a material: its name and its group', async () =>
     {
         const { modeler } = await setup()

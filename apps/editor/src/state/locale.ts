@@ -18,7 +18,7 @@
 import { signal, computed } from '@lit-labs/signals';
 
 import {
-  baseLocale, localeLabel, isRTL, pickPreferredLocale,
+  baseLocale, localeLabel, isRTL, pickPreferredLocale, TRANSLATION_LOCALES,
 } from '@archiyou/core/src/i18n/locales';
 import {
   makeTranslator, availableLocales as localesFor, scriptSourceLocale,
@@ -50,7 +50,7 @@ const _configuratorLocale = signal<string | null>(null);
  * Null outside the preview: a published configurator page loads the published version,
  * translations included.
  */
-const _previewTranslations = signal<{ fileId: string; translations: ScriptTranslationsData | null } | null>(null);
+const _previewTranslations = signal<{ fileId: string; translations: ScriptTranslationsData | null; texts?: Record<string, string> | null } | null>(null);
 
 //// DERIVED ////
 
@@ -61,8 +61,23 @@ const translatable = computed<ScriptData | undefined>(() =>
   const data = editorScript.get()?.toData();
   const preview = _previewTranslations.get();
   if (!data || !preview || preview.fileId !== data.fileId) return data;
-  return { ...data, published: { ...(data.published ?? {}), translations: preview.translations } };
+  return { ...data, published: { ...(data.published ?? {}), translations: preview.translations,
+    ...(preview.texts ? { texts: preview.texts } : {}) } };
 });
+
+/** Changes when the preview's published translations arrive: the configurator runs again then */
+export const previewTranslationsVersion = computed<string>(() =>
+{
+  const preview = _previewTranslations.get();
+  return preview ? `${preview.fileId}@${preview.translations?.generated ?? ''}` : '';
+});
+
+/** The script as a configurator run reads it: in the preview with the published version's
+ *  translations and the texts they were made from, so its documents show translated too */
+export function configuratorScriptData(): ScriptData | undefined
+{
+  return translatable.get();
+}
 
 /** The language the active script was authored in. */
 export const scriptLocale = computed<string>(() => scriptSourceLocale(translatable.get()));
@@ -118,8 +133,9 @@ export async function refreshPreviewTranslations(): Promise<void>
   }
   const published = await fetchPublishedScriptVersion(script.author, script.name).catch(() => null);
   if (editorScript.get()?.fileId !== fileId) return; // another script was opened meanwhile
-  const translations = (published?.fileId === fileId) ? (published.published?.translations ?? null) : null;
-  _previewTranslations.set({ fileId, translations });
+  const same = published?.fileId === fileId;
+  _previewTranslations.set({ fileId, translations: same ? (published?.published?.translations ?? null) : null,
+    texts: same ? (published?.published?.texts ?? null) : null });
 }
 
 /** The preview closed: back to the script's own data. */
@@ -155,4 +171,72 @@ export function detectPreferredLocale(available: string[]): string
   // The precedence rule itself lives in core (and is tested there); this function only
   // gathers the platform inputs.
   return pickPreferredLocale(available, [stored, ...browser]);
+}
+
+//// OUTPUT LANGUAGE (editor, local, not persisted) ////
+
+/** The language the editor's runs show their output in: make's tables and the documents
+ *  (request.locale, see core's i18n/output.ts). Null shows everything as written. Picked in
+ *  the Documents tool, to see a script's output as a reader of that language sees it; the
+ *  configurator sends its visitor's language instead. */
+const _outputLocale = signal<string | null>(null);
+
+export const outputLocale = computed<string | null>(() => _outputLocale.get());
+
+/** The languages to pick from: those a published configurator is translated into */
+export const outputLocales: ReadonlyArray<string> = TRANSLATION_LOCALES;
+
+/** Pick the output language; null or '' for as written. The script's own texts come from its
+ *  latest published version (refreshOutputTranslations). */
+export function setOutputLocale(locale: string | null): void
+{
+  _outputLocale.set(locale ? baseLocale(locale) || null : null);
+  if (_outputLocale.get()) void refreshOutputTranslations();
+}
+
+/** The translations of the active script's latest PUBLISHED version, with the texts they were
+ *  made from (published.texts), for runs in the output language: the working copy has none (the
+ *  server makes them for a published version). Kept apart from the preview's, which close with it. */
+const _outputTranslations = signal<{ fileId: string; translations: ScriptTranslationsData | null; texts: Record<string, string> | null } | null>(null);
+let _outputTranslationsFetching: string | null = null;
+
+/** Changes when other translations arrive: the editor runs again then */
+export const outputTranslationsVersion = computed<string>(() =>
+{
+  const t = _outputTranslations.get();
+  return t ? `${t.fileId}@${t.translations?.generated ?? ''}` : '';
+});
+
+export async function refreshOutputTranslations(): Promise<void>
+{
+  const script = editorScript.get();
+  const fileId = script?.fileId;
+  if (!fileId || !script?.author || !script.name || _outputTranslationsFetching === fileId) return;
+  _outputTranslationsFetching = fileId;
+  try
+  {
+    const published = await fetchPublishedScriptVersion(script.author, script.name).catch(() => null);
+    const same = published?.fileId === fileId;
+    _outputTranslations.set({ fileId, translations: same ? (published?.published?.translations ?? null) : null,
+      texts: same ? (published?.published?.texts ?? null) : null });
+  }
+  finally
+  {
+    _outputTranslationsFetching = null;
+  }
+}
+
+/** The script as a run in the output language reads it: its latest published version's
+ *  translations and texts in place of the working copy's. Fetches them the first time for a
+ *  script; the run after they arrive has them (outputTranslationsVersion). */
+export function withOutputTranslations<T extends ScriptData>(data: T): T
+{
+  if (!_outputLocale.get() || !data?.fileId) return data;
+  const t = _outputTranslations.get();
+  if (!t || t.fileId !== data.fileId)
+  {
+    void refreshOutputTranslations();
+    return data;
+  }
+  return { ...data, published: { ...(data.published ?? {}), translations: t.translations, texts: t.texts ?? undefined } };
 }

@@ -102,3 +102,17 @@ export function fulfillmentDescriptionKey(index: number): string
 {
     return `fulfillments.${index}.description`
 }
+
+//// DOCUMENT KEYS ////
+
+/** The fields of a document's container that are text: the line or paragraph of a text
+ *  container, and the title above and the caption under any container */
+export type DocTextField = 'text' | 'title' | 'caption'
+
+/** A text of a document, by where it is: its container on its page. Container names are stable
+ *  across runs (a view by its own name, text and tables numbered per page: text, text1, ...), so
+ *  the translation follows the container even when its numbers change. See i18n/output.ts. */
+export function docTextKey(doc: string, page: string, container: string, field: DocTextField): string
+{
+    return `doc.${encodeKeySegment(doc)}.${encodeKeySegment(page)}.${encodeKeySegment(container)}.${field}`
+}

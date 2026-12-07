@@ -11,7 +11,8 @@
     },
     "dev": {
       "persistent": true,
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["SERVER_DATABASE_URL"]
     },
     "test": {
       "dependsOn": ["^build"]

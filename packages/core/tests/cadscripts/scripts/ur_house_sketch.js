@@ -1,21 +1,25 @@
 // urhousesketch
 // Sketch design for URHOUSE
 
-$PARAMS.define('WIDTH', 'number', { label: "Width", units: "mm", order: 0, default: 4000, minimum: 2000, maximum: 10000, multipleOf: 10 });
-$PARAMS.define('HEIGHT', 'number', { label: "Height", units: "mm", order: 0, default: 5000, minimum: 2000, maximum: 10000, multipleOf: 10 });
-$PARAMS.define('DEPTH', 'number', { label: "Depth", units: "mm", order: 0, default: 5000, minimum: 2000, maximum: 30000, multipleOf: 10 });
-$PARAMS.define('ROOF_TYPE', 'options', { label: "Roof Type", group: 'roof', order: 0, default: "gable", options: ["gable","shed"] });
-$PARAMS.define('ROOF_ANGLE', 'number', { label: "Roof Angle", group: 'roof', order: 0, default: 35, minimum: 10, maximum: 60, multipleOf: 1 });
-$PARAMS.define('ROOF_RIDGE_AT_PERC', 'number', { label: "Ridge at perc", group: 'roof', order: 0, default: 50, minimum: 20, maximum: 80, multipleOf: 1 });
-$PARAMS.define('ROOF_RIDGE_SLOPES_SAME', 'options', { label: "Ride slopes same", group: 'roof', order: 0, default: "angle", options: ["angle","height"] });
-$PARAMS.define('OVERHANGS_SAME', 'boolean', { label: "Overhangs same", group: 'roof', order: 0, default: true });
-$PARAMS.define('OVERHANG_SIZE', 'number', { label: "Overhangs Size", group: 'roof', units: "mm", order: 0, default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
-$PARAMS.define('OVERHANG_FRONT', 'number', { label: "Overhang Front", group: 'roof', units: "mm", order: 0, default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
-$PARAMS.define('OVERHANG_LEFT', 'number', { label: "Overhang Left", group: 'roof', units: "mm", order: 0, default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
-$PARAMS.define('OVERHANG_RIGHT', 'number', { label: "Overhang Right", group: 'roof', units: "mm", order: 0, default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
-$PARAMS.define('OVERHANG_BACK', 'number', { label: "Overhang Back", group: 'roof', units: "mm", order: 0, default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
-$PARAMS.define('MAIN_FACADE', 'options', { label: "Main Facade side", order: 0, default: "Front", options: ["Front","Left","Right","Back"] });
-$PARAMS.define('GENERATE_OPENINGS', 'boolean', { label: "Openings", order: 0, default: true });
+$PARAMS.define('WIDTH', 'number', { label: "Width", units: "mm", order: 0, default: 5000, minimum: 2000, maximum: 10000, multipleOf: 10 });
+$PARAMS.define('HEIGHT', 'number', { label: "Height", units: "mm", order: 0, default: 6500, minimum: 2000, maximum: 10000, multipleOf: 10 });
+// DEPTH up to 12 m: the mesh kernel's booleans fail more and more on longer walls (the roof no longer cut out of them)
+$PARAMS.define('DEPTH', 'number', { label: "Depth", units: "mm", order: 0, default: 6050, minimum: 2000, maximum: 12000, multipleOf: 10 });
+//$PARAMS.define('MAIN_FACADE', 'options', { label: "Main Facade side", order: 1, default: "Front", options: ["Front","Left","Right","Back"] });
+
+
+$PARAMS.define('ROOF_TYPE', 'options', { label: "Roof Type", group: 'roof', default: "gable", options: ["gable","shed"] });
+$PARAMS.define('ROOF_ANGLE', 'number', { label: "Roof Angle", group: 'roof', default: 45, minimum: 10, maximum: 60, multipleOf: 1 });
+$PARAMS.define('ROOF_RIDGE_AT_PERC', 'number', { label: "Ridge at perc", group: 'roof', default: 40, minimum: 20, maximum: 80, multipleOf: 1 });
+$PARAMS.define('ROOF_RIDGE_SLOPES_SAME', 'options', { label: "Ride slopes same", group: 'roof', default: "angle", options: ["angle","height"] });
+
+$PARAMS.define('OVERHANGS_SAME', 'boolean', { label: "Overhangs same", group: 'roof', default: false });
+$PARAMS.define('OVERHANG_SIZE', 'number', { label: "Overhangs Size", group: 'roof', units: "mm", default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
+$PARAMS.define('OVERHANG_FRONT', 'number', { label: "Overhang Front", group: 'roof', units: "mm", default: 500, minimum: 0, maximum: 2000, multipleOf: 10 });
+$PARAMS.define('OVERHANG_LEFT', 'number', { label: "Overhang Left", group: 'roof', units: "mm", default: 1000, minimum: 0, maximum: 2000, multipleOf: 10 });
+$PARAMS.define('OVERHANG_RIGHT', 'number', { label: "Overhang Right", group: 'roof', units: "mm", default: 1000, minimum: 0, maximum: 2000, multipleOf: 10 });
+$PARAMS.define('OVERHANG_BACK', 'number', { label: "Overhang Back", group: 'roof', units: "mm", default: 1000, minimum: 0, maximum: 2000, multipleOf: 10 });
+//$PARAMS.define('GENERATE_OPENINGS', 'boolean', { label: "Openings", order: 0, default: true });
 
 
 //$PARAMS.define('ENERGY_CALC', 'boolean', { label: "Energy calculation", group: 'energy', default: false });
@@ -49,7 +53,6 @@ HEIGHT = $HEIGHT; // total outside height of house in mm
 DEPTH = $DEPTH; // outside depth of house (excluding overhangs)
 
 
-
 ROOF_TYPE = $ROOF_TYPE;
 ROOF_ANGLE = $ROOF_ANGLE; // angle of left slope
 
@@ -77,8 +80,8 @@ $PARAMS.OVERHANG_RIGHT.visibleIf(!OVERHANGS_SAME);
 
 //// INTERACTIVE DIMENSION LINES ////
 
-line([0,0,0],[WIDTH,0,0]).tmp().dim({ offset: 1000 }).param('WIDTH');
-line([0,0,0],[0,DEPTH,0]).tmp().dim({ offset: -1000 }).param('DEPTH');
+line([0,0,0],[WIDTH,0,0]).dim({ offset: 1000 }).param('WIDTH');
+line([0,0,0],[0,DEPTH,0]).dim({ offset: -1000 }).param('DEPTH');
 
 
 //// SETTINGS ////
@@ -86,14 +89,20 @@ MIN_WALL_HEIGHT = 1000;
 WALL_THICKNESS = 250;
 ROOF_THICKNESS = 250;
 ROOF_MINIMUM_HEIGHT = 500;
-GROUNDFLOOR_HEIGHT = 2700;
 FLOOR_THICKNESS = 300;
+
+GROUNDFLOOR_HEIGHT = 2700;
+
 FIRST_FLOOR_START = GROUNDFLOOR_HEIGHT + FLOOR_THICKNESS;
-STOREY_HEIGHT = 1500;
+STOREY_HEIGHT_MIN = 1500; // minimum
+STOREY_HEIGHT = 2400; 
+
 
 //// CALCULATED ////
 
-NUM_FLOORS = (HEIGHT > 5000) ? 2 : 1;
+groundFloorMin = GROUNDFLOOR_HEIGHT+FLOOR_THICKNESS+STOREY_HEIGHT_MIN;
+NUM_FLOORS = (HEIGHT < groundFloorMin) ? 1 : 
+                (HEIGHT < groundFloorMin + STOREY_HEIGHT) ? 2 : 3; // NOTE:  STOREY_HEIGHT_MIN not used
 
 //// MODEL ////
 
@@ -153,11 +162,6 @@ roofLineInsideRightEdgeTmp = roofLineOutsideOffsetted.edges().last().copy().hide
 if(ROOF_TYPE === 'gable')
 {
     roofLineInsideRight = roofLineInsideRightEdgeTmp
-                                /*.copy().extendTo(
-                                        line([WIDTH,0,-100000],[WIDTH,0,150000])
-                                            .extrude(1000, [0,1,0]).moveY(-500)
-                                        ) // BUG in intersection for large roof angles
-                                */
                                 // math solution
                                 .copy().extend(
                                     roofLineInsideRightEdgeTmp.direction().scaled(1/roofLineInsideRightEdgeTmp.bbox().width())
@@ -237,7 +241,7 @@ roofLineInsideOverhangsSingle = (ROOF_TYPE === 'gable')
                         roofLineInsideLeftOverhang.end(),
                         roofLineInsideRightOverhang.end()
                         ).hide()
-                : roofLineInsideLeftOverhang.copy().tmp();
+                : roofLineInsideLeftOverhang.copy().hide(); // hide(), not tmp(): the roof is made from this line, and tmp() would carry over to it
 
 if(ROOF_TYPE === 'gable')
 {
@@ -269,8 +273,9 @@ if(ROOF_TYPE == 'gable')
 
 }
 
-// If any overhang is zero, make flush with facade
-if(OVERHANG_LEFT === 0 || OVERHANG_RIGHT)
+// A side without overhang ends flush with the facade; one with an overhang ends at the overhang.
+// Always made: it was only made when the left overhang was 0 or the right one was not, so a left
+// overhang without a right one left the roof without its outside line
 {
     if(ROOF_TYPE === 'shed')
     {
@@ -365,62 +370,143 @@ if($OPENINGS_AUTO_MODE)
     newOpenings.push({ wall: 'back', name: 'SlidingdoorBack', width: 2000, height: 2150, left: WIDTH/2-2000/2, sill: 0 });
 
     // generate openings for side walls
-    GF_HEIGHT = 3000;
-    LEVEL_HEIGHT = 2500;
+    GF_HEIGHT = GROUNDFLOOR_HEIGHT+FLOOR_THICKNESS;
+    LEVEL_HEIGHT = STOREY_HEIGHT+FLOOR_THICKNESS;
     LEVEL_HEIGHT_MIN = 1500;
-    WINDOW_WIDTHS = [600,800,1000];
+    WINDOW_WIDTH = 800;
     WINDOW_HEIGHT_GF = 2000;
     WINDOW_HEIGHT_FL = 1000;
-    WINDOW_LEVEL_SILL = 500;
-    WINDOW_SPACINGS = [600,800,1200,1500];
+    WINDOW_LEVEL_SILL = 800;
+    
+    WINDOW_SPACING_MIN = 800; // at least this much wall between windows, and between a window and the inside corner
+
+    WINDOW_ROOF_MARGIN = 200; // at least this much wall between the top of a front/back window and the roof
+
+    // Ground floor: a window wherever the wall leaves room for one, also under a low roof
+    WINDOW_LINTEL = 300; // wall above a ground-floor window: up to the roof, or to the ground floor's ceiling
+    WINDOW_HEIGHT_MIN = 600; // a lower window is left out
+    WINDOW_DOOR_SPACING = 400; // at least this much wall between a gable window and the door, or the inside corner
+    WINDOW_WIDTH_MIN = 500; // a gable window narrows down to this where the wall next to the door is short
+
+    // Height of the underside of the roof above x, read from the top of the front wall outline
+    function insideRoofZ(x)
+    {
+      const top = frontWallVerts.slice(1, -1);
+      return top.slice(1).reduce((z, b, i) =>
+        {
+          const a = top[i];
+          return (x >= a.x && x <= b.x) ? a.z + (b.z - a.z)*(x - a.x)/(b.x - a.x) : z;
+        }, 0);
+    }
+
+    // A front/back window fits if both its top corners stay under the roof
+    function fitsUnderRoof(o)
+    {
+      const xs = (o.wall === 'front') ? [o.left, o.left + o.width] : [WIDTH - o.left - o.width, WIDTH - o.left];
+      return xs.every(x => insideRoofZ(x) >= o.sill + o.height + WINDOW_ROOF_MARGIN);
+    }
+
+    // Positions (left, along the wall) of as many windows as fit between from and to, evenly spaced
+    // with at least spacing between them and at both ends
+    function evenly(from, to, spacing, width = WINDOW_WIDTH)
+    {
+      const length = to - from;
+      const count = Math.max(0, Math.floor((length - spacing) / (width + spacing)));
+      const gap = (length - count*width) / (count + 1);
+      return new Array(count).fill().map((n, i) => Math.round(from + gap + i*(width + gap))); // whole mm
+    }
+
+    // The ground-floor window under a clear height (to the roof, at most the ground floor's ceiling):
+    // down to the floor when there is room (sill 0: fixed glass), else on a sill (an opening window);
+    // none when even that is too low
+    function windowUnder(clearHeight)
+    {
+      const room = Math.min(clearHeight, GROUNDFLOOR_HEIGHT) - WINDOW_LINTEL;
+      if(room >= WINDOW_HEIGHT_GF) return { sill: 0, height: WINDOW_HEIGHT_GF };
+      const onSill = Math.floor((room - WINDOW_LEVEL_SILL) / 10) * 10;
+      return (onSill >= WINDOW_HEIGHT_MIN) ? { sill: WINDOW_LEVEL_SILL, height: onSill } : null;
+    }
+
+    // Ground floor of an eaves wall (left, right): along the inside length, as high as the wall allows
+    function groundFloorWindowsEaves(wall, wallShape)
+    {
+      const fit = windowUnder(wallShape.bbox().height());
+      if(!fit) return;
+      evenly(WALL_THICKNESS, DEPTH - WALL_THICKNESS, WINDOW_SPACING_MIN)
+        .forEach(left => newOpenings.push({ wall, left, width: WINDOW_WIDTH, ...fit }));
+    }
+
+    // Ground floor of a gable (front, back): left and right of its door, each as high as the roof
+    // above it allows
+    function groundFloorWindowsGable(wall, door)
+    {
+      const roofAbove = (left, width) => Math.min(...((wall === 'front') ? [left, left + width] : [WIDTH - left - width, WIDTH - left]).map(insideRoofZ));
+      [[WALL_THICKNESS, door.left], [door.left + door.width, WIDTH - WALL_THICKNESS]]
+        .flatMap(([from, to]) =>
+        {
+          // a short stretch of wall gets one narrower window
+          const width = Math.min(WINDOW_WIDTH, Math.floor((to - from - 2*WINDOW_DOOR_SPACING) / 10) * 10);
+          return (width < WINDOW_WIDTH_MIN) ? [] : evenly(from, to, WINDOW_DOOR_SPACING, width).map(left => ({ left, width }));
+        })
+        .map(o => ({ ...o, fit: windowUnder(roofAbove(o.left, o.width)) }))
+        .filter(o => o.fit)
+        .forEach(o => newOpenings.push({ wall, left: o.left, width: o.width, ...o.fit }));
+    }
 
     function generateWindows(wall, floor)
     {
       // floor 0=GF, 1=first floor
-      // y is always the end of last window
-      let y = 0;
-      while(y < DEPTH-WALL_THICKNESS)
-      {
-          const randomWidth = WINDOW_WIDTHS[Math.floor(Math.random()*WINDOW_WIDTHS.length)];
-          const randomSpacing = WINDOW_SPACINGS[Math.floor(Math.random()*WINDOW_SPACINGS.length)];
-          const windowHeight = (floor === 0) ? WINDOW_HEIGHT_GF : WINDOW_HEIGHT_FL
-          const sillHeight = (floor === 0) ? 0 : WINDOW_LEVEL_SILL;
-        
-          newWindowMaxY = y + randomSpacing + randomWidth;
-          // last window exceeds, just remove
-          if(newWindowMaxY < DEPTH-WALL_THICKNESS)
-          {
-            newOpenings.push(
-              { 
-                  wall: wall,           
-                  //name: wall + floor,  
-                  left: y + randomSpacing,
-                  sill: sillHeight + (Math.max(0,floor))*LEVEL_HEIGHT, // from bottom of wall, not level
-                  width: randomWidth, 
-                  height: windowHeight 
-              }
-            )
-          }
-          else {
-            break;
-          }
-          y = newWindowMaxY;
-      }
+      // As many windows of WINDOW_WIDTH as fit on the inside length of the wall, spaced evenly
+      const alongWidth = (wall === 'front' || wall === 'back');
+      const insideLength = (alongWidth ? WIDTH : DEPTH) - 2*WALL_THICKNESS;
+      const count = Math.max(0, Math.floor((insideLength - WINDOW_SPACING_MIN) / (WINDOW_WIDTH + WINDOW_SPACING_MIN)));
+      const spacing = (insideLength - count*WINDOW_WIDTH) / (count + 1);
+      const sillHeight = (floor === 0) ? 0 : WINDOW_LEVEL_SILL;
+      // an eaves wall: no higher than the wall leaves room for, under the roof (a gable: fitsUnderRoof below)
+      const fullHeight = (floor === 0) ? WINDOW_HEIGHT_GF : WINDOW_HEIGHT_FL;
+      const wallTop = alongWidth ? 0 : ((wall === 'left') ? wallLeft : wallRight).bbox().height();
+      const windowHeight = alongWidth ? fullHeight
+                              : Math.min(fullHeight, Math.floor((wallTop - sillHeight - Math.max(0, floor)*LEVEL_HEIGHT - WINDOW_LINTEL) / 10) * 10);
+      if(windowHeight < WINDOW_HEIGHT_MIN) return;
+
+      new Array(count).fill()
+          .map((n, i) => (
+            {
+                wall: wall,
+                left: Math.round(WALL_THICKNESS + spacing + i*(WINDOW_WIDTH + spacing)), // whole mm: the OPENINGS param steps by 1
+                sill: sillHeight + (Math.max(0,floor))*LEVEL_HEIGHT, // from bottom of wall, not level
+                width: WINDOW_WIDTH,
+                height: windowHeight
+            }))
+          .filter(o => !alongWidth || fitsUnderRoof(o))
+          .forEach(o => newOpenings.push(o));
     }
 
-    // per wall generate windows, for a floor if there
-    if(wallLeft.bbox().height() > GF_HEIGHT) generateWindows('left',0);
+    // ground floor: the eaves walls along their length, the gables next to their doors
+    groundFloorWindowsEaves('left', wallLeft);
+    groundFloorWindowsEaves('right', wallRight);
+    groundFloorWindowsGable('front', newOpenings.find(o => o.name === 'Frontdoor'));
+    groundFloorWindowsGable('back', newOpenings.find(o => o.name === 'SlidingdoorBack'));
+
+    // upper floors per wall, for a floor if there
     numLevelsWallLeft = Math.floor((wallLeft.bbox().height() - GF_HEIGHT)/LEVEL_HEIGHT);
     // add one if last etage is bigger than LEVEL_HEIGHT_MIN
     if(wallLeft.bbox().height() - GF_HEIGHT - numLevelsWallLeft*LEVEL_HEIGHT > LEVEL_HEIGHT_MIN) numLevelsWallLeft++;
     
     if(numLevelsWallLeft > 0) new Array(numLevelsWallLeft).fill().forEach((n, fl) => generateWindows('left', fl+1));
 
-    if(wallRight.bbox().height() > GF_HEIGHT) generateWindows('right', 0);
     numLevelsWallRight = Math.floor((wallRight.bbox().height() - GF_HEIGHT)/LEVEL_HEIGHT);
     if(wallRight.bbox().height() - GF_HEIGHT - numLevelsWallRight*LEVEL_HEIGHT > LEVEL_HEIGHT_MIN) numLevelsWallRight++;
     if(numLevelsWallRight > 0) new Array(numLevelsWallRight).fill().forEach((n, fl) => generateWindows('right', fl+1));
-    
+
+    // front and back: first floor and up, as far as the windows fit under the roof
+    numLevelsFrontBack = Math.max(0, Math.ceil((HEIGHT - GF_HEIGHT)/LEVEL_HEIGHT));
+    new Array(numLevelsFrontBack).fill().forEach((n, fl) =>
+      {
+        generateWindows('front', fl+1);
+        generateWindows('back', fl+1);
+      });
+
   
 }
 
@@ -498,11 +584,6 @@ openings = ($OPENINGS_AUTO_MODE) ? newOpenings : $OPENINGS;
 
 openingShapes = openings.map((o,i) => placeOpening(o,i));
 
-openingsGroundFloor = collection(
-    ...openingShapes
-        .filter((shapes, i) => openings[i].sill < GROUNDFLOOR_HEIGHT)
-        .map(shapes => shapes.frame));
-
 if($OPENINGS_AUTO_MODE)
 {
   // auto mode: script own the openings. update.
@@ -510,22 +591,59 @@ if($OPENINGS_AUTO_MODE)
 }
 
 
-//// FLOOR AND GROUND PLANE
+//// FLOORS AND GROUND PLANE
+
+layer('floors').color('purple');
 
 groundPlane = planebetween([0,0,0],[WIDTH, DEPTH, 0])
                 .color('#444');
-lowestWallHeight = [wallLeft, wallRight, wallFront, wallBack]
-                    .map(w => w.bbox().maxZ())
-                    .sort()[0]
-if(lowestWallHeight < GROUNDFLOOR_HEIGHT+FLOOR_THICKNESS+STOREY_HEIGHT
-    && NUM_FLOORS > 1)
+
+// Height of the underside of the roof above x, on the outline of the front wall (its top runs
+// from x 0 to WIDTH: one slope for a shed, two for a gable)
+roofUnderside = frontWallVerts.slice(1, -1).map(v => [v.x, v.z]);
+roofUndersideMaxZ = Math.max(...roofUnderside.map(([x, z]) => z));
+
+// Where along x the underside of the roof is at least z: one stretch, as the roof only rises
+// to its highest point and falls from there. Per slope the part at or above z, then the hull of those
+function underRoofAt(z)
 {
-    boxbetween(
-        [WALL_THICKNESS,WALL_THICKNESS,0],
-        [WIDTH-WALL_THICKNESS, DEPTH-WALL_THICKNESS,FLOOR_THICKNESS])
-        .moveZ(GROUNDFLOOR_HEIGHT)
-        .color('#222')
+    const stretches = roofUnderside.slice(1)
+        .map(([x2, z2], i) =>
+        {
+            const [x1, z1] = roofUnderside[i];
+            const xAt = (x1 === x2 || z1 === z2) ? x1 : x1 + (x2 - x1) * (z - z1) / (z2 - z1); // where this slope passes z
+            if (z1 >= z && z2 >= z) return [x1, x2];
+            if (z1 >= z) return [x1, xAt];
+            if (z2 >= z) return [xAt, x2];
+            return null;
+        })
+        .filter(Boolean);
+    return (stretches.length === 0) ? null
+        : [Math.min(...stretches.map(s => s[0])), Math.max(...stretches.map(s => s[1]))];
 }
+
+// The upper floors: each where it leaves at least STOREY_HEIGHT_MIN under the highest point of
+// the roof, and only as wide as it fits under the roof (the slope of a shed or the eaves of a
+// gable cut it short), so also a shed with a low side gets its floor on the high side
+new Array(NUM_FLOORS-1).fill()
+    .map((n, i) => GROUNDFLOOR_HEIGHT + i * (STOREY_HEIGHT + FLOOR_THICKNESS)) // underside of each floor
+    .filter(z => roofUndersideMaxZ - (z + FLOOR_THICKNESS) >= STOREY_HEIGHT_MIN)
+    .forEach((z, i) =>
+    {
+        const [x1, x2] = underRoofAt(z + FLOOR_THICKNESS);
+        const from = Math.max(WALL_THICKNESS, x1);
+        const to = Math.min(WIDTH - WALL_THICKNESS, x2);
+        if (to - from > 0)
+        {
+            boxbetween([from, WALL_THICKNESS, z], [to, DEPTH - WALL_THICKNESS, z + FLOOR_THICKNESS])
+                .color('brown')
+                .name('floor' + (i + 1));
+        }
+    });
+
+// The storeys as built: an upper floor is only made where the roof leaves room for it, so the
+// count from HEIGHT above can be too high
+NUM_FLOORS = 1 + layer('floors').shapes().filter(s => s.name().startsWith('floor')).length;
 
 
 //// ORGANIZE ////
@@ -533,24 +651,24 @@ if(lowestWallHeight < GROUNDFLOOR_HEIGHT+FLOOR_THICKNESS+STOREY_HEIGHT
 layer('diagram').shapes().hide();
 
 layer('walls');
-// The four walls abut without overlapping, so merge their polygons instead of running a
-// boolean union: unioning solids that share whole faces blows the kernel's BSP stack.
-// merge() puts the merged Shape in the scene in place of the four it was given, so the
-// walls are handed over whole - no hidden copies left behind.
 wallsCombined = collection(wallLeft, wallFront, wallRight, wallBack)
-            .merge()
+            .union()
             .color('#f1c232')
-
+            .name('walls');
 
 
 //// STATS TABLE ////
 
-gutterHeightMax = Math.round([roofLineOutsideOverhangsChecked.start().z,roofLineOutsideOverhangsChecked.end().z].sort()[1]);
+gutterHeightMax = Math.round(Math.max(roofLineOutsideOverhangsChecked.start().z, roofLineOutsideOverhangsChecked.end().z));
 gutterHeightMin = Math.round(roofLineOutsideOverhangsChecked.bbox().minZ());
-floorAreaGross = Math.round((WIDTH*DEPTH)*1e-6) * NUM_FLOORS;
-floorAreaNet = Math.round(((WIDTH-2*WALL_THICKNESS)*(DEPTH-2*WALL_THICKNESS))*1e-6) * NUM_FLOORS;
-// envelope minus walls. Done arithmetically: the walls abut without overlapping, and the
-// boolean on the merged wall solid has coincident faces that make the kernel blow its stack.
+// floor areas in m2: the ground floor from the walls (groundPlane on the floors layer is the outside
+// footprint, not a floor), the upper floors from their top faces (cut off by the roof)
+upperFloors = layer('floors').shapes().filter(s => s.name().startsWith('floor'));
+groundFloorAreaNet = Math.round((WIDTH-2*WALL_THICKNESS)*(DEPTH-2*WALL_THICKNESS)*1e-6);
+upperFloorsArea = upperFloors.reduce((agg,s) => agg + (s.select('F||top').area()*1e-6 || 0), 0); // m2, as built
+floorAreaNet = Math.round((WIDTH-2*WALL_THICKNESS)*(DEPTH-2*WALL_THICKNESS)*1e-6 + upperFloorsArea);
+floorAreaGross = Math.round(WIDTH*DEPTH*1e-6
+                + upperFloors.reduce((agg,s) => agg + (s.select('F||top').copy().tmp().offset(WALL_THICKNESS).area()*1e-6 || 0), 0));
 volumeNet = Math.round((wallFrontFace.copy().tmp().extrude(DEPTH,[0,1,0]).volume()
                 - wallsCombined.volume()) * 1e-9); // mm3 => m3
 
@@ -563,76 +681,35 @@ calc.table(
     ['Height','~ maximum height', HEIGHT, 'mm' ],
     ['Gutter height max', '', gutterHeightMax, 'mm'],
     ['Gutter height min', '', gutterHeightMin, 'mm'],
-    ['Ground floor area', 'gross', floorAreaGross , 'm2' ],
-    ['Ground floor area', 'net', floorAreaNet, 'm2' ],
     ['Number of levels', 'including groundfloor', (NUM_FLOORS), '#'],
 ],
 ['what', 'description', 'value', 'unit'])
 
 
-//// METRICS ////
-
-if(!$ENERGY_CALC)
-{
-    calc.metric('area (net)', floorAreaNet, { unit: 'm2', icon: 'shape-rectangle-plus' });
-    calc.metric('volume (net)', volumeNet, { unit: 'm3', icon:'cube' });
-
-    const FULL_SERVICE_BASE_PRICE_EUR_M2_UNTIL_AREA = [
-                            { area: 30, price: 4200 },
-                            { area: 60, price: 4000 },
-                            { area: 100, price: 3300 },
-                            { area: 130, price: 2900 },
-                            { area: 500, price: 2700 },
-                        ];
-
-    pricePerM2 = FULL_SERVICE_BASE_PRICE_EUR_M2_UNTIL_AREA
-                    .find(ap => floorAreaNet <= ap.area)?.price;
-
-    if(pricePerM2)
-    {
-        const PRICE_FROM_FACTOR = 0.5; // with all discounts
-        calc.metric('price (DIY)', Math.round(pricePerM2*floorAreaNet/1000*PRICE_FROM_FACTOR) + 'k', { unit: 'EUR', icon: 'currency-eur' });
-        calc.metric('price (full)', Math.round(pricePerM2*floorAreaNet/1000) + 'k', { unit: 'EUR', icon: 'currency-eur' });
-        //calc.metric('price/area', pricePerM2, { unit: 'EUR/m2', icon: 'currency-eur' });
-    }
-}
-else {
-    // Energy metrics
-    const energySolarPotential = ENERGY_RESULTS.planes.reduce((sum, p) => (p.id.includes('R')) ? (sum + p.day_avg_irradiance_kwh_m2 * p.area_m2 * 0.15) : sum, 0).toFixed(1);
-    const energyColdestDay = ENERGY_RESULTS.coldest_day.max_temp_c + ' @' + new Date(ENERGY_RESULTS.coldest_day.date).getDate() + '/' + (new Date(ENERGY_RESULTS.coldest_day.date).getMonth()+1);
-    const energyWarmestDay = ENERGY_RESULTS.warmest_day.max_temp_c + ' @' +new Date(ENERGY_RESULTS.warmest_day.date).getDate() + '/' + (new Date(ENERGY_RESULTS.warmest_day.date).getMonth()+1);
-
-    const energyHeatDemandColdest = ENERGY_RESULTS.building_heating_demand_kwh_day.toFixed(1);
-
-    const energyPassiveGainWarmest = (ENERGY_RESULTS.planes.reduce((sum, p) => sum + (p.wwr_avg_warmest_solar_heat_gain_kwh_m2 || 0), 0)).toFixed(1);
-    const energyPassiveGainColdest = (ENERGY_RESULTS.planes.reduce((sum, p) => sum + (p.wwr_avg_coldest_solar_heat_gain_kwh_m2 || 0), 0)).toFixed(1);
-
-    calc.metric('coldest day', energyColdestDay, { icon: 'snowflake' });
-    calc.metric('warmest day', energyWarmestDay, { icon: 'weather-sunny' });
-    calc.metric('solar energy (kWh/day)', energySolarPotential, { unit: 'kWh/day', icon: 'solar-panel' });
-    calc.metric('max heat demand', energyHeatDemandColdest, { unit: 'kWh/day', icon: 'fire' });
-    calc.metric('passive gain',  '[' + energyPassiveGainColdest + '-' + energyPassiveGainWarmest + ']', { unit: 'kWh/day', icon: 'white-balance-sunny' });
-}
-
-
 //// AREAS TABLE ////
 
 areaWalls = Math.round((wallFrontFace.area()*2 + wallLeftLine.copy().tmp().extrude(DEPTH).area()+wallRightLine.copy().tmp().extrude(DEPTH).area())*1e-6);
-areaFacade = areaWalls * 1.1; // a little bigger
+areaFacade = Math.round(areaWalls * 1.1); // a little bigger
+areaOpenings = Math.round(
+                layer('openings').shapes().reduce(
+                  (sum,s) => sum += (s.subtype() === 'Rect') ? s.area() : 0, 0)*1e-6
+              );
+
 areaRoof = Math.round((roofLineOutsideOverhangsChecked.copy().tmp().extrude(DEPTH).area()*1e-6));
 
 calc.table(
     'areas',
     [
-
-        ['Total floor area', 'gross, estimation', Math.round(NUM_FLOORS*(WIDTH*DEPTH)*1e-6), 'm2' ],
-        ['Total floor area', 'net, estimation', Math.round(NUM_FLOORS*((WIDTH-2*WALL_THICKNESS)*(DEPTH-2*WALL_THICKNESS))*1e-6), 'm2' ],
-        ['Total wall length', '', Math.round((2*WIDTH+2*DEPTH)*1e-3), 'm'],
-        ['Facade surface', 'estimation without openings',
+        ['Ground floor', 'net', groundFloorAreaNet, 'm2' ],
+        ['Total floor area (est)', 'gross', floorAreaGross, 'm2' ],
+        ['Total floor area (est)', 'net', floorAreaNet, 'm2' ],
+        ['Facade area', 'estimation without openings',
             areaFacade,
             'm2'
         ],
-        ['Roof surface', 'top surface', areaRoof , 'm2']
+        ['Roof area', 'top surface', areaRoof , 'm2'],
+        ['Openings area', 'with frames', areaOpenings, 'm2']
+      
     ],
     ['area', 'description', 'value', 'unit']
 )
@@ -649,7 +726,7 @@ calc.table(
 //
 // Prices are the make database's, with make.settings(); a builder's own over them, with the
 // path of their record (archiyou/builders/<builder>) given to $records(...):
-//   house.by('group').offer(make.pricing(vera))
+//   house.by('group').offer(make.pricing(vera), { phases: true })
 
 $pipeline('offer', function(scope)
 {
@@ -706,17 +783,17 @@ $pipeline('offer', function(scope)
         { product: 'aircon-3.5kw', pcs: 1 },
     ]);
 
-    // the upper floors, by their area; and a stair up
+    // the upper floors, by their area as built (under a shed or low eaves less than the footprint); and a stair up
     let upper = [];
     if (scope.NUM_FLOORS > 1)
     {
-        upperFloor = $component('ur_floor').parts().scaleToArea(footprint * (scope.NUM_FLOORS - 1));
+        upperFloor = $component('ur_floor').parts().scaleToArea(scope.upperFloorsArea);
         stair = make.parts([{ product: 'straight-stair', pcs: 1 }]);
         upper = [upperFloor, stair];
     }
 
     house = make.parts(foundation, walls, ...upper, roof, windows, doors, wetRooms, kitchen, installations);
-    return { offer: house.by('group').offer() };
+    return { offer: house.by('group').offer({ phases: true }) }; // labour per phase: onsite, preparation, assembly, installation, finishing
 });
 
 //// COST OVERVIEW DOCUMENT ////
@@ -739,116 +816,69 @@ doc
     .width(0.7)
     .height(0.75)
     .position(0,0.86)
+//// METRICS
+
+// on every run: the net floor area and volume, and the gutter height (lowest and highest: they
+// differ on a shed roof). The prices are in the pipeline 'offer'; more in the tables 'stats' and 'areas'
+
+calc.metric('area (net)', floorAreaNet, { unit: 'm2', icon: 'square' });
+calc.metric('volume (net)', volumeNet, { unit: 'm3', icon: 'box' });
+calc.metric('gutter height', gutterHeightMin === gutterHeightMax ? gutterHeightMin : `${gutterHeightMin}-${gutterHeightMax}`,
+    { label: 'gutter height (min-max)', unit: 'mm' });
 
 //// SPEC SHEET DOCUMENT ////
 
-function docPipeline()
+$pipeline('spec', () =>
 {
-
-    layer('doc').color('black');
-
-    layer('iso').color('black')
     allVisible = all().onlyVisible().solids();
-
     // isometries
     isoLeftFront = allVisible.iso([-1,-1,1]).move(WIDTH*5); // main isometry
 
+    foldout = make.foldoutView(all(), { cutHeight: 1500 });
+  
+    return { foldout, isoLeftFront };
+})//.show(); // DEBUG
 
-    // base floorplan
-    FLOOR_PLAN_PIVOT_POINT = [0,-DEPTH*2]
-
-    // subtracted() was non-mutating: copy first, then subtract in place
-    wallsCombinedSection = collection(
-            ...[wallLeft, wallFront, wallRight, wallBack].map(w =>
-                w.copy().subtract(box(WIDTH*2,DEPTH*2,HEIGHT).moveZ(HEIGHT/2+1500).hide())))
-        .merge()
-
-    floorplan = collection(wallsCombinedSection,openingsGroundFloor)
-        .flatten()
-        .moveTo(FLOOR_PLAN_PIVOT_POINT);
-
-    //wallsCombinedSection.hide(); // don't show in model
-
-    // elevations
-    elevationFront = allVisible.elevation('front') // elevation placed on origin
-            .moveTo(FLOOR_PLAN_PIVOT_POINT)
-                .moveY(-HEIGHT/2-DEPTH/2-2000);
-
-    elevationLeft = allVisible
-            .elevation('left')
-            .moveTo(FLOOR_PLAN_PIVOT_POINT)
-                .rotateZ(-90)
-                .move(-WIDTH-HEIGHT/2);
-
-    elevationRight = allVisible
-            .elevation('right')
-            .moveTo(FLOOR_PLAN_PIVOT_POINT)
-                .rotateZ(90)
-                .move(WIDTH+HEIGHT/2);
-
-    elevationBack = allVisible.elevation('back') // elevation placed on origin
-            .moveTo(FLOOR_PLAN_PIVOT_POINT)
-                .rotateZ(180)
-                .moveY(+HEIGHT/2+DEPTH/2+2000);
-
-    // add isometries to elevations
-    isoRightFront = allVisible.iso([1,-1,1])
-                        .moveTo(FLOOR_PLAN_PIVOT_POINT)
-                        .move(-DEPTH*1.5, -HEIGHT/2-DEPTH/2-2000)
-                        .rotateZ(-120);
-
-    isoRightBack = allVisible.iso([1,1,1])
-                    .moveTo(FLOOR_PLAN_PIVOT_POINT)
-                    .move(DEPTH*1.5, -HEIGHT/2-DEPTH/2-2000)
-                    .rotateZ(180);
-
-    floorplanRect = floorplan.bbox().rect()
-    floorplanRect.autoDim();
-    floorplanWithDrawings = collection(
-        floorplan, floorplanRect,
-        elevationFront, elevationLeft, elevationRight, elevationBack,
-        //isoRightFront, isoRightBack
-        );
-
-    return { isoLeftFront, floorplanWithDrawings };
-}
-
-// The drawings run as a pipeline: after the model, kept apart from it. Pick 'techdraw'
-// next to the run button to see them, or export them as DXF
-$pipeline('techdraw', docPipeline);
+//print(make.foldoutView(all(), { cutHeight: 1500 }).move(20000));
 
 doc
     .create('spec')
     .page('spec')
-    .pipeline('techdraw')
+    .pipeline('spec')
     .titleblock({
         title: 'URHOUSE',
+        description: 'Conceptdesign',
         designer: 'URBUILD'
     })
-    .text('Your own URHOUSE', { size: '1.2cm'})
-    .position(0,1)
-    .text('Sketch design', { size: '0.7cm'})
-    .position(0,0.92)
     .view('isobig')
     .shapes('isoLeftFront')
-    .width(0.4)
+    .contentAlign('left')
+    .scale(1/100)
+    .caption('Isometric view')
+    .width(0.5)
     .height(0.7)
-    .pivot([0,1])
-    .position(0,0.86)
-    .text('Specifications', { size: '0.7cm' })
-    .position(0,0.26)
-    .table('stats', { fontsize: 7 })
-    .width(0.3)
+    .pivot(0,1)
+    .position(0,1)
+    .text('specifications', { size: '0.5cm' })
+    .position(0,0.25)
+    .table('stats', { fontsize: 6 })
+    .width(0.25)
     .height(0.3)
     .position(0,0.2)
-    .table('areas', { fontsize: 7 })
+    .table('areas', { fontsize: 6 })
     .width(0.3)
     .height(0.3)
-    .position(0.35,0.2)
+    .position(0.3,0.2)
     // floor plan and elevations
     .view('floorplanWithDrawings')
-    .shapes('floorplanWithDrawings')
-    .width(0.6)
-    .height(0.75)
-    .pivot(1,1)
-    .position(1,1)
+    .scale(1/200)
+    .shapes('foldout')
+    .width(0.55)
+    .height(0.8)
+    .pivot(0.5,1)
+    .position(0.7,1)
+    .contentAlign(['center','center'])
+    .text('Floor plan and elevations 1:200', { size: 6,  })
+    .pivot(0.5,1)
+    .position(0.75,1)
+

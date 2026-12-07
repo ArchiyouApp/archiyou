@@ -3,7 +3,8 @@
  *
  *  - publishScript(): append a published version (concrete semver + the published
  *    metadata: title/description/public/licence/fulfillments) for the active file.
- *    Ensures the file exists server-side first (mirrors sharing.ts).
+ *    Ensures the file exists server-side first (mirrors sharing.ts). With it go the texts
+ *    its documents show (published.texts), which the server translates with the rest.
  *  - fetchPublishedScript(): the latest published version of a file (author/name),
  *    used to prefill the publish menu (last version + description/licence/fulfillments).
  *  - fetchPublishedConfigurators(): the whole published library, for the browser.
@@ -20,6 +21,9 @@ import type { ScriptData } from '@archiyou/core/src/execution/types';
 import { api } from './api.js';
 import { authService } from './auth-service.js';
 import { syncSaveNow } from './scripts-sync.js';
+import { executionResult, runOutputs } from '../state/core';
+import { documentTexts } from '@archiyou/core/src/i18n/docTexts';
+import type { DocData } from '@archiyou/core/src/docs/types';
 
 interface Envelope<T> { success: boolean; error?: string; data?: T }
 
@@ -103,5 +107,33 @@ export async function publishScript(script: Script): Promise<ScriptData> {
 
   // The preview is not part of this: it is attached afterwards, in the background, by
   // services/thumbnails.ts — so publishing never waits on (or fails because of) a picture.
-  return api.post<ScriptData>(`/scripts/${user}/${fileId}/publish`, script.toData());
+  const data = script.toData() as ScriptData;
+  if (data.published)
+  {
+    const texts = await publishedDocumentTexts();
+    data.published = { ...data.published, texts: Object.keys(texts).length ? texts : undefined };
+  }
+  return api.post<ScriptData>(`/scripts/${user}/${fileId}/publish`, data);
+}
+
+/** The texts the script's documents show, to translate with the rest of the published copy:
+ *  read from the data of every document (core's i18n/docTexts.ts), made by one run as the script
+ *  writes them (without the Documents tool's output language). A normal run makes only the
+ *  document on screen. Nothing when it fails: the configurator shows its documents as written. */
+async function publishedDocumentTexts(): Promise<Record<string, string>>
+{
+  try
+  {
+    const pipelines = ['default', ...(executionResult.get()?.meta?.pipelines ?? [])];
+    const result = await runOutputs([...new Set(pipelines)].map(p => `${p}/docs/*/json`), { asWritten: true });
+    const docs = (result?.outputs ?? [])
+      .filter(o => o.path?.category === 'docs' && o.output && typeof o.output === 'object')
+      .map(o => o.output as DocData | Record<string, DocData>); // one document, or several by name
+    return documentTexts(docs);
+  }
+  catch (err)
+  {
+    console.warn('publishing: the texts of the documents could not be read; they stay untranslated', err);
+    return {};
+  }
 }

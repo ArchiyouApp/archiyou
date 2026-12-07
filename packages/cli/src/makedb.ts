@@ -5,8 +5,10 @@
  *  when it has one: materials, products, operations, recipes; else the tab itself, from
  *  its first row with data as the header, by the tab's name), and every other named range as a
  *  value (settings.*, outputs.*). Not the builders' tabs (SKIPPED): their prices are the builders'
- *  own, for a layer of their own later; nor the tab `translation` (the Dutch names of before
- *  2026-12, which core keeps in make/db/vocabulary.ts). The snapshot is written in English: a
+ *  own, for a layer of their own later. The tab `translation` comes along: its rows of a display
+ *  kind (word, product_type, material_name, operation_name) are what make shows in the user's
+ *  language (core's i18n/output.ts); its other rows are the Dutch names of before 2026-12, which
+ *  core also keeps in make/db/vocabulary.ts. The snapshot is written in English: a
  *  sheet still in Dutch is translated (core's toEnglishSnapshot()). With the service account of the environment (see
  *  google.ts); it checks them with core's schema
  *  (make/db/snapshot.ts) and writes them as one JSON file, named by its version:
@@ -29,9 +31,8 @@ const TABLES = ['materials', 'products', 'operations'] as const;
 /** The same tables in the sheet when it was Dutch */
 const DUTCH_TABLES: Record<typeof TABLES[number], string> = { materials: 'materialen', products: 'producten', operations: 'bewerkingen' };
 /** Tabs left out: the builders' own prices (builder_prices, and who they are: builders), which every
- *  signed-in user could read in a snapshot, and get a layer of their own later; and the
- *  vocabulary of the translation to English */
-const SKIPPED = ['builders', 'builder_prices', 'bouwers', 'bouwersprijzen', 'translation'];
+ *  signed-in user could read in a snapshot, and get a layer of their own later */
+const SKIPPED = ['builders', 'builder_prices', 'bouwers', 'bouwersprijzen'];
 
 /** A column letter: 0 is A, 26 is AA */
 const letter = (i: number): string => (i < 26 ? String.fromCharCode(65 + i) : letter(Math.floor(i / 26) - 1) + letter(i % 26));
@@ -99,7 +100,7 @@ export async function makedb(args: Args): Promise<number>
     else
     {
         out(`${snapshot.source.title || id}: ${Object.keys(snapshot.tables).map(t => `${snapshot.tables[t].length} ${t}`).join(', ')}, ${Object.keys(settings).length} named values`);
-        if (snapshot.source.skipped.length) { out(`left out: ${snapshot.source.skipped.join(', ')} (the builders' own prices, the translation)`); }
+        if (snapshot.source.skipped.length) { out(`left out: ${snapshot.source.skipped.join(', ')} (the builders' own prices)`); }
         if (issues.length)
         {
             columns([['', 'where', 'problem'], ...issues.slice(0, 40).map(i => [i.level, i.at, i.message])]).forEach(l => out(l));

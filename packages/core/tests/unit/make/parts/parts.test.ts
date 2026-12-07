@@ -306,6 +306,12 @@ describe('prices of parts', () =>
         expect(close(scope.D.material - scope.C.material)).toBe(close(4.8 * 2 * 1.1 - 4.8 * 3 * 1.1))
     })
 
+    it('says which options offer() has', async () =>
+    {
+        const { result } = await run(WALL + `make.parts().offer({ phase: true })`)
+        expect(result.errors[0].message).toContain("offer(): 'phase' is no option. There are: phases, pricing")
+    })
+
     it('makes an offer per group, whose groups add up to the total', async () =>
     {
         const { scope } = await run(WALL + `
@@ -313,6 +319,8 @@ describe('prices of parts', () =>
             rafters = collection(box(38, 140, 3000), box(38, 140, 3000).move(600)).product('stud');
             house = make.parts();
             O = house.by('group').offer(); ROWS = O.toData(); FOOT = O.computeFooterRows().map(f => f.values);
+            OP = house.by('group').offer({ phases: true }); PROWS = OP.toData();
+            OV = house.by('group').offer(make.pricing({ label: 'vera', settings: { rate: 52 } }), { phases: true });
             C = house.cost();
             GROUPS = ['frame', 'sheathing', 'roof', '(none)'].map(g => house.where(r => (r.group[0] ?? '(none)') === g).cost().subtotal);
         `)
@@ -324,11 +332,29 @@ describe('prices of parts', () =>
         expect(close(foot['VAT (21 %)'])).toBe(close(scope.C.vat))
         expect(close(foot['Total incl. VAT'])).toBe(close(scope.C.total))
         // worked out by formulas, with the pricing's settings as its values: a scenario follows
+        expect(scope.O.columns().slice(-4)).toEqual(['hours', 'material', 'labor', 'price (EUR)'])
         expect(scope.O.formula('labor')).toBe('=hours * rate')
         expect(scope.O.vars().rate).toBe(40)
         expect(close(scope.ROWS.reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor))
         scope.O.vars({ rate: 80 })
         expect(close(scope.O.toData().reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor * 2))
+
+        // phases: the labour per phase of the work, in building order, together the labour of the
+        // parts, and the same prices
+        const PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing']
+        expect(scope.OP.columns().slice(-7)).toEqual(['material', ...PHASES, 'price (EUR)'])
+        const labor = (rows: Array<any>) => rows.reduce((t: number, r: any) => t + PHASES.reduce((u, ph) => u + r[ph], 0), 0)
+        expect(close(labor(scope.PROWS))).toBe(close(scope.C.labor))
+        expect(close(scope.PROWS.reduce((t: number, r: any) => t + r.installation, 0))).toBe(close(scope.C.phases.installation ?? 0))
+        const priceOf = (rows: Array<any>) => rows.reduce((t: number, r: any) => t + r['price (EUR)'], 0)
+        expect(close(priceOf(scope.PROWS))).toBe(close(scope.C.subtotal))
+        expect(scope.OP.vars().rate).toBeUndefined() // the phases are worked out at the rate: changing it would change nothing
+        // a margin still follows
+        const m = scope.OP.vars().margins
+        scope.OP.vars({ margins: { ...m, labor: m.labor + 100 } })
+        expect(close(priceOf(scope.OP.toData()) - scope.C.subtotal)).toBe(close(scope.C.labor * (1 + m.general / 100)))
+        // a pricing and the options together: the builder's rate
+        expect(close(labor(scope.OV.toData()))).toBe(close(scope.C.labor * 52 / 40))
     })
 })
 

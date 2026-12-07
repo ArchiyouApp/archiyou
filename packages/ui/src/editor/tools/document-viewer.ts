@@ -16,6 +16,7 @@ import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
 import '../../unit-switch.js';
 
 import { executionResult, activePipeline, docUnitSystem, setDocUnitSystem, docToShow, selectDoc } from '@archiyou/editor/src/state/workspace';
+import { outputLocale, outputLocales, setOutputLocale } from '@archiyou/editor/src/state/locale';
 import { formatLength, systemOfUnit } from '@archiyou/core/src/units/UnitConverter';
 import type { UnitSystem } from '@archiyou/core/src/units/UnitConverter';
 import type { ModelUnits } from '@archiyou/core/src/modeler/types';
@@ -24,6 +25,8 @@ import { PDFExporter } from '@archiyou/core/src/docs/PDFExporter';
 import type { DocSVGPage } from '@archiyou/core/src/docs/types';
 
 type SvgMap = Record<string, string>;
+/** The output language's option for none: tables and documents as written */
+const AS_WRITTEN = 'as-written';
 type SvgPagesMap = Record<string, Array<DocSVGPage>>;
 /** What Save offers: a PDF, one SVG with a page per Inkscape page, or a standalone SVG per page */
 type SaveFormat = 'pdf' | 'svg-pages' | 'svg';
@@ -108,6 +111,27 @@ export class EditorDocumentTool extends SignalWatcher(LitElement)
           .value=${docUnitSystem.get()}
           @unit-system-change=${(e: CustomEvent<UnitSystem>) => setDocUnitSystem(e.detail)}
         ></unit-switch>
+        <wa-dropdown
+          class="locale-dropdown"
+          placement="bottom-end"
+          hoist
+          @wa-select=${(e: CustomEvent) => this._pickLocale((e.detail.item as { value: string }).value)}
+        >
+          <wa-button
+            slot="trigger"
+            class="locale-btn"
+            size="small"
+            appearance="plain"
+            with-caret
+            title="Language of the output: make's tables and the documents as a reader of that language sees them (— as written)"
+          >
+            ${outputLocale.get()
+              ? html`<span class="locale-code">${outputLocale.get()!.toUpperCase()}</span>`
+              : html`<wa-icon library="lucide" name="languages" label="Language of the output"></wa-icon>`}
+          </wa-button>
+          <wa-dropdown-item value=${AS_WRITTEN} type="checkbox" ?checked=${!outputLocale.get()}>—</wa-dropdown-item>
+          ${outputLocales.map(code => html`<wa-dropdown-item value=${code} type="checkbox" ?checked=${outputLocale.get() === code}>${code.toUpperCase()}</wa-dropdown-item>`)}
+        </wa-dropdown>
         <wa-dropdown
           class="save-dropdown"
           placement="bottom-end"
@@ -378,6 +402,12 @@ export class EditorDocumentTool extends SignalWatcher(LitElement)
     this._panzoom.zoomWithWheel(e);
   };
 
+  /** The output language picked in the toolbar: the next run makes its tables and documents in it */
+  private _pickLocale(value: string)
+  {
+    setOutputLocale(value === AS_WRITTEN ? null : value);
+  }
+
   private _resetView = () =>
   {
     this._fitView();
@@ -518,6 +548,37 @@ export class EditorDocumentTool extends SignalWatcher(LitElement)
 
     .spacer { flex: 1; }
     .unit-switch { flex-shrink: 0; }
+
+    .locale-dropdown { flex-shrink: 0; }
+
+    .locale-code
+    {
+      font-size: var(--text-xs);
+      font-weight: 600;
+    }
+
+    .locale-dropdown::part(menu)
+    {
+      background-color: var(--color-bg-elevated);
+    }
+
+    .locale-dropdown wa-dropdown-item
+    {
+      font-size: var(--text-xs);
+    }
+
+    /* the arrow close to the icon (WebAwesome leaves 0.75em), and the buttons close together */
+    .save-btn::part(caret),
+    .locale-btn::part(caret)
+    {
+      margin-inline-start: calc(var(--space-xs) / 2);
+    }
+
+    .save-btn::part(base),
+    .locale-btn::part(base)
+    {
+      padding-inline: var(--space-xs);
+    }
     .reset-btn { flex-shrink: 0; }
     .save-dropdown { flex-shrink: 0; }
 

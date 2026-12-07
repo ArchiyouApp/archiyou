@@ -45,6 +45,12 @@ export class SceneExplorer extends SignalWatcher(LitElement)
    *  expands the tree to reveal (and highlight) the matching node. */
   private _knownSelected: string | null = null;
 
+  /** A selection made elsewhere (a click in the 3D viewer) whose row still has to be scrolled
+   *  into view, once it is rendered. A click on the row itself sets nothing: it is in view. */
+  private _scrollToSelected = false;
+  /** Set while a row of the tree itself selects (see _scrollToSelected) */
+  private _selectingHere = false;
+
   override render()
   {
     const collapsed = this.standalone ? false : activeBottomPanel.get() !== 'scene';
@@ -69,6 +75,8 @@ export class SceneExplorer extends SignalWatcher(LitElement)
     {
       this._knownSelected = sel;
       if (sel) this._expandToPath(sel);
+      this._scrollToSelected = !!sel && !this._selectingHere;
+      this._selectingHere = false;
     }
 
     return html`
@@ -118,6 +126,29 @@ export class SceneExplorer extends SignalWatcher(LitElement)
         </div>
       ` : nothing}
     `;
+  }
+
+  // ── Lifecycle ──
+
+  override updated()
+  {
+    if (!this._scrollToSelected) return;
+    this._scrollToSelected = false;
+    this._scrollSelectedIntoView();
+  }
+
+  /** Scroll the tree (only the tree, not the page around it) so the selected row is in the
+   *  middle of it, unless it is in view already. */
+  private _scrollSelectedIntoView()
+  {
+    const tree = this.renderRoot.querySelector<HTMLElement>('.tree');
+    const row = tree?.querySelector<HTMLElement>('.node-row.selected');
+    if (!tree || !row) return;
+    const t = tree.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    if (r.top >= t.top && r.bottom <= t.bottom) return;
+    const top = r.top - t.top + tree.scrollTop - (tree.clientHeight - r.height) / 2;
+    tree.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
   }
 
   private _renderNode(node: SceneNodeData, parentPath: string, depth: number): HTMLTemplateResult
@@ -291,6 +322,7 @@ export class SceneExplorer extends SignalWatcher(LitElement)
    *  highlight and, for onClick shapes, the re-run. */
   private _select(path: string)
   {
+    this._selectingHere = true; // its row is where the user clicked: no scrolling
     setSelectedPath(selectedPath.get() === path ? null : path);
   }
 

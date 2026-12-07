@@ -44,10 +44,11 @@ export interface NewConfiguratorEvent
 }
 
 /** A fingerprint of one configuration (values + unit system), to recognise a repeat. */
-export function configurationKey(values: Record<string, unknown> | null | undefined, unitSystem?: string | null): string
+export function configurationKey(values: Record<string, unknown> | null | undefined, unitSystem?: string | null, locale?: string | null): string
 {
   const sorted = Object.keys(values ?? {}).sort().map((k) => [k, (values ?? {})[k]]);
-  return createHash('sha256').update(JSON.stringify([sorted, unitSystem ?? null])).digest('hex').slice(0, 24);
+  // the language only when there is one: the keys made before it stay the same
+  return createHash('sha256').update(JSON.stringify(locale ? [sorted, unitSystem ?? null, locale] : [sorted, unitSystem ?? null])).digest('hex').slice(0, 24);
 }
 
 export class EventStore

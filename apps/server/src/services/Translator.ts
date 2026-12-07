@@ -291,6 +291,7 @@ export class TranslatorService {
       '3. Keys ending in ".description", plus "details", are prose. Translate as full, natural sentences.',
       '4. Keys under "fulfillments." are product deliverables: ".name" is a short noun phrase, ".description" is one or two sentences.',
       '5. Keys containing ".options." are the choices of one dropdown. Within a locale they must stay clearly distinct from one another.',
+      '5b. Keys under "doc." are the texts of a printed document (spec sheet, offer, drawing): ".title" and ".caption" are short headings, ".text" is a heading or a line of prose as written. Keys under "text." are the cells and column headers of its tables (a group name, a row label): short terms. The {0} {1} tokens in them stand for numbers that change per configuration.',
       '6. Never translate: unit symbols (mm, cm, m, in, ft, °, %, kg), numbers or number formats, ALL-CAPS identifiers, text in backticks, brand and product names, file extensions, licence identifiers, URLs.',
       '7. Preserve leading and trailing whitespace, punctuation style, capitalisation style, and any {placeholder} token exactly as given.',
       '8. If a value is an identifier, a number, or otherwise has no meaning to translate, return it unchanged.',

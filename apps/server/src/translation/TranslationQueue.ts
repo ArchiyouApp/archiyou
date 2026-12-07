@@ -8,7 +8,7 @@
  *
  * BullMQ rather than a detached promise, because it brings four things this needs for
  * free: retries with backoff, survival across a restart, a concurrency cap, and job
- * dedupe — `jobId` is `{versionId}:{sourceHash}`, so republishing with unchanged copy
+ * dedupe — `jobId` is `{versionId}-{sourceHash}`, so republishing with unchanged copy
  * coalesces into a single job instead of paying twice.
  *
  * Redis being unavailable is an already-supported degraded mode for this server (see
@@ -127,8 +127,10 @@ export class TranslationQueue {
         return;
       }
 
-      // Dedupe: same version + same copy ⇒ the same job, queued once.
-      await this.queue.add('translate', data, { jobId: `${data.versionId}:${sourceHash}` });
+      // Dedupe: same version + same copy ⇒ the same job, queued once. Not ':' between them:
+      // BullMQ 5 refuses a custom id with a colon ("Custom Id cannot contain :"), so every
+      // job was turned away and nothing was translated.
+      await this.queue.add('translate', data, { jobId: `${data.versionId}-${sourceHash}` });
     } catch (error) {
       console.warn('Translation enqueue failed:', (error as Error).message);
     }

@@ -34,9 +34,11 @@ import { productLabel, type Product } from '../catalog/products';
 import type { MakeExtras } from '../Make';
 import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsData } from './types';
 import type { Pricing } from '../pricing/Pricing';
+import { OutputTranslator } from '../../i18n/output';
 import { materialPrice } from './recipes';
 import { shapeMeasures, type ComponentData, type ComponentMeasures, type ComponentUnit } from './component';
 import { labelForIndex, measurePart } from '../../modeler/parts';
+import { collapseSingles, sizesText, COLLAPSE_LIMIT, type ListPart } from './collapse';
 
 export interface PartsContext
 {
@@ -46,6 +48,8 @@ export interface PartsContext
     issue: (issue: PartIssue) => void;
     /** The run's pricing: the make database and make.settings() */
     pricing: () => Pricing;
+    /** The words tables show, in the user's language; absent: as written */
+    translator?: () => OutputTranslator;
 }
 
 export interface PartsOptions
@@ -143,6 +147,21 @@ interface PriceLine
 }
 
 const PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing'];
+
+/** How offer() lays out the offer */
+export interface OfferOptions
+{
+    /** The labour per phase of its work instead of one column. Default false */
+    phases?: boolean;
+    /** The prices: default the run's, the make database and make.settings() */
+    pricing?: Pricing;
+}
+
+/** A pricing (make.pricing()), not the options of offer() */
+function isPricing(value: unknown): value is Pricing
+{
+    return !!value && typeof (value as any).settings === 'function';
+}
 const QUANTITY_KEYS = ['pcs', 'length', 'area', 'volume', 'cut_length'] as const;
 const text = (v: unknown): string => String(v ?? '').trim();
 const r = (v: number, d = 2): number => Math.round(v * 10 ** d) / 10 ** d;
@@ -500,7 +519,7 @@ export class PartManager
             pcs: r(row.quantities.pcs, 3), m: r(row.quantities.length, 3), m2: r(row.quantities.area, 3), m3: r(row.quantities.volume, 4),
             per: row.per, component: row.component,
         }));
-        return this._table('parts', rows, [...this._keyColumns(), 'group', 'name', 'product', 'material', 'form', 'size', 'pcs', 'm', 'm2', 'm3', 'per', 'component']);
+        return this._shown(this._table('parts', rows, [...this._keyColumns(), 'group', 'name', 'product', 'material', 'form', 'size', 'pcs', 'm', 'm2', 'm3', 'per', 'component']));
     }
 
     /**
@@ -525,38 +544,41 @@ export class PartManager
     {
         const pieces = this._pieces();
         const scheme = options.numbers ? 'numeric' : 'alpha';
-        const parts = this._grouped([...pieces.reduce((acc, piece) =>
+        // many sizes of one piece each (insulation between studs, studs under a gable): one line
+        const parts = collapseSingles(this._grouped([...pieces.reduce((acc, piece) =>
         {
             const key = `${Object.values(piece.keys).join('|')}|${piece.product}|${piece.size.join('x')}`;
             const part = acc.get(key) ?? { keys: piece.keys, product: piece.product, size: piece.size, names: [] as Array<string>, shapes: [] as Array<any> };
             part.names.push(piece.name);
             part.shapes.push(piece.shape);
             return acc.set(key, part);
-        }, new Map<string, { keys: Record<string, string>, product: string, size: Array<number>, names: Array<string>, shapes: Array<any> }>()).values()], p => p.keys)
+        }, new Map<string, ListPart>()).values()], p => p.keys), p => partName(p.names), options.collapse ?? COLLAPSE_LIMIT)
             .map((p, i) => ({ ...p, letter: labelForIndex(i, scheme) }));
 
         if (options.labels !== false) { labelParts(parts, options.each === true); }
 
-        const description = (id: string) => { const product = this._ctx.tables.products.get(id); return product ? productLabel(product) : id; };
+        const t = this._t();
+        const description = (id: string) => { const product = this._ctx.tables.products.get(id); return product ? productLabel(product, this._productType) : id; };
         const rows = [
             ...parts.map(p => ({
-                ...p.keys, label: p.letter, part: partName(p.names), product: p.product ? description(p.product) : '',
-                size: p.size.join(' × '), qty: p.shapes.length,
+                ...p.keys, label: p.letter, part: t.text(partName(p.names)), product: p.product ? description(p.product) : '',
+                size: p.sizes ? sizesText(p.sizes) : p.size.join(' × '), qty: p.shapes.length,
             })),
             ...this._addedProducts().map(a => ({
-                ...a.keys, label: '', part: words(a.label) || description(a.product), product: a.label ? description(a.product) : '',
+                ...a.keys, label: '', part: (a.label ? t.text(words(a.label)) : '') || description(a.product), product: a.label ? description(a.product) : '',
                 size: '', qty: a.qty,
             })),
         ];
         const pieceCount = parts.reduce((n, p) => n + p.shapes.length, 0);
         const table = this._table('list', rows, [...this._keyColumns(), 'label', 'part', 'product', 'size', 'qty']);
-        return table.style({
+        return this._shown(table.style({
             columns: {
                 label: { badge: true, label: '' }, part: { under: 'product', bold: true },
-                size: { label: 'Size' }, qty: { label: 'Qty', align: 'right' },
+                // small, and a collapsed line with all its sizes on as many lines as they need
+                size: { label: 'Size', small: true, wrap: true }, qty: { label: 'Qty', align: 'right' },
             },
-            caption: `${parts.length} part${parts.length === 1 ? '' : 's'}, ${pieceCount} piece${pieceCount === 1 ? '' : 's'}`,
-        });
+            caption: `${parts.length} ${t.word(parts.length === 1 ? 'part' : 'parts')}, ${pieceCount} ${t.word(pieceCount === 1 ? 'piece' : 'pieces')}`,
+        }));
     }
 
     /** The pieces of a part list: the shapes with a size, and (unfiltered) the shapes without a product */
@@ -602,7 +624,7 @@ export class PartManager
             line.weight += this._weightOf(row);
         }, () => ({ parts: 0, volume: 0, weight: 0 }), row => !!row.material);
         const rows = lines.map(l => ({ ...l.keys, material: l.id, parts: l.value.parts, 'm3': r(l.value.volume, 4), 'weight (kg)': r(l.value.weight, 1) }));
-        return this._table('materials', rows, [...this._keyColumns(), 'material', 'parts', 'm3', 'weight (kg)'], ['m3', 'weight (kg)']);
+        return this._shown(this._table('materials', rows, [...this._keyColumns(), 'material', 'parts', 'm3', 'weight (kg)'], ['m3', 'weight (kg)']));
     }
 
     /** Per product: its quantities, net, the waste on them and the weight */
@@ -620,12 +642,12 @@ export class PartManager
             const product = this._ctx.tables.products.get(l.id);
             const waste = this._wasteOf(l.rows[0]!, product, this._ctx.pricing());
             return {
-                ...l.keys, product: l.id, description: product ? productLabel(product) : '', form: product?.form ?? '',
+                ...l.keys, product: l.id, description: product ? productLabel(product, this._productType) : '', form: product?.form ?? '',
                 pcs: r(l.value.q.pcs, 3), m: r(l.value.q.length, 3), m2: r(l.value.q.area, 3), m3: r(l.value.q.volume, 4), 'cut m': r(l.value.q.cut_length, 3),
                 waste: r(waste, 3), 'weight (kg)': r(l.value.weight, 1), for: [...l.value.labels].join(', '),
             };
         });
-        return this._table('products', rows, [...this._keyColumns(), 'product', 'description', 'form', 'pcs', 'm', 'm2', 'm3', 'cut m', 'waste', 'weight (kg)', 'for'], ['m3', 'weight (kg)']);
+        return this._shown(this._table('products', rows, [...this._keyColumns(), 'product', 'description', 'form', 'pcs', 'm', 'm2', 'm3', 'cut m', 'waste', 'weight (kg)', 'for'], ['m3', 'weight (kg)']));
     }
 
     /** Per operation: the work the products' recipes give and the work that was added, its amount
@@ -649,10 +671,10 @@ export class PartManager
         const sorted = [...keyed.values()].map((l, i) => ({ l, i })).sort((a, b) => order(a.l.phase) - order(b.l.phase) || a.i - b.i).map(({ l }) => l);
         const rows = this._grouped(sorted, l => l.keys)
             .map(l => ({
-                ...l.keys, operation: l.operation, phase: l.phase, unit: text(this._ctx.tables.operations.get(l.operation)?.['work unit']),
+                ...l.keys, operation: l.operation, phase: this._t().word(l.phase), unit: text(this._ctx.tables.operations.get(l.operation)?.['work unit']),
                 amount: r(l.amount, 3), hours: r(l.hours, 2), from: [...l.sources].join(', '),
             }));
-        return this._table('operations', rows, [...this._keyColumns(), 'operation', 'phase', 'unit', 'amount', 'hours', 'from'], ['hours']);
+        return this._shown(this._table('operations', rows, [...this._keyColumns(), 'operation', 'phase', 'unit', 'amount', 'hours', 'from'], ['hours']));
     }
 
     //// NUMBERS ////
@@ -715,11 +737,11 @@ export class PartManager
         const p = pricing ?? this._ctx.pricing();
         const currency = p.settings().currency;
         const rows = this._grouped(this._priceLines(p), l => l.keys).map(l => ({
-            ...l.keys, kind: l.kind, id: l.id, phase: l.phase, quantity: r(l.quantity, 3), unit: l.unit, hours: r(l.hours, 2),
+            ...l.keys, kind: this._t().word(l.kind), id: l.id, phase: this._t().word(l.phase), quantity: r(l.quantity, 3), unit: l.unit, hours: r(l.hours, 2),
             [`cost (${currency})`]: r(l.cost), [`price (${currency})`]: r(l.price), source: [...l.sources].join(', '),
         }));
         const columns = [...this._keyColumns(), 'kind', 'id', 'phase', 'quantity', 'unit', 'hours', `cost (${currency})`, `price (${currency})`, 'source'];
-        return this._table('prices', rows, columns, ['hours', `cost (${currency})`, `price (${currency})`]);
+        return this._shown(this._table('prices', rows, columns, ['hours', `cost (${currency})`, `price (${currency})`]));
     }
 
     /**
@@ -736,17 +758,32 @@ export class PartManager
     }
 
     /**
-     *  The parts as an offer: a line per group (by()) with its hours, material, labour and price
-     *  incl. margins; under it the subtotal, each surcharge, the total excl. VAT, VAT and the total.
-     *  Without by() one line for all.
+     *  The parts as an offer: a line per group (by()) with its hours, its material, its labour and
+     *  its price incl. margins; under it the subtotal, each surcharge, the total excl. VAT, VAT and
+     *  the total. Without by() one line for all. With `phases` the labour is split by the phase of
+     *  its work in the make database: onsite, preparation, assembly, installation, finishing.
      *
      *      house.by('group').offer()                // walls, roof, floors, ...
-     *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')))
+     *      house.by('group').offer({ phases: true })
+     *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')), { phases: true })
+     *
+     *  The price is worked out by a formula, so the offer can be played with where it ends up: in
+     *  the workbook and on its page the margins, surcharges and VAT can be changed, and the prices
+     *  and totals follow; without phases the rate too (labor = hours * rate). With phases the
+     *  labour of each phase is its hours at the pricing's rate: the hours of a phase are no column
+     *  of their own, so a formula cannot reach them.
+     *
+     *  @param options.phases - The labour per phase instead of one column (default false)
+     *  @param options.pricing - The prices, default the run's: the make database and make.settings()
      */
-    offer(pricing?: Pricing): Table
+    offer(pricing?: Pricing | OfferOptions, options: OfferOptions = {}): Table
     {
-        const p = pricing ?? this._ctx.pricing();
+        const given = isPricing(pricing) ? { ...options, pricing } : { ...(pricing ?? {}), ...options };
+        const unknown = Object.keys(given).filter(k => !['phases', 'pricing'].includes(k));
+        if (unknown.length > 0) { throw new Error(`offer(): '${unknown[0]}' is no option. There are: phases, pricing`); }
+        const p = given.pricing ?? this._ctx.pricing();
         const s = p.settings();
+        const t = this._t();
         const lines = this._priceLines(p);
         const groups = new Map<string, { keys: Record<string, string>, lines: Array<PriceLine> }>();
         lines.forEach(l =>
@@ -754,33 +791,39 @@ export class PartManager
             const key = Object.values(l.keys).join('|');
             groups.set(key, { keys: l.keys, lines: [...(groups.get(key)?.lines ?? []), l] });
         });
-        /*  Worked out by formulas, so the offer can be played with where it ends up: in the
-            workbook and on its page the hours, material, rate, margins, surcharges and VAT can
-            be changed, and the prices and totals follow. The settings of the pricing (a
-            builder's) are the table's values. */
         const price = `price (${s.currency})`;
         const P = `col(${JSON.stringify(price)})`;
-        const rows = [...groups.values()].map(g =>
+        const costs = [...groups.values()].map(g => ({ g, c: costsOf(g.lines, p) }));
+        // with phases: every phase in building order, also one with no work here (the same columns
+        // for every offer); a phase the make database has besides these after them
+        const phases = !given.phases ? [] : [...PHASES, ...new Set(costs.flatMap(({ c }) => Object.keys(c.phases))
+            .filter(k => k !== 'material' && !PHASES.includes(k)))];
+        const laborColumns = given.phases ? phases : ['labor'];
+        const rows = costs.map(({ g, c }) =>
         {
-            const c = costsOf(g.lines, p);
             const last = Object.values(g.keys).map(k => k.split('/').pop() ?? k).pop();
-            return { ...g.keys, description: words(last && last !== '(none)' ? last : this.label()), hours: clean(c.hours), material: clean(c.material) };
+            return {
+                ...g.keys, description: t.text(words(last && last !== '(none)' ? last : this.label())), hours: clean(c.hours), material: clean(c.material),
+                ...Object.fromEntries(phases.map(phase => [phase, clean(c.phases[phase] ?? 0)])),
+            };
         });
-        const columns = [...this._keyColumns(), 'description', 'hours', 'material', 'labor', price];
+        const columns = [...this._keyColumns(), 'description', 'hours', 'material', ...laborColumns, price];
         const table = this._table('offer', rows, columns);
         const money = { format: '#,##0.00', align: 'right' as const };
-        table.vars({ rate: s.rate, margins: s.margins, surcharges: s.surcharges, vat: s.vat })
-            .formula('labor', '=hours * rate')
-            .formula(price, '=material * (1 + margins.material / 100) * (1 + margins.general / 100) + labor * (1 + margins.labor / 100) * (1 + margins.general / 100)')
-            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), hours: { format: '0.0', align: 'right' }, material: money, labor: money, [price]: money } });
+        const labor = laborColumns.map(column => `col(${JSON.stringify(column)})`).join(' + ');
+        table.vars({ ...(given.phases ? {} : { rate: s.rate }), margins: s.margins, surcharges: s.surcharges, vat: s.vat });
+        if (!given.phases) { table.formula('labor', '=hours * rate'); }
+        table.formula(price, `=material * (1 + margins.material / 100) * (1 + margins.general / 100) + (${labor}) * (1 + margins.labor / 100) * (1 + margins.general / 100)`)
+            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), hours: { format: '0.0', align: 'right' }, material: money,
+                ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money } });
         const surcharges = Object.keys(s.surcharges).map(k => `surcharges.${k}`).join(' + ');
         const exclVat = `${P} * (1 + (${surcharges || 0}) / 100)`;
-        table.footer({ description: 'Subtotal', hours: 'sum', material: 'sum', labor: 'sum', [price]: 'sum' });
+        table.footer({ description: t.word('Subtotal'), hours: 'sum', material: 'sum', ...Object.fromEntries(laborColumns.map(column => [column, 'sum'])), [price]: 'sum' });
         Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) =>
-            table.footer({ description: `${words(k)} (${v} %)`, [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
-        table.footer({ description: 'Total excl. VAT', [price]: `=${exclVat}` });
-        table.footer({ description: `VAT (${s.vat} %)`, [price]: `=${exclVat} * vat / 100` }, { line: false, bold: false });
-        return table.footer({ description: 'Total incl. VAT', [price]: `=${exclVat} * (1 + vat / 100)` });
+            table.footer({ description: `${t.word(words(k))} (${v} %)`, [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
+        table.footer({ description: t.word('Total excl. VAT'), [price]: `=${exclVat}` });
+        table.footer({ description: `${t.word('VAT')} (${s.vat} %)`, [price]: `=${exclVat} * vat / 100` }, { line: false, bold: false });
+        return this._shown(table.footer({ description: t.word('Total incl. VAT'), [price]: `=${exclVat} * (1 + vat / 100)` }));
     }
 
     /** The price lines: per product (and group) its material, per operation its labour */
@@ -855,11 +898,11 @@ export class PartManager
             const [stock] = g.product.stock as [number];
             if (stock === Infinity) { return []; }
             return cutPlan(g.parts, stock, kerf).map(bar => ({
-                ...(options.byComponent ? { component: g.component } : {}), product: g.product.id, description: productLabel(g.product),
+                ...(options.byComponent ? { component: g.component } : {}), product: g.product.id, description: productLabel(g.product, this._productType),
                 'stock (mm)': Math.round(stock), 'parts (mm)': bar.parts.map(p => Math.round(p.length)).join(' + '), 'rest (mm)': Math.round(bar.rest),
             }));
         });
-        return this._table('cuts', rows, [...(options.byComponent ? ['component'] : []), 'product', 'description', 'stock (mm)', 'parts (mm)', 'rest (mm)']);
+        return this._shown(this._table('cuts', rows, [...(options.byComponent ? ['component'] : []), 'product', 'description', 'stock (mm)', 'parts (mm)', 'rest (mm)']));
     }
 
     /**
@@ -879,7 +922,8 @@ export class PartManager
         const table = this._table('order', rows, [...(options.byComponent ? ['component'] : []), 'product', 'description', 'stock (mm)', 'quantity', 'unit', 'net', 'price per unit', 'price']);
         const total = (values: Array<unknown>) => r(values.reduce<number>((t, v) => t + (Number(v) || 0), 0));
         if (options.byComponent) { table.footer({ product: 'subtotal', price: total }, { groupBy: 'component' }); }
-        return table.footer({ product: 'Total', description: 'excl. margins and VAT', price: total });
+        const t = this._t();
+        return this._shown(table.footer({ product: t.word('Total'), description: t.word('excl. margins and VAT'), price: total }));
     }
 
     /** The order list as lines (see order()) */
@@ -902,7 +946,7 @@ export class PartManager
         const components = [...new Set([...needs.values()].map(n => n.component))];
         const measures = ['linear', 'sheet', 'piece'];
         return [...needs.values()]
-            .map(n => ({ n, label: productLabel(n.product) }))
+            .map(n => ({ n, label: productLabel(n.product, this._productType) }))
             .sort((a, b) => components.indexOf(a.n.component) - components.indexOf(b.n.component)
                 || measures.indexOf(a.n.product.measure) - measures.indexOf(b.n.product.measure)
                 || a.label.localeCompare(b.label) || a.n.product.id.localeCompare(b.n.product.id))
@@ -1060,6 +1104,37 @@ export class PartManager
 
     /** A view as a table of the run: '<name> <view>', replacing one asked before. With footers
      *  per group and in total for the columns that add up. */
+    /** The words tables show, in the user's language (as written outside a run or without a locale) */
+    private _t(): OutputTranslator
+    {
+        return this._ctx.translator?.() ?? OutputTranslator.none();
+    }
+
+    /** A product's type in the user's language: the `product_type` rows of the tab `translation` */
+    private readonly _productType = (type: string): string => this._t().word(type, 'product_type');
+
+    /** A table as the user reads it: its headers in their language (the column's label; the name,
+     *  which formulas and scripts read, stays) and its numbers in their format. Last step of a view. */
+    private _shown(table: Table): Table
+    {
+        const t = this._t();
+        if (!t.language()) { return table; }
+        const style = table.style() ?? {};
+        // 'price (EUR)', 'weight (kg)': the word in their language, the unit as it is
+        const header = (text: string) =>
+        {
+            const unit = text.match(/^(.*\S)(\s+\([^)]*\))$/);
+            return unit ? `${t.word(unit[1]!)}${unit[2]}` : t.word(text);
+        };
+        const columns = Object.fromEntries(table.columns().map(c =>
+        {
+            const own = style.columns?.[c] ?? {};
+            const label = own.label === '' ? '' : header(own.label ?? c);
+            return [c, label === c && own.label === undefined ? own : { ...own, label }];
+        }));
+        return table.style({ ...style, columns, locale: t.numberLocale() ?? style.locale });
+    }
+
     private _table(view: string, rows: Array<Record<string, unknown>>, columns: Array<string>, totals: Array<string> = []): Table
     {
         const calc = this._ctx.modules?.()?.calc;
@@ -1073,8 +1148,8 @@ export class PartManager
         // the label in the first column after those it is grouped by (which a subtotal fills itself)
         const labelColumn = columns[this._by ? this._by.dims.length : 0]!;
         const spec = (label: string) => ({ [labelColumn]: label, ...Object.fromEntries(totals.map(c => [c, add])) });
-        if (this._by) { table.footer(spec('subtotal'), { groupBy: this._by.dims[0] }); }
-        return table.footer(spec('Total'));
+        if (this._by) { table.footer(spec(this._t().word('subtotal')), { groupBy: this._by.dims[0] }); }
+        return table.footer(spec(this._t().word('Total')));
     }
 }
 
@@ -1142,6 +1217,9 @@ export interface PartListOptions
     each?: boolean;
     /** 1, 2, 3 instead of A, B, C */
     numbers?: boolean;
+    /** A part (a name and product) in more than this many sizes has its sizes of one piece each on
+     *  one line, listed. Default 4; false: a line for each size */
+    collapse?: number | false;
 }
 
 /** The look of a part's letter: a filled circle, on paper; the class lets a page restyle them */

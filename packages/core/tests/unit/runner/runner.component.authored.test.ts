@@ -188,3 +188,49 @@ describe('Runner: $component("@author/name")', () =>
         expect(msg.indexOf('your scripts')).toBeLessThan(msg.indexOf('shared ('))
     })
 })
+
+describe('Runner: a workspace name with scripts of several accounts', () =>
+{
+    // After a switch of account the editor's browser still has the other account's scripts,
+    // older copies more often than not; it links them all
+    const workspace = () => [
+        Script.fromData({ name: 'screw', author: 'other', code: 'make.products();' })!,
+        Script.fromData({ name: 'floor', author: 'other', code: `$component('screw').model();` })!,
+        Script.fromData({ name: 'screw', author: 'mark', code: 'screw = box(10);' })!,
+        Script.fromData({ name: 'floor', author: 'mark', code: `$component('screw').model();` })!,
+    ]
+
+    it('resolves a bare name to the own script, also inside a component', async () =>
+    {
+        const runner = await new Runner().load()
+        stubFetch(() => ({ status: 404 }))
+        runner.linkComponentScripts(workspace())
+
+        const result = await runner.execute(request(`$component('floor').model();`))
+
+        expect(result.status, JSON.stringify(result.errors)).not.toBe('error')
+        expect(runner.getComponentScriptFromCache('floor')!.author).toBe('mark')
+    })
+
+    it('resolves ./name:dev to the own script', async () =>
+    {
+        const runner = await new Runner().load()
+        stubFetch(() => ({ status: 404 }))
+        runner.linkComponentScripts(workspace())
+
+        await runner._prefetchComponentScripts(request(`$component('./screw:dev').model();`))
+
+        expect(runner.getComponentScriptFromCache('./screw:dev')!.code).toBe('screw = box(10);')
+    })
+
+    it('takes another account\'s script when there is no own one', async () =>
+    {
+        const runner = await new Runner().load()
+        stubFetch(() => ({ status: 404 }))
+        runner.linkComponentScripts([Script.fromData({ name: 'screw', author: 'other', code: 'screw = box(10);' })!])
+
+        await runner._prefetchComponentScripts(request(`$component('screw').model();`))
+
+        expect(runner.getComponentScriptFromCache('screw')!.author).toBe('other')
+    })
+})

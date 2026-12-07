@@ -54,6 +54,8 @@ export class Container
 
     _title:string; // title of container placed above container (for example: "Front elevation") 
     _caption:string; // caption of container placed below container (for example: "View from the front")
+    _untranslated = false; // a value, not words: never in the user's language (see Document._localize)
+    _word = false; // one of the documents' own words: in the user's language from the make database (see Document._localize)
 
     constructor() 
     {
@@ -414,6 +416,8 @@ export class Container
             modelUnits: this._page?._docs?._archiyou?.modeler?.units(), // needed to scale the content
             caption: this._caption,
             title: this._title,
+            ...(this._untranslated ? { untranslated: true } : {}),
+            ...(this._word ? { word: true } : {}),
         }
 
         return c;

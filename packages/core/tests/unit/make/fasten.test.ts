@@ -111,6 +111,18 @@ describe('make.fasten()', () =>
         const screws = parts.rows().filter(r => r.product === 'screw-stainless-6x100')
         expect(screws.reduce((n, r) => n + r.quantities.pcs, 0)).toBe(6)
         expect(parts.check().map(i => i.message)).toContain("'schroef-rvs-6x100' is now 'screw-stainless-6x100' (MAKE_DATABASE is English since 2026-12)")
+
+        // not shown: hidden, and counted all the same; hidden afterwards, they are not built
+        modeler.reset()
+        const plate2 = modeler.box(1000, 235, 38).move(500, 0, 19)
+        const studs2 = [0, 600].map(x => modeler.box(38, 235, 1000).move(x + 19, 0, 538))
+        const unseen = modeler.make.fasten(plate2, studs2, { product: 'screw-stainless-6x100', pattern: 'end', count: 2, show: false }) as any
+        expect(unseen.toArray().every((s: any) => s.style?.visible === false)).toBe(true)
+        const count = () => PartManager.fromShapes(ctx, [modeler.all()], null).rows()
+            .filter(r => r.product === 'screw-stainless-6x100').reduce((n, r) => n + r.quantities.pcs, 0)
+        expect(count()).toBe(4)
+        modeler.make.fasten(plate2, studs2, { product: 'screw-stainless-6x100', pattern: 'end', count: 1 }).hide()
+        expect(count()).toBe(4)
     })
 })
 

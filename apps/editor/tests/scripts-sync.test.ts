@@ -20,6 +20,8 @@ const server = {
   versions: new Map<string, Row[]>(),
   clock: 0,
   listFails: false,
+  /** Row ids that exist on the server but are no file of USER (another user's, say) */
+  takenElsewhere: new Set<string>(),
   now(): number { this.clock = Math.max(this.clock + 1000, Date.now()); return this.clock; },
   save(data: Record<string, any>): Record<string, any>
   {
@@ -34,7 +36,7 @@ const server = {
     return rows ? this.toData(rows[rows.length - 1]) : undefined;
   },
   toData(row: Row): Record<string, any> { return { ...row.data, id: row.id, updated: new Date(row.updated).toISOString() }; },
-  reset() { this.versions.clear(); this.clock = 0; this.listFails = false; },
+  reset() { this.versions.clear(); this.clock = 0; this.listFails = false; this.takenElsewhere.clear(); },
 };
 
 const calls: string[] = [];
@@ -71,7 +73,7 @@ vi.mock('../src/services/api.js', () =>
     {
       calls.push(`POST ${data.code}`);
       // Like ScriptStore.create(): a script whose row already exists is a conflict
-      if (server.versions.has(data.fileId)) throw new ApiError(409, 'already exists');
+      if (server.versions.has(data.fileId) || server.takenElsewhere.has(data.fileId)) throw new ApiError(409, 'already exists');
       return server.save(data);
     },
     async delete() { return null; },
@@ -92,6 +94,7 @@ vi.mock('../src/services/auth-service.js', async () =>
     currentUser,
     authService: { isAuthenticated: () => true, getUser: () => currentUser.get() },
     authReady,
+    onAccountChange: () => () => {},
   };
 });
 
@@ -286,5 +289,52 @@ describe('scripts: local copies vs the server', () =>
     await second.sync.syncSaveNow(second.core.editorScript.get()!);
     expect(serverCode()).toBe('v2 edited');
     expect(second.sync.saveConflict.get()?.fileId).toBe('F1');
+  });
+
+  it('10. a copy the server has under another account: the conflict still ends, as a new script of mine or kept in the browser', async () =>
+  {
+    // A copy left in this browser whose row the server has, but not as a file of this user:
+    // the create is refused and reading the file gives a 404. The dialog used to stay open
+    const foreign = { ...stored('theirs', 0, 'FX'), author: undefined };
+    server.takenElsewhere.add('FX');
+    storage.set(ACTIVE_KEY, JSON.stringify(foreign));
+    storage.set(LIST_KEY, JSON.stringify([foreign]));
+    const { core, sync } = await loadEditor();
+    core.updateScriptCode('my edit');
+    await sync.syncSaveNow(core.editorScript.get()!);
+    expect(sync.saveConflict.get()?.fileId).toBe('FX');
+
+    expect(await sync.resolveConflict('mine')).toBe('copied');
+    expect(sync.saveConflict.get()).toBeNull();
+    const own = core.editorScript.get()!;
+    expect(own.fileId).not.toBe('FX');
+    expect(own.author).toBe(USER);
+    expect(serverCode(own.fileId)).toBe('my edit');
+
+    // the other choice: no saved version to load, so it stays in this browser and is not sent again
+    const second = await loadEditor();
+    second.core.openScript('FX');
+    second.core.updateScriptCode('another edit');
+    await second.sync.syncSaveNow(second.core.editorScript.get()!);
+    expect(second.sync.saveConflict.get()?.fileId).toBe('FX');
+    expect(await second.sync.resolveConflict('theirs')).toBe('local');
+    expect(second.sync.saveConflict.get()).toBeNull();
+    calls.length = 0;
+    second.core.updateScriptCode('and more');
+    await second.sync.syncSaveNow(second.core.editorScript.get()!);
+    expect(calls.filter(c => !c.startsWith('GET'))).toEqual([]);
+  });
+
+  it('11. a script of another user is never saved under this account', async () =>
+  {
+    const other = { ...stored('theirs', 0, 'FO'), author: 'someone-else' };
+    storage.set(ACTIVE_KEY, JSON.stringify(other));
+    storage.set(LIST_KEY, JSON.stringify([other]));
+    const { core, sync } = await loadEditor();
+    calls.length = 0;
+    core.updateScriptCode('edited here');
+    await sync.syncSaveNow(core.editorScript.get()!);
+    expect(calls).toEqual([]);
+    expect(sync.saveConflict.get()).toBeNull();
   });
 });

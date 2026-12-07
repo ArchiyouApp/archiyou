@@ -24,14 +24,166 @@ import { EDITOR_START_SCRIPT } from '../settings';
 import type { UserState, WorkspaceCoreState } from './types';
 import { scenegraph, reconcileScenegraph, setInteractiveShapes, applyManagedParamsAndPresets, applyManagedValues, clearSceneState } from './editor';
 import { applyManagedBehaviours, evaluateParamBehaviours } from './param-behaviours';
-import { currentUser } from '../services/auth-service.js';
-import { syncCreate, syncSaveActive, syncSaveNow, syncDelete, flushPendingSave } from '../services/scripts-sync.js';
+import { currentUser, authService, onAccountChange } from '../services/auth-service.js';
+import { syncCreate, syncSaveActive, syncSaveNow, syncDelete, flushPendingSave, cancelPendingSaves } from '../services/scripts-sync.js';
 
 //// LOCAL STORAGE ////
 
-const SCRIPT_STORAGE_KEY  = 'archiyou:editor:script';
-const SCRIPTS_STORAGE_KEY = 'archiyou:editor:scripts';
+// Every account has its own space in this browser: its scripts and the one it has open, under
+// `archiyou:editor:scripts:@<handle>` and `archiyou:editor:script:@<handle>`; signed out, the
+// space is 'anonymous'. Until December 2026 one collection held the scripts of whoever signed
+// in, so after a change of account the other account's (older) copies were still listed, and
+// linked as components of its scripts. _splitLegacyCollection() moves that collection into the
+// spaces, once; nothing is deleted before it is in a space.
+const SCRIPT_STORAGE_KEY  = 'archiyou:editor:script';   // + ':' + space; on its own: the legacy one
+const SCRIPTS_STORAGE_KEY = 'archiyou:editor:scripts';  // idem
+/** The space in use. Being there also says the legacy collection was split */
+const SPACE_STORAGE_KEY = 'archiyou:editor:space';
+const ANONYMOUS_SPACE = 'anonymous';
 const UNITS_FOLLOW_MODEL_KEY = 'archiyou:editor:units-follow-model';
+
+/** The space of an account: '@handle' (a handle has no '@'), or 'anonymous' */
+function _spaceOf(account: string | null | undefined): string
+{
+  return account ? `@${account.toLowerCase()}` : ANONYMOUS_SPACE;
+}
+
+/** The space in use: chosen at load (_initialSpace), changed with the account (_switchSpace) */
+let _space = ANONYMOUS_SPACE;
+/** The legacy collection could not be split (storage full): one collection for all, as before */
+let _legacyMode = false;
+
+function _activeKey(space = _space): string
+{
+  return _legacyMode ? SCRIPT_STORAGE_KEY : `${SCRIPT_STORAGE_KEY}:${space}`;
+}
+
+function _listKey(space = _space): string
+{
+  return _legacyMode ? SCRIPTS_STORAGE_KEY : `${SCRIPTS_STORAGE_KEY}:${space}`;
+}
+
+function _readJson(key: string): any
+{
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
+  catch { return null; }
+}
+
+/** The author of stored script data, or null */
+function _authorOf(data: any): string | null
+{
+  return (typeof data?.author === 'string' && data.author) ? data.author.toLowerCase() : null;
+}
+
+/** The starter script as it comes, never edited: not worth moving into an account */
+function _isUntouchedStarter(data: any): boolean
+{
+  return !_authorOf(data) && data?.code === EDITOR_START_SCRIPT.code;
+}
+
+/** Move the legacy collection (one for every account) into the spaces, once: each script into
+ *  its author's space, those without an author (made signed out, never synced) into the
+ *  anonymous one, which the next account to sign in takes over (_adoptAnonymous). The open
+ *  script goes into the space it was open in. The legacy keys go only when all spaces are
+ *  written; when storage is full, nothing changes and the editor keeps the legacy collection. */
+function _splitLegacyCollection(): void
+{
+  try
+  {
+    if (localStorage.getItem(SPACE_STORAGE_KEY)) return;
+  }
+  catch { _legacyMode = true; return; }
+
+  const stored = _readJson(SCRIPTS_STORAGE_KEY);
+  const list = (Array.isArray(stored) ? stored : []).filter((d: any) => d && typeof d === 'object');
+  const active = _readJson(SCRIPT_STORAGE_KEY);
+  const activeData = (active && typeof active === 'object' && !Array.isArray(active.params)) ? active : null;
+
+  // The space the browser was in: signed in, the account whose scripts these are (the author
+  // of the open script when it is one of the collection's, else the most frequent author)
+  const authors = list.map(_authorOf).filter(Boolean) as string[];
+  const frequent = authors.reduce((best: string | null, a) =>
+    (!best || authors.filter(x => x === a).length > authors.filter(x => x === best).length) ? a : best, null);
+  const activeIsOwn = !!activeData && list.some((d: any) => d.fileId && d.fileId === activeData.fileId);
+  const current = !authService.isAuthenticated() ? ANONYMOUS_SPACE
+    : _spaceOf((activeIsOwn ? _authorOf(activeData) : null) ?? frequent);
+
+  const spaces = list.reduce((all: Map<string, any[]>, d: any) =>
+  {
+    const space = _spaceOf(_authorOf(d));
+    all.set(space, [...(all.get(space) ?? []), d]);
+    return all;
+  }, new Map<string, any[]>());
+
+  const written: string[] = [];
+  try
+  {
+    [...spaces].forEach(([space, scripts]) =>
+    {
+      localStorage.setItem(`${SCRIPTS_STORAGE_KEY}:${space}`, JSON.stringify(scripts));
+      written.push(`${SCRIPTS_STORAGE_KEY}:${space}`);
+    });
+    if (active)
+    {
+      // the legacy shapes (a code string, flat params) stay as they are: the loader reads them
+      const space = (activeData && _authorOf(activeData) && spaces.has(_spaceOf(_authorOf(activeData))))
+        ? _spaceOf(_authorOf(activeData)) : current;
+      localStorage.setItem(`${SCRIPT_STORAGE_KEY}:${space}`, JSON.stringify(active));
+      written.push(`${SCRIPT_STORAGE_KEY}:${space}`);
+    }
+    localStorage.setItem(SPACE_STORAGE_KEY, current);
+    localStorage.removeItem(SCRIPTS_STORAGE_KEY);
+    localStorage.removeItem(SCRIPT_STORAGE_KEY);
+  }
+  catch (err)
+  {
+    written.forEach(key => { try { localStorage.removeItem(key); } catch { /* as it was */ } });
+    console.warn('core.ts: could not give each account its own scripts in this browser (storage full?); one collection for all, as before', err);
+    _legacyMode = true;
+  }
+}
+
+/** The space to start in: the one last in use while signed in, else the anonymous one. The
+ *  server's answer on who is signed in comes later, and changes it when it differs */
+function _initialSpace(): string
+{
+  if (_legacyMode || !authService.isAuthenticated()) return ANONYMOUS_SPACE;
+  try { return localStorage.getItem(SPACE_STORAGE_KEY) ?? ANONYMOUS_SPACE; }
+  catch { return ANONYMOUS_SPACE; }
+}
+
+/** An account that signs in takes over what was made signed out in this browser (as when the
+ *  editor had one collection: its pull sends them up). The untouched starter stays. */
+function _adoptAnonymous(space: string): void
+{
+  if (_legacyMode || space === ANONYMOUS_SPACE) return;
+  try
+  {
+    const anonymous = _readJson(_listKey(ANONYMOUS_SPACE)) ?? [];
+    const adopt = anonymous.filter((d: any) => d?.fileId && !_authorOf(d) && !_isUntouchedStarter(d));
+    if (adopt.length === 0) return;
+
+    const own = _readJson(_listKey(space)) ?? [];
+    const ownIds = new Set(own.map((d: any) => d.fileId));
+    localStorage.setItem(_listKey(space), JSON.stringify([...own, ...adopt.filter((d: any) => !ownIds.has(d.fileId))]));
+
+    // the script open while signed out stays open, unless the account has its own open
+    const anonymousActive = _readJson(_activeKey(ANONYMOUS_SPACE));
+    const adoptedActive = adopt.find((d: any) => d.fileId === anonymousActive?.fileId);
+    if (adoptedActive && !localStorage.getItem(_activeKey(space)))
+    {
+      localStorage.setItem(_activeKey(space), JSON.stringify(anonymousActive));
+    }
+
+    const adoptedIds = new Set(adopt.map((d: any) => d.fileId));
+    localStorage.setItem(_listKey(ANONYMOUS_SPACE), JSON.stringify(anonymous.filter((d: any) => !adoptedIds.has(d.fileId))));
+    if (adoptedActive) localStorage.removeItem(_activeKey(ANONYMOUS_SPACE));
+  }
+  catch (err)
+  {
+    console.warn('core.ts: could not move the scripts made signed out into the account', err);
+  }
+}
 
 /** The canonical data payload for a fresh editor script. */
 function _freshScriptData(): Record<string, any>
@@ -64,7 +216,7 @@ function _loadPersistedScript(): Script
 {
   try
   {
-    const raw = localStorage.getItem(SCRIPT_STORAGE_KEY);
+    const raw = localStorage.getItem(_activeKey());
     if (!raw) return _freshScript();
     _restoredFromStorage = true;
 
@@ -122,7 +274,7 @@ function _loadPersistedScripts(): Script[]
 {
   try
   {
-    const raw = localStorage.getItem(SCRIPTS_STORAGE_KEY);
+    const raw = localStorage.getItem(_listKey());
     if (!raw) return [];
 
     const data = JSON.parse(raw);
@@ -149,7 +301,7 @@ export function saveActive(opts: { sync?: boolean } = {}): void
   {
     const script = editorScript.get();
     if (!script) return;
-    localStorage.setItem(SCRIPT_STORAGE_KEY, JSON.stringify(script.toData()));
+    localStorage.setItem(_activeKey(), JSON.stringify(script.toData()));
     if (opts.sync === false) return;
     // Never mirror a foreign (read-only) script back to our own account.
     if (_scriptIsForeign(script)) return;
@@ -167,7 +319,7 @@ export function saveCollection(): void
   try
   {
     const list = scripts.get();
-    localStorage.setItem(SCRIPTS_STORAGE_KEY, JSON.stringify(list.map(s => s.toData())));
+    localStorage.setItem(_listKey(), JSON.stringify(list.map(s => s.toData())));
   }
   catch { /* storage unavailable – silently ignore */ }
 }
@@ -194,6 +346,9 @@ export const userState = computed<UserState>(() => {
 // script is represented in the collection (upsert by fileId in memory) so
 // the on-disk collection's possibly-stale twin gets corrected on next save.
 _clearLegacyUnitStamps();
+_splitLegacyCollection();
+_space = _initialSpace();
+_adoptAnonymous(_space);
 const _initialScripts = _loadPersistedScripts();
 const _initialActive  = _loadPersistedScript();
 
@@ -302,7 +457,10 @@ export function forActivePipeline(path: string): string
  *  with the code and parameter values on screen, after the run going on. The result is not
  *  shown: it is the caller's. The page registers it; a tool calls it without knowing how a
  *  run is put together. */
-export type OutputRunner = (outputs: string[]) => Promise<RunnerScriptExecutionResult | undefined>;
+/** `asWritten`: without the output language (Documents tool), as the script writes it: what is
+ *  published as the source of its translations */
+export type OutputRunOptions = { asWritten?: boolean };
+export type OutputRunner = (outputs: string[], options?: OutputRunOptions) => Promise<RunnerScriptExecutionResult | undefined>;
 let _outputRunner: OutputRunner | null = null;
 
 export function registerOutputRunner(runner: OutputRunner | null): void
@@ -311,10 +469,10 @@ export function registerOutputRunner(runner: OutputRunner | null): void
 }
 
 /** A run of the script for just these output paths ('offerdoc/tables/offerte/html') */
-export function runOutputs(outputs: string[]): Promise<RunnerScriptExecutionResult | undefined>
+export function runOutputs(outputs: string[], options: OutputRunOptions = {}): Promise<RunnerScriptExecutionResult | undefined>
 {
   if (!_outputRunner) return Promise.reject(new Error('runOutputs(): no editor to run the script'));
-  return _outputRunner(outputs);
+  return _outputRunner(outputs, options);
 }
 
 /** Combined view — use when you need the full core shape. */
@@ -705,3 +863,42 @@ export function isScriptNameTaken(name: string, ignoreFileId?: string): boolean
     s.fileId !== ignoreFileId && (s.name ?? '').toLowerCase() === target,
   );
 }
+
+//// ACCOUNTS ////
+
+/** The editor changes to another account, or to none (signed out): the space left keeps its
+ *  scripts and the one it had open, and the editor shows those of the account it changes to.
+ *  Nothing of either account is deleted. The sign-in that caused it pulls next (login page,
+ *  OAuth callback, or the load-time pull waiting for the user). */
+function _switchSpace(account: string | null): void
+{
+  if (_legacyMode) return;
+  const next = _spaceOf(account);
+  if (next === _space) return;
+
+  // the space left, as it is now; its debounced saves were for its account
+  saveActive({ sync: false });
+  saveCollection();
+  cancelPendingSaves();
+
+  _space = next;
+  try { localStorage.setItem(SPACE_STORAGE_KEY, next); }
+  catch { /* storage unavailable */ }
+  _adoptAnonymous(next);
+
+  const list = _loadPersistedScripts();
+  const hasActive = (() => { try { return !!localStorage.getItem(_activeKey()); } catch { return false; } })();
+  const active = hasActive ? _loadPersistedScript() : _freshScript();
+  // the open script is the collection's instance (see the top of this file); a fresh starter
+  // stays out of it until it is edited
+  const idx = list.findIndex(s => s.fileId === active.fileId);
+  if (idx >= 0) list[idx] = active;
+  else if (hasActive && !_scriptIsForeign(active)) list.push(active);
+
+  scripts.set(list);
+  _activate(active);
+  saveCollection();
+  if (hasActive) saveActive({ sync: false });
+}
+
+onAccountChange(_switchSpace);

@@ -141,6 +141,11 @@ export type ContainerData = { // Combine all Container types for convenience
     
     caption?:string
     title?:string
+    /** A value, not words (the title block's parameters): never translated */
+    untranslated?:boolean
+    /** One of the documents' own words (the title block's labels): translated by the make
+     *  database's tab `translation`, not per script */
+    word?:boolean
 
     _domElem?:HTMLDivElement, // added on placement
 }
@@ -251,6 +256,10 @@ export interface DocTableColumn
     under?: string
     /** How its numbers are written, as a spreadsheet's number format: '#,##0.00', '0.0' */
     format?: string
+    /** Its text smaller (sizes in a part list) */
+    small?: boolean
+    /** On more lines where it does not fit, broken after its commas (a list of sizes) */
+    wrap?: boolean
 }
 
 /** How a table looks on a page: `.table(name, options)`. A Calc table's own style (Table.style():
@@ -280,6 +289,10 @@ export interface TableContainerOptions
     padding?: number
     /** Every other row this colour ('#f5f5f7'). Default none */
     zebra?: string | false
+    /** One line a row: a smaller badge, a column written under another (a part's product) after it
+     *  on the same line. 'auto' (default): only when the table would not fit otherwise (in its
+     *  height, or with height 'auto' between its place and the edge of the page) */
+    compact?: boolean | 'auto'
     /** Old: the text size in points, or with units like '3mm'; font.size */
     fontsize?: number | string
     /** Old: the text colour; font.color */
@@ -525,6 +538,9 @@ export interface LabelBlockOptions
     margin?:number|string // between label/text and outer block
     line?:boolean
     vars?:Array<string> // variable names for the texts, to set them later with set(name, value)
+    /** The labels are the documents' own words (the title block's 'designer', 'metrics'): in the
+     *  user's language from the make database's tab `translation`, not translated per script */
+    wordLabels?:boolean
 }
 
 

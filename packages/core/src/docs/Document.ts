@@ -61,9 +61,17 @@ import { isDocUnits, isPercentageString, isValueWithUnitsString, isAnyPageContai
 import { convertValueFromToUnit, escapeXml } from './utils'
 import { isNumeric, roundTo } from '../utils'
 import { DOC_DEFAULT_LOGO_URL } from '../constants'
+import type { OutputTranslator } from '../i18n/output'
+import { docTextKey, type DocTextField } from '../i18n/keys'
 import { isLengthUnit, formatFromUnit, systemOfUnit } from '../units/UnitConverter'
 import type { UnitSystem } from '../units/UnitConverter'
 
+
+
+/** The title block's containers that hold values (the run's parameters and metrics, the version,
+ *  who designed it, the licences), not words: they are never translated (see Document._localize) */
+const TITLEBLOCK_VALUES = ['titleblock:version', 'titleblock:metrics', 'titleblock:params', 'titleblock:designer',
+    'titleblock:designLicense', 'titleblock:manualLicense'];
 
 /** A document that is part of a Docs module instance.
  *  It owns its pages, its working state and the document-building API. */
@@ -88,6 +96,7 @@ export class Document
 
     _docs:Docs; // reference to Docs module
     _pages:Array<Page> = []; // pages in this document
+    _localized = false; // its texts are in the user's language (see _localize)
     /** The pipelines this document uses: a Pipeline (doc.pipeline(fn)) or the name of one ($pipeline) */
     _pipelines:Array<Pipeline|string> = [];
     _activePage?:Page; // active page in this document
@@ -702,6 +711,14 @@ export class Document
         return this;
     }
 
+    /** Mark the active container's text as one of the documents' own words (a title block
+     *  label): see Document._localize */
+    _markWord(on:boolean = true):this
+    {
+        if(on && this._activeContainer){ this._activeContainer._word = true; }
+        return this;
+    }
+
     /** Add the active container to a variable that can refer to more than one, so set() fills
      *  all of them: a titleblock on every page is set in one go */
     _varAdd(name:string):this
@@ -810,11 +827,11 @@ export class Document
             ._varAdd('titleblock:units');
 
         // Metric labelblock
-        this.labelblock('metrics', this._getMetricSummary(), { y: '11mm', width: TITLEBLOCK_WIDTH, numTextLines: 2, vars: ['titleblock:metrics'] }); // TODO: dynamic param readout
+        this.labelblock('metrics', this._getMetricSummary(), { y: '11mm', width: TITLEBLOCK_WIDTH, numTextLines: 2, vars: ['titleblock:metrics'], wordLabels: true }); // TODO: dynamic param readout
         const metricsBlock = this.lastBlock();
 
         // Param labelblock
-        this.labelblock('params', this._getParamSummary(), { y: metricsBlock.bbox[3] + BLOCK_MARGIN, width: TITLEBLOCK_WIDTH, numTextLines: 2, vars: ['titleblock:params'] }); // TODO: dynamic param readout
+        this.labelblock('params', this._getParamSummary(), { y: metricsBlock.bbox[3] + BLOCK_MARGIN, width: TITLEBLOCK_WIDTH, numTextLines: 2, vars: ['titleblock:params'], wordLabels: true }); // TODO: dynamic param readout
         const paramsBlock = this.lastBlock();
 
         // Info labelblock
@@ -822,7 +839,7 @@ export class Document
                         ['designer', 'design license', 'manual license'],
                         [ settings.designer, settings.designLicense, settings.manualLicense],
                         { y: paramsBlock.bbox[3] + BLOCK_MARGIN, textSize : '3.5mm', width: TITLEBLOCK_WIDTH, numTextLines: 1,
-                          vars: ['titleblock:designer', 'titleblock:designLicense', 'titleblock:manualLicense'] });
+                          vars: ['titleblock:designer', 'titleblock:designLicense', 'titleblock:manualLicense'], wordLabels: true });
         const designBlock =  this.lastBlock();
 
         // Where the title's rule goes: right above the designer block, or above the
@@ -857,6 +874,9 @@ export class Document
             .width(TITLEBLOCK_WIDTH)
             .position(1, titleRuleY)
             ._varAdd('titleblock:title');
+
+        // Values, not words: never translated (the run's own numbers and names, the licences)
+        TITLEBLOCK_VALUES.forEach(name => [this._variables[name] ?? []].flat().forEach((c:any) => { c._untranslated = true; }));
 
         return this;
     }
@@ -1110,6 +1130,7 @@ export class Document
         {
             // label
             this.text(label, { size: blockLabelSizePnt})
+            ._markWord(options.wordLabels === true)
             .width(blockWidthRel)
             .pivot((i==0) ? 1 : (arr.length > 1) ? 0.5*i/(arr.length-1) : 0.5,0)
             .position(blockXRel, blockYRel+blockMarginRel+blockTextSizeRel*options?.numTextLines*1.1+blockMarginBetweenRel); // NOTE: small factor to correct for bigger height
@@ -2015,6 +2036,28 @@ export class Document
     }
 
     //// EXPORT DATA ////
+
+    /** Its texts in the user's language (the run's translator, see i18n/output.ts): every
+     *  container's text, title and caption by its key (docTextKey), a table's text cells by what
+     *  they say. In place, once: a document is made again by every run, and the run's locale is
+     *  one. Without a locale it changes nothing, so what a run without one makes is the source
+     *  that is published (published.texts, see i18n/docTexts.ts). */
+    _localize(translator:OutputTranslator|undefined):this
+    {
+        if(this._localized || !translator?.language()){ return this; }
+        this._localized = true;
+        this._pages.forEach(page => page._containers.forEach((c:any) =>
+        {
+            if(c._untranslated){ return; } // a value, like the title block's parameters
+            if(c._word){ c._text = translator.word(c._text); return; } // the documents' own word, from the make database
+            const key = (field:DocTextField) => docTextKey(this._name, page.name, c.name, field);
+            if(typeof c._text === 'string'){ c._text = translator.doc(key('text'), c._text); }
+            if(typeof c._title === 'string'){ c._title = translator.doc(key('title'), c._title); }
+            if(typeof c._caption === 'string'){ c._caption = translator.doc(key('caption'), c._caption); }
+            if(c._type === 'table'){ c._translator = translator; } // its rows come when it is drawn (Table._resolve)
+        }));
+        return this;
+    }
 
     async toData(cache:Record<string, any>|undefined):Promise<DocData>
     {

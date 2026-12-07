@@ -863,6 +863,14 @@ export class Table
     /** This Table as a flat HTML page: one table of its rows, no scripts, readable on a phone
      *  and in print. A page attached with html() is returned as-is.
      *  @param title - The page's title. Default: the table's name. */
+    /** The header a column shows: its label (style columns.<name>.label), else its name. The
+     *  name stays what formulas, scripts and data read; the label is for the reader (another
+     *  language, a shorter word). */
+    headerOf(column:string):string
+    {
+        return this._style?.columns?.[column]?.label ?? column;
+    }
+
     toHtml(title?:string):string
     {
         if(this._html !== null){ return this._html; }
@@ -871,7 +879,7 @@ export class Table
         const escape = (v:any) => String(v === null || v === undefined ? '' : cellText(v))
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const cols = this.columns();
-        const head = cols.map(c => `<th>${escape(c)}</th>`).join('');
+        const head = cols.map(c => `<th>${escape(this.headerOf(c))}</th>`).join('');
         const row = (values:DataRowColumnValue, cls = '') =>
             `<tr${cls}>${cols.map(c => `<td${typeof values[c] === 'number' ? ' class="n"' : ''}>${escape(values[c])}</td>`).join('')}</tr>`;
         const body = this._dataRows.map(r => row(r)).join('\n');
@@ -990,7 +998,7 @@ if(t.dataset.v!==undefined)D.vars[t.dataset.v]=t.value;else if(t.dataset.r!==und
             'tfoot tr.b td{font-weight:600}tfoot tr.line td{border-top:2px solid #1d1d1f}',
             '.wrap{overflow-x:auto}</style></head><body>',
             `<h1>${escape(title ?? this._name)}</h1>`,
-            `<div class="wrap"><table><thead><tr>${cols.map(c => `<th>${escape(c)}</th>`).join('')}</tr></thead><tbody>`,
+            `<div class="wrap"><table><thead><tr>${cols.map(c => `<th>${escape(this.headerOf(c))}</th>`).join('')}</tr></thead><tbody>`,
             body,
             foot ? `</tbody><tfoot>\n${foot}\n</tfoot></table></div>` : '</tbody></table></div>',
             values,
@@ -1010,7 +1018,7 @@ if(t.dataset.v!==undefined)D.vars[t.dataset.v]=t.value;else if(t.dataset.r!==und
 
         const cols = this.columns();
         // header row: bold unless the style says otherwise
-        const headerRow = cols.map( colName => ({ value: colName, ...excelCellProps({ bold: true, ...(this._style?.header ?? {}) }) }) );
+        const headerRow = cols.map( colName => ({ value: this.headerOf(colName), ...excelCellProps({ bold: true, ...(this._style?.header ?? {}) }) }) );
 
         /*  The formulas stay formulas: a cell of the row is its cell ('B2'), a column's total is
             its range, and a value the formulas read besides the rows is a cell on a sheet of its

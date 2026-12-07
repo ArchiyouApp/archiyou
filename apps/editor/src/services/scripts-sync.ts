@@ -29,6 +29,7 @@
 import { signal } from '@lit-labs/signals';
 import { Script } from '@archiyou/core/src/Script';
 import type { ScriptData } from '@archiyou/core/src/execution/types';
+import { uuid4 } from '@archiyou/core/src/utils';
 
 import { api, ApiError } from './api.js';
 import { authService, authReady } from './auth-service.js';
@@ -86,6 +87,15 @@ export interface SaveConflict
   name: string;
 }
 export const saveConflict = signal<SaveConflict | null>(null);
+
+/** How resolveConflict() ended: the saved version loaded, this copy saved on top, this copy
+ *  saved as a new script of the user (the file is not theirs on the server), this copy kept in
+ *  the browser only, or the server could not be asked */
+export type ConflictOutcome = 'loaded' | 'saved' | 'copied' | 'local' | 'unreachable';
+
+/** Files that are not the signed-in user's on the server and that they chose to keep in this
+ *  browser only (resolveConflict 'theirs' on such a file): not saved again this session */
+const keptLocal = new Set<string>();
 
 /** The saves of one file go out one after the other, so each knows the base the previous left. */
 const queues = new Map<string, Promise<void>>();
@@ -266,6 +276,14 @@ export function syncSaveActive(script: Script): void {
   saveTimers.set(fileId, { timer, script });
 }
 
+/** Drop every debounced save: the editor changes to another account, and those saves were
+ *  that account's. Their files stay marked as not yet saved (dirty), so the next pull of that
+ *  account pushes them. */
+export function cancelPendingSaves(): void
+{
+  [...saveTimers.keys()].forEach(fileId => cancelPendingSave(fileId));
+}
+
 /** Send a file's debounced save now instead of when its timer fires. A restore calls this
  *  first, so the state from just before it is kept as a row of its own. */
 export async function flushPendingSave(fileId: string): Promise<void>
@@ -293,6 +311,10 @@ async function saveOne(user: string, script: Script, opts: { checkpoint?: boolea
 {
   const fileId = script.fileId;
   if (saveConflict.get()?.fileId === fileId) return;   // waiting for the user
+  // Another user's script (opened read-only, or left in this browser by an earlier sign-in)
+  // is never saved under this account: the server has its rows, so it would only conflict.
+  // The same rule as pullUserScripts()
+  if ((script.author && script.author !== user) || keptLocal.has(fileId)) { setDirty(fileId, false); return; }
   const data = script.toData();
   const put = async () =>
   {
@@ -338,13 +360,14 @@ async function saveOne(user: string, script: Script, opts: { checkpoint?: boolea
   }
 }
 
-/** The latest server version of one of my files, or null. */
-async function fetchLatest(fileId: string): Promise<ScriptData | null>
+/** The latest server version of one of my files: 'missing' when the server has no such file
+ *  of mine (a 404: it is someone else's, or gone), null when it could not be asked. */
+async function fetchLatest(fileId: string): Promise<ScriptData | 'missing' | null>
 {
   const user = handle() ?? (await authReady)?.id;
   if (!authed() || !user) return null;
   try { return await api.get<ScriptData>(`/scripts/${user}/${fileId}`); }
-  catch { return null; }
+  catch (err) { return (err instanceof ApiError && err.status === 404) ? 'missing' : null; }
 }
 
 /** Put a server version in the collection (and in the editor when it is open there). */
@@ -371,7 +394,7 @@ export async function refreshFromServer(fileId: string): Promise<void>
   const local = scripts.get().find((s) => s.fileId === fileId);
   if (local?.author && local.author !== handle()) return;
   const latest = await fetchLatest(fileId);
-  if (!latest?.id) return;
+  if (!latest || latest === 'missing' || !latest.id) return;
   serverFileIds.add(fileId);
   const base = bases.get(fileId);
   const same = base && base.id === latest.id && new Date(base.updated).getTime() === new Date(latest.updated ?? 0).getTime();
@@ -380,25 +403,70 @@ export async function refreshFromServer(fileId: string): Promise<void>
 
 /** Resolve a conflict: `theirs` loads the server's latest version in place of this copy (its
  *  unsaved edits are dropped); `mine` saves this copy on top as a row of its own, so the other
- *  version stays in the history. */
-export async function resolveConflict(choice: 'theirs' | 'mine'): Promise<void>
+ *  version stays in the history.
+ *
+ *  When the server has no such file of this user (it is someone else's, or this copy's row id
+ *  is taken), there is no saved version to load or to save on top of: `mine` saves this copy
+ *  as a new script of the user, `theirs` keeps it in this browser only. Either way the
+ *  conflict ends; only an unreachable server leaves it open. */
+export async function resolveConflict(choice: 'theirs' | 'mine'): Promise<ConflictOutcome>
 {
   const conflict = saveConflict.get();
-  if (!conflict) return;
+  if (!conflict) return 'unreachable';
   const { fileId } = conflict;
   const latest = await fetchLatest(fileId);
-  if (!latest) return;
+  if (!latest) return 'unreachable';
   cancelPendingSave(fileId);
+  // This file's copy: in the collection, or open in the editor. Never another script that
+  // happens to be open: that would be saved, or copied, in its place
+  const open = editorScript.get();
+  const mine = scripts.get().find((s) => s.fileId === fileId) ?? ((open?.fileId === fileId) ? open : undefined);
+
+  if (latest === 'missing') {
+    setDirty(fileId, false);
+    saveConflict.set(null);
+    if (choice === 'theirs' || !mine) {
+      keptLocal.add(fileId);
+      return 'local';
+    }
+    await saveAsOwnCopy(mine);
+    return 'copied';
+  }
+
   if (choice === 'theirs') {
     adopt(latest);
     setDirty(fileId, false);
     saveConflict.set(null);
-    return;
+    return 'loaded';
   }
-  const mine = scripts.get().find((s) => s.fileId === fileId) ?? editorScript.get();
   setBase(fileId, latest);
   saveConflict.set(null);
   if (mine) await syncSaveNow(mine, { checkpoint: true });
+  return 'saved';
+}
+
+/** This copy as a new script of the signed-in user: new ids, their name on it, in place of the
+ *  copy in the collection (and in the editor when open there), then created on the server */
+async function saveAsOwnCopy(copy: Script): Promise<void>
+{
+  const own = Script.fromData({
+    ...(copy.toData() as Record<string, any>),
+    id:        uuid4(),
+    fileId:    uuid4(),
+    author:    handle(),
+    version:   null,
+    shared:    null,
+    published: null,
+  });
+  if (!own) return;
+
+  const list = scripts.get();
+  const i = list.findIndex((s) => s.fileId === copy.fileId);
+  if (i >= 0) list[i] = own; else list.push(own);
+  if (editorScript.get()?.fileId === copy.fileId) editorScript.set(own);
+  bumpScripts();
+  saveCollection();
+  await syncCreate(own);
 }
 
 /** Every concrete version string this file already used server-side (shared AND

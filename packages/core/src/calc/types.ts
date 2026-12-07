@@ -50,6 +50,8 @@ export interface ColumnStyle extends CellStyle
     label?: string;                    // its header, when not its name ('' for none)
     badge?: boolean;                   // its values in a filled circle: the letters of a part list, as on the drawings
     under?: string;                    // a column written under this one, smaller and grey: { part: { under: 'product' } }
+    small?: boolean;                   // its text smaller: sizes in a part list
+    wrap?: boolean;                    // on more lines where it does not fit, broken after its commas: a list of sizes
 }
 
 /** The look of a table: header, columns and the cells that differ from their column */

@@ -6,6 +6,7 @@
  *  server. What the code does not name, the run asks for (result.needs) and the app runs again.
  */
 
+import { withoutComments } from '../runner/componentRefs';
 import type { AyContentNeed } from './sdkTypes';
 
 /** The content written into the code: the Google Sheets (a URL anywhere, or a bare id passed
@@ -25,7 +26,8 @@ export function scanContentNeeds(code: string): AyContentNeed[]
  *  The whole dataset is fetched; the run narrows it to the owner and key. */
 export function recordsNeeds(code: string): AyContentNeed[]
 {
-    const ids = [...code.matchAll(/\$records\(\s*(['"`])([^'"`]+)\1/g)].map((m) => recordsPath(m[2]!)?.id ?? null);
+    // what the script calls, not what its comments mention
+    const ids = [...withoutComments(code).matchAll(/\$records\(\s*(['"`])([^'"`]+)\1/g)].map((m) => recordsPath(m[2]!)?.id ?? null);
     return [...new Set(ids)].filter((id): id is string => id !== null)
         .map((id) => ({ kind: 'records', id, reason: 'records' }));
 }

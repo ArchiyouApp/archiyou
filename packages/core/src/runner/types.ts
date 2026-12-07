@@ -113,6 +113,15 @@ export interface RunnerScriptExecutionRequest
      *  model's units() — not `unitSystem`, which is the display override for everything else.
      *  Presentation only. */
     docUnitSystem?: 'metric'|'imperial'
+    /** The user's locale ('nl', 'nl-BE'): the configurator visitor's language, the editor user's.
+     *  The language of the words make and the documents show and the number format of their
+     *  tables (see i18n/output.ts); never the currency, never a name the script reads. A script
+     *  cannot set it. Unset: everything as written. */
+    locale?: string
+    /** The script's own texts in that locale (keys `doc.*`, `text.*`), when they do not come with
+     *  the script: by default they are its `published.translations` for the locale, made from its
+     *  `published.texts`. */
+    translations?: Record<string, string>
     /** The unit the script's numbers are in (modeler.units()), for a script authored in
      *  inches: `rect(48, 96)` is then a 4 by 8 foot sheet. Not a conversion — geometry keeps
      *  the numbers the script wrote; dimensions, doc scales and exports read them in this

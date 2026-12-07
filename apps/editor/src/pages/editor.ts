@@ -41,9 +41,12 @@ import '@archiyou/ui/editor/keys-menu.js';
 import type { ToolDef } from '@archiyou/ui/editor/toolbar.js';
 
 import { editorScript, executing, executionResult, scenegraph, scriptParams, scripts, updateScriptCode, setExecutionResult, setExecuting, paramValue, createNewScript, openScript, openSharedScript, deleteScriptById, importScriptFromData, isReadOnly, isScriptNameTaken, selectedPath, scriptUnitSystemOverride, docUnitSystemOverride, perStatement, kernel, autoRun, wasActiveScriptRestored, activePipeline, pipelineModelPath, forActivePipeline, bakeAnimations, registerOutputRunner, registerToolOutputsFiller, docToShow } from '../state/workspace';
+import { outputLocale, outputTranslationsVersion, withOutputTranslations } from '../state/locale';
+import type { OutputRunOptions } from '../state/core';
 import { currentValues, type ConfigurationInput } from '../services/projects';
 import { editorPathFor, resolveScriptLink } from '../services/script-links';
 import { refreshFromServer, resolveConflict, saveConflict } from '../services/scripts-sync';
+import type { ConflictOutcome } from '../services/scripts-sync';
 import { registerScheduleExecution, registerParamFrameRunner, triggerResetCamera } from '../state/viewer';
 import { registerHelpRunner, openHelpDoc, claimOnboarding, setHelpCursor, lookupHelpAtCursor, ONBOARDING_PATH } from '../state/help';
 import { compactLayout } from '../state/editor';
@@ -83,7 +86,8 @@ export class PageEditor extends SignalWatcher(LitElement)
   {
     // Track the unit system overrides so a flip re-runs to regenerate doc/SVG text. The
     // overrides, not the effective systems: those also move when a run reports units().
-    this._pendingUnitSystem = `${scriptUnitSystemOverride.get() ?? ''}/${docUnitSystemOverride.get() ?? ''}`;
+    // The output language too: tables and documents are made in it.
+    this._pendingUnitSystem = `${scriptUnitSystemOverride.get() ?? ''}/${docUnitSystemOverride.get() ?? ''}/${outputLocale.get() ?? ''}/${outputTranslationsVersion.get()}`;
     // Same for the geometry kernel — read here so SignalWatcher tracks it.
     this._pendingKernel = kernel.get();
     // And the pipeline picked next to the Run button
@@ -299,7 +303,7 @@ export class PageEditor extends SignalWatcher(LitElement)
     // The Animation tool runs a parameter sweep's frames through here
     registerParamFrameRunner(params => this._runParamFrame(params));
     // The Data tool makes a table's HTML page through here
-    registerOutputRunner(outputs => this._runOutputs(outputs));
+    registerOutputRunner((outputs, options) => this._runOutputs(outputs, options));
     // The Documents tool has the document picked in it made through here
     registerToolOutputsFiller(() => void this._fillToolOutputs());
     this._consumeNewQueryParam();
@@ -667,13 +671,16 @@ export class PageEditor extends SignalWatcher(LitElement)
     return {
       outputs,
       messages,
-      script: scriptData,
+      // in the output language, with its latest published version's translations (state/locale.ts)
+      script: scriptData ? withOutputTranslations(scriptData) : scriptData,
       params: paramValues,
       selection: selectedPath.get() ? [selectedPath.get() as string] : [],
       componentScripts,
       // the overrides only: unset, the run follows the script's units()
       unitSystem: scriptUnitSystemOverride.get(),
       docUnitSystem: docUnitSystemOverride.get(),
+      // the language the output is shown in (Documents tool), unset: as written
+      ...(outputLocale.get() ? { locale: outputLocale.get()! } : {}),
       // per-statement mode: partial model on error + profiling (toggled next to Run)
       perStatement: perStatement.get(),
       // geometry kernel for this run: mesh (default) or brep (toggled next to Run)
@@ -766,9 +773,11 @@ export class PageEditor extends SignalWatcher(LitElement)
 
   /** A run for just these outputs, with the parameter values on screen; its result is the
    *  caller's and is not shown (see runOutputs in state/core) */
-  private async _runOutputs(outputs: string[]): Promise<RunnerScriptExecutionResult | undefined>
+  private async _runOutputs(outputs: string[], options: OutputRunOptions = {}): Promise<RunnerScriptExecutionResult | undefined>
   {
-    return this._runAside(() => runScript(this._buildRequest(outputs, ['error'])));
+    const request = this._buildRequest(outputs, ['error']);
+    if (options.asWritten) { delete request.locale; }
+    return this._runAside(() => runScript(request));
   }
 
   /** A run of its own, one after the other with the editor's runs: after the one going on,
@@ -946,22 +955,16 @@ export class PageEditor extends SignalWatcher(LitElement)
 
   private async _handleConflict(choice: 'theirs' | 'mine')
   {
-    await resolveConflict(choice);
-    if (saveConflict.get() !== null)
-    {
-      // resolveConflict() could not get the server's version
-      this._showNotice('Could not reach the server. Try again in a moment.');
-      return;
-    }
-    if (choice === 'theirs')
-    {
-      this._handleExecute();
-      this._showNotice('Loaded the saved version.');
-    }
-    else
-    {
-      this._showNotice('Saved your version as the latest; the other one is in the history (Versions).');
-    }
+    const outcome = await resolveConflict(choice);
+    const notices: Record<ConflictOutcome, string> = {
+      unreachable: 'Could not reach the server. Try again in a moment.',
+      loaded:      'Loaded the saved version.',
+      saved:       'Saved your version as the latest; the other one is in the history (Versions).',
+      copied:      'This script is not in your account, so it is saved as a new script of yours.',
+      local:       'This script is not in your account, so there is no saved version: it stays in this browser only.',
+    };
+    if (outcome === 'loaded') this._handleExecute();
+    this._showNotice(notices[outcome]);
   }
 
   private _showNotice(text: string, durationMs = 6000)

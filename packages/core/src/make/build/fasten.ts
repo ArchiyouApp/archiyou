@@ -59,6 +59,9 @@ export interface FastenOptions
     /** What they grow with when the component is scaled (see shape.product()): 'length' for the
      *  screws into each stud, 'element' for those of a part once per element. Default: the unit. */
     per?: 'unit' | 'area' | 'length' | 'height' | 'element';
+    /** Draw the screws (default true). false: hidden, as a model with many is hard to read, but
+     *  still counted in make.parts() as if they were drawn. */
+    show?: boolean;
 }
 
 export interface Screw

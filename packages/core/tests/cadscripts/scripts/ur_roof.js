@@ -312,9 +312,12 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     const [[topX0, topZ0], [topX1, topZ1]] = rafterTop;
     const topLength = Math.hypot(topX1 - topX0, topZ1 - topZ0);
     const cosA = (topX1 - topX0)/topLength; // of the slope
-    // a layer of thickness d0..d1 square to the slope on the rafters' top, between plumb lines at xa and xb
-    const sheet = (xa, xb, d0, d1) => polyline(
-            [xa, 0, zTop(xa) + d0/cosA], [xb, 0, zTop(xb) + d0/cosA], [xb, 0, zTop(xb) + d1/cosA], [xa, 0, zTop(xa) + d1/cosA])
+    const sinA = (topZ1 - topZ0)/topLength;
+    // a layer of thickness d0..d1 square to the slope on the rafters' top, from where the rafters'
+    // top is at xa to where it is at xb: its ends square to the roof line too, not plumb (offset
+    // along the slope's normal, which points up and back over the eave)
+    const onTop = (x, d) => [x - d*sinA, 0, zTop(x) + d*cosA];
+    const sheet = (xa, xb, d0, d1) => polyline(onTop(xa, d0), onTop(xb, d0), onTop(xb, d1), onTop(xa, d1))
         .close();
 
     // What the purlins and the blocks take out of the insulation and the inner boarding: boxes

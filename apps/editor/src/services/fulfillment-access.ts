@@ -37,6 +37,7 @@ export async function requestFulfillment(versionId: string, name: string, ask: F
       fulfillment: name,
       values: request.params ?? {},
       unitSystem: request.unitSystem ?? null,
+      locale: request.locale ?? null,
       email: ask.email ?? null,
       code: ask.code ?? null,
       website: ask.website ?? '',

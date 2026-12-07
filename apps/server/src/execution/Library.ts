@@ -351,7 +351,11 @@ export class Library
             output bytes). Without this they would overwrite each other in the result cache.
             'mesh' is left unsuffixed so every already-cached result stays valid. */
         const kernel = req.kernel ?? 'mesh';
-        return (kernel === 'mesh') ? scriptVariantId : `${scriptVariantId}-${kernel}`;
+        const withKernel = (kernel === 'mesh') ? scriptVariantId : `${scriptVariantId}-${kernel}`;
+        /*  The user's locale too: make's tables and the documents are made in it (core's
+            i18n/output.ts). None is left unsuffixed, like the mesh kernel. */
+        const locale = String(req.locale ?? '').toLowerCase().replace(/[^a-z-]/g, '');
+        return locale ? `${withKernel}-${locale}` : withKernel;
     }
 
     /**

@@ -6,6 +6,7 @@ import {
     collectComponentDependencies,
     parseAuthoredComponentRef,
     extractTopLevelComponentCalls,
+    withoutComments,
 } from '../../../src/runner/componentRefs'
 
 /**
@@ -181,5 +182,27 @@ describe('@author/name references', () =>
         const { found, missing } = collectComponentDependencies(root, [wall])
         expect(found).toEqual([wall])
         expect(missing).toEqual([])
+    })
+})
+
+describe('component calls in comments', () =>
+{
+    it('are not calls: a comment can mention $component() without the run fetching it', () =>
+    {
+        const code = [
+            "// a model using this wall reads $component('timberwall').parts()",
+            "/* or $component('ur_roof') */",
+            "wall = $component('./timberwall', { WIDTH: 3000 }) // and $component('nothing')",
+            "url = 'http://example.com/$component(\"kept\")' // a string is code",
+        ].join('\n')
+        expect(extractTopLevelComponentCalls(code).map(c => c.content)).toEqual(['./timberwall', 'kept'])
+    })
+
+    it('keeps positions and strings as they are', () =>
+    {
+        const code = "a = '// not a comment'; /* gone */ b = 1 // gone too\nc = 2"
+        const out = withoutComments(code)
+        expect(out).toHaveLength(code.length)
+        expect(out).toBe("a = '// not a comment';            b = 1            \nc = 2")
     })
 })

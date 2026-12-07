@@ -25,11 +25,52 @@ export interface ComponentCall
     content: string;
 }
 
+/** The code with its comments blanked out (each character a space, line breaks kept), so a
+ *  scan for `$component('…')` or `$records('…')` finds only what the script calls, not what its
+ *  comments mention ("// $component('timberwall').parts() reads them as published"). Strings are
+ *  kept as they are; positions do not move. Lexical: a regular expression literal holding `//`
+ *  or a quote can fool it, as it fooled the scans before. */
+export function withoutComments(code: string): string
+{
+    const out = code.split('');
+    let inString: string | null = null;
+    let escaped = false;
+    let comment: 'line' | 'block' | null = null;
+    for (let i = 0; i < code.length; i++)
+    {
+        const char = code[i]!, next = code[i + 1];
+        if (comment === 'line')
+        {
+            if (char === '\n') { comment = null; } else { out[i] = ' '; }
+            continue;
+        }
+        if (comment === 'block')
+        {
+            if (char === '*' && next === '/') { out[i] = out[i + 1] = ' '; i++; comment = null; continue; }
+            if (char !== '\n') { out[i] = ' '; }
+            continue;
+        }
+        if (inString)
+        {
+            if (escaped) { escaped = false; continue; }
+            if (char === '\\') { escaped = true; continue; }
+            if (char === inString) { inString = null; }
+            continue;
+        }
+        if (char === '"' || char === "'" || char === '`') { inString = char; continue; }
+        if (char === '/' && next === '/') { comment = 'line'; out[i] = ' '; continue; }
+        if (char === '/' && next === '*') { comment = 'block'; out[i] = out[i + 1] = ' '; i++; continue; }
+    }
+    return out.join('');
+}
+
 /** Every TOP-LEVEL `$component(...)` call in the code. Calls nested inside another
  *  call are skipped — they belong to the component being defined there, and are
- *  found later by recursing into that component's own source. */
-export function extractTopLevelComponentCalls(code: string): Array<ComponentCall>
+ *  found later by recursing into that component's own source. Calls in comments are
+ *  not calls (see withoutComments). */
+export function extractTopLevelComponentCalls(source: string): Array<ComponentCall>
 {
+    const code = withoutComments(source);
     const results: Array<ComponentCall> = [];
     const pattern = /\$component\s*\(/g;
     let match;

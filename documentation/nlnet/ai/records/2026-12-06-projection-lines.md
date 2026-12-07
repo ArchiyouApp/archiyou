@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-06 → 2026-12-06 |
+| Dates | 2026-12-06 → 2026-12-07 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent |
 | Human | Mark van der Net: wrote the prompts, compared the isometries of the cadscripts on both kernels and chose what to fix |
@@ -17,7 +17,11 @@ The same session as [the cadrs kernel record](./2026-12-05-cadrs-kernel.md), aft
 2026-12-06 18:35 +0000  Can you show me all cadscripts (files) isometries in meshup and cadrs compared?
 2026-12-06 18:50 +0000  Fix the colours, silhouettes and dimension lines in cadrs. Also can you fix the cylinders in meshup? They need the longitudinal lines
 2026-12-06 19:27 +0000  1. Make consistent based on meshup 3. Why? Propose way to fix  4. Fix
+2026-12-06 22:18 +0000  Ok
+2026-12-07 13:11 +0000  Yes
 ```
+
+"Yes" answers the agent's question whether to implement the proposed speed fix (7 below).
 
 The third prompt answers the list of what the first fixes left open: 1. `hide()` through
 `union()` and copies, 2. dashed lines solid on cadrs, 3. cadrs' slow isometries of helices and
@@ -62,6 +66,23 @@ Then, on the third prompt:
    `toSVG()` writes them without sampling again; and sample authored splines by parameter
    instead of by length.
 
+Then, on "Yes" (implement 7):
+
+8. **cadrs isometries fast.** Done differently from the proposal where measuring showed more:
+   - `Edge.toSVG()` samples a spline by its parameter (a new binding, `pointsAtParams()`): the
+     by-length `pointsAlong()` measured the length up to every point. `segmentize()` keeps
+     sampling by length.
+   - With that out of the way the boxes of the splines took the time (`center()` and
+     `moveToOrigin()` in the isometry, a box per edge in the SVG export), the kernel's box of a
+     spline being milliseconds. The isometry and elevation now center the drawing on the box of
+     the points the projection gave; the SVG export takes an edge's box from the path it wrote.
+   - Not built: keeping the kernel's points on the projected edges. The two changes above were
+     enough, and points kept with an edge would have had to follow it through every transform,
+     chaining into wires and mirroring for the SVG.
+   - Result: foundation_screw 32.5 s → 30 ms, spacecurve 35.9 s → 79 ms, ur_floor_foundation
+     34.0 s → 116 ms, threadedrod 19.3 s → 0.8 s (isometry plus SVG). The drawings are the same
+     within 0.005 mm (the box of the sampled points instead of the exact curves).
+
 ## Review and decisions by the human
 
 - Asked for the comparison of all cadscripts and read it; chose the four fixes above. The other
@@ -78,6 +99,11 @@ Then, on the third prompt:
   third prompt the unit and cadscripts tests again (no table changes), a probe of hide() through
   copy, mirror, collection copy and union() on both kernels, a section of coloured boxes on both,
   and kakpinchedstool rendered again: the same drawing on both kernels.
+- Agreed to implement the speed fix. Tested by the agent: the isometries of all 23 cadscripts on
+  cadrs compared with the ones before (same view boxes and point counts, coordinates within
+  0.005 mm), unit and cadscripts tests. Two tables (recipe coverage, OpenSCAD round trip) differ
+  on ur_house_sketch only: it places windows with an unseeded `Math.random()` and those tests
+  run it unseeded, on meshup; they were not refreshed.
 
 ## Commits
 
@@ -85,4 +111,5 @@ Then, on the third prompt:
 |---|---|---|
 | meshup 53864fb | Silhouettes of smooth surfaces: a cylinder keeps its lengthwise outline | 18:50 |
 | 2289524 | Projections on cadrs: colours, outlines and dimension lines as on meshup | 18:50 |
-| (this commit) | brep as meshup: copies and unions keep their style, sections in colour | 19:27 |
+| fa3458b | brep as meshup: copies and unions keep their style, sections in colour | 19:27 |
+| (this commit) | cadrs isometries in ms: splines drawn by parameter, boxes from points | 2026-12-07 13:11 |

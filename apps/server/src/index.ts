@@ -13,7 +13,7 @@ import './env'; // the root .env, before anything reads the environment
 import Fastify from 'fastify';
 
 import { config } from './config';
-import { describeDatabase } from './db/client';
+import { describeDatabase, closeDb } from './db/client';
 import { migrateOnBoot } from './db/migrate';
 import { userService } from './services/UserService';
 import { serverApiPlugin } from './plugin';
@@ -44,9 +44,31 @@ async function main(): Promise<void> {
   // The whole API at the root — one JWT/CORS, one /scripts namespace.
   await app.register(serverApiPlugin);
 
+  // Stop cleanly on Ctrl-C and on `tsx watch` restarts (SIGTERM): an own PGlite that is not
+  // closed is left half-written, and on 2026-12-07 its crash recovery could not replay it
+  ['SIGINT', 'SIGTERM'].forEach(signal => process.once(signal, () => shutdown(app, signal)));
+
   await app.listen({ port: config.port, host: '0.0.0.0' });
   console.log(`🗄️  Database: ${describeDatabase()}`);
   console.log(`🚀 Archiyou server on http://localhost:${config.port}  →  /auth + /scripts/{user,published,shared}`);
+}
+
+/** Finish the requests in flight, then close the database, then exit. A second signal, or 10 s,
+ *  exits without waiting. */
+async function shutdown(app: { close(): Promise<unknown> }, signal: string): Promise<void>
+{
+  console.log(`📴 ${signal}: closing the server and the database`);
+  setTimeout(() => process.exit(1), 10_000).unref();
+  try
+  {
+    await app.close();
+    await closeDb();
+  }
+  catch (err)
+  {
+    console.error('❌ Shutdown:', err);
+  }
+  process.exit(0);
 }
 
 main().catch((err) => {

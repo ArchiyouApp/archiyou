@@ -595,6 +595,22 @@ export class KShape {
         return v1;
     }
     /**
+     * `n + 1` points along an edge at even steps of its curve's parameter. Much cheaper than
+     * `pointsAlong()`, which measures the length up to every point: these are as even along
+     * the edge as its parametrization (nearly so for a spline through points).
+     * @param {number} n
+     * @returns {Float64Array}
+     */
+    pointsAtParams(n) {
+        const ret = wasm.kshape_pointsAtParams(this.__wbg_ptr, n);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        return v1;
+    }
+    /**
      * Points along an edge or wire within `deflection` of it (flat xyz).
      * @param {number} deflection
      * @returns {Float64Array}

@@ -5138,8 +5138,67 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         }
 
         groupedProjectedEdges._setScreen(frame.x.toArray(), frame.y.toArray()); // for toScreen()
+        // the drawing as points (see _centerDrawing()), the hidden lines too when drawn
+        (groupedProjectedEdges as any)._drawnPoints = starts
+            .filter(s => all || records[s] === 1)
+            .flatMap(s => this._recordPoints(records[s + 4], records.subarray(s + HEADER, s + HEADER + records[s + 5])));
 
         return groupedProjectedEdges;
+    }
+
+    /** The points that bound a projected line, from its record (see _projectKShapes()): a
+     *  line's ends, an arc's ends and the extremes it passes on either axis, a curve's points */
+    _recordPoints(kind:number, v:Float64Array):Array<[number, number]>
+    {
+        if (kind === 0){ return [[v[0], v[1]], [v[2], v[3]]]; }
+        if (kind === 2){ return Array.from({ length: v.length / 2 }, (_, i) => [v[i*2], v[i*2 + 1]] as [number, number]); }
+        // an arc: cx cy r sx sy mx my ex ey full
+        const [cx, cy, r] = [v[0], v[1], v[2]];
+        const extremes:Array<[number, number]> = [[cx + r, cy], [cx, cy + r], [cx - r, cy], [cx, cy - r]];
+        if (v[9] === 1){ return extremes; }
+        const TAU = 2 * Math.PI;
+        const angle = (x:number, y:number) => (Math.atan2(y - cy, x - cx) + TAU) % TAU;
+        const [a0, am, a1] = [angle(v[3], v[4]), angle(v[5], v[6]), angle(v[7], v[8])];
+        const ccw = (a:number) => (a - a0 + TAU) % TAU; // how far counterclockwise from the start
+        const forward = ccw(am) < ccw(a1); // the arc runs counterclockwise from start to end
+        const sweep = forward ? ccw(a1) : TAU - ccw(a1);
+        const onArc = (a:number) => (forward ? ccw(a) : TAU - ccw(a)) % TAU <= sweep;
+        return [[v[3], v[4]], [v[7], v[8]] as [number, number],
+                ...extremes.filter((_, i) => onArc(i * Math.PI / 2))];
+    }
+
+    /** Turn a drawing `degrees` around the middle of its box and center it on the origin: as
+     *  center(), rotateZ() and moveToOrigin() do, but with the box of the points the projection
+     *  gave (_projectKShapes()) instead of the boxes of its curves. The box of a spline through
+     *  many points costs milliseconds, and a drawing of curved shapes has hundreds of them. */
+    _centerDrawing(drawing:ShapeCollection, degrees:number):ShapeCollection
+    {
+        const points:Array<[number, number]> = (drawing as any)._drawnPoints;
+        delete (drawing as any)._drawnPoints; // only for right after the projection
+        if (!points?.length)
+        {
+            const turnedAround = drawing.center();
+            drawing.rotateZ(degrees, turnedAround);
+            drawing._turnScreen(degrees, turnedAround);
+            drawing.moveToOrigin();
+            return drawing;
+        }
+        const middle = (ps:Array<[number, number]>):[number, number] =>
+        {
+            const box = ps.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)],
+                                    [Infinity, Infinity, -Infinity, -Infinity]);
+            return [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+        };
+        const [cx, cy] = middle(points);
+        const turnedAround = new Point(cx, cy, 0);
+        drawing.rotateZ(degrees, turnedAround);
+        drawing._turnScreen(degrees, turnedAround);
+        const [c, s] = [Math.cos(toRad(degrees)), Math.sin(toRad(degrees))];
+        const [mx, my] = middle(points.map(([x, y]) => [cx + (x - cx)*c - (y - cy)*s, cy + (x - cx)*s + (y - cy)*c]));
+        const toOrigin = new Vector(-mx, -my, 0);
+        drawing.forEach(shape => shape.move(toOrigin));
+        drawing._moveScreen(toOrigin);
+        return drawing;
     }
 
     /** Project this 3D Shape onto the XY Plane given by a normal Vector (up is the z-axis)
@@ -5169,12 +5228,9 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         const rotationZ = SIDE_NORMAL_ROTATION[side].rotateZ;
 
         let resultCollection = this._project(sidePlaneNormal, all);
-        const turnedAround = resultCollection.center();
-        resultCollection.rotateZ(rotationZ, turnedAround);
-        resultCollection._turnScreen(rotationZ, turnedAround);
         let capitalizedSide = side.charAt(0).toUpperCase() + side.slice(1);
         resultCollection.setName(`Elevation${capitalizedSide}Collection`);
-        resultCollection.moveToOrigin(); // for easy of handling make sure the result is centered on origin
+        this._centerDrawing(resultCollection as ShapeCollection, rotationZ); // turned, and centered on the origin for ease of handling
 
         return resultCollection;
     }
@@ -5252,10 +5308,7 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             { 
                 newDimLines = this._addDimensionsToProj(viewpoint, projShapes); 
             }
-            const turnedAround = projShapes.center();
-            projShapes.rotateZ(rotateProjShapes, turnedAround); // rotate 
-            projShapes._turnScreen(rotateProjShapes, turnedAround);
-            projShapes.moveToOrigin(); // center resulting isometry on origin
+            this._centerDrawing(projShapes, rotateProjShapes); // rotate, and center the isometry on the origin
             newDimLines.forEach( dim => dim.updatePosition()); // after translate/rotate update position of dim line (but not value!)
 
             return projShapes;
@@ -5366,6 +5419,7 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         const [frameX, frameY, origin] = [up.crossed(view), up, new Vector(pivot)];
         drawing._setScreen(frameX, frameY);
         drawing._screen.offset = [-origin.dot(frameX), -origin.dot(frameY)];
+        delete (drawing as any)._drawnPoints; // see _centerDrawing(): a section is centered as a whole, cut included
 
         return drawing.length ? drawing.moveToOrigin() as ShapeCollection : drawing;
     }
