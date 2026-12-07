@@ -1661,6 +1661,19 @@ ${contextLines.join('\n')}
             ?? this._linkedComponentScripts.find(s => s.author)?.author;
     }
 
+    /** The linked script of a workspace name ('wall', './wall', 'wall:dev'). The editor's
+     *  workspace can hold scripts of several accounts (the browser keeps another account's
+     *  scripts after a switch), and those are older copies more often than not: the run's own
+     *  author's script comes first, then one without an author, then anyone's. */
+    _linkedComponentScript(name:string):Script|undefined
+    {
+        const me = this._ownComponentAuthor();
+        const named = this._linkedComponentScripts.filter(s => s.name === name);
+        return named.find(s => me && s.author?.toLowerCase() === me)
+            ?? named.find(s => !s.author)
+            ?? named[0];
+    }
+
     /** Fill _sharedComponentNames from the shared library: community shares plus, with a
      *  token, those shared with the user. Never throws; without a library it stays empty. */
     async _fetchSharedComponentNames():Promise<void>
@@ -2090,7 +2103,7 @@ ${contextLines.join('\n')}
             {
                 // A workspace name, like './wall': the linked script of that name, whoever the
                 // workspace says wrote it (it can hold scripts of several accounts)
-                const linked = this._linkedComponentScripts.find(s => s.name === versioned.name);
+                const linked = this._linkedComponentScript(versioned.name);
                 if(linked) return linked;
                 return me
                     ? await this._getDevComponentScript(versioned.name, me)
@@ -2215,7 +2228,7 @@ ${contextLines.join('\n')}
      *       rename-aware server-side. */
     async _resolveLocalComponentScript(localName:string):Promise<Script|null>
     {
-        const linked = this._linkedComponentScripts.find(s => s.name === localName);
+        const linked = this._linkedComponentScript(localName);
         if (linked)
         {
             return linked;
