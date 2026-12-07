@@ -2487,6 +2487,8 @@ export class Make
      *                  - component: the component they belong to ('timber_frame_wall')
      *                  - per: what they grow with when the component is scaled: 'length' for screws
      *                    into each stud, 'element' (default: the component's unit)
+     *                  - show: false hides the screws (a model with many is hard to read); they are
+     *                    still counted in make.parts(). Default true
      *  @returns A group 'fastening' with the circles and lines. `.screws` lists each screw: its head,
      *           tip, direction, and how far it goes into the second part (`penetration`).
      *
@@ -2537,7 +2539,7 @@ export class Make
         }
 
         // the drawing: a circle of the head (twice the diameter) on the work face, a line to the tip
-        const data = { product: options.product ?? null, diameter: diameter!, length: length!, component: options.component ?? this.component() ?? null, label: options.label ?? null, per: options.per ?? null };
+        const data = { product: options.product ?? null, diameter: diameter!, length: length!, component: options.component ?? this.component() ?? null, label: options.label ?? null, per: options.per ?? null, shown: options.show !== false };
         const curves = screws.flatMap(screw =>
         {
             const axis = screw.direction.findIndex(v => v !== 0);
@@ -2564,6 +2566,8 @@ export class Make
         if (short) { console.warn(`Make.fasten(): ${short} of ${screws.length} screws (${length} mm) go less than 4 × their diameter into the second part`); }
 
         const group = modeler.group('fastening', ...curves).color('#b03a2e') as ShapeCollection;
+        // not drawn, still counted: the parts count hidden screws that were never shown (see collect.ts)
+        if (options.show === false) { group.hide(); }
         (group as any).screws = screws;
         return group;
     }

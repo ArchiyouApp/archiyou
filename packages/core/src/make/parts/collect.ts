@@ -266,7 +266,8 @@ function fastenings(sources: Array<any>, ctx: CollectContext, add: (id: string, 
         seen.add(s);
         if (Array.isArray(s)) { s.forEach(walk); return; }
         const f = s._fastening;
-        if (f?.head && f.product && (ctx.hidden === true || s?.style?.visible !== false))
+        // a screw hidden with make.fasten(.., { show: false }) is built all the same; hidden later, it is not
+        if (f?.head && f.product && (ctx.hidden === true || f.shown === false || s?.style?.visible !== false))
         {
             const key = `${f.product}|${f.component ?? ''}|${f.per ?? ''}`;
             const entry = counts.get(key) ?? { id: f.product, component: f.component ?? undefined, per: f.per ?? undefined, count: 0, labels: new Set<string>() };
