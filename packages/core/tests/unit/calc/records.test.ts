@@ -47,6 +47,8 @@ describe('the datasets a script names', () =>
     it('asks for nothing when a script reads no dataset', () =>
     {
         expect(scanContentNeeds("calc.table('parts', [{ a: 1 }])")).toEqual([])
+        // nor for one its comments mention
+        expect(recordsNeeds("// prices: $records('archiyou/builders')\n/* $records('a/b') */ x = 1")).toEqual([])
     })
 
     it('takes a path as an author, a dataset, and an owner and key when given', () =>
