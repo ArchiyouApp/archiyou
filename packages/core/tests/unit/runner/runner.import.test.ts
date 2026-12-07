@@ -106,6 +106,23 @@ describe('Runner — $import()', () =>
         expect(scope.logo.toArray().length).toBeGreaterThan(0)
     })
 
+    it('tries a failed fetch again on the next run', async () =>
+    {
+        stubProxy({}) // the host is down: 404
+        const runner = await new Runner().load()
+        const request = {
+            script: { code: `logo = $import('http://assets/venus.svg');` },
+            outputs: ['default/model/glb'],
+            assetProxyUrl: 'https://api.test',
+        } as any
+        await runner.execute(request)
+        expect((runner.getActiveScope() as any).logo.toArray().length).toBe(0)
+
+        stubProxy({ 'http://assets/venus.svg': { bytes: SVG_VENUS, contentType: 'image/svg+xml' } })
+        await runner.execute(request)
+        expect((runner.getActiveScope() as any).logo.toArray().length).toBeGreaterThan(0)
+    })
+
     it('errors clearly when $import receives a dynamic (non-literal) URL', async () =>
     {
         stubProxy({}) // nothing pre-fetched

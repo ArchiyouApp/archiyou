@@ -495,12 +495,24 @@ function paramDefs(scope: any): Array<ParamDef>
     return (scope._paramManager?.getParams?.() ?? []).map((p: any) => ({
         name: p.name,
         type: p.type,
-        value: p._value ?? p.default,
-        default: p.default,
+        value: (p.type === 'geometry') ? geometrySummary(scope, p) : p._value ?? p.default,
+        default: (p.type === 'geometry' && p.default) ? '(a file)' : p.default,
         min: p.schema?.minimum,
         max: p.schema?.maximum,
         options: p.schema?.enum,
     }));
+}
+
+/** A geometry param's value is a whole file: say what was read instead ('svg 12 KB'), or how
+ *  large the value is when the script did not read it */
+function geometrySummary(scope: any, p: any): string
+{
+    const value = p._value ?? p.default;
+    if (typeof value !== 'string' || value === '') { return ''; }
+    const info = scope._paramManager?._geometry?.[p.name]?.build?.info;
+    if (!info) { return `(${Math.ceil(value.length / 1000)} KB, not read)`; }
+    if (info.empty) { return `(refused: ${info.errors[0] ?? 'empty'})`; }
+    return `${info.format} ${Math.ceil(info.bytes / 1000)} KB, ${info.shapes} shape(s)`;
 }
 
 //// CLASHES ////

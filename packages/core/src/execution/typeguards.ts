@@ -1,5 +1,6 @@
 import type { ScriptParam } from "./ScriptParam";
-import type { ScriptOutputPathData, ScriptParamData, ScriptParamType, ScriptOutputFormat, ScriptOutputCategory, ScriptOutputDataWrapper } from "./types";
+import type { ScriptOutputPathData, ScriptParamData, ScriptOutputFormat, ScriptOutputCategory, ScriptOutputDataWrapper } from "./types";
+import { ScriptParamType } from "./types";
 
 import { SCRIPT_OUTPUT_MODEL_FORMATS, SCRIPT_OUTPUT_METRIC_FORMATS, SCRIPT_OUTPUT_TABLE_FORMATS, SCRIPT_OUTPUT_DOC_FORMATS, MODULE_FORMAT_RE } from "../constants";
 
@@ -15,7 +16,7 @@ export function isScriptOutputPathData(o:any): o is ScriptOutputPathData
 
 export function isScriptScriptParamType(o:any): o is ScriptParamType
 {
-    return ['number','text','options','boolean','list','object'].includes(o)
+    return (Object.values(ScriptParamType) as Array<string>).includes(o)
 }
 
 export function isScriptParam(o:any): o is ScriptParam

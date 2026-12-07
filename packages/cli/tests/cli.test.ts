@@ -124,6 +124,15 @@ describe.skipIf(!MESHUP_BUILT)('run (needs pnpm build:meshup)', () =>
         expect(r.stdout).toContain('params WIDTH=300 TOP=false');
     });
 
+    it('-p NAME=file gives a geometry param the file, and the output says what was read', () =>
+    {
+        const r = cli(['run', join(FIXTURES, 'logo.js'), '-p', `LOGO=${join(FIXTURES, 'logo.svg')}`, '--views', 'none']);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('print: logo 80 x 40');          // 40 × 20 mm, fitted into 80 × 80
+        expect(r.stdout).toMatch(/params LOGO=svg 1 KB, 1 shape\(s\)/);
+        expect(r.stdout).not.toContain('base64');
+    });
+
     it('a broken script exits 1 with the line, the lines around it and a suggestion', () =>
     {
         const r = cli(['run', join(FIXTURES, 'broken.js'), '--views', 'none']);

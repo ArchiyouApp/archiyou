@@ -175,6 +175,22 @@ describe('Importer.build (SVG)', () =>
         expect(shapes.some((s: any) => s.inner?.().hasArcs?.() === true)).toBe(true);
     });
 
+    it('keeps an SVG at its real size (CSS px without width) and turns its y-down into y-up', () =>
+    {
+        const { ctx, messages } = makeCtx();
+        // venus.svg: viewBox 80 × 125, no width: user units are px (1/96 inch). The ring is at
+        // the top of the drawing, the cross at the bottom
+        const col = Importer.build(payload(SVG_VENUS, 'image/svg+xml', 'http://x/venus.svg'), {}, ctx);
+        const bb = (col as any).bbox();
+        expect(bb.max().y - bb.min().y).toBeCloseTo(116 * 25.4 / 96, 1);    // y 7..123 px = ~31 mm, not auto-scaled
+        expect(messages.some(m => /auto-scaled/.test(m.msg))).toBe(false);
+
+        const shapes = (col as any).toArray();
+        const ringY = shapes.find((s: any) => s.isClosed?.()).bbox().center().y;
+        const stemY = shapes.find((s: any) => !s.isClosed?.()).bbox().center().y;
+        expect(ringY).toBeGreaterThan(stemY);                                // the ring stays on top
+    });
+
     it('reports an unknown-format payload as a console error', () =>
     {
         const { ctx, messages } = makeCtx();

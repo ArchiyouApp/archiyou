@@ -28,8 +28,9 @@ import { Check } from 'typebox/value'
 import type { ScriptParamData, ParamOperation, ScriptParamType, ScriptParamDefineOptions,
               ScriptObjectPropDef, ScriptObjectDefineOptions, ManagedBehavioursData,
               ManagedValuesData } from './types'
-import { ScriptParam, PARAM_TYPE_SCHEMAS } from './ScriptParam'
+import { ScriptParam, PARAM_TYPE_SCHEMAS, GEOMETRY_SCHEMA_KEYS, geometryMaxLength } from './ScriptParam'
 import { ParamManagerOperator } from './ParamManagerOperator'
+import { GeometryValue, type GeometryBuild } from '../importer/GeometryValue'
 
 import { deepEqual } from '../utils'
 
@@ -87,6 +88,10 @@ export class ParamManager
      *  one for a param that has no stored definition yet, so a run with values for a script that
      *  only declares its params in code (a CLI run with -p) gets them. */
     _requestValues:Record<string, any> = {};
+
+    /** The geometry of each 'geometry' param this run, built on first read of $NAME.
+     *  Per run only: a new run has a new ParamManager, so nothing is kept between runs */
+    _geometry:Record<string, { value: any, build?: GeometryBuild }> = {};
 
     /** Set up ParamManager with current params */
     constructor(params?:Array<ScriptParam|ScriptParamData>)
@@ -575,6 +580,12 @@ export class ParamManager
      * const [left, middle, right] = $BAYS // adds up to 100
      *
      * @example
+     * // A file as the value (SVG, DXF, GeoJSON, STL, ...): $LOGO is its shapes at real size
+     * $PARAMS.define('LOGO', 'geometry', { formats: ['svg', 'dxf'], dims: 2, fit: [200, 100] })
+     * if (!$LOGO.isEmpty()) $LOGO.moveTo(0, 0, 10)
+     * print($PARAMS.LOGO.info.format, $PARAMS.LOGO.info.scale)
+     *
+     * @example
      * // Advanced: the whole definition as one object
      * $PARAMS.define({ name: 'SIZE', type:'number', schema: { type: 'number', minimum: 0, maximum: 100, default: 50 } })
      */
@@ -693,6 +704,15 @@ export class ParamManager
         }
 
         if (o.listItemType !== undefined) schema.items = { type: o.listItemType };
+
+        // 'geometry': how the file is read; the longest value follows from the largest file
+        if ((type as string) === 'geometry')
+        {
+            GEOMETRY_SCHEMA_KEYS
+                .filter(key => o[key] !== undefined)
+                .forEach(key => { schema[key] = o[key]; });
+            if (o.maxBytes !== undefined && o.maxLength === undefined) schema.maxLength = geometryMaxLength(o.maxBytes);
+        }
 
         // 'number-ranges' settings JSON Schema has no word for; fromData() derives the rest
         if ((type as string) === 'number-ranges')
@@ -940,20 +960,64 @@ export class ParamManager
         if (!Array.isArray(curParams)){ return false; }
 
         // Set value of param reference ${PARAM_NAME} on scope
-        curParams.forEach( p => 
-        {
-            scope[this.PARAM_SIGNIFIER + p.name] = p._value ?? p.default;
-        })
+        curParams.forEach( p => this._setGlobal(scope, p, p._value ?? p.default));
     }
 
     /** Set the scope global of one param ($NAME), when there is a scope
      *  @internal */
     setParamGlobal(name:string, value:any):void
     {
-        if(this.parent)
+        const param = this.getParamController(name.toUpperCase())?.targetParam;
+        if(this.parent && param)
+        {
+            this._setGlobal(this.parent, param, value);
+        }
+        else if(this.parent)
         {
             this.parent[this.PARAM_SIGNIFIER + name.toUpperCase()] = value;
         }
+    }
+
+    /** $NAME on a scope. A geometry param's $NAME is a getter: its file is read when the script
+     *  first uses it, after the run has set up the modeler, and a script that never reads it
+     *  reads no file. Assigning to $NAME in a script just replaces the global, as for any name */
+    _setGlobal(scope:any, param:ScriptParam, value:any):void
+    {
+        const key = this.PARAM_SIGNIFIER + param.name.toUpperCase();
+        if((param.type as string) !== 'geometry')
+        {
+            scope[key] = value;
+            return;
+        }
+
+        // A value that did not change keeps what was already built from it: a script that read
+        // $NAME before its define() would otherwise get the file twice
+        const upper = param.name.toUpperCase();
+        if(this._geometry[upper]?.value !== value) this._geometry[upper] = { value };
+        Object.defineProperty(scope, key, {
+            configurable: true,
+            enumerable: false,
+            get: () => this.geometry(param.name)?.shapes,
+            set: (v) => Object.defineProperty(scope, key, { value: v, writable: true, configurable: true, enumerable: true }),
+        });
+    }
+
+    /** The geometry of a 'geometry' param: its shapes, what was read (info) and the mapping
+     *  between file and model coordinates. Built once per run, on first use.
+     *  Undefined when there is no such geometry param. Scripts use $NAME and $PARAMS.NAME.info.
+     *  @internal */
+    geometry(name:string):GeometryBuild|undefined
+    {
+        const upper = name.toUpperCase();
+        const entry = this._geometry[upper];
+        const param = this.getParamController(upper)?.targetParam;
+        if(!entry || !param) return undefined;
+
+        const archiyou = this.parent?._archiyou;
+        entry.build ??= GeometryValue.build(upper, entry.value,
+            { ...(param.schema as Record<string, any>), units: param.units },
+            { modeler: archiyou?.modeler, console: archiyou?.console ?? this.parent?.console });
+        return entry.build;
     }
 
     /** Compare two params (either Param or ScriptParam) */

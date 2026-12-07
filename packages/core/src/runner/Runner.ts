@@ -2033,7 +2033,8 @@ ${contextLines.join('\n')}
                             ? (request as RunnerScriptExecutionRequest).assetProxyUrl
                             : undefined;
 
-        const urls = this._extractImportUrls(code).filter(u => !this._importAssets[u]);
+        // A fetch that failed is tried again next run: the host may have been down for a moment
+        const urls = this._extractImportUrls(code).filter(u => !this._importAssets[u] || this._importAssets[u].error);
         if(urls.length === 0) return;
 
         await Promise.all(urls.map(async (url) =>

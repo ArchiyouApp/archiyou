@@ -195,6 +195,28 @@ describe('number-ranges in the URL', () =>
   });
 });
 
+describe('geometry params', () =>
+{
+  const SITE = ScriptParam.fromData({
+    name: 'SITE', type: 'geometry',
+    schema: { type: 'string', default: '', maxLength: 1_400_000 },
+  } as any);
+
+  it('carries a small file in the query as it is, and reads it back', () =>
+  {
+    const value = btoa('{"type":"FeatureCollection","features":[]}').replace(/=+$/, '');
+    const query = encodeParamValues('', [SITE], { SITE: value });
+    expect(new URLSearchParams(query).get('SITE')).toBe(value);
+    expect(decodeParamValues(`?${query}`, [SITE]).SITE).toBe(value);
+  });
+
+  it('keeps a large file out of the query: the server refuses request lines over 16 KB', () =>
+  {
+    const query = encodeParamValues('?lang=nl', [SITE], { SITE: 'A'.repeat(20_000) });
+    expect(query).toBe('lang=nl');
+  });
+});
+
 describe('?embed', () =>
 {
   it('marks a configurator shown inside another site', () =>

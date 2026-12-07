@@ -20,6 +20,7 @@ import { Importer as MeshupImporter, ShapeCollection } from '@archiyou/meshup';
 import type { ImportFormat } from '@archiyou/meshup';
 
 import { assetProxyUrlFor } from '../utils';
+import { GeometryValue, MM_PER } from './GeometryValue';
 
 export interface AssetImportOptions
 {
@@ -27,8 +28,11 @@ export interface AssetImportOptions
     format?: ImportFormat;
     /** Center the result on the origin (default true). */
     center?: boolean;
-    /** Rescale by powers of ten into a workable range (default true). */
+    /** Rescale by powers of ten into a workable range. Default: only for files that do not
+     *  say their unit (STL, OBJ, GeoJSON); a file that does keeps its real size. */
     autoScale?: boolean;
+    /** Turn SVG's y-down into y-up (default true) */
+    flipY?: boolean;
 }
 
 /** The raw result of fetching an asset — cached by Runner and handed to build(). */
@@ -211,7 +215,15 @@ export class Importer
             }
         }
 
-        Importer._centerAndScale(result, format, opts, con);
+        // Real size first: the file's unit into the model's, and SVG's y-down into y-up.
+        // Only a file that does not say its unit falls back to the auto-scale
+        const units = GeometryValue.sourceUnits(payload.bytes, format);
+        const modelUnits: string = ctx?.modeler?.units?.() ?? 'mm';
+        if(format === 'svg' && opts.flipY !== false) (result as any).mirrorY?.(0);
+        const toModel = (units.stated && units.mmPerUnit) ? units.mmPerUnit / (MM_PER[modelUnits] ?? 1) : 1;
+        if(toModel !== 1) (result as any).scale?.(toModel, [0, 0, 0]);
+
+        Importer._centerAndScale(result, format, { ...opts, autoScale: opts.autoScale ?? !units.stated }, con);
 
         con?.info?.(`$import('${payload.url}'): loaded ${count} ${format.toUpperCase()} shape(s) into a new layer.`);
         return result;

@@ -15,6 +15,8 @@ import './param-item-options';
 import './param-item-list';
 import './param-item-object-list';
 import './param-item-object';
+import './param-item-geometry';
+import { ParamItemGeometry } from './param-item-geometry';
 import './param-define-menu';
 
 import {
@@ -42,6 +44,17 @@ import {
 import { PARAM_TAB_NAME_MAX_LENGTH } from '@archiyou/editor/src/settings';
 
 import type { ScriptParam, ScriptParamData, ParamValueChangeDetail, ParamSpec } from '@archiyou/editor/src/state/workspace';
+
+/** Whether a drag carries files: those are for a geometry param, never a param or tab move */
+const isFileDrag = (e: DragEvent): boolean => ParamItemGeometry.isFileDrag(e);
+
+/** Refuse a file drop where no control takes it (dropEffect none), instead of leaving it to
+ *  the browser, which would open the file in place of the editor */
+const refuseFileDrop = (e: DragEvent): void =>
+{
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+};
 
 @customElement('param-menu')
 export class ParamMenu extends SignalWatcher(LitElement)
@@ -312,6 +325,7 @@ export class ParamMenu extends SignalWatcher(LitElement)
                         : html`<param-item-list        .param=${p}></param-item-list>`;
       case 'object':  return html`<param-item-object  .param=${p} .value=${paramValue(p)}></param-item-object>`;
       case 'number-ranges': return html`<param-item-number-ranges .param=${p} context="editor"></param-item-number-ranges>`;
+      case 'geometry': return html`<param-item-geometry .param=${p} .value=${paramValue(p)}></param-item-geometry>`;
       default:        return nothing;
     }
   }
@@ -396,6 +410,7 @@ export class ParamMenu extends SignalWatcher(LitElement)
 
   private _onTabDragOver(e: DragEvent)
   {
+    if (isFileDrag(e)) { refuseFileDrop(e); return; }
     e.preventDefault();
     e.dataTransfer!.dropEffect = 'move';
     const target = (e.target as HTMLElement).closest('.tab[data-group]') as HTMLElement | null;
@@ -453,6 +468,9 @@ export class ParamMenu extends SignalWatcher(LitElement)
 
   private _onParamDragOver(e: DragEvent)
   {
+    // A file dragged over the list is no param being moved (a geometry param takes files):
+    // no drop marker, and refused here, so the browser does not open the file in its place
+    if (isFileDrag(e)) { refuseFileDrop(e); return; }
     e.preventDefault();
     e.dataTransfer!.dropEffect = 'move';
     const target = (e.target as HTMLElement).closest('param-item[data-name]') as HTMLElement | null;
@@ -462,6 +480,7 @@ export class ParamMenu extends SignalWatcher(LitElement)
   private _onParamDrop(e: DragEvent)
   {
     e.preventDefault();
+    if (isFileDrag(e)) return;
     const sourceName = e.dataTransfer!.getData('text/plain');
     if (sourceName.startsWith('__tab__:')) return;
 

@@ -24,6 +24,9 @@ import { ScriptParamSchema } from './schemas'
  * When creating a param of a given type, start from the matching entry here
  * and override the fields you need (e.g. minimum, maximum, enum, …).
  */
+/** Default largest file of a 'geometry' param (decoded), and so its longest value */
+export const GEOMETRY_MAX_BYTES = 1_000_000
+
 export const PARAM_TYPE_SCHEMAS: Record<ScriptParamType, Record<string, unknown>> =
 {
     number:
@@ -86,6 +89,27 @@ export const PARAM_TYPE_SCHEMAS: Record<ScriptParamType, Record<string, unknown>
         multipleOf: 1,
         default:    [0, 100], // a split has 3 numbers, so it replaces this with its own
     },
+
+    /** A file as the value: base64 or base64url of its bytes, optionally gzipped, optionally
+     *  with a data: prefix. '' is no file. The script reads $NAME as the file's geometry; how
+     *  the file is read (formats, dims, fit, ...) are keywords of this schema, see
+     *  importer/GeometryValue.ts. maxLength follows from maxBytes, see geometrySchema() */
+    geometry:
+    {
+        type:      'string',
+        default:   '',
+        maxLength: geometryMaxLength(GEOMETRY_MAX_BYTES),
+    },
+}
+
+/** The settings of a 'geometry' param that live in its schema */
+export const GEOMETRY_SCHEMA_KEYS = ['formats', 'dims', 'maxBytes', 'maxVertices', 'maxFeatures', 'fit', 'flipY', 'center', 'faces'] as const
+
+/** Longest value of a geometry param: the base64 of a file of `maxBytes`, plus room for a
+ *  data: prefix. A gzipped value is shorter; it is checked again after unpacking */
+export function geometryMaxLength(maxBytes: number): number
+{
+    return Math.ceil(maxBytes / 3) * 4 + 256
 }
 
 /** The settings of a 'number-ranges' param, read from its schema */
@@ -354,6 +378,11 @@ export class ScriptParam
             case 'list':
                 opts.listItemType = s.items?.type ?? 'string';
                 break;
+            case 'geometry':
+                GEOMETRY_SCHEMA_KEYS
+                    .filter(key => s[key] !== undefined)
+                    .forEach(key => { opts[key] = s[key]; });
+                break;
             case 'number-ranges':
                 opts.mode       = s.mode ?? 'range';
                 opts.minimum    = s.minimum;
@@ -585,6 +614,10 @@ export class ScriptParam
  *  the delivery a client adjusts the design from (projects). */
 const RESERVED_QUERY_KEYS = ['lang', 'delivery']
 
+/** Longest geometry value written into a link's query (a few KB of gzip + base64: a plot with
+ *  its neighbours, a simple logo) */
+export const QUERY_GEOMETRY_MAX = 4000
+
 /**
  * Param values from a query string, coerced by each param's declared type and checked
  * against its schema. Keys that name no param, and values the param rejects, are left
@@ -640,6 +673,9 @@ export function encodeParamValues(search: string, params: Array<ScriptParam>, va
     {
         const value = values[param.name]
         if (value === undefined || sameParamValue(value, openingValue(param))) return
+        // A geometry value is a whole file. The server reads the query of a configurator link
+        // (social card) and refuses a request line over 16 KB, so a large file stays out of it
+        if ((param.type as string) === 'geometry' && String(value).length > QUERY_GEOMETRY_MAX) return
         next.set(param.name, serializeQueryValue(value, param))
     })
 

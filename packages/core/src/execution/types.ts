@@ -149,6 +149,8 @@ export const ScriptParamType =
     object  : 'object',
     /** A slider with two handles: [from, to] or the three parts [a, b, c] between them */
     numberRanges : 'number-ranges',
+    /** A file as the value (base64): SVG, DXF, GeoJSON, STL, ... The script gets its geometry */
+    geometry : 'geometry',
 } as const
 export type ScriptParamType = typeof ScriptParamType[keyof typeof ScriptParamType]
 
@@ -191,6 +193,24 @@ export interface ScriptParamDefineOptions
     minSpan?: number
     /** 'number-ranges': a label per handle (range) or per part (split) */
     labels?: Array<string>
+    /** 'geometry': allowed file formats, e.g. ['svg', 'dxf'] (default: all) */
+    formats?: Array<string>
+    /** 'geometry': 2 takes drawings only (no solids), 3 warns on a flat model */
+    dims?: 2 | 3
+    /** 'geometry': largest file in bytes (default 1 MB) */
+    maxBytes?: number
+    /** 'geometry': most points after reading the file (default 200 000) */
+    maxVertices?: number
+    /** 'geometry': most shapes after reading the file (default 5000) */
+    maxFeatures?: number
+    /** 'geometry': scale into this box [w, h] or [w, h, d] in model units, keeping proportions */
+    fit?: Array<number>
+    /** 'geometry': turn an SVG's y-down into y-up (default true) */
+    flipY?: boolean
+    /** 'geometry': move the middle of the geometry to the origin (default true) */
+    center?: boolean
+    /** 'geometry': closed curves become faces, with the curves inside them as holes (default false) */
+    faces?: boolean
     // JSON-Schema keywords (pass-through)
     minimum?: number
     maximum?: number

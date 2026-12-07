@@ -6,8 +6,8 @@
  *  are muted at the stream itself, or with --verbose sent to stderr.
  */
 
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 //// OUTPUT ////
@@ -145,7 +145,16 @@ export function parseArgs(argv: Array<string>): Args
     return { positional: parsed.positional, values: parsed.values, bools: parsed.bools };
 }
 
-/** -p NAME=value pairs, values parsed as JSON when they are JSON (numbers, booleans, lists) */
+/** Files a geometry param takes, by extension, with their mime type */
+const GEOMETRY_FILES: Record<string, string> = {
+    '.svg': 'image/svg+xml', '.dxf': 'image/vnd.dxf', '.geojson': 'application/geo+json',
+    '.stl': 'model/stl', '.obj': 'model/obj', '.gltf': 'model/gltf+json', '.glb': 'model/gltf-binary',
+    '.3mf': 'model/3mf', '.amf': 'application/x-amf',
+};
+
+/** -p NAME=value pairs, values parsed as JSON when they are JSON (numbers, booleans, lists).
+ *  A path to a geometry file (-p LOGO=./logo.svg) gives the file itself, as a geometry param
+ *  takes it: base64 with a data: prefix */
 export function paramValues(pairs: Array<string> = []): Record<string, any>
 {
     return Object.fromEntries(pairs.map(pair =>
@@ -153,7 +162,17 @@ export function paramValues(pairs: Array<string> = []): Record<string, any>
         const at = pair.indexOf('=');
         if (at < 1) { throw new Error(`-p takes NAME=value, got "${pair}"`); }
         const raw = pair.slice(at + 1);
-        const value = (() => { try { return JSON.parse(raw); } catch { return raw; } })();
+        const file = geometryFile(raw);
+        const value = file ?? (() => { try { return JSON.parse(raw); } catch { return raw; } })();
         return [pair.slice(0, at), value];
     }));
+}
+
+/** The value of a geometry param for a file path, or undefined when `raw` is not a geometry file */
+export function geometryFile(raw: string): string | undefined
+{
+    const mime = GEOMETRY_FILES[extname(raw).toLowerCase()];
+    const path = userPath(raw);
+    if (!mime || !existsSync(path) || !statSync(path).isFile()) { return undefined; }
+    return `data:${mime};base64,${readFileSync(path).toString('base64')}`;
 }

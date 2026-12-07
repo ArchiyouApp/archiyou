@@ -64,6 +64,32 @@ export class ParamManagerOperator
         this.operation = op;
     }
 
+    //// GEOMETRY ////
+
+    /** A 'geometry' param: what was read from its file. Format, size, the file's unit and the
+     *  scale to model units, the file point at the model's origin, warnings and errors.
+     *  Undefined for other params.
+     *  @example
+     *  $PARAMS.define('LOGO', 'geometry', { formats: ['svg'], fit: [200, 100] });
+     *  print($PARAMS.LOGO.info.scale); // model units per SVG unit
+     */
+    get info()
+    {
+        return this.manager.geometry(this.name)?.info;
+    }
+
+    /** A 'geometry' param: a point in model coordinates → the file's own coordinates */
+    toSource(point:Array<number>):[number, number, number]|undefined
+    {
+        return this.manager.geometry(this.name)?.toSource(point);
+    }
+
+    /** A 'geometry' param: a point in the file's own coordinates → model coordinates */
+    toModel(point:Array<number>):[number, number, number]|undefined
+    {
+        return this.manager.geometry(this.name)?.toModel(point);
+    }
+
     //// OPERATORS ON PARAM ////
 
     /** Set the value of this param. The app keeps it as the param's value, and by default
