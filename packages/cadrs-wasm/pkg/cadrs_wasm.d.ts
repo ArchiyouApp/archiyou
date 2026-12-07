@@ -193,6 +193,12 @@ export class KShape {
      */
     pointsAlong(n: number): Float64Array;
     /**
+     * `n + 1` points along an edge at even steps of its curve's parameter. Much cheaper than
+     * `pointsAlong()`, which measures the length up to every point: these are as even along
+     * the edge as its parametrization (nearly so for a spline through points).
+     */
+    pointsAtParams(n: number): Float64Array;
+    /**
      * Points along an edge or wire within `deflection` of it (flat xyz).
      */
     polyline(deflection: number): Float64Array;
@@ -555,6 +561,7 @@ export interface InitOutput {
     readonly kshape_pointAt: (a: number, b: number) => [number, number, number, number];
     readonly kshape_pointAtUv: (a: number, b: number, c: number) => [number, number, number, number];
     readonly kshape_pointsAlong: (a: number, b: number) => [number, number, number, number];
+    readonly kshape_pointsAtParams: (a: number, b: number) => [number, number, number, number];
     readonly kshape_polyline: (a: number, b: number) => [number, number];
     readonly kshape_reversed: (a: number) => [number, number, number];
     readonly kshape_revolved: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

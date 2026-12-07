@@ -569,16 +569,36 @@ function brepDrawableLayer(collection: any, all: boolean): SVGLayer
             .replace(STYLE_ATTR_RE, '')
             .replace(/\sclass="[^"]*"/, ` class="${escapeXML(classes)}"`))
 
-        // already mirrored, so this box is in SVG space as it stands
-        const bb = flipped?.bbox?.()
+        // already mirrored, so this box is in SVG space as it stands. A path of points is its own
+        // box; the kernel's box of a curve costs milliseconds for a spline through many points
+        const pathBox = pathPointsBox(elem)
+        const bb = pathBox ? null : flipped?.bbox?.()
         const min = bb?.min?.(); const max = bb?.max?.()
-        if (typeof min?.x === 'number' && typeof max?.x === 'number')
+        if (pathBox)
+        {
+            box = unionBox(box, pathBox)
+        }
+        else if (typeof min?.x === 'number' && typeof max?.x === 'number')
         {
             box = unionBox(box, { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y })
         }
     })
 
     return { elements: cutLast(elements), box }
+}
+
+/** The box of a `<path>` drawn as points only (M and L commands, as brep Edge.toSVG() writes
+ *  it), null for anything else */
+function pathPointsBox(elem: string): Box2D | null
+{
+    const d = elem.match(/^<path d="([^"]*)"/)?.[1]
+    if (!d || !/^[ML\d\s.eE+-]+$/.test(d)) return null
+    const numbers = (d.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []).map(Number)
+    if (numbers.length < 2 || numbers.length % 2 !== 0) return null
+    return numbers.reduce((b, n, i) => (i % 2 === 0)
+        ? { ...b, minX: Math.min(b.minX, n), maxX: Math.max(b.maxX, n) }
+        : { ...b, minY: Math.min(b.minY, n), maxY: Math.max(b.maxY, n) },
+        { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity })
 }
 
 /** True for a brep Shape/ShapeCollection — it is the kernel that mirrors before drawing. */

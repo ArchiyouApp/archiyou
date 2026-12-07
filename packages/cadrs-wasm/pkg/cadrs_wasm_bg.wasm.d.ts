@@ -57,6 +57,7 @@ export const kshape_planeSection: (a: number, b: number, c: number, d: number, e
 export const kshape_pointAt: (a: number, b: number) => [number, number, number, number];
 export const kshape_pointAtUv: (a: number, b: number, c: number) => [number, number, number, number];
 export const kshape_pointsAlong: (a: number, b: number) => [number, number, number, number];
+export const kshape_pointsAtParams: (a: number, b: number) => [number, number, number, number];
 export const kshape_polyline: (a: number, b: number) => [number, number];
 export const kshape_reversed: (a: number) => [number, number, number];
 export const kshape_revolved: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];

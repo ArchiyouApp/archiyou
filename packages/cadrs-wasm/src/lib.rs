@@ -981,6 +981,27 @@ impl KShape
         Ok(out)
     }
 
+    /// `n + 1` points along an edge at even steps of its curve's parameter. Much cheaper than
+    /// `pointsAlong()`, which measures the length up to every point: these are as even along
+    /// the edge as its parametrization (nearly so for a spline through points).
+    #[wasm_bindgen(js_name = pointsAtParams)]
+    pub fn points_at_params(&self, n: usize) -> R<Vec<f64>>
+    {
+        let n = n.max(1);
+        let geoms = self.s.edge_geoms();
+        let g = match geoms.as_slice()
+        {
+            [g] => g,
+            _ => return Err(JsError::new("pointsAtParams: one edge only")),
+        };
+        Ok((0..=n)
+            .flat_map(|i| {
+                let p = g.point(g.t0 + (g.t1 - g.t0) * i as f64 / n as f64);
+                [p.x, p.y, p.z]
+            })
+            .collect())
+    }
+
     /// Where this edge and another meet: points (flat xyz).
     #[wasm_bindgen(js_name = edgeIntersections)]
     pub fn edge_intersections(&self, other: &KShape, tol: f64) -> R<Vec<f64>>

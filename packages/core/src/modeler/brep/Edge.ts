@@ -1161,7 +1161,7 @@ export class Edge extends Shape
 
     /** Points along this Edge so that the straight segments between them stay within the
      *  given distance (deflection) of the curve */
-    _polylinePoints(deflection:number):Array<[number,number,number]>
+    _polylinePoints(deflection:number, spacing:'length'|'parameter'='length'):Array<[number,number,number]>
     {
         const MAX_SEGMENTS = 4096;
         const START_SEGMENTS = 16;
@@ -1172,11 +1172,14 @@ export class Edge extends Shape
             return triples(this._kShape.polyline(deflection));
         }
 
-        // Other curves: points evenly along the length, twice as many until the points halfway
-        // between are within the deflection of the segments
+        // Other curves: points evenly along the length (or the curve's parameter), twice as many
+        // until the points halfway between are within the deflection of the segments. Evenly by
+        // parameter costs a curve evaluation a point; by length a length measure a point, which on
+        // a spline through many points takes seconds
+        const pointsAt = (n:number) => (spacing === 'parameter') ? this._kShape.pointsAtParams(n) : this._kShape.pointsAlong(n);
         const refine = (segments:number):Array<[number,number,number]> =>
         {
-            const fine = triples(this._kShape.pointsAlong(segments * 2));
+            const fine = triples(pointsAt(segments * 2));
             const deviation = fine.reduce( (max, p, i) =>
             {
                 if (i % 2 === 0){ return max; }
@@ -1194,13 +1197,13 @@ export class Edge extends Shape
 
     /** Get distributed points on Edge: the segments between them stay within a deflection of the curve.
      *  NOTE: the deflection is the given number of degrees in radians, taken as a distance in model units
-     *  Used in toSVG()
+     *  Used in toSVG(): to draw the curve, so the points need not be evenly apart by length
     */
     _segmentizeToPoints(angularDeflection:number=10, force2D:boolean=true):Array<Point>
     {
         const deflection = toRad(angularDeflection);
 
-        return this._polylinePoints(deflection)
+        return this._polylinePoints(deflection, 'parameter')
                     .map( p => new Point(p[0], p[1], (force2D) ? 0 : p[2]));
     }
 
