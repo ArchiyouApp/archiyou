@@ -91,3 +91,5 @@ directly get the dialog? Why? If remains even after I say load the saved session
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| d738d73 | Editor: a save conflict on a script not in your account can be ended | 16:11 |
+| (next) | Params of an unknown type are kept, not dropped on save | 17:10 |

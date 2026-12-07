@@ -144,3 +144,42 @@ describe('Execution Script Schemas', () =>
         expect(script).toBeNull()
     })
 })
+describe('Script: params of a type this version does not know', () =>
+{
+    // A newer editor or core can make a param type an older server does not know ('geometry',
+    // say). Saving through the older one must not lose it
+    const data = {
+        name: 'site',
+        code: 'box(10)',
+        params: {
+            WIDTH: { name: 'WIDTH', type: 'number', schema: { type: 'number', minimum: 0, maximum: 100, default: 10 } },
+            SITE:  { name: 'SITE', type: 'from-the-future', label: 'Site', schema: { type: 'string', default: '', formats: ['geojson'] }, _value: 'H4sIAAAA' },
+            DEPTH: { name: 'DEPTH', type: 'number', schema: { type: 'number', minimum: 0, maximum: 100, default: 20 } },
+        },
+    }
+
+    it('keeps it as it came, in its place, through fromData() and toData()', () =>
+    {
+        const script = Script.fromData(data as any)
+        expect(script).not.toBeNull()
+        const out = script!.toData()
+        expect(Object.keys(out.params)).toEqual(['WIDTH', 'SITE', 'DEPTH'])
+        expect(out.params.SITE).toEqual(data.params.SITE)
+        expect(Script.fromData(out as any)!.toData().params.SITE).toEqual(data.params.SITE) // and again
+    })
+
+    it('leaves it out of what the script itself works with', () =>
+    {
+        const script = Script.fromData(data as any)!
+        expect(Object.keys(script.params)).toEqual(['WIDTH', 'DEPTH'])
+        expect(script.getDefaultParamValues?.() ?? Object.fromEntries(Object.entries(script.params).map(([k, p]) => [k, p.default]))).not.toHaveProperty('SITE')
+    })
+
+    it('still drops a param of a known type that is broken', () =>
+    {
+        // a name under 3 characters is refused by ScriptParam.fromData()
+        const broken = { ...data, params: { ...data.params, WD: { type: 'number', schema: { type: 'number', default: 1 } } } }
+        const script = Script.fromData(broken as any)
+        expect(script === null || !('WD' in script.toData().params)).toBe(true)
+    })
+})

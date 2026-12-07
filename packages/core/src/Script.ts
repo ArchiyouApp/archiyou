@@ -14,6 +14,7 @@ import { Check, Errors } from 'typebox/value'
 import semver from 'semver'; // for version validation
 
 import type { ScriptData, ScriptParamData, ScriptMeta } from './execution/types';
+import { ScriptParamType } from './execution/types';
 import type { ScriptPublishedData, ScriptSharedData } from './ScriptSchema';
 import { ScriptParam } from './execution/ScriptParam';
 import { ScriptSchema, ScriptPublishedSchema } from './ScriptSchema'
@@ -39,6 +40,9 @@ export class Script
     // NOTE: underscore (not #private) on purpose — fromData() uses Object.create(),
     // which bypasses private-brand installation and would make #fields throw.
     _paramsCache?: Record<string, ScriptParam>;
+    /** Params of a type this version does not know (made by a newer editor or core), kept
+     *  exactly as they came so a save writes them back instead of losing them */
+    _unknownParams: Record<string, ScriptParamData> = {};
 
     constructor()
     {
@@ -108,11 +112,20 @@ export class Script
     get params(): Record<string, ScriptParam> { return (this._paramsCache ??= this._buildParams(this._params)); }
     set params(v: Record<string, ScriptParam>) { this._paramsCache = v; }
 
-    /** Build ScriptParam instances from raw param data, skipping invalid ones. */
+    /** Build ScriptParam instances from raw param data, skipping invalid ones.
+     *  A param of a type this version does not know is no error: it is kept as it came
+     *  (_unknownParams) and toData() writes it back. Dropping it would lose it on the next save,
+     *  silently, whenever an older server or editor handles a script of a newer one. */
     _buildParams(raw: Record<string, ScriptParamData>|undefined): Record<string, ScriptParam>
     {
         if(!raw || typeof raw !== 'object'){ return {}; }
+        this._unknownParams = {};
         return Object.entries(raw).reduce((acc, [key, value]) => {
+            if(!Script.isKnownParamType((value as any)?.type))
+            {
+                this._unknownParams[key] = value;
+                return acc;
+            }
             try {
                 acc[key] = ScriptParam.fromData({ name:key, ...(value as object) } as any); // inject name
             }
@@ -144,7 +157,9 @@ export class Script
 
     validate()
     {
-        const data = this.toData();
+        // Params of an unknown type are kept, not checked: this version has no rules for them
+        const all = this.toData();
+        const data = { ...all, params: Object.fromEntries(Object.entries(all.params ?? {}).filter(([key]) => !this._unknownParams[key])) };
 
         if(!Check(ScriptSchema, data))
         {
@@ -184,6 +199,8 @@ export class Script
         {
             for (const [key, value] of Object.entries(params))
             {
+                // a type this version does not know is kept as it is (see _buildParams)
+                if (!Script.isKnownParamType((value as any)?.type)) continue;
                 try
                 {
                     ScriptParam.fromData({ name: key, ...(value as object) } as ScriptParamData);
@@ -522,16 +539,32 @@ export class Script
             created: this._created ?? null,
             updated: this._updated ?? null,
             code: this.code,
-            params: (typeof this.params === 'object')
-                ? Object.entries(this.params).reduce((acc, [key, value]) => {
-                    acc[key] = { name:key, ...value.toData() }; // inject name into ParamData
-                    return acc;
-                }, {} as Record<string, ScriptParamData>) : {},
+            params: this._paramsToData(),
             presets: this.presets,
             published: this.published,
             shared: this.shared,
             thumbnail: this.thumbnail,
         };
+    }
+
+    /** Whether a param type is one this version knows. A missing type is left to validation */
+    static isKnownParamType(type: unknown): boolean
+    {
+        return typeof type !== 'string' || (Object.values(ScriptParamType) as Array<string>).includes(type);
+    }
+
+    /** The params as data: the built ones, and those of an unknown type as they came, each in
+     *  its place (the editor renders params in key order) */
+    _paramsToData(): Record<string, ScriptParamData>
+    {
+        const built = (typeof this.params === 'object' && this.params) ? this.params : {};
+        const keys = [...new Set([...Object.keys(this._params ?? {}), ...Object.keys(built)])];
+        return keys.reduce((acc, key) =>
+        {
+            if (built[key]) acc[key] = { name: key, ...built[key].toData() }; // inject name into ParamData
+            else if (this._unknownParams[key]) acc[key] = this._unknownParams[key];
+            return acc;
+        }, {} as Record<string, ScriptParamData>);
     }
 
     /** Export to module string - in this format the Script is saved in the library */
