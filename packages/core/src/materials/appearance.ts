@@ -26,14 +26,19 @@ const TEXTURE_SIZE: Record<MaterialGroup, [number, number]> = {
     stone: [1000, 1000], plastic: [1000, 1000], membrane: [1000, 1000], other: [1000, 1000],
 };
 
-/** The textures a material has by its name: a file that is not there is a colour only (see
- *  MaterialManager.loadTextureDataURI) */
+/** Materials that show the texture of another, in their own colour: ESB as OSB (the roof's
+ *  sheathing should look like OSB; the two boards look almost the same) */
+const TEXTURE_OF: Record<string, string> = { esb: 'osb' };
+
+/** The textures a material has by its name (or the one it shows, TEXTURE_OF): a file that is not
+ *  there is a colour only (see MaterialManager.loadTextureDataURI) */
 function texturesOf(id: string, group: MaterialGroup): NonNullable<MaterialViz['textures']>
 {
     const [w, h] = TEXTURE_SIZE[group] ?? TEXTURE_SIZE.other;
+    const file = TEXTURE_OF[id] ?? id;
     return {
-        sides: { image: `./textures/${id}_sides.jpg`, realWidth: w, realHeight: h, repeat: false },
-        section: { image: `./textures/${id}_section.jpg`, realWidth: 500, realHeight: 500, repeat: false },
+        sides: { image: `./textures/${file}_sides.jpg`, realWidth: w, realHeight: h, repeat: false },
+        section: { image: `./textures/${file}_section.jpg`, realWidth: 500, realHeight: 500, repeat: false },
     };
 }
 
@@ -89,7 +94,7 @@ export const APPEARANCE: Record<string, MaterialViz> = {
     epdm: look('#2b2b2b', 0.8),
     // membranes and tape
     vapor_control_membrane: look('#d9d9d9', 0.6, { alpha: 0.6 }),
-    breather_membrane: look('#e6e6e6', 0.6, { alpha: 0.6 }),
+    breather_membrane: look('#8c8c8c', 0.7),   // plain grey, not see-through: the board under it showed through
     airtight_tape: look('#2f6db3', 0.5),
     // windows and doors
     wooden_window: look('#e8e2d6', 0.6),
