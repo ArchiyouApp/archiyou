@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-03 → (open) |
+| Dates | 2026-12-03 → 2026-12-07 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent: proposal in the conversation, built after approval |
 | Human | Mark van der Net: wrote the prompts, reviewed the proposal and code, asked for every script of the author (not only shared ones) |
@@ -11,7 +11,12 @@
 
 ## Prompts (verbatim, local time)
 
-(filled when the unit closes)
+```
+2026-12-03 13:35 +0100  i want to have a easier way to test locally, but with a local pglite copy that gets the latest scripts for a user (by default archiyou) - can you propose a way of work?
+2026-12-03 13:50 +0100  no i need all scripts of archiyou user - not only the shared ones. to be clear. then build it.
+2026-12-03 14:18 +0100  ok can you set up the test scripts (timberwall, ur_house_sketch) for testing the new make module (locally?)
+2026-12-03 14:25 +0100  i get an error of the database migration for the local database when i do pnpm dev:local
+```
 
 ## Plan (agent output, reviewed by the human before implementation)
 
@@ -62,3 +67,4 @@ list scripts); the CLI on a pulled script.
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| bfc69ec | Local copy of an author's scripts: local:pull, local:save, dev:local | 13:50, 14:18, 14:25 (2026-12-03) |
