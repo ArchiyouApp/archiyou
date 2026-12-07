@@ -6,16 +6,14 @@
 //
 // The reference: the timberwall component as its esb preset published it (a wall of about 8 m2).
 
-DATASET = 'archiyou/builders';
-
 round = (v, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
 
 wall = $component('timberwall').preset('esb').parts();
 area = wall.info().measures.area;
 
-// every builder who published, and the make database's own prices as the first row
-builders = [...new Set(calc.records(DATASET).toData().map(row => row.owner))];
-pricings = [['norm', make.pricing()], ...builders.map(owner => [owner, make.pricing().with(DATASET, { owner })])];
+// every builder who published (a row each), and the make database's own prices as the first row
+builders = $records('archiyou/builders').toData();
+pricings = [['norm', make.pricing()], ...builders.map(builder => [builder.owner, make.pricing(builder)])];
 
 rows = pricings.map(([builder, pricing]) =>
 {

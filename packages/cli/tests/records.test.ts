@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-// calc.records() and --publish against a stand-in for the Archiyou server: what it is asked
+// $records() and --publish against a stand-in for the Archiyou server: what it is asked
 // (path, token, body) and what the CLI makes of its answers
 
 const CLI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +42,7 @@ const STORED = {
     id: 'version-1', author: 'Maker', name: 'Totals', version: '1.0.0',
     code: `
         $PARAMS.define('FACTOR', 'number', { default: 1, minimum: 0, maximum: 10 });
-        rows = calc.records('maker/times', { table: 'times' }).toData();
+        rows = $records('maker/times').toData().flatMap(r => r.tables.times.map(t => ({ owner: r.owner, ...t })));
         calc.table('totals', rows.map(r => ({ builder: r.owner, hours: r.hours * $FACTOR })));
         box(10, 10, 10);
     `,
@@ -87,13 +87,13 @@ beforeAll(async () =>
 
 afterAll(() => { server.close(); });
 
-describe('calc.records() in a run', () =>
+describe('$records() in a run', () =>
 {
     it('says where the dataset would come from when no server is given', async () =>
     {
         const r = await cli(['run', 'totals.js', '--views', 'none']);
         expect(r.status).toBe(1);
-        expect(r.stdout).toContain(`calc.records('maker/times'): give the server it is on with --api <url>`);
+        expect(r.stdout).toContain(`$records('maker/times'): give the server it is on with --api <url>`);
     });
 
     it('reads the dataset from the server, as the token\'s user when there is one', async () =>
@@ -106,10 +106,10 @@ describe('calc.records() in a run', () =>
 
     it('says so when the server does not give the dataset', async () =>
     {
-        writeFileSync(join(tmp, 'other.js'), `calc.records('maker/nothing'); box(10, 10, 10);`);
+        writeFileSync(join(tmp, 'other.js'), `$records('maker/nothing'); box(10, 10, 10);`);
         const r = await cli(['run', 'other.js', '--views', 'none'], { ARCHIYOU_API: api });
         expect(r.status).toBe(1);
-        expect(r.stdout).toContain(`calc.records('maker/nothing'): the server ${api} did not give it`);
+        expect(r.stdout).toContain(`$records('maker/nothing'): the server ${api} did not give it`);
     }, 60_000);
 });
 

@@ -435,22 +435,34 @@ export class Document
         return this;
     }
 
-    /** Add a table to the active page: a Calc table by name (like the 'parts' table of
-     *  make.partList()), or rows of your own.
+    /** Add a table to the active page: a Calc table by name (like the list of make.parts(...).list()),
+     *  or rows of your own.
      *  @param nameOrData  The name of a Calc table, or rows like [{ part: 'leg', qty: 4 }].
-     *  @param options  How it looks:
-     *   - fontsize: in points, or with units like '3mm' (default 6)
-     *   - fontcolor: (default black)
-     *   - units: the unit of columns with lengths, like { length: 'mm' }, so they follow the
-     *     document's metric or imperial system
+     *  @param options  How it looks (TableContainerOptions):
+     *   - style: 'clean' (default: lines between the rows, a quiet header in capitals, numbers to
+     *     the right), 'grid' (every cell boxed, a grey header) or 'plain' (no lines)
+     *   - title (above) and caption (below): text, or { text, size, color, bold, align }
+     *   - columns: which and in what order (['part', 'qty']), or per column { label, width
+     *     ('20mm' or 0.2 of the table), align, color, bold, unit, badge, under }
+     *   - header: false, or { fill, color, uppercase, size, bold }; footer: false hides the totals
+     *   - font: { size (pt), color }; rowHeight (x the text); padding (mm); zebra ('#f5f5f7')
+     *   - borders: true, false, 'horizontal', 'vertical', or { horizontal, vertical, outer, color,
+     *     horizontalColor, verticalColor, width, outerWidth } (mm)
      *
-     *  A table the document's pipeline makes is found when the document is made: by what the
-     *  pipeline returns (`return { order: products.orderTable() }`), else by its name in Calc.
+     *  A Calc table's own style (Table.style(): its columns, title and caption) is read first,
+     *  the options go over it. A table the document's pipeline makes is found when the document
+     *  is made: by what the pipeline returns (`return { order: products.orderTable() }`), else by
+     *  its name in Calc.
+     *
+     *  A part list: `stool = make.parts(); stool.list()` makes the table 'stool list', with its
+     *  letters as badges and what each part is under its name: `.table('stool list')`.
      *
      *  @example
-     *  box(44, 44, 700).name('leg')
-     *  make.partList()
-     *  docs.create('parts').page('list').table('parts')
+     *  rows = [{ part: 'seat', qty: 1, length: 400 }, { part: 'leg', qty: 4, length: 700 }]
+     *  docs.create('parts').page('list')
+     *      .table(rows, { title: 'Parts', caption: '5 pieces', columns: { length: { unit: 'mm' } } })
+     *      .table(rows, { style: 'grid', borders: { verticalColor: '#999999' }, zebra: '#f5f5f7' })
+     *      .position(0, 0.5)
     */
     table(nameOrData:ContainerTableInput, options?:TableOptions):this
     {
@@ -467,21 +479,10 @@ export class Document
         }
         if(typeof nameOrData === 'string' && !this._docs._archiyou.calc.tables().includes(nameOrData as string)){ { throw new Error(`Document::table: Cannot get table data from Calc module. No such table: '${nameOrData}'. Available tables: ${this._docs._archiyou.calc.tables().join(',')}`); } }
 
-        // either get data from Calc or use raw data input
-        // in form: [{ col1: v1, col2: v2 }, ...]
-        let dataRows:DataRows;
-        let footer = options?.footer; // raw-data callers may pass footer explicitly
-        if(typeof nameOrData === 'string')
-        {
-            const calcTable = this._docs._archiyou.calc.db.table(nameOrData as string);
-            dataRows = calcTable.toDataRows();
-            footer = calcTable.computeFooterRows(); // pull declared footers from the Calc table
-        }
-        else {
-            dataRows = nameOrData as DataRows;
-        }
-
-        const newTable = new Table(dataRows, { ...options, footer }).on(this._getOrMakeActivePage());
+        // either a Calc table (its rows, totals and own style) or rows of your own: [{ col1: v1, col2: v2 }, ...]
+        const newTable = (typeof nameOrData === 'string')
+            ? new Table(null, { ...options }).fromCalcTable(this._docs._archiyou.calc.db.table(nameOrData as string)).on(this._getOrMakeActivePage())
+            : new Table(nameOrData as DataRows, { ...options }).on(this._getOrMakeActivePage());
 
         this._activeContainer = newTable;
 

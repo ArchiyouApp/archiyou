@@ -39,5 +39,8 @@ export const LabelOptionsSchema = Type.Optional(
         angle:      Type.Optional(Type.Number()),   // leader angle in degrees, 0 = +x, 90 = up (default)
         circle:     Type.Optional(Type.Boolean()),  // DEPRECATED: `target: 'circle'` / `target: 'none'`
         arrow:      Type.Optional(Type.Boolean()),  // DEPRECATED: `target: 'arrow'`
+        fill:       Type.Optional(Type.String()),   // fill of the label's box, on paper ('#1d1d1f': a filled badge)
+        color:      Type.Optional(Type.String()),   // colour of the text, on paper (default black)
+        stroke:     Type.Optional(Type.Boolean()),  // outline the box, on paper (default true)
     })
 )

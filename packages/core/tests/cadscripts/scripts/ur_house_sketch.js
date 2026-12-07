@@ -647,8 +647,9 @@ calc.table(
 //    window is installed and sealed, an aircon installed and commissioned.
 //  - The facade is left out for now.
 //
-// Prices are the make database's, with make.settings(); a builder's own over them:
-//   house.by('group').offer(make.pricing().with('archiyou/builders', { owner: 'vera' }))
+// Prices are the make database's, with make.settings(); a builder's own over them, with the
+// path of their record (archiyou/builders/<builder>) given to $records(...):
+//   house.by('group').offer(make.pricing(vera))
 
 $pipeline('offer', function(scope)
 {

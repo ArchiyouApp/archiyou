@@ -293,7 +293,7 @@ describe('prices of parts', () =>
     it('lays a builder\'s own over the defaults, and says which numbers are theirs', async () =>
     {
         const { result, scope } = await run(WALL + `
-            vera = make.pricing().with({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } }, products: [{ product: 'sls-38x140', price: 3 }] });
+            vera = make.pricing({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } }, products: [{ product: 'sls-38x140', price: 3 }] });
             house = make.parts();
             P = house.prices(vera).toData(); C = house.cost(vera); D = house.cost();
         `)
@@ -319,10 +319,16 @@ describe('prices of parts', () =>
         expect(scope.ROWS.map((r: any) => [r.group, r.description])).toEqual([['frame', 'Frame'], ['sheathing', 'Sheathing'], ['roof', 'Roof'], ['(none)', 'House']])
         expect(close(scope.GROUPS.reduce((a: number, b: number) => a + b, 0))).toBe(close(scope.C.subtotal))
         const foot = Object.fromEntries(scope.FOOT.map((v: any) => [v.description, v['price (EUR)']]))
-        expect(foot['Subtotal']).toBe(close(scope.C.subtotal, 2))
-        expect(foot['Overhead (5 %)']).toBe(close(scope.C.surcharges.overhead, 2))
-        expect(foot['VAT (21 %)']).toBe(close(scope.C.vat, 2))
-        expect(foot['Total incl. VAT']).toBe(close(scope.C.total, 2))
+        expect(close(foot['Subtotal'])).toBe(close(scope.C.subtotal))
+        expect(close(foot['Overhead (5 %)'])).toBe(close(scope.C.surcharges.overhead))
+        expect(close(foot['VAT (21 %)'])).toBe(close(scope.C.vat))
+        expect(close(foot['Total incl. VAT'])).toBe(close(scope.C.total))
+        // worked out by formulas, with the pricing's settings as its values: a scenario follows
+        expect(scope.O.formula('labor')).toBe('=hours * rate')
+        expect(scope.O.vars().rate).toBe(40)
+        expect(close(scope.ROWS.reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor))
+        scope.O.vars({ rate: 80 })
+        expect(close(scope.O.toData().reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor * 2))
     })
 })
 
@@ -486,31 +492,105 @@ describe('a builder\'s record', () =>
 {
     const dataset = { revision: 1, records: [
         { owner: 'vera', key: '', rev: 1, version: '1.0.0', visibility: 'public', created: '2026-12-03T10:00:00Z', values: {},
-            data: { settings: [{ setting: 'rate', value: 52 }, { setting: 'margins.labor', value: 15 }], operations: [{ operation: 'install_wall', phase: 'installation', time: 1800 }] } },
+            data: {
+                // a blank row (the configurator's placeholder), and a setting the make database no longer has
+                settings: [{ setting: 'rate', value: 52 }, { setting: 'margins.labor', value: 15 }, { setting: '', value: '' }, { setting: 'margins.old', value: 3 }],
+                phases: [{ phase: 'assembly', factor: 1.5 }, { phase: 'installation', factor: 1 }, { phase: 'demolition', factor: 2 }],
+                operations: [{ operation: 'install_wall', time: 1800 }, { operation: 'gone_op', time: 5 }, { operation: '', time: '' }],
+            } },
         { owner: 'otto', key: '', rev: 1, version: '1.0.0', visibility: 'public', created: '2026-12-03T11:00:00Z', values: {},
             data: { settings: [{ setting: 'rate', value: 45 }] } },
     ] }
     const records = { 'records:maker/builders': { kind: 'records', id: 'maker/builders', bytes: new TextEncoder().encode(JSON.stringify(dataset)).buffer, version: '1', via: 'public' } }
 
-    it('is laid over the pricing by whose it is, and its numbers say so', async () =>
+    it('is a layer of the pricing, by its path or as a row, and its numbers say whose they are', async () =>
     {
         const r = await new Runner().load()
         const result: any = await r.execute({ script: { code: WALL + `
             house = make.parts();
-            vera = make.pricing().with('maker/builders', { owner: 'vera' });
+            VERA = $records('maker/builders/vera');
+            vera = make.pricing(VERA);
             S = vera.settings(); SOURCE = vera.sourceOf('margins.labor'); C = house.cost(vera);
-            try { make.pricing().with('maker/builders') } catch(e) { WHOSE = e.message }
-            try { make.pricing().with('maker/builders', { owner: 'ann' }) } catch(e) { NONE = e.message }
+            OTTO = make.pricing($records('maker/builders').toData()[1]).settings().rate;
+            OVER = make.pricing(VERA, { settings: { rate: 60 } }).settings().rate;
+            WARN = make.check().map(i => i.message);
+            try { make.pricing($records('maker/builders')) } catch(e) { MANY = e.message }
+            try { make.pricing({ operations: { gone_op: { time: 5 } } }) } catch(e) { STRICT = e.message }
         ` }, content: { 'make-db:latest': item(snapshot()), ...records }, outputs: [] } as any)
         const scope: any = r.getScope('default')
         expect(result.errors ?? []).toEqual([])
         expect([scope.S.rate, scope.S.margins.labor, scope.S.margins.material, scope.SOURCE]).toEqual([52, 15, 10, 'vera'])
-        // install_wall 1800 s instead of 9000
-        const HOURS_VERA = (4 * 90 + 2 * 60 + 1.44 * 120 + 4.8 * 30 + 1800) / 3600 * 1.5
+        // install_wall 1800 s instead of 9000; position and fasten (assembly) half as long again
+        const HOURS_VERA = (4 * 90 + (2 * 60 + 1.44 * 120) * 1.5 + 4.8 * 30 + 1800) / 3600 * 1.5
         expect(close(scope.C.hours)).toBe(close(HOURS_VERA))
         expect(close(scope.C.labor)).toBe(close(HOURS_VERA * 52))
-        expect(scope.WHOSE).toContain('whose? It has records of vera, otto')
-        expect(scope.NONE).toContain('ann published nothing in it')
+        expect([scope.OTTO, scope.OVER]).toEqual([45, 60])
+        // what the make database no longer has is left out, once, and said
+        const said = scope.WARN.filter((m: string) => m.startsWith("vera's record"))
+        expect(said).toHaveLength(3)
+        expect(said.join('\n')).toMatch(/margins\.old[\s\S]*'demolition' is no phase[\s\S]*'gone_op' is no operation/)
+        expect(scope.MANY).toContain('this one has 2 rows')
+        expect(scope.STRICT).toContain("'gone_op' is no operation of make database")
+    })
+})
+
+describe('a part list', () =>
+{
+    it('lists each part once, lettered, with what was added as a product after it and no work', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            stool = box(400, 400, 20).moveZ(500).name('seat');
+            house = make.parts();
+            T = house.list(); ROWS = T.toData(); STYLE = T.style(); NAME = calc.tables().find(n => n.endsWith(' list'));
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.NAME).toBe('house list')
+        expect(scope.ROWS.map((r: any) => [r.label, r.part, r.size, r.qty])).toEqual([
+            ['A', 'Frame', '38 × 140 × 2400', 2],
+            ['B', 'Board', '16 × 600 × 2400', 1],
+            ['C', 'Seat', '20 × 400 × 400', 1],
+            ['', expect.any(String), '', '4.8 m'],
+        ])
+        // the product says what a part is; a shape without one is listed without
+        expect(scope.ROWS[0].product).not.toBe('')
+        expect(scope.ROWS[2].product).toBe('')
+        expect(scope.STYLE.columns.label.badge).toBe(true)
+        expect(scope.STYLE.columns.part.under).toBe('product')
+        expect(scope.STYLE.caption).toBe('3 parts, 4 pieces')
+    })
+
+    it('puts the letters on the parts, once per part or on every piece, and replaces them when asked again', async () =>
+    {
+        const { scope } = await run(WALL + `
+            house = make.parts();
+            letters = () => [...studs.toArray(), board].flatMap(s => s._annotations ?? []).filter(a => a._type === 'label').map(a => a.value).sort();
+            house.list(); ONCE = letters();
+            house.list(); AGAIN = letters();
+            house.list({ each: true }); EACH = letters();
+            house.list({ labels: false, numbers: true }); NONE = letters(); NUMBERED = make.parts().list({ labels: false, numbers: true }).toData().map(r => r.label);
+        `)
+        expect(scope.ONCE).toEqual(['A', 'B'])
+        expect(scope.AGAIN).toEqual(['A', 'B'])
+        expect(scope.EACH).toEqual(['A', 'A', 'B'])
+        expect(scope.NUMBERED).toEqual(['1', '2', ''])
+    })
+
+    it('shows its letters on a drawing of the parts, where the parts are drawn', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            make.parts().list();
+            front = collection(studs, board).elevation('front');
+            bare = collection(studs, board).elevation('front', { labels: false });
+            labels = (d) => d.annotations.filter(a => a._type === 'label');
+            DRAWN = labels(front).map(a => [a.value, Math.round(a.position.x), Math.round(a.position.y)]);
+            BARE = labels(bare).length;
+            ANCHOR = front.toScreen(board.bbox().center());
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.DRAWN.map((d: any) => d[0]).sort()).toEqual(['A', 'B'])
+        const b = scope.DRAWN.find((d: any) => d[0] === 'B')
+        expect([b[1], b[2]]).toEqual([Math.round(scope.ANCHOR.x), Math.round(scope.ANCHOR.y)])
+        expect(scope.BARE).toBe(0)
     })
 })
 

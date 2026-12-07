@@ -1,6 +1,6 @@
 /**
  * routes/records.ts — records: what a signed-in visitor publishes through a configurator's
- * `record` fulfillment, and the datasets runs read with calc.records().
+ * `record` fulfillment, and the datasets runs read with $records().
  *
  *   POST   /records                     { versionId, fulfillment, values, data?, visibility, validUntil?, code? }
  *   GET    /records/mine?keeper=&dataset=   the caller's own current records of a dataset

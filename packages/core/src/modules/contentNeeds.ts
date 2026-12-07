@@ -21,15 +21,12 @@ export function scanContentNeeds(code: string): AyContentNeed[]
     return [...sheets, ...makeDbNeeds(code), ...recordsNeeds(code)];
 }
 
-/** The datasets a script reads: every name written into a calc.records('<keeper>/<dataset>'), and
- *  a builder's record laid over a pricing, make.pricing().with('<keeper>/<dataset>', ...). */
+/** The datasets a script reads: every path written into $records('<keeper>/<dataset>[/<owner>[/<key>]]').
+ *  The whole dataset is fetched; the run narrows it to the owner and key. */
 export function recordsNeeds(code: string): AyContentNeed[]
 {
-    const names = [
-        ...code.matchAll(/\bcalc\.records\(\s*(['"`])([^'"`]+)\1/g),
-        ...code.matchAll(/\.with\(\s*(['"`])([^'"`\s]+\/[^'"`\s]+)\1/g),
-    ].map((m) => datasetId(m[2]!));
-    return [...new Set(names)].filter((id): id is string => id !== null)
+    const ids = [...code.matchAll(/\$records\(\s*(['"`])([^'"`]+)\1/g)].map((m) => recordsPath(m[2]!)?.id ?? null);
+    return [...new Set(ids)].filter((id): id is string => id !== null)
         .map((id) => ({ kind: 'records', id, reason: 'records' }));
 }
 
@@ -40,6 +37,17 @@ export function datasetId(name: string): string | null
 {
     const [keeper, dataset, ...rest] = String(name ?? '').split('/').map((part) => part.trim().toLowerCase().replace(/\s+/g, '_'));
     return (keeper && dataset && rest.length === 0) ? `${keeper}/${dataset}` : null;
+}
+
+/** A path of records: '<keeper>/<dataset>' (all of them), '/<owner>' (one owner's) and
+ *  '/<owner>/<key>' (that owner's record for a key). Owner and key lowercase; null when the
+ *  path is none of these. */
+export function recordsPath(path: string): { id: string, owner: string | null, key: string | null } | null
+{
+    const parts = String(path ?? '').split('/').map((part) => part.trim());
+    if (parts.length < 2 || parts.length > 4 || parts.some((part) => !part)) { return null; }
+    const id = datasetId(parts.slice(0, 2).join('/'));
+    return id ? { id, owner: parts[2]?.toLowerCase() ?? null, key: parts[3]?.toLowerCase() ?? null } : null;
 }
 
 /** The make database a script reckons with: each version make.db('…') pins, and the latest

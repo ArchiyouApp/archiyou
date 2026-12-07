@@ -1,15 +1,21 @@
 /**
  *  make/pricing/Pricing.ts — what parts cost: the catalog's prices and norm times, the run's
- *  settings, and what is laid over them (a builder's own rate, times and prices).
+ *  settings, and what is laid over them (a builder's own rate, speed, times and prices).
  *
- *      pricing = make.pricing()                         // the make database + make.settings()
- *          .with({ label: 'vera', settings: { rate: 52 }, operations: { install_wall: { time: 1800 } } })
- *          .with({ products: { 'sls-38x235': { price: 4.10 } } })
+ *      make.pricing()                                   // the make database + make.settings()
+ *      make.pricing($records('archiyou/builders/vera')) // with Vera's published prices over it
+ *      make.pricing({ label: 'what if', settings: { rate: 52 }, phases: { assembly: 1.2 } })
  *      house.prices(pricing)                            // every number says where it came from
  *
- *  An override is a part of the make database: its settings, and rows of its operations and
- *  products by id with the columns it changes, as the database names them ('time (seconds)',
- *  'price', 'price per m2'). `time` is short for 'time (seconds)'. What is laid over last wins.
+ *  A layer is a part of the make database: its settings, a time factor per phase, and rows of
+ *  its operations and products by id with the columns it changes, as the database names them
+ *  ('time (seconds)', 'price', 'price per m2'). `time` is short for 'time (seconds)'. Layers are
+ *  laid over each other in order: the last one wins.
+ *
+ *  A layer is a plain object, or a record (a row of $records(), or the Table of one): its tables
+ *  settings, phases, operations and products, published with a configurator. A record is what
+ *  someone published once: what the make database no longer has in it is skipped with a
+ *  warning. In a plain object it is a mistake, and throws.
  *
  *  The reckoning, as the offer template did it:
  *   - material: the product's price for the quantity (by area, length, piece or volume) with its waste
@@ -32,40 +38,65 @@ export interface PricingOverride
     /** Who or what it is: shown as the source of what it changes ('vera') */
     label?: string;
     settings?: SettingsInput;
+    /** Time against the norm per phase, as a factor: `{ assembly: 1.2 }` takes a fifth longer
+     *  (or rows `[{ phase: 'assembly', factor: 1.2 }]`). Times of single operations go over it. */
+    phases?: Record<string, number> | Array<Record<string, unknown>>;
     /** By operation id (or rows with `operation` or `name`): `{ time: 1800 }` (seconds) */
     operations?: OverrideRows;
     /** By product id (or rows with `product` or `product_id`): `{ price: 4.10 }`, `{ 'price per m2': 8 }` */
     products?: OverrideRows;
 }
 
+/** What make.pricing() takes as a layer: an override, a record ($records() row), or a Table of one record */
+export type PricingLayer = PricingOverride | Record<string, unknown> | Table;
+
 interface Layer
 {
     label: string;
+    phases: Map<string, number>;
     operations: Map<string, Record<string, unknown>>;
     products: Map<string, Record<string, unknown>>;
 }
 
 const text = (v: unknown): string => String(v ?? '').trim();
 
-/** An override's rows by id; `keys` are the columns that can hold the id */
-function byId(rows: OverrideRows | undefined, keys: Array<string>, what: string): Map<string, Record<string, unknown>>
+/** An override's rows by id; `keys` are the columns that can hold the id. A row without one
+ *  throws, or is skipped when `lenient` (a record's blank row). */
+function byId(rows: OverrideRows | undefined, keys: Array<string>, what: string, lenient: boolean): Map<string, Record<string, unknown>>
 {
     if (!rows) { return new Map(); }
     if (Array.isArray(rows))
     {
-        return new Map(rows.map((row, i) =>
+        return new Map(rows.flatMap((row, i) =>
         {
             const id = keys.map(k => text(row[k])).find(Boolean);
-            if (!id) { throw new Error(`make.pricing().with(): ${what} row ${i + 1} has no ${keys.join(' or ')}`); }
+            if (!id)
+            {
+                if (lenient) { return []; }
+                throw new Error(`make.pricing(): ${what} row ${i + 1} has no ${keys.join(' or ')}`);
+            }
             const rest = Object.fromEntries(Object.entries(row).filter(([k]) => !keys.includes(k) && !['owner', 'key'].includes(k)));
-            return [id, rest];
+            return [[id, rest] as [string, Record<string, unknown>]];
         }));
     }
     return new Map(Object.entries(rows).map(([id, row]) => [text(id), { ...row }]));
 }
 
-/** Reads a table of a dataset of records: its rows of every record, with their `owner` and `key` */
-export type RecordsReader = (dataset: string, table: string) => Array<Record<string, unknown>>;
+/** Phase factors from `{ assembly: 1.2 }` or rows `{ phase, factor }`; a blank or 1 changes nothing */
+function phaseFactors(phases: PricingOverride['phases']): Map<string, number>
+{
+    const entries = Array.isArray(phases)
+        ? phases.map(row => [text(row['phase']).toLowerCase(), row['factor']] as [string, unknown])
+        : Object.entries(phases ?? {}).map(([phase, factor]) => [text(phase).toLowerCase(), factor] as [string, unknown]);
+    return new Map(entries.filter(([phase, factor]) => phase && factor !== '' && factor !== null && factor !== undefined)
+        .map(([phase, factor]) => [phase, Number(factor)]));
+}
+
+/** A row of $records(): a record, with its owner and its tables */
+function isRecordRow(layer: unknown): layer is { owner: string, key?: string, tables: Record<string, Array<Record<string, unknown>>> }
+{
+    return !!layer && typeof layer === 'object' && typeof (layer as any).owner === 'string' && !!(layer as any).tables && typeof (layer as any).tables === 'object';
+}
 
 export class Pricing
 {
@@ -73,66 +104,85 @@ export class Pricing
     private readonly _settings: MakeSettings;
     private readonly _sources: SettingSources;
     private readonly _layers: Array<Layer>;
-    private readonly _records: RecordsReader | null;
 
-    constructor(tables: MakeTables, settings: MakeSettings, sources: SettingSources, layers: Array<Layer> = [], records: RecordsReader | null = null)
+    constructor(tables: MakeTables, settings: MakeSettings, sources: SettingSources, layers: Array<Layer> = [])
     {
         this._tables = tables;
         this._settings = settings;
         this._sources = sources;
         this._layers = layers;
-        this._records = records;
     }
 
     /**
-     *  This pricing with an override laid over it: a new one, this one stays as it is.
-     *
-     *      make.pricing().with({ label: 'vera', settings: { rate: 52, margins: { labor: 15 } } })
-     *      make.pricing().with({ operations: [{ operation: 'install_wall', time: 1800 }] })
-     *
-     *  @param override - settings, operations and products (see PricingOverride); or a table of
-     *    settings rows `{ setting, value }` is read as settings
+     *  @internal: this pricing with a layer laid over it (see make.pricing()): a new one, this one
+     *  stays as it is. `warn` hears what a record holds that the make database does not.
      */
-    with(override: PricingOverride | Table | string, options: { label?: string, owner?: string } = {}): Pricing
+    _with(layer: PricingLayer, warn: (message: string) => void = () => {}): Pricing
     {
-        if (typeof override === 'string') { return this._withRecord(override, options); }
-        const o: PricingOverride = typeof (override as any)?.toData === 'function' ? { settings: settingRows((override as Table).toData() as Array<Record<string, unknown>>) } : (override as PricingOverride) ?? {};
-        const known = ['label', 'settings', 'operations', 'products'];
+        if (typeof (layer as any)?.toData === 'function')
+        {
+            const rows = (layer as Table).toData() as Array<Record<string, unknown>>;
+            if (rows.length !== 1 || !isRecordRow(rows[0]))
+            {
+                throw new Error(`make.pricing(): a table is read as one record of $records(), and this one has ${rows.length === 1 ? 'a row that is no record' : `${rows.length} rows`}: `
+                    + `narrow it to one, $records('<author>/<dataset>/<owner>'), or give a row`);
+            }
+            return this._with(rows[0]!, warn);
+        }
+        if (isRecordRow(layer))
+        {
+            const t = layer.tables;
+            const label = [layer.owner, text(layer.key)].filter(Boolean).join(' ');
+            const said = (message: string) => warn(`${label}'s record: ${message}`);
+            // each setting on its own: one the make database no longer has is left out
+            const settings = (t['settings'] ?? []).filter(row =>
+            {
+                const one = settingRows([row]);
+                if (!Object.keys(one).length) { return false; }
+                try { applySettings(this._settings, this._sources, one, label, 'make.pricing()'); return true; }
+                catch (e) { said(`${(e as Error).message.replace(/^make\.pricing\(\): /, '')}: left out`); return false; }
+            });
+            return this._lay({ label, settings: settingRows(settings), phases: t['phases'], operations: t['operations'], products: t['products'] }, true, said);
+        }
+        if (typeof layer !== 'object' || layer === null) { throw new Error(`make.pricing(): give a record of $records() or an object { settings, phases, operations, products }, not ${String(layer)}`); }
+        return this._lay(layer as PricingOverride, false, warn);
+    }
+
+    /** Lays an override over this pricing; `lenient` (a record) skips what is not known */
+    private _lay(o: PricingOverride, lenient: boolean, warn: (message: string) => void): Pricing
+    {
+        const known = ['label', 'settings', 'phases', 'operations', 'products'];
         const unknown = Object.keys(o).filter(k => !known.includes(k));
-        if (unknown.length) { throw new Error(`make.pricing().with(): '${unknown.join("', '")}' is not something a pricing has: ${known.join(', ')}`); }
-        const label = text(options.label ?? o.label) || `override ${this._layers.length + 1}`;
-        const { settings, sources } = applySettings(this._settings, this._sources, o.settings, label, 'make.pricing().with()');
-        const operations = byId(o.operations, ['operation', 'name'], 'an operations');
-        const products = byId(o.products, ['product', 'product_id'], 'a products');
-        [...operations.keys()].filter(id => !this._tables.operations.has(id))
-            .forEach(id => { throw new Error(`make.pricing().with(): '${id}' is no operation of make database ${this._tables.db.version}`); });
-        [...products.keys()].filter(id => !this._tables.products.has(id))
-            .forEach(id => { throw new Error(`make.pricing().with(): '${id}' is no product of make database ${this._tables.db.version}`); });
+        if (unknown.length) { throw new Error(`make.pricing(): '${unknown.join("', '")}' is not something a pricing has: ${known.join(', ')}`); }
+        const label = text(o.label) || `layer ${this._layers.length + 1}`;
+        const { settings, sources } = applySettings(this._settings, this._sources, o.settings, label, 'make.pricing()');
+        const db = this._tables.db.version;
+        const phases = phaseFactors(o.phases);
+        const allPhases = new Set([...this._tables.operations.keys()].map(op => this._tables.phase(op).toLowerCase()).filter(Boolean));
+        const operations = byId(o.operations, ['operation', 'name'], 'an operations', lenient);
+        const products = byId(o.products, ['product', 'product_id'], 'a products', lenient);
+        const unknownOf = (ids: Array<string>, what: string, map: Map<string, unknown>) => ids.forEach(id =>
+        {
+            const message = `'${id}' is no ${what} of make database ${db}`;
+            if (!lenient) { throw new Error(`make.pricing(): ${message}`); }
+            warn(`${message}: left out`);
+            map.delete(id);
+        });
+        unknownOf([...phases.keys()].filter(p => !allPhases.has(p)), `phase (${[...allPhases].join(', ')})`, phases);
+        [...phases.entries()].filter(([, f]) => !(f > 0)).forEach(([phase, f]) =>
+        {
+            const message = `the factor for ${phase} must be a number above 0, not ${JSON.stringify(f)}`;
+            if (!lenient) { throw new Error(`make.pricing(): ${message}`); }
+            warn(`${message}: left out`);
+            phases.delete(phase);
+        });
+        unknownOf([...operations.keys()].filter(id => !this._tables.operations.has(id)), 'operation', operations);
+        unknownOf([...products.keys()].filter(id => !this._tables.products.has(id)), 'product', products);
         operations.forEach(row =>
         {
             if ('time' in row) { row['time (seconds)'] = row['time']; delete row['time']; }
         });
-        return new Pricing(this._tables, settings, sources, [...this._layers, { label, operations, products }], this._records);
-    }
-
-    /**
-     *  A builder's record laid over this pricing: their tables `settings` (rows `setting`, `value`),
-     *  `operations` (`operation`, `time` in seconds) and `products` (`product` and the columns they
-     *  change), as they published them with a configurator (a fulfillment of the type Record).
-     *
-     *      make.pricing().with('archiyou/builders', { owner: 'vera' })
-     */
-    private _withRecord(dataset: string, options: { label?: string, owner?: string }): Pricing
-    {
-        if (!this._records) { throw new Error(`make.pricing().with('${dataset}'): records are only read inside a run`); }
-        const read = (table: string) => this._records!(dataset, table);
-        const [settings, operations, products] = ['settings', 'operations', 'products'].map(read) as [Array<Record<string, unknown>>, Array<Record<string, unknown>>, Array<Record<string, unknown>>];
-        const owners = [...new Set([...settings, ...operations, ...products].map(r => text(r['owner']).toLowerCase()).filter(Boolean))];
-        const owner = text(options.owner).toLowerCase() || (owners.length === 1 ? owners[0]! : '');
-        if (!owner) { throw new Error(`make.pricing().with('${dataset}'): ${owners.length ? `whose? It has records of ${owners.join(', ')}: { owner: '${owners[0]}' }` : 'it has no records you may read'}`); }
-        if (!owners.includes(owner)) { throw new Error(`make.pricing().with('${dataset}'): ${owner} published nothing in it${owners.length ? `; it has records of ${owners.join(', ')}` : ''}`); }
-        const own = (rows: Array<Record<string, unknown>>) => rows.filter(r => text(r['owner']).toLowerCase() === owner);
-        return this.with({ label: options.label ?? owner, settings: settingRows(own(settings)), operations: own(operations), products: own(products) });
+        return new Pricing(this._tables, settings, sources, [...this._layers, { label, phases, operations, products }]);
     }
 
     /** The settings it reckons with */
@@ -165,13 +215,18 @@ export class Pricing
         }, { row: product.row as Record<string, unknown>, source: 'catalog' });
     }
 
-    /** An operation's norm time (seconds), and who said it */
+    /** An operation's time (seconds), and who said it: the norm, a phase factor over what came
+     *  before, or a layer's own time for it */
     seconds(operation: string): { seconds: number, source: string }
     {
+        const phase = this._tables.phase(operation).toLowerCase();
         return this._layers.reduce((acc, layer) =>
         {
-            const v = Number(layer.operations.get(operation)?.['time (seconds)']);
-            return Number.isFinite(v) && layer.operations.get(operation)?.['time (seconds)'] !== undefined ? { seconds: v, source: layer.label } : acc;
+            const own = layer.operations.get(operation)?.['time (seconds)'];
+            const v = Number(own);
+            if (own !== undefined && own !== '' && Number.isFinite(v)) { return { seconds: v, source: layer.label }; }
+            const factor = layer.phases.get(phase);
+            return factor !== undefined && factor !== 1 ? { seconds: acc.seconds * factor, source: layer.label } : acc;
         }, { seconds: this._tables.seconds(operation), source: 'catalog' });
     }
 
@@ -188,7 +243,7 @@ function settingRows(rows: Array<Record<string, unknown>>): SettingsInput
     return rows.reduce<Record<string, any>>((acc, row) =>
     {
         const path = text(row['setting'] ?? row['name'] ?? row['key']);
-        if (!path) { return acc; }
+        if (!path || row['value'] === '' || row['value'] === null || row['value'] === undefined) { return acc; }
         const [group, sub] = path.split('.');
         if (sub) { acc[group!] = { ...(acc[group!] ?? {}), [sub]: row['value'] }; }
         else { acc[group!] = row['value']; }

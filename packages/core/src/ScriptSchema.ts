@@ -122,7 +122,7 @@ export type RecordVisibility = typeof RECORD_VISIBILITIES[number]
  *  script's name), one per visitor and `key` (a param's name: its value tells records of one
  *  visitor apart, a component for example). `visibility` lists what the visitor may choose
  *  from (absent ⇒ 'keeper'; 'private' is always allowed). Runs read a dataset with
- *  calc.records('<author>/<dataset>'). */
+ *  $records('<author>/<dataset>'). */
 export const ScriptPublishedFulfillmentSchema = Type.Object({
     name:        Type.String(),
     description: Type.Optional(Type.String()),

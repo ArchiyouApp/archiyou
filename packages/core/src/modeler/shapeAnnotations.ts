@@ -425,7 +425,7 @@ function withProjectedDims(proto: any, method: string): void
     {
         // Only an options object carries `dims`: anything else goes on as given, for the kernel to refuse
         const isOptions = options != null && typeof options === 'object' && !Array.isArray(options)
-        const { dims, ...projectionOptions } = isOptions ? options : {} as any
+        const { dims, labels, ...projectionOptions } = isOptions ? options : {} as any
         projectionDepth++
         let projection: any
         try
@@ -440,7 +440,7 @@ function withProjectedDims(proto: any, method: string): void
         {
             const annotator = this._modeler?.modules?.annotator ?? this._ay?.annotator
                 ?? this._shapes?.[0]?._ay?.annotator ?? this.toArray?.()?.[0]?._ay?.annotator
-            annotator?.projectAnnotations(this, projection, dims)
+            annotator?.projectAnnotations(this, projection, dims, labels)
         }
         return projection
     }

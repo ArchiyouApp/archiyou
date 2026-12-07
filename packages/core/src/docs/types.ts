@@ -186,13 +186,105 @@ export interface ImageOptions
 
 // NOTE: uses DataRows for input from Calc
 
+/** A text above or below a table: its title or caption */
+export interface DocTableText
+{
+    text: string
+    /** In points. Default: a title 1.3 x the table's text, a caption 0.8 x */
+    size?: number
+    color?: string
+    bold?: boolean
+    align?: 'left' | 'center' | 'right'
+}
+
+/** The header of a table */
+export interface DocTableHeader
+{
+    /** Background ('#eeeeee' in grid) */
+    fill?: string
+    /** Default grey (clean), black (grid, plain) */
+    color?: string
+    /** In capitals. Default true in clean */
+    uppercase?: boolean
+    /** In points. Default 0.8 x the text (clean), the text (grid, plain) */
+    size?: number
+    bold?: boolean
+}
+
+/** The lines of a table */
+export interface DocTableBorders
+{
+    /** Between the rows */
+    horizontal?: boolean
+    /** Between the columns */
+    vertical?: boolean
+    /** Around it: above and below, and with vertical lines its sides too */
+    outer?: boolean
+    /** Of every line */
+    color?: string
+    /** Of the lines between rows, before color */
+    horizontalColor?: string
+    /** Of the lines between columns, before color */
+    verticalColor?: string
+    /** Of the lines inside, in mm. Default 0.1 */
+    width?: number
+    /** Of the outside lines and the one under the header, in mm. Default 0.35 (clean), 0.1 (grid) */
+    outerWidth?: number
+}
+
+/** One column of a table */
+export interface DocTableColumn
+{
+    /** Its header. Default its name; '' for none */
+    label?: string
+    /** '20mm', or a part of the table's width (0.2). Default: as its content needs */
+    width?: number | string
+    /** Default: numbers to the right (clean, plain), the rest to the left */
+    align?: 'left' | 'center' | 'right'
+    color?: string
+    bold?: boolean
+    /** The unit of its lengths ('mm'): written in the document's unit system */
+    unit?: ModelUnits
+    /** Its values in a filled circle: the letters of a part list, as on the drawings */
+    badge?: boolean
+    /** A column written under this one, smaller and grey: { part: { under: 'product' } } */
+    under?: string
+    /** How its numbers are written, as a spreadsheet's number format: '#,##0.00', '0.0' */
+    format?: string
+}
+
+/** How a table looks on a page: `.table(name, options)`. A Calc table's own style (Table.style():
+ *  its columns, title and caption) is read first; these go over it. */
 export interface TableContainerOptions
 {
-    fontsize?: number
+    /** A preset that the options below change: 'clean' (default; rules between the rows, a quiet
+     *  header in capitals, numbers to the right), 'grid' (every cell boxed, a grey header) or
+     *  'plain' (no lines) */
+    style?: 'clean' | 'grid' | 'plain'
+    /** Above the table */
+    title?: string | DocTableText
+    /** Below the table: '7 parts, 16 pieces' */
+    caption?: string | DocTableText
+    /** Which columns, in what order (['label', 'part', 'qty']), or how each looks */
+    columns?: Array<string> | Record<string, DocTableColumn>
+    /** false hides the header */
+    header?: boolean | DocTableHeader
+    /** false hides the totals the table computes; rows give footers of your own */
+    footer?: boolean | Array<ComputedFooterRow>
+    font?: { size?: number, color?: string }
+    /** true or 'all': every line; 'horizontal' or 'vertical'; false: none; or each line */
+    borders?: boolean | 'horizontal' | 'vertical' | 'all' | DocTableBorders
+    /** The height of a row, as a factor of the text. Default 2.4 (clean), 1.6 (grid, plain) */
+    rowHeight?: number
+    /** Room left and right in a cell, in mm. Default 0.7 x the text */
+    padding?: number
+    /** Every other row this colour ('#f5f5f7'). Default none */
+    zebra?: string | false
+    /** Old: the text size in points, or with units like '3mm'; font.size */
+    fontsize?: number | string
+    /** Old: the text colour; font.color */
     fontcolor?: string
-    footer?: Array<ComputedFooterRow> // computed footer rows (from calc.Table.computeFooterRows())
-    /** The unit of each column that holds lengths, like { length: 'mm', width: 'mm' }.
-     *  Those columns are written in the document's unit system; the others as they are. */
+    /** Old: the unit of each column with lengths, { length: 'mm' }; columns: { length: { unit } } */
     units?: Record<string, ModelUnits>
 }
 
@@ -276,6 +368,10 @@ export interface ViewOptions
     bar?:boolean|BarOptions
     /** Line weight in millimeters ON THE PAGE. Default 0.25mm. */
     lineWeight?:number
+    /** The dimension lines along each side in rows this far apart on the page, the first this
+     *  far from the drawing: 7 (mm, the default: annotator.DIMENSION_ROW_SPACING_MM), '8mm',
+     *  or false to leave them at their offsets in the model */
+    dimSpacing?:number|string|false
     /** What to do when a requested scale does not fit the container:
      *   - 'clip' [default] honour the scale and show what fits (with a warning)
      *   - 'fit'  fall back to fitting the drawing */

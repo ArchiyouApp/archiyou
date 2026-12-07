@@ -10,7 +10,7 @@
  import type { Metric, MetricName, MetricOptions, TableLocation, DataRows } from './types' 
  import { isDataRows, isTableStyle } from './typeguards'
  import { ContentNeededError, contentKey, type AyContentItem } from '../modules/sdkTypes'
- import { datasetId } from '../modules/contentNeeds'
+ import { recordsPath } from '../modules/contentNeeds'
 
  /** A dataset as a run is given it (content kind 'records'): the server's DatasetData. */
  interface RecordsContent
@@ -26,6 +26,15 @@
  function rowsOf(table:unknown):Array<Record<string, unknown>>
  {
     return Array.isArray(table) ? table.filter((row) => row && typeof row === 'object' && !Array.isArray(row)) : [];
+ }
+
+ /** A record's tables by name, as rows. Printed (in a table cell) as their names: the rows stay
+  *  out of the grid. The names are a toString that is not enumerable, so it does not travel. */
+ function recordTables(data:Record<string, unknown>|null|undefined):Record<string, Array<Record<string, unknown>>>
+ {
+    const tables = Object.fromEntries(Object.entries(data ?? {}).map(([name, table]) => [name, rowsOf(table)]));
+    Object.defineProperty(tables, 'toString', { value: () => Object.keys(tables).join(', '), enumerable: false });
+    return tables;
  }
 
  /** The values a table cell can hold: text, numbers and booleans. A list or object param
@@ -133,56 +142,47 @@
         {
             newTable.setColumns(columns)
         }
+        // its formulas now have their columns: worked out, and a mistake in one stops here
+        newTable._name = name;
+        newTable._recompute();
         this.db.saveTable(newTable, name);
 
         return newTable;
     }
 
     /**
-     *  A dataset of records, as a Table: what signed-in visitors of a configurator published
-     *  through a "Publish" button (a `record` fulfillment). The name is '<author>/<dataset>'.
-     *
-     *  One row per record: who published it (`owner`), what it is about (`key`), when
-     *  (`created`), with which script version (`version`), and the param values they set, each
-     *  in a column of its own. With `{ table }`: the rows of that table of every record
-     *  instead (the tables the script made when it was published), each with its `owner` and
-     *  `key` in front.
-     *
-     *  A run reads what its reader may see: public records, the reader's own, and for the
-     *  dataset's author those shared with the author. It never writes: publishing is the
-     *  visitor's act in the configurator.
-     *
-     *  @example
-     *  times = calc.records('urbuild/builder_times')                       // one row per builder and component
-     *  rows  = calc.records('urbuild/builder_times', { table: 'times' })   // their hours per phase
-     *  calc.table('hours', rows.toData())
-     *
-     *  When the run was not given the dataset, the run stops and asks for it (result.needs);
-     *  the app fetches it and runs again, as for a Google Sheet.
+     *  @internal: what $records(path) gives (see Runner). The records of a dataset as a Table, one
+     *  row per record: `owner`, `key`, `created`, `version`, `visibility`, the param values each in
+     *  a column, and `tables`: the tables the record holds, by name, as rows.
+     *  The path '<keeper>/<dataset>[/<owner>[/<key>]]' narrows it to one owner (and key).
      */
-    records(name:string, options:{ table?:string } = {}):Table
+    _records(path:string):Table
     {
-        const id = datasetId(name);
-        if(!id){ throw new Error(`Calc::records: "${name}" is not a dataset: give '<author>/<dataset>', for example 'urbuild/builder_times'`); }
+        const at = recordsPath(path);
+        if(!at){ throw new Error(`$records('${path}'): give '<author>/<dataset>', '<author>/<dataset>/<owner>' or '<author>/<dataset>/<owner>/<key>', for example 'archiyou/builders/vera'`); }
+        const { id, owner, key } = at;
 
         const content = (this._archiyou?.runner as any)?.getActiveExecRequest?.()?.content as Record<string, AyContentItem>|undefined;
         const item = content?.[contentKey('records', id)];
         if(!item)
         {
             throw new ContentNeededError(
-                `calc.records('${id}'): the dataset was not given to this run. The editor and the server fetch it before a run.`,
+                `$records('${path}'): the dataset was not given to this run. The editor and the server fetch it before a run.`,
                 { content: [{ kind: 'records', id, reason: 'records' }] });
         }
 
         // parsed once per dataset revision, however often the script asks
-        const key = `${id}|${item.version}`;
-        if(!this._datasets.has(key)){ this._datasets.set(key, JSON.parse(new TextDecoder().decode(item.bytes)) as RecordsContent); }
-        const records = this._datasets.get(key)!.records ?? [];
+        const cacheKey = `${id}|${item.version}`;
+        if(!this._datasets.has(cacheKey)){ this._datasets.set(cacheKey, JSON.parse(new TextDecoder().decode(item.bytes)) as RecordsContent); }
+        const same = (a:unknown, b:string) => String(a ?? '').trim().toLowerCase() === b;
+        const records = (this._datasets.get(cacheKey)!.records ?? [])
+            .filter((r) => (owner === null || same(r.owner, owner)) && (key === null || same(r.key, key)));
 
-        const about = (r:RecordsContent['records'][number]) => ({ owner: r.owner, key: r.key });
-        const rows = (options.table)
-            ? records.flatMap((r) => rowsOf(r.data?.[options.table!]).map((row) => ({ ...about(r), ...row })))
-            : records.map((r) => ({ ...about(r), created: r.created, version: r.version ?? '', visibility: r.visibility, ...scalars(r.values) }));
+        const rows = records.map((r) => ({
+            owner: r.owner, key: r.key, created: r.created, version: r.version ?? '', visibility: r.visibility,
+            ...scalars(r.values),
+            tables: recordTables(r.data),
+        }));
         return new Table(rows as DataRows);
     }
 

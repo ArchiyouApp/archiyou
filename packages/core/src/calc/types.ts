@@ -47,6 +47,9 @@ export interface CellStyle
 export interface ColumnStyle extends CellStyle
 {
     width?: number;                    // in px
+    label?: string;                    // its header, when not its name ('' for none)
+    badge?: boolean;                   // its values in a filled circle: the letters of a part list, as on the drawings
+    under?: string;                    // a column written under this one, smaller and grey: { part: { under: 'product' } }
 }
 
 /** The look of a table: header, columns and the cells that differ from their column */
@@ -56,6 +59,8 @@ export interface TableStyle
     columns?: Record<string, ColumnStyle>;
     cells?: Array<Record<string, CellStyle>|null>; // per data row: only the overrides of the column style
     locale?: string;                   // shows formatted numbers with this locale's separators, like 'nl-NL' (default: the viewer's)
+    title?: string;                    // shown above it (a document's table, the HTML page)
+    caption?: string;                  // shown under it: '7 parts, 16 pieces'
 }
 
 export type MetricName = 'cost_material' | 'cost_labor' | 'production_time' | 'price_est' | 'price' | 'weight' | 'volume' | 'size' | 'r-value' | 'carbon' // TODO: more

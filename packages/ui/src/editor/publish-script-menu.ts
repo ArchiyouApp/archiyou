@@ -425,7 +425,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
           ? html`<span class="hint">Shows an "Order product" button. An order lands as a request in your Projects, with the configuration and the visitor's contact details.</span>`
           : nothing}
         ${record
-          ? html`<span class="hint">Shows a "Publish" button for signed-in visitors. Their param values and the tables below are kept as a record in a dataset of yours, which scripts read with calc.records().</span>`
+          ? html`<span class="hint">Shows a "Publish" button for signed-in visitors. Their param values and the tables below are kept as a record in a dataset of yours, which scripts read with $records().</span>`
           : nothing}
       </div>
 
@@ -537,7 +537,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
           .value=${this._fDataset}
           @input=${(e: InputEvent) => { this._fDataset = (e.target as HTMLInputElement).value; }}
         />
-        <span class="hint">Scripts read it with calc.records('${author}/${dataset}').</span>
+        <span class="hint">Scripts read it with $records('${author}/${dataset}'), one visitor's with $records('${author}/${dataset}/&lt;handle&gt;').</span>
       </div>
 
       <div class="field">

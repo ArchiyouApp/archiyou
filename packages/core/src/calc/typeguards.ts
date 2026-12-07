@@ -2,11 +2,18 @@
 import type { DataRowColumnValue, DataRowValues, 
     DataRowsColumnValue, DataRowsValues, MetricName, DataRows, TableStyle } from './types'
 
+/** A cell that holds data of its own: a list, or a plain object (a record's tables). It leaves
+ *  the run as text (see cellText in Table.ts). */
+export function isDataCellObject(v:any): boolean
+{
+    return Array.isArray(v) || (!!v && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v)));
+}
+
 export function isDataRowColumnValue(o:any): o is DataRowColumnValue
 {
     return typeof o === 'object'
         && Object.keys(o).every(k => typeof k === 'string')
-        && Object.values(o).every(v => !v || (typeof v === 'string') || typeof v === 'number' || typeof v === 'boolean')
+        && Object.values(o).every(v => !v || (typeof v === 'string') || typeof v === 'number' || typeof v === 'boolean' || isDataCellObject(v))
 }
 
 export function isDataRowValues(o:any): o is DataRowValues
@@ -41,7 +48,7 @@ export function isDataRows(o:any): o is DataRows
 export function isTableStyle(o:any): o is TableStyle
 {
     return !!o && typeof o === 'object' && !Array.isArray(o)
-        && Object.keys(o).every(k => ['header','columns','cells','locale'].includes(k))
+        && Object.keys(o).every(k => ['header','columns','cells','locale','title','caption'].includes(k))
         && (o.header === undefined || typeof o.header === 'object')
         && (o.columns === undefined || typeof o.columns === 'object')
         && (o.cells === undefined || Array.isArray(o.cells))

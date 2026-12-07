@@ -180,6 +180,207 @@ function regroupedAnnotations(o:any, already:Array<any>):Array<any>
     });
 }
 
+//// DIMENSION ROWS ////
+
+/** The distance between rows of dimension lines on paper, and of the first row from the
+ *  drawing (mm), when the Annotator cannot be reached. See Annotator.DIMENSION_ROW_SPACING_MM. */
+export const DIMENSION_ROW_SPACING_MM = 7
+
+type Side = 'left' | 'right' | 'bottom' | 'top'
+
+/** The dimension lines of a drawing that run along one of its sides, in rows */
+export interface DimensionRows
+{
+    /** Per side, the rows from the drawing outwards; each row the dimension lines on one line */
+    sides: Record<Side, Array<Array<{ dim:any, coord:number }>>>
+    /** Every dimension line in a row: what a view frames by rows, not by where it is in the model */
+    stacked: Set<any>
+    /** The sides of the geometry, in model units (y up) */
+    edges: { minX:number, maxX:number, minY:number, maxY:number }
+}
+
+/** Sort the dimension lines outside a drawing into rows per side, as the drawing will be read:
+ *  the lines that lie on one line (a chain) are one row; rows go outwards in the order they
+ *  were made (their distance in the model), shorter ones first at the same distance.
+ *
+ *  Only straight dimensions along x or y that lie outside the geometry are in a row: one
+ *  across the drawing (an opening, dimensioned inside) stays where it was put.
+ *
+ *  @param geometryBox the line-work's box in SVG coordinates (y down)
+ */
+export function dimensionRows(annotations:Array<any>, geometryBox:{ minX:number, minY:number, maxX:number, maxY:number }):DimensionRows
+{
+    const edges = { minX: geometryBox.minX, maxX: geometryBox.maxX, minY: -geometryBox.maxY, maxY: -geometryBox.minY };
+    const tolerance = Math.max(edges.maxX - edges.minX, edges.maxY - edges.minY) * 1e-6 + 1e-9;
+    const found = (annotations ?? []).flatMap((dim:any) =>
+    {
+        if(dim?._type !== 'dimensionLine' || typeof dim._resolveOffsetComponents !== 'function'){ return [] }
+        const c = dim._resolveOffsetComponents();
+        const axis = Math.abs(c[0]) > 0.999 ? 'x' : Math.abs(c[1]) > 0.999 ? 'y' : null;
+        if(!axis){ return [] }
+        const sign = Math.sign(axis === 'x' ? c[0] : c[1]);
+        const at = dim._calculatePoint('start');
+        const end = dim._calculatePoint('end');
+        const coord = axis === 'x' ? at.x : at.y;
+        const edge = axis === 'x' ? (sign > 0 ? edges.maxX : edges.minX) : (sign > 0 ? edges.maxY : edges.minY);
+        const out = (coord - edge) * sign;
+        if(out < -tolerance){ return [] }  // across the drawing
+        const side:Side = axis === 'x' ? (sign > 0 ? 'right' : 'left') : (sign > 0 ? 'top' : 'bottom');
+        return [{ dim, side, coord, out, span: Math.hypot(end.x - at.x, end.y - at.y) }];
+    });
+
+    const sides = { left: [], right: [], bottom: [], top: [] } as DimensionRows['sides'];
+    (['left', 'right', 'bottom', 'top'] as Array<Side>).forEach(side =>
+    {
+        const onSide = found.filter(f => f.side === side);
+        // a row: the lines that lie on one line (to a hundredth of a model unit)
+        const key = (f:{ out:number }) => Math.round(f.out * 100);
+        const lines = [...new Set(onSide.map(key))].map(k => onSide.filter(f => key(f) === k));
+        sides[side] = lines
+            .sort((a, b) => a[0]!.out - b[0]!.out || Math.max(...a.map(f => f.span)) - Math.max(...b.map(f => f.span)))
+            .map(row => row.map(f => ({ dim: f.dim, coord: f.coord })));
+    });
+    return { sides, stacked: new Set(found.map(f => f.dim)), edges };
+}
+
+/** How many rows deep the dimensions go on the deepest side, for the room a view leaves */
+export function dimensionRowDepth(rows:DimensionRows):number
+{
+    return Math.max(0, ...Object.values(rows.sides).map(r => r.length));
+}
+
+/** The offsets that put each row of dimension lines `spacingMm` further from the drawing than
+ *  the one before it, on paper: the first `spacingMm` from the geometry. Keyed by dimension line,
+ *  in its own offset units, to be set while it is drawn (see annotationLayer's `offsets`). */
+export function stackedOffsets(rows:DimensionRows, unitsPerMm:number, spacingMm:number):Map<any, number>
+{
+    const offsets = new Map<any, number>();
+    const { edges } = rows;
+    (Object.entries(rows.sides) as Array<[Side, DimensionRows['sides'][Side]]>).forEach(([side, sideRows]) =>
+    {
+        const sign = (side === 'right' || side === 'top') ? 1 : -1;
+        const edge = side === 'left' ? edges.minX : side === 'right' ? edges.maxX : side === 'bottom' ? edges.minY : edges.maxY;
+        sideRows.forEach((row, i) =>
+        {
+            const want = edge + sign * (i + 1) * spacingMm * unitsPerMm;
+            row.forEach(({ dim, coord }) =>
+            {
+                const c = dim._resolveOffsetComponents();
+                const along = Math.abs((side === 'left' || side === 'right') ? c[0] : c[1]) || 1;
+                offsets.set(dim, (dim.offsetLength ?? 0) + (want - coord) * sign / along);
+            });
+        });
+    });
+    return offsets;
+}
+
+/** Where a dimension's value goes when the drawing places it, in the model's plane (y up) */
+export interface DimensionLabelPlacement
+{
+    /** The middle of the value text */
+    at:{ x:number, y:number }
+    /** Where its leader starts: the middle of the line, or the end the value was moved past */
+    from:{ x:number, y:number }
+}
+
+/** Run `fn` with the dimension line at its row's offset, if it has one, and put it back after */
+function atOffset<T>(dim:any, offsets:Map<any, number>|undefined, fn:() => T):T
+{
+    const own = offsets?.has(dim) ? dim.offsetLength : undefined;
+    if(own !== undefined){ dim.offsetLength = offsets!.get(dim) }
+    try { return fn() }
+    finally { if(own !== undefined){ dim.offsetLength = own } }
+}
+
+/** Where the values of short dimensions go when they would land on each other.
+ *
+ *  A dimension shorter than its value writes it beside the line, on a leader from its middle
+ *  (see DimensionLine.toSVG). Each does that on its own, so two short ones next to each other
+ *  in a chain (a double top plate: 38 and 38) put their values in the same place. Laid out
+ *  per row instead, as a draughtsman would:
+ *
+ *    1. a crowded short dimension at the end of its row writes its value past that end, in
+ *       line, where nothing else is: `→|38|← 38`;
+ *    2. the other values beside the row are moved apart along it, as little as they can be,
+ *       each on a leader from the middle of its own line.
+ *
+ *  Only the dimensions whose value moved get a placement; the rest are drawn as they were.
+ *  In the model's plane, so for drawings without a projector.
+ */
+export function rowLabelPlacements(rows:DimensionRows, unitsPerMm:number,
+    offsets?:Map<any, number>, format?:AnnotationFormat):Map<any, DimensionLabelPlacement>
+{
+    const placements = new Map<any, DimensionLabelPlacement>();
+    (Object.entries(rows.sides) as Array<[Side, DimensionRows['sides'][Side]]>).forEach(([side, sideRows]) =>
+    {
+        const vertical = side === 'left' || side === 'right'; // the row runs along y
+        const outward = (side === 'right' || side === 'top') ? 1 : -1;
+        const point = (along:number, across:number) => vertical ? { x: across, y: along } : { x: along, y: across };
+
+        sideRows.forEach(row =>
+        {
+            const items = row.map(({ dim }) => atOffset(dim, offsets, () =>
+            {
+                if(typeof dim._labelMetrics !== 'function'){ return null }
+                const s = dim._calculatePoint('start'); const e = dim._calculatePoint('end');
+                const [a, b] = vertical ? [s.y, e.y] : [s.x, e.x];
+                return { dim, lo: Math.min(a, b), hi: Math.max(a, b), mid: (a + b) / 2,
+                         line: vertical ? s.x : s.y, ...dim._labelMetrics(unitsPerMm, format) as { width:number, fontSize:number, small:boolean } };
+            })).filter(Boolean).sort((p, q) => p!.lo - q!.lo) as Array<RowItem>;
+            if(items.length < 2){ return }
+
+            const gap = items[0]!.fontSize * 0.25;
+            const short = items.filter(i => i.small).sort((p, q) => p.mid - q.mid);
+            const crowded = clusters(short.map(i => ({ members: [i], want: [i.mid], size: i.width })), gap)
+                .filter(c => c.members.length > 1).flatMap(c => c.members);
+            if(!crowded.length){ return }
+
+            // 1. past the end of the row
+            const first = items[0]!; const last = items[items.length - 1]!;
+            const pastEnd = [first, last].filter((i, n) => crowded.includes(i) && (n === 0 || i !== first));
+            pastEnd.forEach(i =>
+            {
+                const dir = (i === first) ? -1 : 1;
+                const end = (i === first) ? i.lo : i.hi;
+                placements.set(i.dim, { at: point(end + dir * (2 * gap + i.width / 2), i.line), from: point(end, i.line) });
+            });
+
+            // 2. apart along the row, beside it
+            const beside = short.filter(i => !pastEnd.includes(i));
+            clusters(beside.map(i => ({ members: [i], want: [i.mid], size: i.width })), gap).forEach(c =>
+            {
+                const start = c.want.reduce((t, w) => t + w, 0) / c.want.length - c.size / 2;
+                c.members.reduce((at, i) =>
+                {
+                    const center = at + i.width / 2;
+                    if(Math.abs(center - i.mid) > gap * 1e-3)
+                    {
+                        const across = i.line + outward * i.fontSize * i.dim._setting('DIMENSION_LEADER_LENGTH_FACTOR');
+                        placements.set(i.dim, { at: point(center, across), from: point(i.mid, i.line) });
+                    }
+                    return at + i.width + gap;
+                }, start);
+            });
+        });
+    });
+    return placements;
+}
+
+type RowItem = { dim:any, lo:number, hi:number, mid:number, line:number, width:number, fontSize:number, small:boolean }
+type Cluster = { members:Array<RowItem>, want:Array<number>, size:number }
+
+/** Values side by side along a line, merged where they would overlap: each cluster is centred
+ *  on the middle of what its values want, and merging goes on until no two clusters touch. */
+function clusters(list:Array<Cluster>, gap:number):Array<Cluster>
+{
+    const start = (c:Cluster) => c.want.reduce((t, w) => t + w, 0) / c.want.length - c.size / 2;
+    const touch = list.findIndex((c, n) => n < list.length - 1 && start(c) + c.size + gap > start(list[n + 1]!));
+    if(touch < 0){ return list }
+    const [a, b] = [list[touch]!, list[touch + 1]!];
+    const merged = { members: [...a.members, ...b.members], want: [...a.want, ...b.want], size: a.size + gap + b.size };
+    return clusters([...list.slice(0, touch), merged, ...list.slice(touch + 2)], gap);
+}
+
 /** Draw annotations as one layer of a drawing.
  *
  *  Annotations draw THEMSELVES — they are core objects that already write SVG in the same
@@ -198,7 +399,8 @@ function regroupedAnnotations(o:any, already:Array<any>):Array<any>
  */
 export function annotationLayer(
     annotations:Array<any>,
-    options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat }):SVGLayer
+    options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat,
+               offsets?:Map<any, number>, labels?:Map<any, DimensionLabelPlacement> }):SVGLayer
 {
     const elements:Array<string> = [];
     let box:{ minX:number, minY:number, maxX:number, maxY:number } | null = null;
@@ -206,12 +408,16 @@ export function annotationLayer(
 
     (annotations ?? []).forEach(a =>
     {
-        const elem = a?.toSVG?.({ drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm,
-                                  projector: to, format: options?.format });
+        // a dimension in a row is drawn at its row's offset, and keeps its own afterwards
+        const [elem, bb] = atOffset(a, options?.offsets, () =>
+        {
+            const svg = a?.toSVG?.({ drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm,
+                                     projector: to, format: options?.format, label: options?.labels?.get(a) });
+            return [svg, (typeof svg === 'string' && svg.length) ? a.toShape?.()?.bbox?.() : null] as [any, any];
+        });
         if(typeof elem !== 'string' || elem.length === 0){ return }
         elements.push(elem);
 
-        const bb = a.toShape?.()?.bbox?.();
         const min = bb?.min?.(); const max = bb?.max?.();
         if(typeof min?.x !== 'number' || typeof max?.x !== 'number'){ return }
 

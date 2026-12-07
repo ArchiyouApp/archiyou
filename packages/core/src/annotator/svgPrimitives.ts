@@ -46,9 +46,13 @@ export interface SvgTextLabelStyle
     cssClass?: string
     /** Font family. Defaults to the document's SVG font stack. */
     fontFamily?: string
+    /** Colour of the text. Default black. */
+    color?: string
+    /** Weight of the text ('600'). Default the font's own. */
+    fontWeight?: string
 }
 
-const DEFAULTS: Required<Omit<SvgTextLabelStyle, 'background' | 'fontFamily'>> = {
+const DEFAULTS: Required<Omit<SvgTextLabelStyle, 'background' | 'fontFamily' | 'color' | 'fontWeight'>> = {
     shape: 'rect',
     charWidthFactor: 0.6,
     paddingFactor: 0.5,
@@ -202,7 +206,7 @@ export function svgTextLabel(at: any, text: string, fontSize: number = 1,
                         text-anchor="middle"
                         font-family="${fontFamily}"
                         font-size="${+fontSize.toFixed(4)}"
-                        style="fill:black;stroke-opacity:0;stroke-width:0"
+                        style="fill:${style?.color ?? 'black'};stroke-opacity:0;stroke-width:0"${style?.fontWeight ? ` font-weight="${style.fontWeight}"` : ''}
                         x="${atPoint.x}"
                         y="${+(atPoint.y + fontSize * CAP_HEIGHT_EM / 2).toFixed(4)}">${text}</text>
                 </g>`;
@@ -229,7 +233,7 @@ export function svgTextLabelSize(text: string, fontSize: number,
 /** The rectangle the glyphs need. A circle is drawn around this, so it is the one measurement
  *  both shapes are built from. */
 function textBoxSize(text: string, fontSize: number,
-    s: Required<Omit<SvgTextLabelStyle, 'background' | 'fontFamily'>>): { width: number, height: number }
+    s: Required<Omit<SvgTextLabelStyle, 'background' | 'fontFamily' | 'color' | 'fontWeight'>>): { width: number, height: number }
 {
     return {
         width: Math.max(1, (text ?? '').trim().length) * fontSize * s.charWidthFactor

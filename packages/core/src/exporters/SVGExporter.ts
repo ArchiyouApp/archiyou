@@ -46,7 +46,7 @@ import type * as meshup from '@archiyou/meshup'
 import type { ModelUnits } from '../modeler/types'
 import { detectExportFrame, drawnInPlane, isPlanFrame, planeTolerance, projectorFor, shapeBox,
     type ExportFrame, type ExportPlane } from '../modeler/utils'
-import { annotationLayer, annotationMarginMm, collectAnnotations } from '../annotator/annotationLayer'
+import { annotationLayer, annotationMarginMm, collectAnnotations, dimensionRows, stackedOffsets, rowLabelPlacements } from '../annotator/annotationLayer'
 import type { AnnotationFormat } from '../annotator/annotationLayer'
 import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
@@ -1064,6 +1064,9 @@ export interface RenderDrawingOptions
     unitsPerMm?: number
     /** Line weight on paper. Default DRAWING_LINE_WIDTH_MM. Only used with `unitsPerMm`. */
     lineWidthMm?: number
+    /** Put the dimension lines along each side in rows this far apart on paper (mm), see
+     *  dimensionRows(). Only used with `unitsPerMm`; 0 or unset leaves them where they are. */
+    dimSpacingMm?: number
     /** How the classes of the drawing are drawn (see the Styler). Default STYLER_EXPORT_RULES:
      *  the styler's defaults, with the colours of the model. */
     rules?: ReadonlyArray<StylerRuleEntry>
@@ -1134,14 +1137,22 @@ export function renderDrawingFromLayer(
     if (options?.annotations !== false)
     {
         drawn = collectAnnotations(o)
+        const spacing = options?.dimSpacingMm ?? 0
+        const plan = isPlanFrame(geometry.frame ?? null)
+        const rows = (options?.unitsPerMm && geometry.box) ? dimensionRows(drawn, geometry.box) : null
+        const offsets = (rows && spacing > 0) ? stackedOffsets(rows, options!.unitsPerMm!, spacing) : undefined
+        // short dimensions side by side in a row keep their values apart (in the model's plane)
+        const labels = (rows && plan) ? rowLabelPlacements(rows, options!.unitsPerMm!, offsets, options?.format) : undefined
         const annotations = annotationLayer(drawn, {
+            offsets,
+            labels,
             unitsPerMm: options?.unitsPerMm,
             drawingSize: size,
             // A dimension has to travel to the drawing's plane with the geometry it measures,
             // or it lands flat on the floor beside an elevation. The layer carries the frame
             // it was drawn in so a view that re-draws its annotations per page still agrees
             // with line-work it serialized once.
-            projector: isPlanFrame(geometry.frame ?? null) ? undefined : projectorFor(geometry.frame!),
+            projector: plan ? undefined : projectorFor(geometry.frame!),
             format: options?.format,
         })
         annotated = annotations.elements.length > 0

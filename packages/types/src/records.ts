@@ -1,7 +1,7 @@
 /**
  * Records — the wire shapes of what a signed-in visitor publishes through a configurator's
  * `record` fulfillment (POST /records, apps/server/src/routes/records.ts) and of a dataset
- * as a run reads it (GET /datasets/:keeper/:dataset, calc.records() in a script).
+ * as a run reads it (GET /datasets/:keeper/:dataset, $records() in a script).
  */
 
 /** Who reads a record: its owner, also the dataset's keeper, or everyone. The same values

@@ -135,7 +135,7 @@ describe('Runner: the documents follow the script, unless the request says other
 
         expect(result.status).toBe('success')
         expect(docSvg(result)).toContain('1219')
-        expect(docSvg(result)).not.toContain(`48"`)
+        expect(docSvg(result)).not.toMatch(/>[^<]*\b48"/) // as text: a coordinate can end in 48"
     })
 
     it('writes them in the system the request asks for the documents', async () =>
@@ -154,7 +154,7 @@ describe('Runner: the documents follow the script, unless the request says other
 
         expect(result.status).toBe('success')
         expect(docSvg(result)).toContain('1219')
-        expect(docSvg(result)).not.toContain(`48"`)
+        expect(docSvg(result)).not.toMatch(/>[^<]*\b48"/) // as text: a coordinate can end in 48"
     })
 })
 

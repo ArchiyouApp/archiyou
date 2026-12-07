@@ -31,10 +31,10 @@ import { Type } from 'typebox'
 
 import { roundTo } from '../utils' // utils
 import { MM_PER_UNIT, toMM, formatLength } from '../units/UnitConverter'
-import type { AnnotationFormat } from './annotationLayer'
+import type { AnnotationFormat, DimensionLabelPlacement } from './annotationLayer'
 import { DOC_DEFAULT_SVG_FONT_FAMILY, DOC_DIMENSION_LINES_TEXT_HEIGHT, DOC_DIMENSION_LINES_ARROW_SIZE,
     DOC_DIMENSION_LINES_LINE_WIDTH } from '../constants'
-import { svgXY, svgLine, svgLeader, svgArrow, svgTextLabel } from './svgPrimitives'
+import { svgXY, svgLine, svgLeader, svgArrow, svgTextLabel, svgTextLabelSize } from './svgPrimitives'
 import { isMeshSolid } from '../modeler/typeguards';
 
 /*  Fallbacks for the label proportions, used only when a DimensionLine cannot reach an
@@ -1147,7 +1147,7 @@ export class DimensionLine extends BaseAnnotation
      */
     toSVG(options?:{ drawingSize?:number, unitsPerMm?:number,
         projector?:{ point:(p:any) => {x:number, y:number, z:number}, normal?:{x:number, y:number, z:number} },
-        format?:AnnotationFormat }):string
+        format?:AnnotationFormat, label?:DimensionLabelPlacement }):string
     {   
         /*  Size the line weight, arrowheads and value text for the page.
 
@@ -1166,8 +1166,7 @@ export class DimensionLine extends BaseAnnotation
 
         const strokeW = perMm ? (ann?.DIMENSION_LINE_WIDTH_MM ?? DOC_DIMENSION_LINES_LINE_WIDTH) * perMm
                       : drawing ? drawing / 800 : 0.5;
-        const fontSize = perMm ? (ann?.DIMENSION_TEXT_SIZE_MM ?? DOC_DIMENSION_LINES_TEXT_HEIGHT) * perMm
-                      : drawing ? drawing / 80 : 1;
+        const fontSize = this._pageFontSize(perMm, drawing);
         // The arrow glyph is drawn 10 units wide (see _makeSvgArrow), so a 5mm arrowhead is
         // half a millimeter of scale per glyph unit.
         const arrowScale = perMm ? ((ann?.DIMENSION_ARROW_SIZE_MM ?? DOC_DIMENSION_LINES_ARROW_SIZE) * perMm) / 10
@@ -1209,16 +1208,50 @@ export class DimensionLine extends BaseAnnotation
             run of narrow dimensions. */
         const lineLength = Math.hypot(lineEndArr[0] - lineStartArr[0], lineEndArr[1] - lineStartArr[1]);
         const isSmall = lineLength < fontSize * this._setting('DIMENSION_SMALL_LINE_FACTOR');
-        const labelAt = isSmall ? this._offsetLabelPoint(lineMidArr, lineStartArr, lineEndArr, fontSize) : lineMidArr;
+
+        /*  Where the drawing put it, when it laid out a row of short dimensions together (see
+            rowLabelPlacements): the leader then runs from where it was told, the middle of the
+            line or the end the value was moved past. Without a projector only: the drawing
+            worked that out in the model's own plane. */
+        const placed = (options?.label && !to) ? options.label : null;
+        const labelAt = placed ? flat(placed.at)
+            : isSmall ? this._offsetLabelPoint(lineMidArr, lineStartArr, lineEndArr, fontSize) : lineMidArr;
+        const leaderFrom = placed ? flat(placed.from) : isSmall ? lineMidArr : null;
 
         return `<g class="dimensionline">
                 ${this._makeSvgLinePath(lineStartArr,lineEndArr,strokeW)}
                 ${this._makeSvgArrow(lineStartArr, false, strokeW, arrowScale)}
                 ${this._makeSvgArrow(lineEndArr, true, strokeW, arrowScale)}
-                ${isSmall ? this._makeSvgLabelLeader(lineMidArr, labelAt, strokeW) : ''}
+                ${leaderFrom ? this._makeSvgLabelLeader(leaderFrom, labelAt, strokeW) : ''}
                 ${this._makeSvgTextLabel(labelAt,dimText,fontSize)}
             </g>
         `
+    }
+
+    /** The height of the value text in drawing units: its millimeters on the page when the scale
+     *  is known, or a part of the drawing's size when it is not (see toSVG). */
+    _pageFontSize(unitsPerMm?:number, drawingSize?:number):number
+    {
+        const ann = this._archiyou?.annotator;
+        return unitsPerMm ? (ann?.DIMENSION_TEXT_SIZE_MM ?? DOC_DIMENSION_LINES_TEXT_HEIGHT) * unitsPerMm
+             : drawingSize ? drawingSize / 80 : 1;
+    }
+
+    /** The value text as it is written on a page, its box (along and across the line) and
+     *  whether it is too long to sit on the line itself. */
+    _labelMetrics(unitsPerMm?:number, format?:AnnotationFormat):{ text:string, fontSize:number, width:number, height:number, small:boolean }
+    {
+        const fontSize = this._pageFontSize(unitsPerMm);
+        const text = this._formatValueText(format);
+        const { width, height } = svgTextLabelSize(text, fontSize, {
+            charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
+            paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
+            heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
+        });
+        const start = this._calculatePoint('start');
+        const end = this._calculatePoint('end');
+        const small = Math.hypot(end.x - start.x, end.y - start.y) < fontSize * this._setting('DIMENSION_SMALL_LINE_FACTOR');
+        return { text, fontSize, width, height, small };
     }
 
     /** x/y of a PointLike, whatever shape it arrives in.
