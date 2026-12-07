@@ -206,10 +206,11 @@ export const sizeText = (m: PartMeasure): string =>
 
 /** A product as a specification names it: its type and the size that tells it apart
  *  ('SLS stud 38x235', 'Wood fibre sheathing 16 mm'). */
-export function productLabel(p: Product): string
+export function productLabel(p: Product, translate: (type: string) => string = (type) => type): string
 {
-    // the type up to its first comma that is not inside brackets: 'Rough board (sawn, unplaned), spruce'
-    const type = String(p.row['type'] ?? p.id).replace(/\([^)]*\)/g, m => m.replace(/,/g, '\u0000')).split(',')[0]!.replace(/\u0000/g, ',').trim();
+    // the type up to its first comma that is not inside brackets: 'Rough board (sawn, unplaned), spruce';
+    // `translate` gives it in the user's language (the `product_type` rows of the tab `translation`)
+    const type = translate(String(p.row['type'] ?? p.id).replace(/\([^)]*\)/g, m => m.replace(/,/g, '\u0000')).split(',')[0]!.replace(/\u0000/g, ',').trim());
     const size = p.measure === 'linear' && p.dims.length === 2 ? p.dims.map(d => Math.round(d)).join('x')
         : p.measure === 'sheet' && p.thickness ? `${p.thickness} mm` : '';
     return size ? `${type} ${size}` : type;

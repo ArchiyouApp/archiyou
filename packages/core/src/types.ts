@@ -6,6 +6,7 @@
  * 
  */
 
+import type { OutputTranslator } from './i18n/output';
 import type { Modeler } from "./modeler/Modeler";
 import type { Calc } from "./calc/Calc";
 import type { Docs } from "./docs/Docs";
@@ -47,6 +48,9 @@ export interface ArchiyouModules
     /** Read access to shape recipes for script modules that declare `recipes` (Recipe.ts
      *  `recipeApi`). Set by the Runner for runs that record recipes. */
     recipes?: RecipeApi,
+    /** What the run shows, in the user's language (i18n/output.ts). Set by the Runner per run;
+     *  undefined outside a run, which shows everything as written. */
+    translator?: OutputTranslator,
     // modeling kernels
     oc?: any, // the brep kernel (cadrs)
     meshup?: any, // Meshup (mesh/curve) // TODO: TS typing

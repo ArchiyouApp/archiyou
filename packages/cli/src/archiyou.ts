@@ -41,6 +41,8 @@ const USAGE = `archiyou <command>
       --components <dir>      .js files that $component('./name') finds by file name; the script's
                               own folder always (repeatable; these come before it)
       --kernel mesh|brep      default mesh
+      --locale <code>         the user's locale, like nl or nl-BE: make's tables (and documents) in
+                              that language and number format; default: as written
       --modules <dir>         script modules for $module(): a module directory, or one that holds
                               them (repeatable; client modules, built to bundle.js or dist/bundle.js;
                               in the Archiyou repo the modules checkout is used without it)

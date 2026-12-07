@@ -11,6 +11,10 @@
  *  application, category, building_part, component_group, rc_role; range (named ranges, also
  *  operations.<name>); component_output (outputs.<component>.<this>); and the ids: material,
  *  operation, component, product_group, product.
+ *
+ *  The tab also has rows of display kinds (word, product_type, material_name, operation_name,
+ *  since 2026-12-07): what make shows in the user's language. They are not part of this file;
+ *  a run reads them from its snapshot (i18n/output.ts).
  */
 
 export type VocabularyKind = keyof typeof DUTCH;

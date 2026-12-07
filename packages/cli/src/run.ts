@@ -59,6 +59,8 @@ interface RunOptions
     stored?: Record<string, any>;
     params: Record<string, any>;
     kernel: 'mesh' | 'brep';
+    /** The user's locale for the run ('nl'): make's tables and the documents in that language */
+    locale?: string;
     views: Array<ViewSpec>;
     refs: Array<string>;
     overlays: Array<OverlaySpec>;
@@ -288,6 +290,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     const tables = record ? recordTablePaths(record) : [];
     const execute = (content: Record<string, any>) => quiet(o.verbose, () => r.execute({
         kernel: o.kernel,
+        ...(o.locale ? { locale: o.locale } : {}),
         script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code },
         params: o.params,
         modules: catalog,
@@ -943,6 +946,7 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
             : { code: readFileSync(file, 'utf8') }),
         params: paramValues(args.values.param),
         kernel,
+        locale: args.values.locale?.[0],
         views: parseViews(args.values.views?.[0] ?? DEFAULT_VIEWS),
         refs: (args.values.ref ?? []).map(userPath),
         overlays: (args.values.overlay ?? []).map(parseOverlay),

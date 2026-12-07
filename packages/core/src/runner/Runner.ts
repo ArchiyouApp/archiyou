@@ -49,6 +49,8 @@ import { ScriptOutputPath } from '../execution/ScriptOutputPath';
 import { isModuleOutputFormat } from '../execution/typeguards';
 
 import { roundTo, hash, toRad, toDeg } from '../utils';
+import { OutputTranslator } from '../i18n/output';
+import { baseLocale } from '../i18n/locales';
 import type { ConsoleMessageType } from '../console/types';
 import type { DocData } from '../docs/types';
 import { Db } from '../calc/Db';
@@ -1604,6 +1606,12 @@ ${contextLines.join('\n')}
         scope._archiyou.styler = undefined; // the same
         // Documents can show in another system than the run (set after reset(), which clears it)
         if (request.docUnitSystem) { scope._archiyou.docs._runUnitSystem = request.docUnitSystem; }
+        // The user's locale: what make and the documents show, in their language (i18n/output.ts)
+        // and the script's own translations for it, with the texts they were made from (published.texts)
+        const published = (request.script as any)?.published;
+        scope._archiyou.translator = new OutputTranslator(request.locale,
+            request.translations ?? published?.translations?.locales?.[baseLocale(request.locale)] ?? {},
+            published?.texts ?? {});
         scope._archiyou.calc.reset();
         scope._archiyou.annotator?.reset(); // doesnt have it
         // beginRun registers the script identity so getManagedHandlesData() can detect
@@ -2458,6 +2466,7 @@ ${contextLines.join('\n')}
      *  - modelUnits  the same numbers are other lengths in inches than in millimeters, and
      *               every dimension and doc scale follows them.
      *  - docUnitSystem  the documents' system for the run; their text follows it.
+     *  - locale     the words and number formats of its tables follow the user's language.
      *  - content    which version of each sheet or make database it was given.
      *
      *  A document otherwise follows the model's units(), which the component's code sets.
@@ -2473,6 +2482,7 @@ ${contextLines.join('\n')}
             unitSystem: request.unitSystem ?? '',
             modelUnits: request.modelUnits ?? '',
             docUnitSystem: request.docUnitSystem ?? '',
+            locale: request.locale ?? '',
             // a new snapshot of a sheet or the make database is other input
             content: Object.entries(request.content ?? {}).map(([key, item]: [string, any]) => `${key}@${item?.version ?? ''}`).sort(),
         }));

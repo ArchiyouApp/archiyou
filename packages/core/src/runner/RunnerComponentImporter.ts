@@ -653,6 +653,7 @@ export class RunnerComponentImporter
             kernel: parentRequest?.kernel ?? 'mesh',
             unitSystem: parentRequest?.unitSystem,
             docUnitSystem: parentRequest?.docUnitSystem,
+            locale: parentRequest?.locale, // its own translations come with its script
             modelUnits: parentRequest?.modelUnits,
             // the content the run was given (sheets, the make database): a component reads it as its parent does
             content: parentRequest?.content,

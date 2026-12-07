@@ -7,6 +7,7 @@
  *
  */
 
+import { OutputTranslator } from '../i18n/output';
 import { ArchiyouModules } from '../types';
 import type { Modeler } from '../modeler/Modeler';
 import { ShapeCollection } from '@archiyou/meshup';
@@ -2699,7 +2700,8 @@ export class Make
         return PartManager.combine(ctx, [...own, ...managers], options);
     }
 
-    /** What parts are reckoned with: the run's make database, modules, pricing and problems */
+    /** What parts are reckoned with: the run's make database, modules, pricing, problems and the
+     *  words it shows */
     private _partsContext()
     {
         const db = this.db();
@@ -2709,7 +2711,21 @@ export class Make
             modules: () => this.archiyou,
             issue: (issue: MakeIssue) => this._issue({ ...issue }),
             pricing: () => this.pricing(),
+            translator: () => this.translator(),
         };
+    }
+
+    /** What make shows, in the user's language: the run's translator (the locale is the user's,
+     *  see i18n/output.ts) with the words of the make database's tab `translation`. Outside a
+     *  run, or without a locale, everything as written. */
+    translator(): OutputTranslator
+    {
+        const translator = this.archiyou?.translator ?? OutputTranslator.none();
+        if (!translator.language()) { return translator; }
+        let rows: Array<Record<string, unknown>> | null = null;
+        try { rows = this.db().tables().includes('translation') ? this.db().table('translation') : null; }
+        catch { rows = null; } // no make database in this run: make's words stay English
+        return translator.useMakeDb(rows);
     }
 
     /** A component's parts from what it published (see $component(...).parts()); `note` is said
@@ -2750,6 +2766,11 @@ export class Make
     {
         if (input !== undefined)
         {
+            if (input && typeof input === 'object' && 'locale' in input)
+            {
+                throw new Error(`make.settings(): the locale is not the script's but the user's (the configurator visitor's language, the editor user's). `
+                    + `make shows its words and numbers in it by itself${this.translator().language() ? ` (this run: '${this.translator().language()}')` : ''}.`);
+            }
             // checked now, so a wrong key stops at the call that has it
             const { settings, sources } = settingsOfDb(this.db());
             applySettings(settings, sources, input, 'settings', 'make.settings()');
