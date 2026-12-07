@@ -33,10 +33,10 @@ tomy                 success    13   13    13    6    7      0      0  Scene/cut
                              … 3 more off
 ur_floor             success    16   16    16   16    0      0      0  
 ur_floor_foundation  success    61   61    61   61    0      0      0  
-ur_house_sketch      success    53   53    52   52    0      1      1  
+ur_house_sketch      success    80   80    79   79    0      1      1  
                              only mesh: Scene/walls/Vertex [Vertex]
                              only brep: Scene/walls/Wire:Planar [Wire]
 ur_roof              success   147  147   147  147    0      0      0  
 workbench            success    24   24    24   24    0      0      0  
 
-corpus: 23/23 scripts run on brep, 1409 shapes matched, 8 off, 12 on one kernel only
+corpus: 23/23 scripts run on brep, 1436 shapes matched, 8 off, 12 on one kernel only
