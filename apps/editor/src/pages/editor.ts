@@ -46,6 +46,7 @@ import type { OutputRunOptions } from '../state/core';
 import { currentValues, type ConfigurationInput } from '../services/projects';
 import { editorPathFor, resolveScriptLink } from '../services/script-links';
 import { refreshFromServer, resolveConflict, saveConflict } from '../services/scripts-sync';
+import type { ConflictOutcome } from '../services/scripts-sync';
 import { registerScheduleExecution, registerParamFrameRunner, triggerResetCamera } from '../state/viewer';
 import { registerHelpRunner, openHelpDoc, claimOnboarding, setHelpCursor, lookupHelpAtCursor, ONBOARDING_PATH } from '../state/help';
 import { compactLayout } from '../state/editor';
@@ -954,22 +955,16 @@ export class PageEditor extends SignalWatcher(LitElement)
 
   private async _handleConflict(choice: 'theirs' | 'mine')
   {
-    await resolveConflict(choice);
-    if (saveConflict.get() !== null)
-    {
-      // resolveConflict() could not get the server's version
-      this._showNotice('Could not reach the server. Try again in a moment.');
-      return;
-    }
-    if (choice === 'theirs')
-    {
-      this._handleExecute();
-      this._showNotice('Loaded the saved version.');
-    }
-    else
-    {
-      this._showNotice('Saved your version as the latest; the other one is in the history (Versions).');
-    }
+    const outcome = await resolveConflict(choice);
+    const notices: Record<ConflictOutcome, string> = {
+      unreachable: 'Could not reach the server. Try again in a moment.',
+      loaded:      'Loaded the saved version.',
+      saved:       'Saved your version as the latest; the other one is in the history (Versions).',
+      copied:      'This script is not in your account, so it is saved as a new script of yours.',
+      local:       'This script is not in your account, so there is no saved version: it stays in this browser only.',
+    };
+    if (outcome === 'loaded') this._handleExecute();
+    this._showNotice(notices[outcome]);
   }
 
   private _showNotice(text: string, durationMs = 6000)

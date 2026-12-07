@@ -173,3 +173,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-07 | [House sketch, roof, component lookup, account spaces, offer phases](./records/2026-12-07-sketch-editor.md) | Claude Opus 5.5 | develop | 4 (+ 2 plain) + record |
 | 2026-12-07 | [Make output in the user's locale](./records/2026-12-07-locale.md) | Claude Opus 5.5 | develop | 2 + record |
 | 2026-12-06 | [Projection lines: colours, contours and dimension lines on cadrs, cylinder outlines on meshup](./records/2026-12-06-projection-lines.md) | Claude Opus 5.5 | develop (+ meshup develop) | 4 (1 in meshup) |
+| 2026-12-07 | [Editor: a save conflict that neither button could end](./records/2026-12-07-sync-conflict-dead-end.md) | Claude Opus 5.5 | develop | 2 |
