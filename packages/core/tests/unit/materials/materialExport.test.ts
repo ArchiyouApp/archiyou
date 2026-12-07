@@ -70,6 +70,35 @@ describe('real material → GLB', () =>
         }
     })
 
+    it('keeps the texture of a panel square to the world, its grain level, also with slanted edges (a gable)', async () =>
+    {
+        const { Modeler } = await import('../../../src/modeler/Modeler')
+        const modeler = new Modeler()
+        await modeler.load()
+        modeler.setArchiyou({ modeler } as unknown as ArchiyouModules)
+        const mgr = makeManager()
+        // the sheathing of a gable wall, 16 thick: steep and taller than wide, and flat
+        for (const [eaves, ridge] of [[3660, 1400], [2700, 600], [2700, 0]])
+        {
+            const outline = ridge ? [[0, 0, 0], [3530, 0, 0], [3530, 0, eaves], [1765, 0, eaves + ridge], [0, 0, eaves]] : [[0, 0, 0], [3530, 0, 0], [3530, 0, eaves], [0, 0, eaves]]
+            const panel = (modeler.polygon(outline) as any).extrude(16, [0, -1, 0])
+            const doc = await exportWith(mgr, 'plywood', panel)
+            const sides = doc.getRoot().listMeshes()[0].listPrimitives().find((p: any) => p.getMaterial().getName() === 'mesh_sides')
+            const pos = sides.getAttribute('POSITION').getArray(), uv = sides.getAttribute('TEXCOORD_0').getArray()
+            const idx = sides.getIndices().getArray()
+            // the mesh is centred on the panel; the corners of one big face
+            const [cx, cz] = [1765, (eaves + ridge) / 2]
+            const big = [...new Set(Array.from(idx as Uint32Array))].filter(i => pos[i * 3 + 1] > 7.99)
+            const at = (x: number, z: number) => big.find(i => Math.abs(pos[i * 3] - (x - cx)) < 1e-3 && Math.abs(pos[i * 3 + 2] - (z - cz)) < 1e-3)!
+            const [a, b, c] = [at(0, 0), at(3530, 0), at(0, eaves)]
+            expect([a, b, c].every(i => i !== undefined)).toBe(true)
+            // the grain level, as on a straight wall: along the bottom only v changes, up the side only u
+            expect(uv[a * 2]).toBeCloseTo(uv[b * 2], 6)
+            expect(uv[a * 2 + 1]).toBeCloseTo(uv[c * 2 + 1], 6)
+            expect(uv[a * 2 + 1]).not.toBeCloseTo(uv[b * 2 + 1], 3)
+        }
+    })
+
     it('tiles a beam longer than the texture, crops one that fits', async () =>
     {
         const mgr = makeManager()
