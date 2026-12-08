@@ -252,6 +252,15 @@ Asked for with "continue the geomparam work in the geomparam worktree". Built in
 - `$import` reads GeoJSON the same way (real size, around the middle); `{ autoScale: true }` still fits it, done while building because the kernel refuses to scale curves by the tiny factor a real place needs.
 - The test script now uses `extrude: true` and works in mm; saved as a new version of test/geo_extrude_test.
 
+### Phase 3: CityJSON (3D BAG roofs)
+Asked for with "yes commit and continue". Built in core (`importer/CityJsonSite.ts`) next to GeoJsonSite, sharing its CRS detection, origin and mapping (`GeoJsonSite.place()`), for the same reason as phase 2.
+- Takes a CityJSON file, CityJSONL (header line plus CityJSONFeature lines) and the 3D BAG API's answer (a FeatureCollection with the CityJSON header as `metadata`); vertices × `transform.scale` + `translate`, CRS from `metadata.referenceSystem` (none → metres with a warning).
+- One mesh Solid per top-level city object (a Building with its BuildingParts), of the highest LoD it has or the highest at or below `lod`; MultiSurface, CompositeSurface, Solid, MultiSolid and CompositeSolid; surfaces with holes triangulated; attributes (the Building's, where 3D BAG keeps them) on the metadata with id, type, lod and role. `surfaces: true` makes one shape per surface kind (roof, wall, ground), coloured.
+- RD + NAP (EPSG:7415) lines up with RD New (EPSG:28992) for `origin: 'SITE'`: compound CRSs are compared by their horizontal part.
+- Format detection: CityJSON is sniffed before meshup's, which takes any JSON for a GeoJSON. `$import`, the CLI (`.json`/`.jsonl` by content) and the upload control take it too.
+- Found while testing: 7 of the 10 footprints in the phase 1 fixture `site-jordaan.geojson` were 3.32 m east and 2.62 m south of where 3D BAG has them (a transform from another API page). Checked against each building fetched on its own from 3D BAG; the fixture is rebuilt from those answers, and the plot got its ground (0.28 m NAP). The new fixture `site-jordaan.city.jsonl` holds the same 10 buildings, LoD 2.2 only, four attributes.
+- Tests: `cityJsonSite.test.ts` (8), two `$import` tests. The test script got a SITE3D param (CityJSON, `origin: 'SITE'`, `lod: 2.2`, `surfaces: true`) whose roofs replace SITE's block extrusions; saved as a new version of test/geo_extrude_test.
+
 ### Fixes on develop found while testing (their own record)
 Testing in the worktree editor turned up two develop bugs, committed separately on develop with their own record, `2026-12-07-sync-conflict-dead-end.md`: a conflict dialog neither button could close (d738d73), and an older core dropping params of a type it does not know on save, which dropped the geometry param whenever the develop server saved a script of the worktree editor (aa1d0f5).
 

@@ -247,3 +247,30 @@ describe('Importer.build (GeoJSON)', () =>
         expect(messages.some(m => m.level === 'warn' && /real size; autoScale made it fit/.test(m.msg))).toBe(true);
     });
 });
+
+//// build: CityJSON (a real place, meshes per building) ////
+
+describe('Importer.build (CityJSON)', () =>
+{
+    const CITY = new Uint8Array(readFileSync(new URL('../../fixtures/geometry-param/site-jordaan.city.jsonl', import.meta.url)));
+
+    it('tells CityJSONL from GeoJSON in a generic JSON answer, or by its .jsonl extension', () =>
+    {
+        expect(Importer.detectFormat(payload(CITY, 'application/json', 'http://api.example.com/items'))).toBe('cityjson');
+        expect(Importer.detectFormat(payload(new Uint8Array([1, 2, 3]), '', 'http://x/block.jsonl'))).toBe('cityjson');
+    });
+
+    it('reads the buildings at their real size in RD + NAP, one mesh each', () =>
+    {
+        const { ctx, messages } = makeCtx();
+        const col = Importer.build(payload(CITY, 'application/json', 'http://x/block'), {}, ctx);
+        const shapes = (col as any).toArray();
+        expect(shapes.length).toBe(10);
+        expect(shapes.every((s: any) => s.metadata.role === 'building' && s.volume() > 0)).toBe(true);
+        // the block is some 50 × 60 m, in mm
+        const bb = (col as any).bbox();
+        expect((bb.max().x - bb.min().x) / 1000).toBeGreaterThan(40);
+        expect((bb.max().x - bb.min().x) / 1000).toBeLessThan(70);
+        expect(messages.some(m => m.level === 'info' && /CityJSON in EPSG:7415/.test(m.msg))).toBe(true);
+    });
+});

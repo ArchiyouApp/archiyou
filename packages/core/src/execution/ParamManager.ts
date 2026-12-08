@@ -589,6 +589,8 @@ export class ParamManager
      * // A GeoJSON site at its real size, around the plot, footprints extruded by their height
      * $PARAMS.define('SITE', 'geometry', { formats: ['geojson'], extrude: true, visible: false })
      * print($PARAMS.SITE.info.crs, $PARAMS.SITE.info.origin)   // 'EPSG:28992', the plot in RD
+     * // and the buildings around it with their roofs (3D BAG CityJSON), lined up with SITE
+     * $PARAMS.define('SITE3D', 'geometry', { formats: ['cityjson'], origin: 'SITE', lod: 2.2, visible: false })
      *
      * @example
      * // Advanced: the whole definition as one object

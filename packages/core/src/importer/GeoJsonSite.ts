@@ -78,11 +78,14 @@ export interface GeoSite
     warnings: Array<string>
 }
 
-type Position = Array<number>;
+export type Position = Array<number>;
 interface Feature { geometry: any, properties: Record<string, any> }
 
 /** CRSs that are geographic (degrees); everything else named is taken as metres */
 const GEOGRAPHIC = new Set(['4326', '4258', '4979', '4937', 'CRS84', '4269', '4283']);
+
+/** Compound or 3D CRSs → their horizontal CRS */
+const HORIZONTAL: Record<string, string> = { 'EPSG:7415': 'EPSG:28992', 'EPSG:4979': 'EPSG:4326', 'EPSG:4937': 'EPSG:4258', 'CRS84': 'EPSG:4326' };
 
 /** WGS84 ellipsoid */
 const WGS84_A = 6378137;
@@ -106,35 +109,17 @@ export class GeoJsonSite
 
         //// what the numbers are ////
 
-        const crs = GeoJsonSite.detectCrs(doc, positions, settings.crs, warnings);
-        const scale = 1000 / mmPerModelUnit;     // model units per metre
+        const crs = GeoJsonSite.detectCrs(doc?.crs?.properties?.name, positions, settings.crs, warnings);
 
-        //// the origin ////
+        //// the origin, file ↔ model ////
 
         const plot = features.find(f => f.properties?.role === 'plot');
         const groundOf = (f?: Feature) => GeoJsonSite._number(f?.properties?.ground ?? f?.properties?.b3_h_maaiveld);
-        const heights = positions.map(p => p[2]).filter(z => Number.isFinite(z)) as Array<number>;
-        const ground = groundOf(plot) ?? (heights.length ? Math.min(...heights) : undefined) ?? 0;
-
-        const middle = (ps: Array<Position>): [number, number] =>
-        {
-            const xs = ps.map(p => p[0]), ys = ps.map(p => p[1]);
-            return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-        };
-        const given = settings.origin;
-        const origin: [number, number, number] =
-            (Array.isArray(given)) ? [given[0], given[1], given[2] ?? ground]
-            : (given && typeof given === 'object') ? GeoJsonSite._sharedOrigin(given, crs, ground, warnings)
-            : (given === 'center' || !plot) ? [...middle(positions), ground]
-            : [...middle(GeoJsonSite._positions(plot.geometry)), ground];
-
-        //// file ↔ model ////
-
-        const real = GeoJsonSite.mapping(crs.kind, origin, scale);
-        const fitted = (settings.targetSize && settings.targetSize > 0)
-            ? scale * settings.targetSize / GeoJsonSite._largestSide(positions.map(p => real.toModel(p)))
-            : scale;
-        const { toModel, toSource } = (fitted === scale) ? real : GeoJsonSite.mapping(crs.kind, origin, fitted);
+        const { origin, scale: fitted, toModel, toSource, ground } = GeoJsonSite.place({
+            positions, crs, settings, mmPerModelUnit, warnings,
+            plot: plot ? GeoJsonSite._positions(plot.geometry) : undefined,
+            plotGround: groundOf(plot),
+        });
 
         //// shapes ////
 
@@ -165,12 +150,48 @@ export class GeoJsonSite
         };
     }
 
+    //// PLACE ////
+
+    /** Where the model's origin sits in the file, and the mapping both ways:
+     *      - x, y: given, shared with another site, the middle of the plot, or of everything;
+     *      - z: the plot's ground, else the lowest height, else 0.
+     *  With `targetSize`, the scale makes the largest side that long instead of real. */
+    static place(args: { positions: Array<Position>, crs: GeoCrs, settings: GeoSiteSettings, mmPerModelUnit: number,
+        warnings: Array<string>, plot?: Array<Position>, plotGround?: number })
+    {
+        const { positions, crs, settings, mmPerModelUnit, warnings, plot, plotGround } = args;
+        const scale = 1000 / mmPerModelUnit;     // model units per metre
+
+        const heights = positions.map(p => p[2]).filter(z => Number.isFinite(z)) as Array<number>;
+        const ground = plotGround ?? (heights.length ? Math.min(...heights) : undefined) ?? 0;
+
+        const middle = (ps: Array<Position>): [number, number] =>
+        {
+            const xs = ps.map(p => p[0]), ys = ps.map(p => p[1]);
+            return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+        };
+        const given = settings.origin;
+        const origin: [number, number, number] =
+            (Array.isArray(given)) ? [given[0], given[1], given[2] ?? ground]
+            : (given && typeof given === 'object') ? GeoJsonSite._sharedOrigin(given, crs, ground, warnings)
+            : (given === 'center' || !plot?.length) ? [...middle(positions), ground]
+            : [...middle(plot), ground];
+
+        const real = GeoJsonSite.mapping(crs.kind, origin, scale);
+        const fitted = (settings.targetSize && settings.targetSize > 0)
+            ? scale * settings.targetSize / GeoJsonSite._largestSide(positions.map(p => real.toModel(p)))
+            : scale;
+        const { toModel, toSource } = (fitted === scale) ? real : GeoJsonSite.mapping(crs.kind, origin, fitted);
+        return { origin, scale: fitted, toModel, toSource, ground };
+    }
+
     //// CRS ////
 
-    /** The CRS: given, named in the file's `crs` member, or told by the size of the numbers */
-    static detectCrs(doc: any, positions: Array<Position>, override: string | undefined, warnings: Array<string>): GeoCrs
+    /** The CRS: given, named in the file (GeoJSON's `crs` member, CityJSON's referenceSystem),
+     *  or told by the size of the numbers */
+    static detectCrs(inFile: unknown, positions: Array<Position>, override: string | undefined, warnings: Array<string>): GeoCrs
     {
-        const named = override ?? doc?.crs?.properties?.name;
+        const named = override ?? inFile;
         if (typeof named === 'string' && named.trim())
         {
             const code = named.match(/(?:EPSG(?:::?|:\d*:)|EPSG\/0\/)(\d+)/i)?.[1] ?? (/CRS84/i.test(named) ? 'CRS84' : undefined);
@@ -191,10 +212,17 @@ export class GeoJsonSite
         return { name: 'EPSG:4326', kind: 'geographic' };
     }
 
+    /** The horizontal CRS of a compound one: RD + NAP (EPSG:7415, what 3D BAG uses) lines up
+     *  with RD New (EPSG:28992, what PDOK's parcels use), and 3D WGS84 with 2D */
+    static horizontal(name: string): string
+    {
+        return HORIZONTAL[name] ?? name;
+    }
+
     /** The origin of another site, when it is in the same CRS */
     static _sharedOrigin(other: { origin: Array<number>, crs?: string }, crs: GeoCrs, ground: number, warnings: Array<string>): [number, number, number]
     {
-        if (other.crs && crs.name && other.crs !== crs.name)
+        if (other.crs && crs.name && GeoJsonSite.horizontal(other.crs) !== GeoJsonSite.horizontal(crs.name))
         {
             warnings.push(`the origin comes from a site in ${other.crs}, this one is in ${crs.name}: they do not line up (convert both to one CRS)`);
         }
@@ -383,7 +411,7 @@ export class GeoJsonSite
     static _open(ring: Array<Position>): Array<Position>
     {
         const [first, last] = [ring[0], ring[ring.length - 1]];
-        const closed = ring.length > 1 && first && last && first[0] === last[0] && first[1] === last[1];
+        const closed = ring.length > 1 && first && last && first[0] === last[0] && first[1] === last[1] && first[2] === last[2];
         return closed ? ring.slice(0, -1) : ring;
     }
 

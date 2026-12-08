@@ -103,7 +103,7 @@ export const PARAM_TYPE_SCHEMAS: Record<ScriptParamType, Record<string, unknown>
 }
 
 /** The settings of a 'geometry' param that live in its schema */
-export const GEOMETRY_SCHEMA_KEYS = ['formats', 'dims', 'maxBytes', 'maxVertices', 'maxFeatures', 'fit', 'flipY', 'center', 'faces', 'crs', 'origin', 'extrude'] as const
+export const GEOMETRY_SCHEMA_KEYS = ['formats', 'dims', 'maxBytes', 'maxVertices', 'maxFeatures', 'fit', 'flipY', 'center', 'faces', 'crs', 'origin', 'extrude', 'lod', 'surfaces'] as const
 
 /** Longest value of a geometry param: the base64 of a file of `maxBytes`, plus room for a
  *  data: prefix. A gzipped value is shorter; it is checked again after unpacking */

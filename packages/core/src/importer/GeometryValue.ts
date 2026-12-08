@@ -23,15 +23,19 @@ import { gunzipSync, gzipSync, unzipSync } from 'fflate';
 import { MM_PER_UNIT } from '../units/UnitConverter';
 import { GEOMETRY_MAX_BYTES } from '../execution/ScriptParam';
 import { GeoJsonSite, type GeoSite, type GeoSiteSettings } from './GeoJsonSite';
+import { CityJsonSite, type CitySiteSettings } from './CityJsonSite';
 import type { ModelUnits } from '../modeler/types';
 
 //// TYPES ////
+
+/** A format a geometry param takes: what meshup's importer reads, and CityJSON */
+export type GeometryFormat = ImportFormat | 'cityjson';
 
 /** What a geometry param's definition can say about its value. Lives in param.schema. */
 export interface GeometryParamSettings
 {
     /** Allowed formats; all importable formats when left out */
-    formats?: Array<ImportFormat>
+    formats?: Array<GeometryFormat>
     /** 2: curves and faces only, a solid is refused. 3: a flat result gives a warning */
     dims?: 2 | 3
     /** Largest decoded file, in bytes */
@@ -48,14 +52,19 @@ export interface GeometryParamSettings
     center?: boolean
     /** Closed curves become faces, with the curves inside them as holes (default false) */
     faces?: boolean
-    /** GeoJSON: override the CRS the file names, e.g. 'EPSG:28992' */
+    /** GeoJSON, CityJSON: override the CRS the file names, e.g. 'EPSG:28992' */
     crs?: string
-    /** GeoJSON: 'plot' (default), 'center', a point in the file's coordinates, or the name of
+    /** GeoJSON, CityJSON: 'plot' (default), 'center', a point in the file's coordinates, or the name of
      *  another geometry param whose origin to share (both must be in one CRS) */
     origin?: 'plot' | 'center' | Array<number> | string
     /** GeoJSON: extrude polygons by their height (true: `height`, else 3D BAG's roof height), or
      *  name the height property */
     extrude?: boolean | string
+    /** CityJSON: the level of detail, e.g. 2.2 (the highest each object has at or below it;
+     *  default its highest) */
+    lod?: number | string
+    /** CityJSON: one shape per surface kind (roof, wall, ground), coloured */
+    surfaces?: boolean
 }
 
 /** What the script can read about a built geometry param: $PARAMS.NAME.info */
@@ -64,14 +73,14 @@ export interface GeometryParamInfo
     name: string
     /** No value, or a value that was refused (see errors) */
     empty: boolean
-    format?: ImportFormat
+    format?: GeometryFormat
     /** Decoded size of the file */
     bytes: number
     /** Unit of the file's coordinates ('mm', 'px', 'm', 'deg', ...), undefined when it has none */
     sourceUnits?: string
-    /** GeoJSON: the coordinate reference system, e.g. 'EPSG:28992' */
+    /** GeoJSON, CityJSON: the coordinate reference system, e.g. 'EPSG:28992' */
     crs?: string
-    /** GeoJSON: number of shapes per `role` property ('plot', 'building', ...) */
+    /** GeoJSON, CityJSON: number of features per role ('plot', 'building', ...) */
     roles?: Record<string, number>
     /** Unit of the model ('mm' unless the script set another) */
     units: ModelUnits
@@ -123,7 +132,8 @@ export interface DecodedGeometryValue
 }
 
 /** Mime type → format, for the hint a data: URI gives */
-const MIME_TO_FORMAT: Record<string, ImportFormat> = {
+const MIME_TO_FORMAT: Record<string, GeometryFormat> = {
+    'application/city+json': 'cityjson',
     'image/svg+xml': 'svg',
     'application/geo+json': 'geojson',
     'application/vnd.geo+json': 'geojson',
@@ -169,6 +179,17 @@ export class GeometryValue
     static ZIP_FACTOR = 10;
 
     //// DECODE / ENCODE ////
+
+    /** The format of a file: a data: URI's mime type, else sniffed from the content */
+    static detectFormat(bytes: Uint8Array, mime?: string): GeometryFormat | undefined
+    {
+        const hinted = MIME_TO_FORMAT[mime ?? ''];
+        if (hinted) return hinted;
+        // CityJSON before meshup's sniffing, which would take any JSON for a GeoJSON
+        const first = bytes.find(b => b > 0x20);
+        if (first === 0x7b && CityJsonSite.detect(new TextDecoder().decode(bytes))) return 'cityjson';
+        return MeshupImporter.detectFormat(bytes);
+    }
 
     /** A param value → the file's bytes. Throws on a value that is not base64. */
     static decode(value: string, maxBytes: number = GeometryValue.MAX_BYTES): DecodedGeometryValue
@@ -341,10 +362,10 @@ export class GeometryValue
             return refuse(`the file is ${GeometryValue._kb(info.bytes)}, more than the ${GeometryValue._kb(maxBytes)} allowed`);
         }
 
-        const format = MIME_TO_FORMAT[decoded.mime ?? ''] ?? MeshupImporter.detectFormat(decoded.bytes);
+        const format = GeometryValue.detectFormat(decoded.bytes, decoded.mime);
         if (!format)
         {
-            return refuse('could not tell the file format (svg, dxf, geojson, stl, obj, gltf, glb, 3mf, amf)');
+            return refuse('could not tell the file format (svg, dxf, geojson, cityjson, stl, obj, gltf, glb, 3mf, amf)');
         }
         info.format = format;
         if (Array.isArray(settings.formats) && settings.formats.length > 0 && !settings.formats.includes(format))
@@ -372,10 +393,14 @@ export class GeometryValue
         let site: GeoSite | undefined;
         try
         {
-            if (format === 'geojson')
+            if (format === 'geojson' || format === 'cityjson')
             {
                 // a real place: its CRS, metres, the origin on the plot, see GeoJsonSite
-                site = GeoJsonSite.read(new TextDecoder().decode(decoded.bytes), GeometryValue._geoSettings(settings, ctx, warn), MM_PER[modelUnits]);
+                const text = new TextDecoder().decode(decoded.bytes);
+                const geo = GeometryValue._geoSettings(settings, ctx, warn);
+                site = (format === 'geojson')
+                    ? GeoJsonSite.read(text, geo, MM_PER[modelUnits])
+                    : CityJsonSite.read(text, geo, MM_PER[modelUnits]);
                 site.warnings.forEach(warn);
                 parsed = site.shapes;
             }
@@ -419,9 +444,10 @@ export class GeometryValue
         info.closed = curves.filter(c => c.isClosed()).length;
         info.open = curves.length - info.closed;
 
-        if (site)
+        if (format === 'geojson' || format === 'cityjson')
         {
-            return GeometryValue._siteResult(site, parsed, name, info, ctx, warn, settings, label, con);
+            // read as a site above
+            return GeometryValue._siteResult(site as GeoSite, format, parsed, name, info, ctx, warn, settings, label, con);
         }
 
         //// units, flip, origin, fit ////
@@ -467,8 +493,8 @@ export class GeometryValue
         return result;
     }
 
-    /** The GeoJSON settings of a param, with `origin: '<NAME>'` looked up */
-    static _geoSettings(settings: GeometryParamSettings, ctx: GeometryBuildContext, warn: (msg: string) => void): GeoSiteSettings
+    /** The GeoJSON and CityJSON settings of a param, with `origin: '<NAME>'` looked up */
+    static _geoSettings(settings: GeometryParamSettings, ctx: GeometryBuildContext, warn: (msg: string) => void): GeoSiteSettings & CitySiteSettings
     {
         const named = (typeof settings.origin === 'string' && !['plot', 'center'].includes(settings.origin)) ? settings.origin : undefined;
         const shared = named ? ctx.originOf?.(named) : undefined;
@@ -478,20 +504,22 @@ export class GeometryValue
             origin:  named ? shared : settings.origin as GeoSiteSettings['origin'],
             extrude: settings.extrude,
             faces:   settings.faces,
+            lod:      settings.lod,
+            surfaces: settings.surfaces,
         };
     }
 
-    /** A read GeoJSON into the scene, with the site's own mapping. Never fitted or centred
-     *  again: the origin is the plot's, and the size is real */
-    static _siteResult(site: GeoSite, parsed: Array<any>, name: string, info: GeometryParamInfo, ctx: GeometryBuildContext,
+    /** A read GeoJSON or CityJSON into the scene, with the site's own mapping. Never fitted
+     *  or centred again: the origin is the plot's, and the size is real */
+    static _siteResult(site: GeoSite, format: 'geojson' | 'cityjson', parsed: Array<any>, name: string, info: GeometryParamInfo, ctx: GeometryBuildContext,
         warn: (msg: string) => void, settings: GeometryParamSettings, label: string, con: any): GeometryBuild
     {
-        if (settings.fit) warn('fit does not apply to a GeoJSON: a site keeps its real size');
+        if (settings.fit) warn(`fit does not apply to a ${format === 'geojson' ? 'GeoJSON' : 'CityJSON'}: a site keeps its real size`);
         const layered = GeometryValue._toLayer(new ShapeCollection(parsed as any), name, ctx, warn);
 
         info.empty = false;
         info.shapes = parsed.length;
-        info.format = 'geojson';
+        info.format = format;
         info.crs = site.crs.name;
         info.sourceUnits = site.sourceUnits;
         info.scale = GeometryValue._round(site.scale);
@@ -504,7 +532,7 @@ export class GeometryValue
             max: AXES.map(a => GeometryValue._round(bb.max()[a])) as [number, number, number],
         } : undefined;
 
-        con?.info?.(`${label}: ${info.shapes} shape(s) from GEOJSON (${GeometryValue._kb(info.bytes)}) in ${info.crs ?? 'metres'}, ` +
+        con?.info?.(`${label}: ${info.shapes} shape(s) from ${format.toUpperCase()} (${GeometryValue._kb(info.bytes)}) in ${info.crs ?? 'metres'}, ` +
                     `origin ${info.origin.slice(0, 2).join(', ')}`);
         return { shapes: layered, info, toModel: site.toModel, toSource: site.toSource };
     }

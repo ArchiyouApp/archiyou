@@ -17,16 +17,16 @@
  */
 
 import { Importer as MeshupImporter, ShapeCollection } from '@archiyou/meshup';
-import type { ImportFormat } from '@archiyou/meshup';
 
 import { assetProxyUrlFor } from '../utils';
-import { GeometryValue, MM_PER } from './GeometryValue';
+import { GeometryValue, MM_PER, type GeometryFormat } from './GeometryValue';
 import { GeoJsonSite } from './GeoJsonSite';
+import { CityJsonSite } from './CityJsonSite';
 
 export interface AssetImportOptions
 {
     /** Force a format instead of auto-detecting. */
-    format?: ImportFormat;
+    format?: GeometryFormat;
     /** Center the result on the origin (default true). */
     center?: boolean;
     /** Rescale by powers of ten into a workable range. Default: only for files that do not
@@ -57,7 +57,8 @@ export interface ImportContext
 }
 
 /** MIME → meshup format. Covers the common asset content-types. */
-const MIME_TO_FORMAT: Record<string, ImportFormat> = {
+const MIME_TO_FORMAT: Record<string, GeometryFormat> = {
+    'application/city+json': 'cityjson',
     'image/svg+xml': 'svg',
     'application/geo+json': 'geojson',
     'application/vnd.geo+json': 'geojson',
@@ -75,8 +76,8 @@ const MIME_TO_FORMAT: Record<string, ImportFormat> = {
     'application/vnd.ms-package.3dmanufacturing-3dmodel+xml': '3mf',
 };
 
-const EXT_TO_FORMAT: Record<string, ImportFormat> = {
-    svg: 'svg', geojson: 'geojson', json: 'geojson', dxf: 'dxf',
+const EXT_TO_FORMAT: Record<string, GeometryFormat> = {
+    svg: 'svg', geojson: 'geojson', json: 'geojson', jsonl: 'cityjson', dxf: 'dxf',
     stl: 'stl', obj: 'obj', ply: 'ply', amf: 'amf', '3mf': '3mf',
     gltf: 'gltf', glb: 'glb',
 };
@@ -165,7 +166,7 @@ export class Importer
             con?.error?.(
                 `$import('${payload.url}'): could not determine the file format. ` +
                 `Pass a format, e.g. $import('${payload.url}', { format: 'stl' }). ` +
-                `Supported: svg, geojson, dxf, stl, obj, gltf, glb, amf, 3mf.`);
+                `Supported: svg, geojson, cityjson, dxf, stl, obj, gltf, glb, amf, 3mf.`);
             return Importer._empty();
         }
 
@@ -179,9 +180,9 @@ export class Importer
             // viewer) and its round trip has to be the identity. Nothing in a glTF says
             // which convention it used, so the two callers have to differ. Only glTF
             // reads this; every other format ignores it.
-            // A GeoJSON is a real place: its CRS, metres, the origin on its plot (GeoJsonSite)
-            collection = (format === 'geojson')
-                ? Importer._site(payload, ctx, opts)
+            // A GeoJSON or CityJSON is a real place: its CRS, metres, the origin on its plot (GeoJsonSite)
+            collection = (format === 'geojson' || format === 'cityjson')
+                ? Importer._site(payload, format, ctx, opts)
                 : MeshupImporter.load(payload.bytes, { format, up: 'y' });
         }
         catch(e)
@@ -221,8 +222,8 @@ export class Importer
 
         // Real size first: the file's unit into the model's, and SVG's y-down into y-up.
         // Only a file that does not say its unit falls back to the auto-scale
-        // A GeoJSON is already at its real size around its plot: only centred or scaled on request
-        if(format === 'geojson')
+        // A GeoJSON or CityJSON is already at its real size around its plot: only centred or scaled on request
+        if(format === 'geojson' || format === 'cityjson')
         {
             // autoScale was done while reading (see _site): the kernel refuses to scale curves by
             // the tiny factor a real place would need
@@ -244,7 +245,7 @@ export class Importer
     }
 
     /** Center on the origin and rescale by powers of ten, warning on the console. */
-    private static _centerAndScale(collection: ShapeCollection, format: ImportFormat, opts: AssetImportOptions, con: any): void
+    private static _centerAndScale(collection: ShapeCollection, format: GeometryFormat, opts: AssetImportOptions, con: any): void
     {
         const center = opts.center !== false;
         const autoScale = opts.autoScale !== false;
@@ -275,15 +276,21 @@ export class Importer
         }
     }
 
-    /** A GeoJSON payload as a site in the model's units (see GeoJsonSite), its notes on the console */
-    static _site(payload: AssetPayload, ctx: ImportContext, opts: AssetImportOptions = {}): ShapeCollection
+    /** A GeoJSON or CityJSON payload as a site in the model's units (see GeoJsonSite,
+     *  CityJsonSite), its notes on the console */
+    static _site(payload: AssetPayload, format: 'geojson' | 'cityjson', ctx: ImportContext, opts: AssetImportOptions = {}): ShapeCollection
     {
         const modelUnits: string = ctx?.modeler?.units?.() ?? 'mm';
         const fit = opts.autoScale === true;
-        const site = GeoJsonSite.read(new TextDecoder().decode(payload.bytes), fit ? { targetSize: Importer.SCALE_TARGET } : {}, MM_PER[modelUnits] ?? 1);
-        if(fit) ctx?.console?.warn?.(`$import('${payload.url}'): this GeoJSON was at its real size; autoScale made it fit the scene instead.`);
+        const text = new TextDecoder().decode(payload.bytes);
+        const settings = fit ? { targetSize: Importer.SCALE_TARGET } : {};
+        const site = (format === 'geojson')
+            ? GeoJsonSite.read(text, settings, MM_PER[modelUnits] ?? 1)
+            : CityJsonSite.read(text, settings, MM_PER[modelUnits] ?? 1);
+        const name = (format === 'geojson') ? 'GeoJSON' : 'CityJSON';
+        if(fit) ctx?.console?.warn?.(`$import('${payload.url}'): this ${name} was at its real size; autoScale made it fit the scene instead.`);
         site.warnings.forEach(w => ctx?.console?.warn?.(`$import('${payload.url}'): ${w}`));
-        ctx?.console?.info?.(`$import('${payload.url}'): GeoJSON in ${site.crs.name ?? 'metres'}, origin ${site.origin.slice(0, 2).join(', ')}`);
+        ctx?.console?.info?.(`$import('${payload.url}'): ${name} in ${site.crs.name ?? 'metres'}, origin ${site.origin.slice(0, 2).join(', ')}`);
         return new ShapeCollection(site.shapes as any);
     }
 
@@ -297,16 +304,16 @@ export class Importer
     }
 
     /** Detection priority: explicit opts.format → Content-Type → content sniff → extension. */
-    static detectFormat(payload: AssetPayload, opts: AssetImportOptions = {}): ImportFormat | undefined
+    static detectFormat(payload: AssetPayload, opts: AssetImportOptions = {}): GeometryFormat | undefined
     {
         if(opts.format) return opts.format;
         return Importer.mimeToFormat(payload.contentType)
-            ?? MeshupImporter.detectFormat(payload.bytes)
+            ?? GeometryValue.detectFormat(payload.bytes)
             ?? Importer.formatFromExtension(payload.url);
     }
 
     /** Map an HTTP Content-Type to a meshup format (ignores charset/params). */
-    static mimeToFormat(contentType: string): ImportFormat | undefined
+    static mimeToFormat(contentType: string): GeometryFormat | undefined
     {
         if(!contentType) return undefined;
         const mime = contentType.split(';')[0].trim().toLowerCase();
@@ -314,7 +321,7 @@ export class Importer
     }
 
     /** Last-resort format guess from a URL's file extension. */
-    static formatFromExtension(url: string): ImportFormat | undefined
+    static formatFromExtension(url: string): GeometryFormat | undefined
     {
         try
         {

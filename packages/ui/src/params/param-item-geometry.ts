@@ -12,7 +12,7 @@ import { GEOMETRY_MAX_BYTES } from '@archiyou/core/src/execution/ScriptParam';
 
 /** File extensions per format, for the file picker */
 const EXTENSIONS: Record<string, Array<string>> = {
-    svg: ['.svg'], dxf: ['.dxf'], geojson: ['.geojson', '.json'], stl: ['.stl'], obj: ['.obj'],
+    svg: ['.svg'], dxf: ['.dxf'], geojson: ['.geojson', '.json'], cityjson: ['.json', '.jsonl'], stl: ['.stl'], obj: ['.obj'],
     gltf: ['.gltf'], glb: ['.glb'], '3mf': ['.3mf'], amf: ['.amf'],
 };
 
@@ -110,7 +110,7 @@ export class ParamItemGeometry extends LitElement
     private _accept(): string
     {
         const formats: Array<string> = Array.isArray(this._schema().formats) ? this._schema().formats : Object.keys(EXTENSIONS);
-        return formats.flatMap(f => EXTENSIONS[f] ?? []).join(',');
+        return [...new Set(formats.flatMap(f => EXTENSIONS[f] ?? []))].join(',');
     }
 
     private _label(): string

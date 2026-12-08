@@ -69,9 +69,10 @@ describe('GeoJsonSite: a real place at its real size', () =>
     it('maps RD points both ways, in model units', () =>
     {
         const built = build(SITE, {}, 'cm');
-        const [x0, y0] = built.info.origin;
-        expect(built.toModel([x0 + 12.5, y0 - 3, 0])).toEqual([1250, -300, 0]);
-        expect(built.toSource([1250, -300, 0])).toEqual([x0 + 12.5, y0 - 3, 0]);
+        const [x0, y0, z0] = built.info.origin;
+        expect(z0).toBe(0.28);                                     // the plot's ground (NAP)
+        expect(built.toModel([x0 + 12.5, y0 - 3, z0 + 2])).toEqual([1250, -300, 200]);
+        expect(built.toSource([1250, -300, 200])).toEqual([x0 + 12.5, y0 - 3, z0 + 2]);
     });
 
     it('projects WGS84 onto the plane at the origin: east and north in metres, both ways', () =>

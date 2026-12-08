@@ -150,6 +150,8 @@ const GEOMETRY_FILES: Record<string, string> = {
     '.svg': 'image/svg+xml', '.dxf': 'image/vnd.dxf', '.geojson': 'application/geo+json',
     '.stl': 'model/stl', '.obj': 'model/obj', '.gltf': 'model/gltf+json', '.glb': 'model/gltf-binary',
     '.3mf': 'model/3mf', '.amf': 'application/x-amf',
+    // a .json or .jsonl may be a GeoJSON or a CityJSON (CityJSONL): the content tells
+    '.json': 'application/json', '.jsonl': 'application/json',
 };
 
 /** -p NAME=value pairs, values parsed as JSON when they are JSON (numbers, booleans, lists).
