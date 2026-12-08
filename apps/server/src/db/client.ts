@@ -52,6 +52,38 @@ export function describeDatabase(url = DATABASE_URL): string {
   }
 }
 
+/** The tunnel port of `pnpm db:tunnel` (scripts/db-remote.mjs). */
+const TUNNEL_PORT = '15432';
+
+/** One line for the boot log that says which database this is and where it lives,
+ *  e.g. "PostgreSQL at localhost:15432/archiyou — the shared server through the ssh tunnel"
+ *  or "PGlite at /…/apps/server/data/pglite — this checkout only". No credentials. */
+export function databaseSummary(url = DATABASE_URL): string
+{
+  if (url === 'memory://')
+  {
+    return 'PGlite in memory — gone when the server stops';
+  }
+  if (!/^postgres(ql)?:\/\//i.test(url))
+  {
+    return `PGlite at ${resolve(url.replace(/^pglite:\/\//i, ''))} — this checkout only`;
+  }
+  try
+  {
+    const u = new URL(url);
+    const where = `${u.hostname}:${u.port || '5432'}${u.pathname}`;
+    const local = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname);
+    const note = (local && u.port === TUNNEL_PORT)
+      ? ' — the shared server through the ssh tunnel (production data)'
+      : local ? ' — a local server' : ' — a remote server';
+    return `PostgreSQL at ${where}${note}`;
+  }
+  catch
+  {
+    return 'PostgreSQL (unparseable URL)';
+  }
+}
+
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 /** The underlying driver handle, so closeDb() can shut it down. */

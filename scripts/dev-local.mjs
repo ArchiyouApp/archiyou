@@ -53,7 +53,7 @@ if (Number.isFinite(other) && other !== process.pid && alive(other))
 writeFileSync(IN_USE, `${process.pid}\n`);
 const release = () => rmSync(IN_USE, { force: true });
 
-console.log(`[dev-local] database: pglite://${DB_DIR}`);
+console.log(`[dev-local] 🗄️  Database: PGlite at ${DB_DIR} — the local copy (pnpm dev:local; pnpm dev uses the root .env)`);
 const child = spawn('pnpm', ['dev'], {
     cwd: ROOT,
     stdio: 'inherit',

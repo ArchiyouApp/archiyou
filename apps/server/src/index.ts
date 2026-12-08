@@ -13,12 +13,15 @@ import './env'; // the root .env, before anything reads the environment
 import Fastify from 'fastify';
 
 import { config } from './config';
-import { describeDatabase, closeDb } from './db/client';
+import { databaseSummary, closeDb } from './db/client';
 import { migrateOnBoot } from './db/migrate';
 import { userService } from './services/UserService';
 import { serverApiPlugin } from './plugin';
 
 async function main(): Promise<void> {
+  // First thing, so it shows even when the database does not come up
+  console.log(`🗄️  Database: ${databaseSummary()}`);
+
   // Brings our own PGlite database up to the latest schema; against a shared
   // PostgreSQL server it verifies instead of migrating (see migrateOnBoot).
   await migrateOnBoot();
@@ -49,8 +52,7 @@ async function main(): Promise<void> {
   ['SIGINT', 'SIGTERM'].forEach(signal => process.once(signal, () => shutdown(app, signal)));
 
   await app.listen({ port: config.port, host: '0.0.0.0' });
-  console.log(`🗄️  Database: ${describeDatabase()}`);
-  console.log(`🚀 Archiyou server on http://localhost:${config.port}  →  /auth + /scripts/{user,published,shared}`);
+  console.log(`🚀 Archiyou server on http://localhost:${config.port}  →  /auth + /scripts/{user,published,shared}  ·  🗄️  ${databaseSummary()}`);
 }
 
 /** Finish the requests in flight, then close the database, then exit. A second signal, or 10 s,
