@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-08 → (open) |
+| Dates | 2026-12-08 → 2026-12-08 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code as agent (no separate plan) |
 | Human | Mark van der Net: wrote the prompts, tested the change in the editor, reviewed the code |
@@ -47,3 +47,4 @@ The user's own messages; a loaded skill text in the transcript is left out.
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| ca7a87f | Internal deliveries: outputs, no email | 12:29 (the split, outputs as in a fulfillment) |
