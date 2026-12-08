@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-07 → (open) |
+| Dates | 2026-12-07 → 2026-12-08 |
 | Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
 | Tool | Claude Code in plan mode, then as agent |
 | Human | Mark van der Net: wrote the prompts, chose design A with the metric cards of B, compact only; reviewed plan and code |
@@ -10,7 +10,23 @@
 | Session transcript | kept locally; the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
-(filled when the unit closes)
+The user's own messages; a loaded skill text and a context summary in the transcript are left out. Messages written in Dutch are given in English translation (21:37, the dialog answers, 10:22 and 10:26).
+
+```
+2026-12-07 21:37 +0100  The current configurator does not look good on mobile. The version pill is too big, the param fold-out menu can also be much more compact. Metrics should probably get their own row above the download button because I can't see them well.
+                        Everything must be smaller and more compact.
+                        Start with a screenshot of how it looks now. Then come up with 3 improved designs. Rather simple than busy.
+                        (in the question dialog) A is best, but those metric cards of B / Mobile only; plan approved; later: Don't commit yet
+2026-12-08 08:10 +0100  Show me the latest version?
+2026-12-08 09:49 +0100  Some tweaks: header description not shown by default. Only after clicking show more. Also remove the feedback button. Also can you move on mobile the embed/proj group to the top left, then make the visual control group vertical and aligned top right
+2026-12-08 09:58 +0100  The presets, those pails, if there are a lot, they overflow in the X direction. Can you make that drag to scroll?
+2026-12-08 10:03 +0100  Do bring the Haiku pill to the right bottom corner.
+2026-12-08 10:09 +0100  When I click on the language selection button in the header, the menu shows, or the options show not correctly, they float. Also the border around it is, around the button, is very wide. Please test and fix.
+2026-12-08 10:22 +0100  In the mobile version, just leave out embed and view code.
+2026-12-08 10:26 +0100  I think the parameters on mobile can be somewhat more compact too. I'm mainly looking at an options menu. In our case roof type. That dropdown takes a whole line. It can simply go next to it. And I also think the labels of the parameters can be a lot smaller. Maybe the same size as the text of the tabs of the parameter groups.
+2026-12-08 10:51 +0100  commit this work on develop with AI disclosure - all commits descriptions should be english.
+2026-12-08 11:12 +0100  ok
+```
 
 ## Plan (agent output, reviewed by the human before implementation)
 ## Configurator on mobile: more compact (design A + the metric cards of B)
@@ -105,7 +121,7 @@ component order, no inline styles, design tokens.
 5. Commit through `pnpm commit:ai` (ai-disclosure skill, new or existing record) after approval.
 
 ## Review and decisions by the human
-- Of three mockups (A strak, B rustig, C minimaal) chose A, with the metric cards of B.
+- Of three mockups (A tight, B calm, C minimal) chose A, with the metric cards of B.
 - Compact (mobile) layout only; desktop unchanged.
 - After reviewing the screenshots: description behind "Show more" too (also on desktop), the
   feedback button removed (everywhere), and on a phone the project/source/embed buttons top-left
@@ -123,3 +139,4 @@ component order, no inline styles, design tokens.
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 0b4b709 | Configurator on a phone: compact header, one-line params, metric cards | all prompts above (the plan and its follow-up fixes) |
