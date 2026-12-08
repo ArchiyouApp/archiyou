@@ -45,6 +45,9 @@ $PARAMS.define('OPENINGS', 'list', {
     default: [],
 });
 
+// what the client takes from the builder; the client does the rest (see SCENARIO_PHASES)
+$PARAMS.define('SCENARIO', 'options', { label: "Scenario", group: 'build scenario', default: "Full Service", options: ["Full Service", "DIY Casco Afbouw", "DIY Bouwpakket", "DIY Full"] });
+
 
 //// PARAMS ////
 
@@ -58,6 +61,8 @@ ROOF_ANGLE = $ROOF_ANGLE; // angle of left slope
 
 ROOF_RIDGE_AT_PERC = $ROOF_RIDGE_AT_PERC; // from left
 ROOF_RIDGE_SLOPES_SAME = $ROOF_RIDGE_SLOPES_SAME; // or height
+
+SCENARIO = $SCENARIO; // what the client takes from the builder: see SCENARIO_PHASES
 
 OVERHANGS_SAME = $OVERHANGS_SAME;
 OVERHANG_SIZE = $OVERHANG_SIZE; // parallel to ground plane
@@ -730,7 +735,10 @@ calc.table(
 
 /** The parts of the house, as one part manager over its groups (the offer's lines). `scope` holds
  *  what they are sized by: the openings, WIDTH and DEPTH, the floor, wall and roof areas, the
- *  number of floors. Used by the offer (a pipeline) and by the price (a metric, on every run). */
+ *  number of floors. Up to SMALL_HOUSE_AREA m2 net floor area (a shed, a cabin) there is no
+ *  bathroom, kitchen or heating. Used by the offer (a pipeline) and by the price (a metric, on every run). */
+SMALL_HOUSE_AREA = 20; // m2 net floor area: up to it no bathroom, kitchen or heating
+
 function houseParts(scope)
 {
     const isDoor = (o) => /door/i.test(o.name ?? '');
@@ -745,46 +753,37 @@ function houseParts(scope)
     // the components: the foundation under the whole house; the walls as long as the house goes
     // round and as high as they are, their area without the openings; the roof by its area
     foundation = $component('ur_floor_foundation').parts().scaleToArea(footprint);
-    walls = $component('timberwall').preset('esb').parts()
+    walls = $component('timberwall').preset('standard').parts()   // wood fibre sheathing (Agepan 16) outside
         .scaleToArea(net(scope.areaWalls), { length: perimeter, height: scope.areaWalls / perimeter });
     roof = $component('ur_roof').parts().scaleToArea(scope.areaRoof);
 
     // windows by their area: down to the floor fixed (1000 x 2400, 2.4 m2 each), the others tilt
-    // and turn (1000 x 1400, 1.4 m2 each); doors wider than 1800 slide
+    // and turn (1000 x 1400, 1.4 m2 each), priced and installed per m2; doors wider than 1800 slide
     windows = make.parts([
-        { product: 'window-fixed-1000x2400', pcs: area(windowList.filter(o => o.sill === 0)) / 2.4 },
-        { product: 'window-tilt-turn-1000x1400', pcs: area(windowList.filter(o => o.sill > 0)) / 1.4 },
+        { product: 'window-fixed-1000x2400', pcs: area(windowList.filter(o => o.sill === 0)) / 2.4, area: area(windowList.filter(o => o.sill === 0)) },
+        { product: 'window-tilt-turn-1000x1400', pcs: area(windowList.filter(o => o.sill > 0)) / 1.4, area: area(windowList.filter(o => o.sill > 0)) },
     ]);
     doors = make.parts([
         { product: 'front-door-1000x2100-complete', pcs: doorList.filter(o => o.width < 1800).length },
         { product: 'lift-slide-door-2400x2300', pcs: doorList.filter(o => o.width >= 1800).length },
     ]);
-    // a toilet, and a bathroom with a walk-in shower, both tiled
-    wetRooms = make.parts([
-        { product: 'wall-hung-toilet', pcs: 1 },
-        { product: 'concealed-cistern', pcs: 1 },
-        { product: 'washbasin', pcs: 1 },
-        { product: 'walk-in-shower-set', pcs: 1 },
-        { product: 'tile-10', area: 25 },
-        { product: 'tile-adhesive-3', area: 25 },
-    ]);
-    // a basic kitchen: its cabinets of three-ply, a worktop and a sink
-    kitchen = make.parts([
-        { product: 'three-ply-12', pcs: 8, area: 15, cut_length: 30 },
-        { product: 'worktop', length: 2.4 },
-        { product: 'sink-tap', pcs: 1 },
-    ]);
-    // electrical by the floor area: a socket per 2.5 m2, a light point and its switch per 10 m2;
-    // heating by an air-to-air heat pump
+    // a basic bathroom with toilet, and a basic kitchen (excl. appliances): each one provisional sum,
+    // not in a small house
+    const small = scope.floorAreaNet <= SMALL_HOUSE_AREA;
+    const amenities = small ? [] : [
+        wetRooms = make.parts([{ product: 'bathroom-basic', pcs: 1 }]),
+        kitchen = make.parts([{ product: 'kitchen-basic', pcs: 1 }]),
+    ];
+    // the meter box; electrical work and plumbing by the floor area; heating and cooling by air,
+    // not in a small house
     installations = make.parts([
-        { product: 'meter-box-enclosure', pcs: 1 },
-        { product: 'consumer-unit-3f', pcs: 1 },
-        { product: 'socket-grounded', pcs: Math.ceil(floor / 2.5) },
-        { product: 'light-point', pcs: Math.ceil(floor / 10) },
-        { product: 'switch-wireless', pcs: Math.ceil(floor / 10) },
-        { product: 'wire-3x2.5', length: floor / 2 },
-        { product: 'aircon-3.5kw', pcs: 1 },
+        { product: 'meter-box-complete', pcs: 1 },
+        { product: 'electrical-basic', area: floor },
+        { product: 'plumbing-basic', area: floor },
+        ...(small ? [] : [{ product: 'air-heating-cooling-system', pcs: 1 }]),
     ]);
+    // the elements to the site and placed with a loader crane: a day per 40 m2 floor area, 1 to 4 days
+    logistics = make.parts([{ product: 'crane-truck-day', pcs: Math.min(4, Math.max(1, Math.ceil(floor / 40))) }]);
 
     // the upper floors, by their area as built (under a shed or low eaves less than the footprint); and a stair up
     let upper = [];
@@ -795,14 +794,74 @@ function houseParts(scope)
         upper = [upperFloor, stair];
     }
 
-    return make.parts(foundation, walls, ...upper, roof, windows, doors, wetRooms, kitchen, installations);
+    return make.parts(foundation, walls, ...upper, roof, windows, doors, ...amenities, installations, logistics);
+}
+
+// The build scenario: the phases of the work the builder does. The client always buys all the
+// material from the builder and does the other phases (DIY): their labour is left out of the price.
+// Phases in building order: onsite, preparation, assembly, installation, finishing.
+SCENARIO_PHASES = {
+    'Full Service':     ['onsite', 'preparation', 'assembly', 'installation', 'finishing', 'other'],
+    'DIY Casco Afbouw': ['onsite', 'preparation', 'assembly', 'installation', 'other'], // the client finishes
+    'DIY Bouwpakket':   ['onsite', 'preparation', 'assembly'],                          // a kit of elements: the client installs and finishes
+    'DIY Full':         [],                                                             // material only
+};
+
+// The price incl. VAT of the material and the labour of `phases`, as cost() works it out: margins on
+// material and labour, the surcharges on that subtotal, VAT on the whole
+function scenarioPrice(cost, phases, settings)
+{
+    const general = 1 + settings.margins.general / 100;
+    const labor = Object.entries(cost.phases)
+        .filter(([phase]) => phase !== 'material' && phases.includes(phase))
+        .reduce((total, [, amount]) => total + amount, 0);
+    const subtotal = cost.material * (1 + settings.margins.material / 100) * general
+        + labor * (1 + settings.margins.labor / 100) * general;
+    const surcharges = Object.values(settings.surcharges).reduce((total, perc) => total + perc, 0);
+    return subtotal * (1 + surcharges / 100) * (1 + settings.vat / 100);
+}
+
+// The offer in a scenario: the phases the client does read 'DIY' and are not in the price
+function scenarioOffer(offer, phases)
+{
+    const columns = offer.columns();
+    const price = columns.find(column => column.startsWith('price'));
+    const labor = ['onsite', 'preparation', 'assembly', 'installation', 'finishing']
+        .concat(columns.slice(columns.indexOf('material') + 1, columns.indexOf(price)))
+        .filter((column, i, all) => columns.includes(column) && all.indexOf(column) === i);
+    labor.filter(column => !phases.includes(column)).forEach(column => offer.formula(column, '="DIY"'));
+    const kept = labor.filter(column => phases.includes(column)).map(column => `col(${JSON.stringify(column)})`);
+    return offer.formula(price, `=material * (1 + margins.material / 100) * (1 + margins.general / 100)`
+        + ` + (${kept.join(' + ') || 0}) * (1 + margins.labor / 100) * (1 + margins.general / 100)`);
 }
 
 $pipeline('offer', function(scope)
 {
     house = houseParts(scope);
-    return { offer: house.by('group').offer({ phases: true }) }; // labour per phase: onsite, preparation, assembly, installation, finishing
+    // labour per phase: onsite, preparation, assembly, installation, finishing; 'DIY' where the client does it
+    const offer = house.by('group').offer({ phases: true });
+    return { offer: scenarioOffer(offer, SCENARIO_PHASES[scope.SCENARIO] ?? SCENARIO_PHASES['Full Service']) };
 });
+
+
+//// METRICS
+
+// on every run: the net floor area and volume, the gutter height (lowest and highest: they differ
+// on a shed roof), and the price incl. VAT; the offer line by line is in the pipeline 'offer', more
+// in the tables 'stats' and 'areas'
+
+calc.metric('floor area (net)', floorAreaNet, { unit: 'm2', icon: 'square' });
+calc.metric('volume (net)', volumeNet, { unit: 'm3', icon: 'box' });
+calc.metric('gutter height', gutterHeightMin === gutterHeightMax ? gutterHeightMin : `${gutterHeightMin}-${gutterHeightMax}`,
+    { label: 'gutter height (min-max)', unit: 'mm' });
+
+// the price for the client in the scenario chosen, incl. VAT (what a website shows as its price),
+// and per m2 net floor area
+houseCost = houseParts({ openings, WIDTH, DEPTH, floorAreaGross, floorAreaNet, areaWalls, areaRoof, NUM_FLOORS, upperFloorsArea }).cost();
+housePrice = scenarioPrice(houseCost, SCENARIO_PHASES[SCENARIO] ?? SCENARIO_PHASES['Full Service'], make.settings());
+calc.metric('build scenario', SCENARIO, { label: 'build scenario' });
+calc.metric('price', Math.round(housePrice), { label: 'price (incl. VAT)', unit: 'EUR', icon: 'currency-eur' });
+calc.metric('price per m2', Math.round(housePrice / floorAreaNet), { label: 'price per m2 (incl. VAT)', unit: 'EUR/m2' });
 
 //// COST OVERVIEW DOCUMENT ////
 // One page: the offer, a line per group
@@ -818,26 +877,12 @@ doc
     })
     .text('Cost overview', { size: '1.2cm' })
     .position(0,1)
-    .text(`URHOUSE ${WIDTH}x${DEPTH} - costs per group (EUR, excl. and incl. VAT)`, { size: '0.5cm' })
+    .text(`URHOUSE ${WIDTH}x${DEPTH} - ${SCENARIO} - ${floorAreaNet}m2 - ${Math.round(housePrice / floorAreaNet)}  EUR/m2`, { size: '0.5cm' })
     .position(0,0.92)
     .table('offer', { fontsize: 7 })
     .width(0.7)
     .height(0.75)
     .position(0,0.86)
-//// METRICS
-
-// on every run: the net floor area and volume, the gutter height (lowest and highest: they differ
-// on a shed roof), and the price incl. VAT; the offer line by line is in the pipeline 'offer', more
-// in the tables 'stats' and 'areas'
-
-calc.metric('area (net)', floorAreaNet, { unit: 'm2', icon: 'square' });
-calc.metric('volume (net)', volumeNet, { unit: 'm3', icon: 'box' });
-calc.metric('gutter height', gutterHeightMin === gutterHeightMax ? gutterHeightMin : `${gutterHeightMin}-${gutterHeightMax}`,
-    { label: 'gutter height (min-max)', unit: 'mm' });
-
-// the price for the client: the offer's total, incl. VAT (what a website shows as its price)
-houseCost = houseParts({ openings, WIDTH, DEPTH, floorAreaGross, areaWalls, areaRoof, NUM_FLOORS, upperFloorsArea }).cost();
-calc.metric('price', Math.round(houseCost.total), { label: 'price (incl. VAT)', unit: 'EUR', icon: 'currency-eur' });
 
 //// SPEC SHEET DOCUMENT ////
 

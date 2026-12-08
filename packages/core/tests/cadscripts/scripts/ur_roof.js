@@ -528,7 +528,7 @@ rafters.product(`sls-${RAFTER_SECTION_WIDTH}x${RAFTER_SECTION_HEIGHT}`, { fit: f
 purlins.product(`douglas-${PURLIN_SECTION_WIDTH}x${PURLIN_SECTION_HEIGHT}`, { fit: false, label: 'purlins and their blocks' });
 // a batt of 180 fills the 170 between the rafters
 ofLayer('insulation').product('woodfiber-flex-180', { fit: false, label: 'insulation between the rafters' });
-ofLayer('boardingOuter').product('esb-18-tg4-675x2580', { fit: false, label: 'sheathing on the rafters' });
+ofLayer('boardingOuter').product('woodfiber-sheathing-16-tg4-635x2510', { fit: false, label: 'sheathing on the rafters (Agepan 16)' });
 ofLayer('waterproofing').product('breather-roof-1500x50000', { fit: false, label: 'membrane on the sheathing' });
 ofLayer('tileLats').product('batten-treated-21x48', { fit: false, label: 'lats on the membrane' });
 
