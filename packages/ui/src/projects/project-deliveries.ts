@@ -64,19 +64,24 @@ export class ProjectDeliveries extends LitElement
       <article class=${d.status === 'revoked' ? 'row revoked' : 'row'}>
         <div class="head">
           <span class="number">#${d.number}</span>
-          <span class="title">${d.title}</span>
+          <span class="title">${d.internal ? msg('Internal files') : d.title}</span>
           ${this._renderStatus(d)}
         </div>
 
         <div class="meta">
           ${configuration ? html`<span>v${configuration.rev}</span>` : nothing}
           ${d.offer ? html`<span class="total">${formatMoney(d.offer.total, d.offer.currency)}</span>` : nothing}
-          <span>${msg(str`to ${d.recipientName || d.recipientEmail}`)}</span>
-          <span>${msg(str`sent ${formatDay(d.sentAt)}`)}</span>
-          <span>${d.openCount
-            ? msg(str`opened ${d.openCount}×`)
-            : msg('not opened yet')}</span>
-          ${d.downloadCount ? html`<span>${msg(str`${d.downloadCount} downloaded`)}</span>` : nothing}
+          ${d.internal
+            ? html`
+              <span>${msg('internal, not emailed')}</span>
+              <span>${msg(str`made ${formatDay(d.sentAt)}`)}</span>`
+            : html`
+              <span>${msg(str`to ${d.recipientName || d.recipientEmail}`)}</span>
+              <span>${msg(str`sent ${formatDay(d.sentAt)}`)}</span>
+              <span>${d.openCount
+                ? msg(str`opened ${d.openCount}×`)
+                : msg('not opened yet')}</span>
+              ${d.downloadCount ? html`<span>${msg(str`${d.downloadCount} downloaded`)}</span>` : nothing}`}
         </div>
 
         ${this._renderFiles(d)}

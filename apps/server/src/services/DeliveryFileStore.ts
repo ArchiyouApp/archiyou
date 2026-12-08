@@ -19,12 +19,28 @@ import type { DeliveryFileKind } from '@archiyou/types';
 import { config } from '../config';
 import { projectFileType } from './ProjectFileStore';
 
-/** What a delivery may hold, by extension. */
-const FILE_TYPES: Record<string, { kind: DeliveryFileKind; mime: string }> = {
-  glb: { kind: 'model', mime: 'model/gltf-binary' },
-  pdf: { kind: 'document', mime: 'application/pdf' },
+/** What a delivery may hold, by extension, and whether the browser may show it in place
+ *  (the rest is always saved). The first four are what goes to a client; the rest is
+ *  what a script can make besides, for an internal delivery's outputs. */
+const FILE_TYPES: Record<string, { kind: DeliveryFileKind; mime: string; inline?: boolean }> = {
+  glb: { kind: 'model', mime: 'model/gltf-binary', inline: true },
+  pdf: { kind: 'document', mime: 'application/pdf', inline: true },
   xlsx: { kind: 'sheet', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
-  png: { kind: 'preview', mime: 'image/png' },
+  png: { kind: 'preview', mime: 'image/png', inline: true },
+  gltf: { kind: 'model', mime: 'model/gltf+json' },
+  step: { kind: 'model', mime: 'model/step' },
+  stl: { kind: 'model', mime: 'model/stl' },
+  obj: { kind: 'model', mime: 'model/obj' },
+  dae: { kind: 'model', mime: 'model/vnd.collada+xml' },
+  amf: { kind: 'model', mime: 'application/x-amf' },
+  dxf: { kind: 'model', mime: 'image/vnd.dxf' },
+  ifc: { kind: 'model', mime: 'application/x-step' },
+  fcstd: { kind: 'model', mime: 'application/octet-stream' },
+  scad: { kind: 'model', mime: 'text/plain; charset=utf-8' },
+  // Never shown in place: an SVG or HTML page on the API's origin could run script
+  svg: { kind: 'document', mime: 'image/svg+xml' },
+  json: { kind: 'sheet', mime: 'application/json' },
+  html: { kind: 'sheet', mime: 'text/html; charset=utf-8' },
 };
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -36,7 +52,7 @@ function safeName(name: string): boolean
 }
 
 /** The kind and content type of a made file's name, or null when a delivery cannot hold it. */
-export function deliveryFileType(name: string): { kind: DeliveryFileKind; mime: string } | null
+export function deliveryFileType(name: string): { kind: DeliveryFileKind; mime: string; inline?: boolean } | null
 {
   if (!safeName(name)) return null;
   const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
@@ -44,7 +60,7 @@ export function deliveryFileType(name: string): { kind: DeliveryFileKind; mime: 
 }
 
 /** The content type of an attachment's name (a dossier file's type), or null. */
-export function attachmentFileType(name: string): { kind: DeliveryFileKind; mime: string } | null
+export function attachmentFileType(name: string): { kind: DeliveryFileKind; mime: string; inline?: boolean } | null
 {
   const type = safeName(name) ? projectFileType(name) : null;
   return type ? { kind: 'attachment', mime: type.mime } : null;

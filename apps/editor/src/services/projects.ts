@@ -11,7 +11,7 @@ import type {
   ClientData, ClientInput, ConfigurationData, DeliveryData, DeliveryOffer, DeliveryResponse, DeliveryView,
   ProjectData, ProjectFileData, ProjectList, ProjectStatus,
 } from '@archiyou/types';
-import type { ScriptData } from '@archiyou/core/src/execution/types';
+import type { ScriptData, ScriptMeta } from '@archiyou/core/src/execution/types';
 import type { RunnerScriptExecutionRequest } from '@archiyou/core/src/runner/types';
 import { Script } from '@archiyou/core/src/Script';
 
@@ -218,7 +218,10 @@ export function openSnapshotCopy(snapshot: ConfigurationData): string | null
 export interface DeliveryInput
 {
   configurationId: string;
-  title: string;
+  /** Not for an internal delivery (the server names it). */
+  title?: string;
+  /** For the professional's own use: the files are made and kept, nobody is emailed. */
+  internal?: boolean;
   message?: string | null;
   offer?: DeliveryOffer | null;
   recipientEmail?: string | null;
@@ -226,12 +229,9 @@ export interface DeliveryInput
   allowAdjust?: boolean;
 }
 
-/** What goes into a delivery besides the 3D model, which always does. */
-export interface DeliveryOutputs
-{
-  documents: boolean;
-  sheets: boolean;
-}
+/** What goes into a client's delivery besides the 3D model, which always does; or, for an
+ *  internal one, the output paths to make (a fulfillment's `exports`). */
+export type DeliveryOutputs = { documents: boolean; sheets: boolean } | string[];
 
 const projectPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 const deliveryPath = (projectId: string, id: string) => `${projectPath(projectId)}/deliveries/${encodeURIComponent(id)}`;
@@ -255,7 +255,8 @@ export async function attachProjectFile(projectId: string, id: string, fileId: s
   return (await api.post<Envelope<DeliveryData>>(`${deliveryPath(projectId, id)}/attachments`, { fileId })).data;
 }
 
-/** Send a draft: the server freezes it, gives it its link and emails the client. */
+/** Send a draft: the server freezes it, gives it its link and emails the client (an
+ *  internal one is only kept). */
 export async function sendDelivery(projectId: string, id: string): Promise<DeliveryData>
 {
   return (await api.post<Envelope<DeliveryData>>(`${deliveryPath(projectId, id)}/send`, {})).data;
@@ -283,8 +284,9 @@ function safeFileName(name: string): string
 /**
  * Make a delivery's files from a configuration: run its script snapshot at its values
  * (here, in the professional's browser — the server runs no scripts) and turn the outputs
- * into files, as a configurator's download does. The 3D model always, documents as PDF
- * and tables and metrics as spreadsheets when asked, and a picture of the model.
+ * into files, as a configurator's download does. For a client: the 3D model always,
+ * documents as PDF and tables and metrics as spreadsheets when asked, and a picture of the
+ * model. Internal: just the output paths given.
  */
 export async function generateDeliveryFiles(
   projectId: string,
@@ -294,13 +296,16 @@ export async function generateDeliveryFiles(
 {
   const snapshot = await fetchConfiguration(projectId, configuration.id);
   const script = snapshot.script as unknown as ScriptData;
+  const internal = Array.isArray(outputs);
   const exports = fulfillmentExports({
     name: 'delivery',
-    exports: [
-      'default/model/glb',
-      ...(outputs.documents ? ['default/docs/*/pdf'] : []),
-      ...(outputs.sheets ? ['default/tables/*/xlsx', 'default/metrics/*/xlsx'] : []),
-    ],
+    exports: internal
+      ? outputs
+      : [
+        'default/model/glb',
+        ...(outputs.documents ? ['default/docs/*/pdf'] : []),
+        ...(outputs.sheets ? ['default/tables/*/xlsx', 'default/metrics/*/xlsx'] : []),
+      ],
     delivery: 'anonymous download',
   });
   const paths = exports.map(e => e.path).filter((p, i, all) => all.indexOf(p) === i);
@@ -334,8 +339,30 @@ export async function generateDeliveryFiles(
   const base = script.name || 'design';
   const files = (await outputsToFiles(result.outputs ?? [], base, exports))
     .map(f => ({ ...f, name: safeFileName(f.name) }));
+  if (internal)
+  {
+    if (!files.length) throw new Error('The outputs made no files.');
+    return files;
+  }
   const png = await renderThumbnailPng(glbOf(result), scenegraphOf(result));
   return png ? [...files, { name: 'preview.png', data: new Uint8Array(png), mime: 'image/png' }] : files;
+}
+
+/** What a configuration's script has (its pipelines, tables and docs), for choosing
+ *  outputs: one run of its snapshot at its values. Null when the run fails. */
+export async function configurationMeta(projectId: string, configuration: ConfigurationData): Promise<ScriptMeta | null>
+{
+  const snapshot = await fetchConfiguration(projectId, configuration.id);
+  const script = snapshot.script as unknown as ScriptData;
+  const unitSystem = snapshot.unitSystem ?? script.units ?? undefined;
+  const result = await runScript({
+    outputs: ['default/model/glb'],
+    messages: ['error'],
+    script,
+    params: snapshot.values,
+    unitSystem,
+  } as RunnerScriptExecutionRequest);
+  return result && result.status !== 'error' ? result.meta ?? null : null;
 }
 
 //// DOSSIER ////

@@ -1,12 +1,15 @@
 /**
- * <delivery-menu> — send a client a delivery of one configuration (plans/PROJECTS.md).
+ * <delivery-menu> — a delivery of one configuration (plans/PROJECTS.md), for the client or
+ * internal.
  *
- * One form: the configuration, what goes in (the 3D model always; documents and
- * spreadsheets when the script makes them), an optional offer and a message. It goes to
- * the project's client, or, marked Internal, to the professional's own address: for their
- * own use, and the only choice while the project has no client with an email address.
- * Sending makes the files here in the browser, uploads them to a draft and sends it: the
- * server freezes it, gives it a link and emails it.
+ * For the client it is an email: a title, what goes in (the 3D model always; documents and
+ * spreadsheets when the script makes them), extra dossier files, an optional offer and a
+ * message, to the project's client. Internal is only making files, for the professional's
+ * own use (and the only choice while the project has no client with an email address): the
+ * outputs are chosen as in a fulfillment (<fulfillment-outputs>: entity, entity names and
+ * formats) and nobody is emailed. Either way the files are made here in the browser,
+ * uploaded to a draft and sent: the server freezes it and gives it a link, and emails the
+ * client's.
  *
  * Of another author's configurator only the 3D model and what it offers for download can
  * go in (the server checks the same).
@@ -37,9 +40,12 @@ import type { ConfigurationData, DeliveryData, ProjectData, ProjectFileData } fr
 
 import {
   fetchConfiguration, createDelivery, uploadDeliveryFile, sendDelivery, deleteDelivery, generateDeliveryFiles,
-  attachProjectFile, uploadProjectFile, PROJECT_FILE_ACCEPT,
+  configurationMeta, attachProjectFile, uploadProjectFile, PROJECT_FILE_ACCEPT,
 } from '@archiyou/editor/src/services/projects';
 import { formatBytes } from './project-files.js';
+import '../editor/fulfillment-outputs.js';
+import { exportsToRows, rowsToExports, type OutputRow } from '../editor/publish-constants.js';
+import type { ScriptMeta } from '@archiyou/core/src/execution/types';
 import { warmupWorker } from '@archiyou/editor/src/services/execution-service';
 
 // For the offer fields, off for now (see render)
@@ -49,6 +55,10 @@ type Step = 'form' | 'making' | 'uploading' | 'sending' | 'sent';
 
 /** The categories an output path is about: default/{category}/… */
 const categoryOf = (path: string) => path.split('/')[1] ?? '';
+
+/** An internal delivery's outputs when the design says nothing else: the model and the
+ *  documents. */
+const DEFAULT_INTERNAL_EXPORTS = ['default/model/glb', 'default/docs/*/pdf'];
 
 @customElement('delivery-menu')
 export class DeliveryMenu extends LitElement
@@ -68,17 +78,20 @@ export class DeliveryMenu extends LitElement
   {
     if (this._step === 'sent' && this._sent)
     {
+      const n = this._sent.files.length;
       return html`
         <div class="done">
           <wa-icon library="lucide" name="circle-check"></wa-icon>
-          <p>${msg(str`Sent to ${this._sent.recipientEmail}.`)}</p>
+          <p>${this._sent.internal
+            ? msg(str`${n} files made and kept with this design's deliveries.`)
+            : msg(str`Sent to ${this._sent.recipientEmail}.`)}</p>
         </div>
         <wa-input size="small" readonly label=${msg('Link')} .value=${this._sent.link ?? ''}></wa-input>`;
     }
     if (this._step !== 'form')
     {
       const labels: Record<string, string> = {
-        making: msg('Making the files…'), uploading: msg('Uploading…'), sending: msg('Sending…'),
+        making: msg('Making the files…'), uploading: msg('Uploading…'), sending: this._internal ? msg('Saving…') : msg('Sending…'),
       };
       return html`<div class="progress"><wa-spinner></wa-spinner><span>${labels[this._step]}</span></div>`;
     }
@@ -97,69 +110,100 @@ export class DeliveryMenu extends LitElement
               label=${`v${c.rev} · ${c.label || c.scriptName || ''}`}><span class="rev">v${c.rev}</span>${c.label || c.scriptName || ''}</wa-option>`)}
         </wa-select>
 
-        <wa-input size="small" label=${msg('Title')} required maxlength="120" .value=${this._title}
-          @input=${(e: Event) => { this._title = (e.target as HTMLInputElement).value; }}></wa-input>
-
-        <fieldset>
-          <legend>${msg('Include fulfillment outputs')}</legend>
-          <wa-checkbox size="small" checked disabled>${msg('3D model')}</wa-checkbox>
-          <wa-checkbox size="small" ?checked=${this._documents} ?disabled=${!this._allowed.documents}
-            @change=${(e: Event) => { this._documents = (e.target as HTMLInputElement).checked; }}>
-            ${msg('Documents (PDF)')}
-          </wa-checkbox>
-          <wa-checkbox size="small" ?checked=${this._sheets} ?disabled=${!this._allowed.sheets}
-            @change=${(e: Event) => { this._sheets = (e.target as HTMLInputElement).checked; }}>
-            ${msg('Spreadsheets (XLSX)')}
-          </wa-checkbox>
-          ${this._foreign
-            ? html`<p class="hint">${msg('Another author\'s configurator: only the model and what it offers for download.')}</p>`
-            : nothing}
-        </fieldset>
-
-        ${this._renderAttachments()}
-
-
-        ${nothing /* Offers are off for now (turn back on: this block, and _withOffer in _reset)
-        <fieldset>
-          <legend>${msg('Offer')}</legend>
-          <wa-checkbox size="small" ?checked=${this._withOffer}
-            @change=${(e: Event) => { this._withOffer = (e.target as HTMLInputElement).checked; }}>
-            ${msg('This is an offer')}
-          </wa-checkbox>
-          ${this._withOffer
-          ? html`
-            <div class="row">
-              <wa-input size="small" type="number" min="0" step="0.01" label=${msg('Total')} required
-                .value=${this._total} @input=${(e: Event) => { this._total = (e.target as HTMLInputElement).value; }}></wa-input>
-              <wa-select size="small" label=${msg('Currency')}
-                @change=${(e: Event) => { this._currency = (e.target as HTMLSelectElement).value; }}>
-                ${CURRENCIES.map(c => html`<wa-option value=${c} ?selected=${c === this._currency}>${c}</wa-option>`)}
-              </wa-select>
-              <wa-input size="small" type="date" label=${msg('Valid until')} .value=${this._validUntil}
-                @input=${(e: Event) => { this._validUntil = (e.target as HTMLInputElement).value; }}></wa-input>
-            </div>
-            <wa-input size="small" label=${msg('Offer note (optional)')} placeholder=${msg('e.g. excl. delivery and VAT')}
-              .value=${this._offerNote} @input=${(e: Event) => { this._offerNote = (e.target as HTMLInputElement).value; }}></wa-input>`
-          : nothing}
-        </fieldset>
-        */}
-
-        <wa-textarea size="small" label=${msg('Message')} rows="3" maxlength="2000" .value=${this._message}
-          @input=${(e: Event) => { this._message = (e.target as HTMLTextAreaElement).value; }}></wa-textarea>
-
-        ${this._renderRecipient(project)}
-
-        ${configuration?.configurator && !this._internal
-          ? html`
-            <wa-checkbox size="small" ?checked=${this._allowAdjust}
-              @change=${(e: Event) => { this._allowAdjust = (e.target as HTMLInputElement).checked; }}>
-              ${msg('Let the client adjust the design in the configurator and send the changes back')}
-            </wa-checkbox>`
-          : nothing}
+        ${this._internal ? this._renderInternal() : this._renderClient(project, configuration)}
 
         ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
-        <p class="hint">${msg('The files are made now and frozen: what the client opens never changes.')}</p>
       </form>
+    `;
+  }
+
+  /** For the client: an email with a title, the outputs, extra files and a message. */
+  private _renderClient(project: ProjectData, configuration: ConfigurationData | undefined)
+  {
+    return html`
+      <wa-input size="small" label=${msg('Title')} required maxlength="120" .value=${this._title}
+        @input=${(e: Event) => { this._title = (e.target as HTMLInputElement).value; }}></wa-input>
+
+      <fieldset>
+        <legend>${msg('Include fulfillment outputs')}</legend>
+        <wa-checkbox size="small" checked disabled>${msg('3D model')}</wa-checkbox>
+        <wa-checkbox size="small" ?checked=${this._documents} ?disabled=${!this._allowed.documents}
+          @change=${(e: Event) => { this._documents = (e.target as HTMLInputElement).checked; }}>
+          ${msg('Documents (PDF)')}
+        </wa-checkbox>
+        <wa-checkbox size="small" ?checked=${this._sheets} ?disabled=${!this._allowed.sheets}
+          @change=${(e: Event) => { this._sheets = (e.target as HTMLInputElement).checked; }}>
+          ${msg('Spreadsheets (XLSX)')}
+        </wa-checkbox>
+        ${this._foreign
+          ? html`<p class="hint">${msg('Another author\'s configurator: only the model and what it offers for download.')}</p>`
+          : nothing}
+      </fieldset>
+
+      ${this._renderAttachments()}
+
+
+      ${nothing /* Offers are off for now (turn back on: this block, and _withOffer in _reset)
+      <fieldset>
+        <legend>${msg('Offer')}</legend>
+        <wa-checkbox size="small" ?checked=${this._withOffer}
+          @change=${(e: Event) => { this._withOffer = (e.target as HTMLInputElement).checked; }}>
+          ${msg('This is an offer')}
+        </wa-checkbox>
+        ${this._withOffer
+        ? html`
+          <div class="row">
+            <wa-input size="small" type="number" min="0" step="0.01" label=${msg('Total')} required
+              .value=${this._total} @input=${(e: Event) => { this._total = (e.target as HTMLInputElement).value; }}></wa-input>
+            <wa-select size="small" label=${msg('Currency')}
+              @change=${(e: Event) => { this._currency = (e.target as HTMLSelectElement).value; }}>
+              ${CURRENCIES.map(c => html`<wa-option value=${c} ?selected=${c === this._currency}>${c}</wa-option>`)}
+            </wa-select>
+            <wa-input size="small" type="date" label=${msg('Valid until')} .value=${this._validUntil}
+              @input=${(e: Event) => { this._validUntil = (e.target as HTMLInputElement).value; }}></wa-input>
+          </div>
+          <wa-input size="small" label=${msg('Offer note (optional)')} placeholder=${msg('e.g. excl. delivery and VAT')}
+            .value=${this._offerNote} @input=${(e: Event) => { this._offerNote = (e.target as HTMLInputElement).value; }}></wa-input>`
+        : nothing}
+      </fieldset>
+      */}
+
+      <wa-textarea size="small" label=${msg('Message')} rows="3" maxlength="2000" .value=${this._message}
+        @input=${(e: Event) => { this._message = (e.target as HTMLTextAreaElement).value; }}></wa-textarea>
+
+      ${this._renderRecipient(project)}
+
+      ${configuration?.configurator
+        ? html`
+          <wa-checkbox size="small" ?checked=${this._allowAdjust}
+            @change=${(e: Event) => { this._allowAdjust = (e.target as HTMLInputElement).checked; }}>
+            ${msg('Let the client adjust the design in the configurator and send the changes back')}
+          </wa-checkbox>`
+        : nothing}
+
+      <p class="hint">${msg('The files are made now and frozen: what the client opens never changes.')}</p>
+    `;
+  }
+
+  /** Internal: only files, of the outputs chosen as in a fulfillment. */
+  private _renderInternal()
+  {
+    return html`
+      <fieldset>
+        <legend>${msg('Outputs')}</legend>
+        <fulfillment-outputs
+          .rows=${this._rows}
+          .meta=${this._meta}
+          @fulfillment-outputs-change=${(e: CustomEvent<{ rows: OutputRow[] }>) => { this._rows = e.detail.rows; this._error = ''; }}
+        ></fulfillment-outputs>
+        ${this._metaLoading
+          ? html`<p class="hint"><wa-spinner></wa-spinner> ${msg('Looking up the design\'s tables and documents…')}</p>`
+          : nothing}
+        ${this._foreign
+          ? html`<p class="hint">${msg('Another author\'s configurator: only the model and what it offers for download.')}</p>`
+          : nothing}
+      </fieldset>
+      <p class="hint">${msg('The files are made now and kept with this design\'s deliveries. Nobody is emailed.')}</p>
     `;
   }
 
@@ -204,7 +248,7 @@ export class DeliveryMenu extends LitElement
         <span class="pill">
           <wa-button size="small" pill role="radio" aria-checked=${String(this._internal)}
             variant=${this._internal ? 'brand' : 'neutral'} appearance=${this._internal ? 'accent' : 'outlined'}
-            @click=${() => { this._internal = true; }}>
+            @click=${this._chooseInternal}>
             <wa-icon slot="start" library="lucide" name="lock"></wa-icon>${msg('Internal')}
           </wa-button>
         </span>
@@ -212,23 +256,16 @@ export class DeliveryMenu extends LitElement
       </div>`;
   }
 
-  /** Who it goes to: the project's client or, internal, the professional; never typed here. */
+  /** Who it goes to: the project's client; never typed here. */
   private _renderRecipient(project: ProjectData)
   {
     const to = this._recipient(project);
-    if (!to)
-    {
-      return html`<p class="recipient missing" role="alert">${msg('Your account has no email address to send it to.')}</p>`;
-    }
-    const blocked = this._internal ? this._clientBlocked(project) : null;
+    if (!to) return nothing;
     return html`
       <p class="recipient">
         <wa-icon library="lucide" name="mail"></wa-icon>
-        ${this._internal
-          ? msg(str`Sent to you (${to.email}), for internal use`)
-          : to.name ? msg(str`Sent to ${to.name} (${to.email})`) : msg(str`Sent to ${to.email}`)}
-      </p>
-      ${blocked ? html`<p class="hint">${blocked}</p>` : nothing}`;
+        ${to.name ? msg(str`Sent to ${to.name} (${to.email})`) : msg(str`Sent to ${to.email}`)}
+      </p>`;
   }
 
   private _renderFooter()
@@ -244,9 +281,12 @@ export class DeliveryMenu extends LitElement
     const busy = this._step !== 'form';
     return html`
       <wa-button slot="footer" appearance="outlined" ?disabled=${busy} @click=${this._close}>${msg('Cancel')}</wa-button>
-      <wa-button slot="footer" variant="brand" ?loading=${busy} ?disabled=${!this.project || !this._recipient(this.project)}
+      <wa-button slot="footer" variant="brand" ?loading=${busy}
+        ?disabled=${!this.project || (this._internal ? !this._rows.length : !this._recipient(this.project))}
         @click=${() => this.renderRoot.querySelector<HTMLFormElement>('form')?.requestSubmit()}>
-        <wa-icon slot="start" library="lucide" name="send"></wa-icon>${msg('Send')}
+        ${this._internal
+          ? html`<wa-icon slot="start" library="lucide" name="file-cog"></wa-icon>${msg('Make files')}`
+          : html`<wa-icon slot="start" library="lucide" name="send"></wa-icon>${msg('Send')}`}
       </wa-button>`;
   }
 
@@ -257,15 +297,19 @@ export class DeliveryMenu extends LitElement
   @property({ attribute: false }) configuration: ConfigurationData | null = null;
   /** The signed-in professional's handle. */
   @property({ type: String }) me = '';
-  /** Their email address and name: where an internal delivery goes. */
-  @property({ type: String }) myEmail = '';
-  @property({ type: String }) myName = '';
 
   @state() private _step: Step = 'form';
   @state() private _error = '';
   @state() private _sent: DeliveryData | null = null;
-  /** For the professional's own use: sent to their own address instead of the client's. */
+  /** For the professional's own use: only files, of the outputs in `_rows`; no email. */
   @state() private _internal = false;
+  /** Internal: the outputs to make, as in a fulfillment. */
+  @state() private _rows: OutputRow[] = [];
+  /** Internal: what the design has (tables, docs), for the outputs' entity names. */
+  @state() private _meta: ScriptMeta | null = null;
+  @state() private _metaLoading = false;
+  /** The configuration `_meta` is of. */
+  private _metaOf = '';
   @state() private _configurationId = '';
   @state() private _allowed = { documents: true, sheets: true };
   @state() private _foreign = false;
@@ -318,6 +362,8 @@ export class DeliveryMenu extends LitElement
     this._allowAdjust = false;
     this._files = project.files ?? [];
     this._attach = [];
+    this._meta = null;
+    this._metaOf = '';
     void this._chooseConfiguration(this.configuration?.id ?? project.configurations[0]?.id ?? '');
   }
 
@@ -330,10 +376,9 @@ export class DeliveryMenu extends LitElement
     return null;
   }
 
-  /** The address it goes to, by the Client / Internal choice; null when there is none. */
+  /** The client's address; null when there is none. */
   private _recipient(project: ProjectData): { email: string; name: string | null } | null
   {
-    if (this._internal) return this.myEmail ? { email: this.myEmail, name: this.myName || null } : null;
     const client = project.client;
     return client?.email ? { email: client.email, name: client.name ?? client.company ?? null } : null;
   }
@@ -372,10 +417,45 @@ export class DeliveryMenu extends LitElement
       const preset = product?.exports.map(categoryOf);
       this._documents = this._allowed.documents && (preset ? preset.includes('docs') : true);
       this._sheets = this._allowed.sheets && (preset ? preset.some(c => c === 'tables' || c === 'metrics') : false);
+      // Internal: the product's own outputs when it has them
+      this._rows = exportsToRows(product?.exports.length ? product.exports : DEFAULT_INTERNAL_EXPORTS);
+      if (this._internal) void this._loadMeta();
     }
     catch (err)
     {
       this._error = (err as Error)?.message ?? msg('Could not load the design.');
+    }
+  }
+
+  private _chooseInternal()
+  {
+    this._internal = true;
+    this._error = '';
+    void this._loadMeta();
+  }
+
+  /** The design's tables and docs, for the outputs' entity names: one run of it, once per
+   *  design. Without them the outputs still work, with "all" only. */
+  private async _loadMeta()
+  {
+    const project = this.project;
+    const configuration = project?.configurations.find(c => c.id === this._configurationId);
+    if (!project || !configuration || this._metaOf === configuration.id) return;
+    this._metaOf = configuration.id;
+    this._meta = null;
+    this._metaLoading = true;
+    try
+    {
+      const meta = await configurationMeta(project.id, configuration);
+      if (this._metaOf === configuration.id) this._meta = meta;
+    }
+    catch (err)
+    {
+      console.warn('delivery-menu: could not look up the design:', err);
+    }
+    finally
+    {
+      if (this._metaOf === configuration.id) this._metaLoading = false;
     }
   }
 
@@ -422,8 +502,10 @@ export class DeliveryMenu extends LitElement
     e.preventDefault();
     const project = this.project;
     const configuration = project?.configurations.find(c => c.id === this._configurationId);
-    const to = project ? this._recipient(project) : null;
-    if (!project || !to || !configuration || this._step !== 'form') return;
+    if (!project || !configuration || this._step !== 'form') return;
+    if (this._internal) return this._makeInternal(project, configuration);
+    const to = this._recipient(project);
+    if (!to) return;
     if (this._withOffer && !(Number(this._total) >= 0 && this._total !== ''))
     {
       this._error = msg('What is the total of the offer?');
@@ -447,7 +529,7 @@ export class DeliveryMenu extends LitElement
           : null,
         recipientEmail: to.email,
         recipientName: to.name,
-        allowAdjust: this._allowAdjust && !this._internal,
+        allowAdjust: this._allowAdjust,
       });
       draftId = draft.id;
       for (const file of files) await uploadDeliveryFile(project.id, draft.id, file);
@@ -464,6 +546,42 @@ export class DeliveryMenu extends LitElement
       if (draftId) await deleteDelivery(project.id, draftId).catch(() => undefined);
       const body = (err as { body?: { error?: string } }).body;
       this._error = body?.error ?? (err as Error)?.message ?? msg('Sending failed.');
+      this._step = 'form';
+    }
+  }
+
+  /** Internal: make the outputs' files and keep them as a delivery nobody is emailed. */
+  private async _makeInternal(project: ProjectData, configuration: ConfigurationData)
+  {
+    const exports = rowsToExports(this._rows.filter(r => r.formats.length));
+    if (!exports.length)
+    {
+      this._error = msg('Choose at least one output with a format.');
+      return;
+    }
+    this._error = '';
+    let draftId: string | null = null;
+    try
+    {
+      this._step = 'making';
+      const files = await generateDeliveryFiles(project.id, configuration, exports);
+
+      this._step = 'uploading';
+      const draft = await createDelivery(project.id, { configurationId: configuration.id, internal: true });
+      draftId = draft.id;
+      for (const file of files) await uploadDeliveryFile(project.id, draft.id, file);
+
+      this._step = 'sending';
+      this._sent = await sendDelivery(project.id, draft.id);
+      this._step = 'sent';
+      this.dispatchEvent(new CustomEvent('delivery-menu-sent', { detail: this._sent, bubbles: true, composed: true }));
+    }
+    catch (err)
+    {
+      // A draft whose files did not all go up is no use to anyone
+      if (draftId) await deleteDelivery(project.id, draftId).catch(() => undefined);
+      const body = (err as { body?: { error?: string } }).body;
+      this._error = body?.error ?? (err as Error)?.message ?? msg('Making the files failed.');
       this._step = 'form';
     }
   }
@@ -582,13 +700,6 @@ export class DeliveryMenu extends LitElement
 
     .pill.blocked wa-button {
       pointer-events: none;
-    }
-
-    .recipient.missing {
-      padding: var(--space-sm) var(--space-md);
-      border: 1px solid var(--color-warning);
-      border-radius: var(--radius-md);
-      color: var(--color-text);
     }
 
     .error {

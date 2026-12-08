@@ -133,12 +133,12 @@ afterAll(async () => { await app.close(); });
 
 describe('a draft', () =>
 {
-  it('takes .glb, .pdf and .xlsx files and refuses anything else', async () =>
+  it('takes the files a script makes and refuses anything else', async () =>
   {
     const p = await project();
     const delivery = await draft(p);
     expect((await upload(p.id, delivery.id, 'prices.xlsx', XLSX)).statusCode).toBe(200);
-    expect((await upload(p.id, delivery.id, 'page.html', Buffer.from('<script>'))).statusCode).toBe(422);
+    expect((await upload(p.id, delivery.id, 'run.exe', Buffer.from('MZ'))).statusCode).toBe(422);
     expect((await upload(p.id, delivery.id, '..%2Fescape.pdf', PDF)).statusCode).toBe(422);
 
     const files = (await call('GET', `/projects/${p.id}`)).json().data.deliveries[0].files;
@@ -163,15 +163,15 @@ describe('a draft', () =>
     expect((await upload(p.id, delivery.id, 'more.xlsx', Buffer.alloc(900))).statusCode).toBe(429);
   });
 
-  it('cannot be sent without files or a recipient', async () =>
+  it('cannot be sent without files, nor made for a client without a recipient', async () =>
   {
     const p = await project();
     const empty = (await call('POST', `/projects/${p.id}/deliveries`, { configurationId: p.configurationId, title: 'Empty' })).json().data;
     expect((await call('POST', `/projects/${p.id}/deliveries/${empty.id}/send`)).statusCode).toBe(422);
 
     const bare = (await call('POST', '/projects', { title: 'No client', configuration: { script: script('t') } })).json().data;
-    const anonymous = await draft({ id: bare.id, configurationId: bare.configurations[0].id });
-    expect((await call('POST', `/projects/${bare.id}/deliveries/${anonymous.id}/send`)).statusCode).toBe(422);
+    const res = await call('POST', `/projects/${bare.id}/deliveries`, { configurationId: bare.configurations[0].id, title: 'Offer' });
+    expect(res.statusCode).toBe(422);
   });
 
   it('can be deleted; a sent delivery cannot', async () =>
@@ -222,6 +222,39 @@ describe('sending', () =>
     const limits = { maxDeliveryBytes: 1e9, quotaBytes: 1e9, sendPerHour: 1000, sendPerDay: 1000, newAccountSendPerDay: 0 };
     await expect(projectStore.sendDelivery('pro', q.id, delivery.id, new Date(), limits)).rejects.toMatchObject({ code: 'limit' });
     await expect(projectStore.sendDelivery('pro', q.id, delivery.id, new Date(Date.now() - 2 * 86400000), limits)).resolves.toMatchObject({ status: 'sent' });
+  });
+});
+
+describe('an internal delivery', () =>
+{
+  it('is only files: no title, recipient, message or offer needed, nobody emailed, not capped', async () =>
+  {
+    const mail = vi.spyOn(emailService, 'sendDelivery');
+    const bare = (await call('POST', '/projects', { title: 'No client', configuration: { script: script('t') } })).json().data;
+    const res = await call('POST', `/projects/${bare.id}/deliveries`, {
+      configurationId: bare.configurations[0].id, internal: true, message: 'ignored', offer: { total: 1, currency: 'EUR' }, allowAdjust: true,
+    });
+    expect(res.statusCode).toBe(201);
+    const draft_ = res.json().data;
+    expect(draft_).toMatchObject({ internal: true, title: 'Internal files', recipientEmail: null, message: null, offer: null, allowAdjust: false });
+
+    expect((await upload(bare.id, draft_.id, 't.step', Buffer.from('ISO-10303-21;'))).statusCode).toBe(200);
+    expect((await upload(bare.id, draft_.id, 't_parts.html', Buffer.from('<table></table>'))).statusCode).toBe(200);
+    const sent_ = await call('POST', `/projects/${bare.id}/deliveries/${draft_.id}/send`);
+    expect(sent_.statusCode).toBe(200);
+    expect(sent_.json().data).toMatchObject({ status: 'sent', internal: true });
+    expect(mail).not.toHaveBeenCalled();
+    mail.mockRestore();
+
+    const token = (sent_.json().data.link as string).split('/d/')[1];
+    expect((await visit(`/d/${token}`)).json().data).toMatchObject({ internal: true, recipient: null });
+    // An HTML page is never shown in place on the API's origin
+    const page = await visit(`/d/${token}/files/t_parts.html`);
+    expect(page.headers['content-disposition']).toMatch(/^attachment/);
+    expect((await app.inject({ method: 'POST', url: `/d/${token}/respond`, payload: { response: 'accepted' } })).statusCode).toBe(422);
+
+    const events = (await call('GET', `/projects/${bare.id}`)).json().data.events;
+    expect(events.find((e: { type: string }) => e.type === 'delivery.sent').meta).toMatchObject({ internal: true });
   });
 });
 

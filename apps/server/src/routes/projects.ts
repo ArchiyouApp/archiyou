@@ -11,10 +11,10 @@
  *   GET    /projects/:id/configurations/:cid           with the script snapshot
  *   PUT    /projects/:id/configurations/:cid           { label }
  *   PUT    /projects/:id/configurations/:cid/thumbnail image/png
- *   POST   /projects/:id/deliveries                   { configurationId, title, message?, offer?, recipientEmail?, recipientName?, allowAdjust? }
+ *   POST   /projects/:id/deliveries                   { configurationId, title?, internal?, message?, offer?, recipientEmail?, recipientName?, allowAdjust? }
  *   PUT    /projects/:id/deliveries/:did/files/:name  application/octet-stream, while a draft
  *   POST   /projects/:id/deliveries/:did/attachments   { fileId }: a copy of a dossier file, while a draft
- *   POST   /projects/:id/deliveries/:did/send          freezes it, gives it its link, emails the client
+ *   POST   /projects/:id/deliveries/:did/send          freezes it, gives it its link, emails the client (not when internal)
  *   POST   /projects/:id/deliveries/:did/revoke
  *   DELETE /projects/:id/deliveries/:did               a draft
  *   POST   /projects/:id/files/:name                   application/octet-stream: a file for the dossier
@@ -83,7 +83,9 @@ const LabelSchema = Type.Object({ label: optionalText(TITLE_MAX) });
 
 const DeliverySchema = Type.Object({
   configurationId: Type.String({ minLength: 1, maxLength: 100 }),
-  title: Type.String({ minLength: 1, maxLength: TITLE_MAX }),
+  // Optional for an internal one
+  title: Type.Optional(Type.String({ minLength: 1, maxLength: TITLE_MAX })),
+  internal: Type.Optional(Type.Boolean()),
   message: optionalText(TEXT_MAX),
   offer: Type.Optional(Type.Union([
     Type.Object({
@@ -257,6 +259,8 @@ export async function registerProjectRoutes(fastify: FastifyInstance): Promise<v
     const { id, did } = request.params;
     const professional = (await userService.findByUsername(request.user.sub))!;
     const delivery = await projectStore.sendDelivery(request.user.sub, id, did, professional.createdAt, config.deliveries);
+    // Internal: the files are made and kept with the project, nobody is emailed
+    if (delivery.internal) return { success: true, data: delivery };
     await emailService.sendDelivery(delivery.recipientEmail as string, {
       professionalName: professional.name || professional.username,
       professionalEmail: professional.email,

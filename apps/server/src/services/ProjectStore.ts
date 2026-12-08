@@ -72,7 +72,10 @@ export interface NewConfiguration
 export interface NewDelivery
 {
   configurationId: string;
-  title: string;
+  /** Optional when internal. */
+  title?: string | null;
+  /** For the professional's own use: no recipient, no message, no offer, nothing emailed. */
+  internal?: boolean;
   message?: string | null;
   offer?: DeliveryOffer | null;
   /** Defaults to the project's client. */
@@ -270,6 +273,8 @@ export function rowToDelivery(row: DeliveryRow): DeliveryData
     offer: row.offer ?? null,
     recipientEmail: row.recipientEmail,
     recipientName: row.recipientName,
+    // A client delivery always has an address (createDelivery), so none means internal
+    internal: !row.recipientEmail,
     files: row.files,
     status: row.status as DeliveryData['status'],
     allowAdjust: row.allowAdjust,
@@ -805,9 +810,13 @@ export class ProjectStore
     const project = await this.projectRow(professional, projectId);
     await this.configurationRow(professional, projectId, input.configurationId);
     const client = project.clientId ? await this.clientRow(professional, project.clientId).catch(() => null) : null;
-    const title = trimmed(input.title, TITLE_MAX);
+    const internal = !!input.internal;
+    const title = trimmed(input.title, TITLE_MAX) ?? (internal ? 'Internal files' : null);
     if (!title) throw new ProjectStoreError('invalid', 'A delivery needs a title');
-    const offer = input.offer
+    // Without an address a delivery is internal (rowToDelivery), so a client's needs one
+    const recipientEmail = internal ? null : normalEmail(input.recipientEmail) ?? client?.email ?? null;
+    if (!internal && !recipientEmail) throw new ProjectStoreError('invalid', 'Who should get it? Add the client\'s email address.');
+    const offer = input.offer && !internal
       ? {
         total: Number(input.offer.total) || 0,
         currency: trimmed(input.offer.currency, 3)?.toUpperCase() ?? 'EUR',
@@ -828,12 +837,12 @@ export class ProjectStore
         configurationId: input.configurationId,
         number: next,
         title,
-        message: trimmed(input.message),
+        message: internal ? null : trimmed(input.message),
         offer,
-        recipientEmail: normalEmail(input.recipientEmail) ?? client?.email ?? null,
-        recipientName: trimmed(input.recipientName, 200) ?? client?.name ?? null,
+        recipientEmail,
+        recipientName: internal ? null : trimmed(input.recipientName, 200) ?? client?.name ?? null,
         status: 'draft',
-        allowAdjust: !!input.allowAdjust,
+        allowAdjust: !internal && !!input.allowAdjust,
         created: now,
         updated: now,
       }).returning();
@@ -868,7 +877,7 @@ export class ProjectStore
     const row = await this.deliveryRow(professional, projectId, id);
     if (row.status !== 'draft') throw new ProjectStoreError('conflict', 'A sent delivery cannot change');
     const type = deliveryFileType(name);
-    if (!type) throw new ProjectStoreError('invalid', `A delivery cannot hold "${name}": .glb, .pdf, .xlsx and .png only`);
+    if (!type) throw new ProjectStoreError('invalid', `A delivery cannot hold "${name}"`);
 
     const configuration = await this.configurationRow(professional, projectId, row.configurationId);
     if (!allowedKinds(professional, configuration.script).has(type.kind))
@@ -977,26 +986,27 @@ export class ProjectStore
   }
 
   /**
-   * Send a draft: give it its link and freeze it. The caller emails the link. Capped per
-   * professional — everyone with a verified address can email strangers through this.
+   * Send a draft: give it its link and freeze it. The caller emails the link, unless it is
+   * internal. Capped per professional — everyone with a verified address can email
+   * strangers through this; an internal one emails nobody, so it is not counted.
    */
   async sendDelivery(professional: string, projectId: string, id: string, accountCreated: Date, limits: DeliveryLimits): Promise<DeliveryData>
   {
     const row = await this.deliveryRow(professional, projectId, id);
     if (row.status !== 'draft') throw new ProjectStoreError('conflict', 'This delivery was sent already');
-    if (!row.recipientEmail) throw new ProjectStoreError('invalid', 'Who should get it? Add the client\'s email address.');
     if (row.files.length === 0) throw new ProjectStoreError('invalid', 'A delivery needs its files');
+    const internal = !row.recipientEmail;
 
     const sentSince = async (ms: number) =>
     {
       const [{ n }] = await db.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(deliveries)
-        .where(and(eq(deliveries.professional, professional), gt(deliveries.sentAt, new Date(Date.now() - ms))));
+        .where(and(eq(deliveries.professional, professional), gt(deliveries.sentAt, new Date(Date.now() - ms)), isNotNull(deliveries.recipientEmail)));
       return n;
     };
     const DAY = 24 * 60 * 60 * 1000;
     const newAccount = Date.now() - accountCreated.getTime() < DAY;
-    if (await sentSince(60 * 60 * 1000) >= limits.sendPerHour
-      || await sentSince(DAY) >= (newAccount ? limits.newAccountSendPerDay : limits.sendPerDay))
+    if (!internal && (await sentSince(60 * 60 * 1000) >= limits.sendPerHour
+      || await sentSince(DAY) >= (newAccount ? limits.newAccountSendPerDay : limits.sendPerDay)))
     {
       throw new ProjectStoreError('limit', 'You have sent a lot of deliveries just now. Please wait a while before sending more.');
     }
@@ -1007,7 +1017,8 @@ export class ProjectStore
       .where(eq(deliveries.id, id)).returning();
     await db.update(projects).set({ updated: now }).where(eq(projects.id, projectId));
     await this.addEvent(professional, projectId, {
-      type: 'delivery.sent', actor: 'professional', deliveryId: id, meta: { number: sent.number, to: sent.recipientEmail },
+      type: 'delivery.sent', actor: 'professional', deliveryId: id,
+      meta: internal ? { number: sent.number, internal: true } : { number: sent.number, to: sent.recipientEmail },
     });
     return rowToDelivery(sent);
   }
@@ -1080,6 +1091,7 @@ export class ProjectStore
   {
     if (row.status !== 'sent') throw new ProjectStoreError('not_found', 'This link is no longer available');
     if (row.response) throw new ProjectStoreError('conflict', 'This offer has been answered already');
+    if (!row.recipientEmail) throw new ProjectStoreError('invalid', 'These files are for internal use: there is nothing to answer');
     const [answered] = await db.update(deliveries)
       .set({ response, responseNote: trimmed(note), responseAt: new Date() })
       .where(and(eq(deliveries.id, row.id), isNull(deliveries.response)))

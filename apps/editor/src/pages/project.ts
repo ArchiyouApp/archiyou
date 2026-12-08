@@ -157,8 +157,6 @@ export class PageProject extends SignalWatcher(LitElement)
         .project=${p}
         .configuration=${this._deliverFrom}
         me=${userState.get().id ?? ''}
-        myEmail=${userState.get().email ?? ''}
-        myName=${userState.get().name ?? ''}
         @delivery-menu-sent=${() => void this._load()}
         @delivery-menu-file-added=${() => void this._load()}
         @delivery-menu-close=${() => { this._delivering = false; }}

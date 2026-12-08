@@ -257,6 +257,7 @@ export async function registerClientRoutes(fastify: FastifyInstance): Promise<vo
       offer: delivery.offer,
       files: delivery.files,
       recipient: delivery.recipientName?.trim().split(/\s+/)[0] || null,
+      internal: delivery.internal,
       sentAt: delivery.sentAt,
       response: delivery.response,
       responseNote: delivery.responseNote,
@@ -292,7 +293,7 @@ export async function registerClientRoutes(fastify: FastifyInstance): Promise<vo
       }
       // A spreadsheet is always saved, never opened in the browser; of the attachments only
       // a PDF or a picture opens in place
-      const opens = type.kind === 'attachment' ? !!projectFileType(name)?.inline : type.kind !== 'sheet';
+      const opens = type.kind === 'attachment' ? !!projectFileType(name)?.inline : !!type.inline;
       const disposition = download || !opens ? 'attachment' : 'inline';
       reply
         .header('Content-Type', type.mime)
