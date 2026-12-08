@@ -8,18 +8,23 @@ import { ScriptParam, scriptParams } from '@archiyou/editor/src/state/workspace'
 import { paramMin, paramMax, paramStep, paramMinLength, paramMaxLength, paramOptions, paramListItemType } from '@archiyou/editor/src/state/workspace';
 import type { ScriptParamData, ScriptParamType } from '@archiyou/editor/src/state/workspace';
 import { OVERLAY_MENU_WIDTH, OVERLAY_MENU_HEIGHT, PARAM_DESCRIPTION_MAX_LENGTH } from '@archiyou/editor/src/settings';
+import { GEOMETRY_MAX_BYTES, geometryMaxLength } from '@archiyou/core/src/execution/ScriptParam';
 
-type ParamType = 'number' | 'boolean' | 'text' | 'options' | 'list';
+type ParamType = 'number' | 'boolean' | 'text' | 'options' | 'list' | 'geometry';
 
-const PARAM_TYPES: ParamType[] = ['number', 'boolean', 'text', 'options', 'list'];
+const PARAM_TYPES: ParamType[] = ['number', 'boolean', 'text', 'options', 'list', 'geometry'];
 
 const TYPE_ICONS: Record<ParamType, string> = {
-    number:  'hash',
-    boolean: 'toggle-right',
-    text:    'type',
-    options: 'circle-dot',
-    list:    'list',
+    number:   'hash',
+    boolean:  'toggle-right',
+    text:     'type',
+    options:  'circle-dot',
+    list:     'list',
+    geometry: 'shapes',
 };
+
+/** The file formats a geometry param can take (see GeometryValue) */
+const GEOMETRY_FORMATS = ['svg', 'dxf', 'geojson', 'cityjson', 'stl', 'obj', 'gltf', 'glb', '3mf', 'amf'];
 
 
 
@@ -326,6 +331,32 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                     </label>
                 `;
 
+            case 'geometry':
+                return html`
+                    <div class="field">
+                        <span class="field-label">
+                            Formats
+                            <span class="hint"> — none chosen: all</span>
+                        </span>
+                        <div class="type-selector type-selector--sm">
+                            ${GEOMETRY_FORMATS.map(f => html`
+                                <button
+                                    class="type-btn ${this._formats.includes(f) ? 'active' : ''}"
+                                    @click=${() => this._toggleFormat(f)}
+                                >${f}</button>
+                            `)}
+                        </div>
+                    </div>
+                    <label class="field field-inline">
+                        <span class="field-label">Largest file (KB)</span>
+                        <input class="text-input short" type="number" min="1"
+                            .value=${this._maxKb}
+                            @input=${(e: InputEvent) =>
+                                (this._maxKb = (e.target as HTMLInputElement).value)}
+                        />
+                    </label>
+                `;
+
             default:
                 return nothing;
         }
@@ -365,6 +396,9 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
     // list
     @state() private _listItemType:   'string' | 'number' | 'boolean' = 'string';
     @state() private _defaultItems    = '';
+
+    @state() private _formats:        string[] = [];
+    @state() private _maxKb           = '';
 
     // ── 3. Lifecycle ──
 
@@ -414,7 +448,18 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                 this._listItemType = ((s.items?.type) ?? 'string') as 'string' | 'number' | 'boolean';
                 this._defaultItems = '';
                 break;
+            case 'geometry':
+                this._formats = [...(s.formats ?? [])];
+                this._maxKb   = String(Math.round((s.maxBytes ?? GEOMETRY_MAX_BYTES) / 1000));
+                break;
         }
+    }
+
+    private _toggleFormat(format: string)
+    {
+        this._formats = this._formats.includes(format)
+            ? this._formats.filter(f => f !== format)
+            : [...this._formats, format];
     }
 
     private _resetForm()
@@ -457,6 +502,9 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                     this._defaultItems = Array.isArray(p.default)
                         ? p.default.join(', ')
                         : '';
+                    break;
+                case 'geometry':
+                    this._applySchemaDefaults('geometry');
                     break;
             }
         }
@@ -590,6 +638,20 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                         : raw;
                 p.default = parsed.length > 0 ? parsed : p.default;
                 s.default = p.default;
+                break;
+            }
+
+            case 'geometry':
+            {
+                // no file by default; the largest file sets the longest value it takes
+                const kb = Number(this._maxKb);
+                const maxBytes = (Number.isFinite(kb) && kb > 0) ? Math.round(kb * 1000) : GEOMETRY_MAX_BYTES;
+                if (this._formats.length > 0) s.formats = [...this._formats];
+                else delete s.formats;
+                s.maxBytes  = maxBytes;
+                s.maxLength = geometryMaxLength(maxBytes);
+                p.default   = '';
+                s.default   = '';
                 break;
             }
         }

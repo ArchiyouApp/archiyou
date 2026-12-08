@@ -11,7 +11,7 @@ import { setExecutionResult, setExecuting, executionResult, bakeAnimations, pipe
 import { configuratorUnitSystemPick } from '@archiyou/editor/src/state/workspace';
 import { buildConfiguratorRequest, configuratorValueFor, setConfiguratorValue } from '@archiyou/editor/src/state/configurator';
 import { registerViewerParamStore, sendAnimationCommand, type AnimationLoopMode } from '@archiyou/editor/src/state/viewer';
-import { applyConfiguratorQuery, configurationQuery, syncConfiguratorParamsToUrl } from '@archiyou/editor/src/state/configurator-url';
+import { applyConfiguratorGeometry, applyConfiguratorQuery, configurationQuery, syncConfiguratorParamsToUrl } from '@archiyou/editor/src/state/configurator-url';
 import { configuratorDisplay } from '@archiyou/editor/src/state/configurator-display';
 import type { ViewerMenuPlacement } from '@archiyou/editor/src/state/configurator-display';
 import { isPresetKind } from '@archiyou/core/src/animator/standard';
@@ -242,6 +242,15 @@ export class PageConfigurator extends SignalWatcher(LitElement)
       const declared = (((executionResult.get()?.state as any)?.animations ?? []) as Array<{ name: string }>).map(a => a.name);
       if (command.name && !declared.includes(command.name) && !isPresetKind(command.name)) return;
       this._animate(command.name, command.loop ?? null);
+      return;
+    }
+    if (command.type === 'geometry')
+    {
+      const name = applyConfiguratorGeometry(command.name, command.value);
+      if (!name) return;
+      this._changedParams.add(name);
+      this._changedByHost = true;
+      this._scheduleRun();
       return;
     }
     const { preset, changed } = applyConfiguratorQuery(command.query);

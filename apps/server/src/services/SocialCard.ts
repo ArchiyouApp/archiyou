@@ -104,6 +104,8 @@ function chipValue(param: ScriptParam, value: any, t: TranslatorFn): string
       return String((value as Array<unknown>).length);
     case 'object':
       return ''; // nothing short to say about it: the label alone says it was set
+    case 'geometry':
+      return ''; // a file: never its data on a card, the label says one was given
     default:
       return String(value);
   }

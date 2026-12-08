@@ -38,7 +38,7 @@ import { serverRunAllowed, serverRunRequest } from '../execution/serverRun';
 import { byteLength, emailService } from '../services/EmailService';
 import { configurationKey, eventStore } from '../services/EventStore';
 import { checkFulfillmentAccess, REFUSAL_MESSAGES, type AccessWho } from '../services/fulfillmentAccess';
-import { configuratorQuery, visitorOf } from '../services/ProjectStore';
+import { configuratorFragment, configuratorQuery, visitorOf } from '../services/ProjectStore';
 import { scriptStore } from '../services/ScriptStore';
 import { userService } from '../services/UserService';
 import { parse } from '../validate';
@@ -102,7 +102,8 @@ function downloadOf(script: ScriptData | null, name: string): ScriptPublishedFul
 function configuratorLink(script: ScriptData, values: Record<string, unknown>): string
 {
   const query = configuratorQuery(script, values);
-  return `${script.published?.url ?? config.frontendUrl}${query ? `?${query}` : ''}`;
+  const fragment = configuratorFragment(script, values);
+  return `${script.published?.url ?? config.frontendUrl}${query ? `?${query}` : ''}${fragment ? `#${fragment}` : ''}`;
 }
 
 export async function registerFulfillmentRoutes(fastify: FastifyInstance): Promise<void>

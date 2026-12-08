@@ -24,7 +24,7 @@ import { fulfillmentExports, outputsToFiles, type FulfillmentFile } from './fulf
 import { editorPathFor } from './script-links.js';
 import { renderThumbnailPng, glbOf, scenegraphOf } from './thumbnails.js';
 import {
-  executionResult, scripts, openScript, importScriptFromData, bumpScript, saveCore, encodeParamValues, userState,
+  executionResult, scripts, openScript, importScriptFromData, bumpScript, saveCore, encodeParamValues, encodeParamFragment, userState,
 } from '../state/workspace';
 
 interface Envelope<T>
@@ -163,9 +163,12 @@ export async function configuratorPathFor(projectId: string, configuration: Conf
   if (!source) return null;
   const full = await fetchConfiguration(projectId, configuration.id);
   const script = Script.fromData(full.script as Record<string, unknown>);
-  const query = script ? encodeParamValues('', Object.values(script.params), full.values) : '';
+  const params = script ? Object.values(script.params) : [];
+  const query = encodeParamValues('', params, full.values);
+  // a geometry file too large for the query goes in the fragment, as the configurator writes it
+  const fragment = encodeParamFragment('', params, full.values);
   const { pathname } = new URL(configuratorUrl(source.author, source.name, source.version), window.location.origin);
-  return query ? `${pathname}?${query}` : pathname;
+  return `${pathname}${query ? `?${query}` : ''}${fragment ? `#${fragment}` : ''}`;
 }
 
 /**

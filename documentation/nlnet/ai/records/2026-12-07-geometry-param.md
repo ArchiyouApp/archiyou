@@ -261,6 +261,17 @@ Asked for with "yes commit and continue". Built in core (`importer/CityJsonSite.
 - Found while testing: 7 of the 10 footprints in the phase 1 fixture `site-jordaan.geojson` were 3.32 m east and 2.62 m south of where 3D BAG has them (a transform from another API page). Checked against each building fetched on its own from 3D BAG; the fixture is rebuilt from those answers, and the plot got its ground (0.28 m NAP). The new fixture `site-jordaan.city.jsonl` holds the same 10 buildings, LoD 2.2 only, four attributes.
 - Tests: `cityJsonSite.test.ts` (8), two `$import` tests. The test script got a SITE3D param (CityJSON, `origin: 'SITE'`, `lod: 2.2`, `surfaces: true`) whose roofs replace SITE's block extrusions; saved as a new version of test/geo_extrude_test.
 
+### Phase 4: geometry in links, the configurator and the page around it
+Asked for with "go ahead" (after phase 3: start phase 4 or merge first). Develop merged in first (2518abd: the configurator's phone layout touched the same files).
+- URL codec (core `ScriptParam.ts`): a geometry value over 4 KB goes in the link's fragment (`#SITE3D=...`), which never reaches a server; `decodeParamValues` reads query and fragment; `encodeParamFragment` keeps what else the fragment held; `splitParamLink`/`joinParamLink`; geometry is written as base64url without a data: prefix, and plain base64 whose `+` a query read as a space is read back.
+- Configurator: reads the fragment when it opens, writes it back in the address bar, gives it in `configurationQuery()` (`WIDTH=900#SITE3D=...`) to the host and the "Save as project" link; params with `visible: false` are no longer shown (they still take values from the link and the host).
+- Host page: a new `geometry` command (`data` as base64, text, a parsed object or bytes), announced in `ready`; `apply` takes the fragment form too.
+- Projects: "Save as project" carries the fragment through /projects/new; a project's "From configurator" link, a delivery's adjust link and the download email's link put a large file in the fragment (server `configuratorFragment`).
+- Social card: a geometry param gives a chip with its label only, never data (the plan had "SVG, 12 KB"; the card cannot see a large file anyway).
+- Define menu: the geometry type, with formats and the largest file.
+- Checked in a browser (headless Chromium) against a server of the worktree on its own ports, on a copy of the local database (no Redis, no translation key, so nothing reached the shared worker): a published test configurator opened with SITE in the query and SITE3D in the fragment shows the 3D BAG buildings, keeps the fragment, and does not show SITE3D; a host page sending both files with `geometry` gets one `change` (via host) whose query carries the fragment.
+- Found while testing: the server on port 4100 had been restarted with `pnpm dev` (the shared database) instead of `pnpm dev:local`; `local:save` then writes straight into the local copy. Nothing was written to the shared database (reads only, and a refused publish).
+
 ### Fixes on develop found while testing (their own record)
 Testing in the worktree editor turned up two develop bugs, committed separately on develop with their own record, `2026-12-07-sync-conflict-dead-end.md`: a conflict dialog neither button could close (d738d73), and an older core dropping params of a type it does not know on save, which dropped the geometry param whenever the develop server saved a script of the worktree editor (aa1d0f5).
 

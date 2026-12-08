@@ -14,7 +14,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 
 import { Script } from '@archiyou/core/src/Script';
-import type { ScriptData } from '@archiyou/core/src/execution/types';
+import type { ScriptData, ScriptParamData } from '@archiyou/core/src/execution/types';
+import { geometryLinkValue, QUERY_GEOMETRY_MAX } from '@archiyou/core/src/execution/ScriptParam';
 import { uuid4 } from '@archiyou/core/src/utils';
 import {
   PROJECT_STATUSES,
@@ -123,17 +124,40 @@ export function visitorOf(ip: string, userAgent: string, day = new Date().toISOS
 export function configuratorQuery(script: ScriptData, values: Record<string, unknown>): string
 {
   const query = new URLSearchParams();
-  Object.entries(script.params ?? {}).forEach(([name, param]) =>
+  differingValues(script, values).forEach(([name, param, value]) =>
   {
-    const value = values[name];
-    const opening = param._value ?? param.default;
-    if (value === undefined || JSON.stringify(value) === JSON.stringify(opening)) return;
+    // a geometry file too large for a query goes in the fragment (configuratorFragment)
+    if (isLargeGeometry(param, value)) return;
     const text = param.type === 'number-ranges' && Array.isArray(value) ? value.join(',')
       : param.type === 'list' || param.type === 'object' ? JSON.stringify(value)
+      : (param.type as string) === 'geometry' ? geometryLinkValue(String(value))
       : String(value);
     query.set(name, text);
   });
   return query.toString();
+}
+
+/** The fragment of the same link: the geometry files too large for its query (core's
+ *  encodeParamFragment), '' when there are none. Goes after a '#', which never reaches a server. */
+export function configuratorFragment(script: ScriptData, values: Record<string, unknown>): string
+{
+  return differingValues(script, values)
+    .filter(([, param, value]) => isLargeGeometry(param, value))
+    .map(([name, , value]) => `${encodeURIComponent(name)}=${geometryLinkValue(String(value))}`)
+    .join('&');
+}
+
+/** The params whose value differs from what the configurator opens with */
+function differingValues(script: ScriptData, values: Record<string, unknown>): Array<[string, ScriptParamData, unknown]>
+{
+  return Object.entries(script.params ?? {})
+    .filter(([name, param]) => values[name] !== undefined && JSON.stringify(values[name]) !== JSON.stringify(param._value ?? param.default))
+    .map(([name, param]) => [name, param, values[name]]);
+}
+
+function isLargeGeometry(param: ScriptParamData, value: unknown): boolean
+{
+  return (param.type as string) === 'geometry' && geometryLinkValue(String(value)).length > QUERY_GEOMETRY_MAX;
 }
 
 /** A visitor's order of a product fulfillment (POST /orders). */
@@ -1081,7 +1105,8 @@ export class ProjectStore
     if (!configuration || !source) return null;
     const path = `/configurators/${encodeURIComponent(source.author)}/${encodeURIComponent(source.name)}:${encodeURIComponent(source.version)}`;
     const query = configuratorQuery(configuration.script, configuration.values);
-    return `${path}?${query ? `${query}&` : ''}delivery=${encodeURIComponent(row.token)}`;
+    const fragment = configuratorFragment(configuration.script, configuration.values);
+    return `${path}?${query ? `${query}&` : ''}delivery=${encodeURIComponent(row.token)}${fragment ? `#${fragment}` : ''}`;
   }
 
   /**

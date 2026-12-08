@@ -42,7 +42,9 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
   override render()
   {
     const collapsed = configuratorParamMenuCollapsed.get();
-    const params    = configuratorParams.get();
+    // A param the script hides (visible: false, or a visibleIf that is off) still takes its
+    // value from the link and the page around the configurator: a site's plot, say
+    const params    = configuratorParams.get().filter(p => p.visible !== false);
     const groups    = this._groups(params);
     // Read here, act on it in updated(): signal reads belong in render() so SignalWatcher
     // tracks them, the same pattern model-viewer uses for its pending-* fields.

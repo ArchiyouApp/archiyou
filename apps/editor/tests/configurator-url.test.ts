@@ -10,6 +10,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { ScriptParam } from '@archiyou/core/src/execution/ScriptParam';
 import { decodeParamValues, encodeParamValues, isEmbedded } from '../src/state/configurator-url.js';
+import { encodeParamFragment, joinParamLink, splitParamLink } from '@archiyou/core/src/execution/ScriptParam';
 
 /** The params a small configurator would have. */
 const WIDTH = ScriptParam.fromData({
@@ -214,6 +215,25 @@ describe('geometry params', () =>
   {
     const query = encodeParamValues('?lang=nl', [SITE], { SITE: 'A'.repeat(20_000) });
     expect(query).toBe('lang=nl');
+  });
+
+  it('puts a large file in the fragment instead, keeping what else the fragment held, and reads it back', () =>
+  {
+    const big = 'H4sI' + 'A_b-'.repeat(5_000);
+    const fragment = encodeParamFragment('#section&SITE=old', [SITE], { SITE: big });
+    expect(fragment).toBe(`section&SITE=${big}`);
+    expect(encodeParamFragment('', [SITE], { SITE: 'small' })).toBe('');   // small: the query has it
+
+    const link = joinParamLink('WIDTH=3', fragment);
+    expect(splitParamLink(`?${link}`)).toEqual({ query: 'WIDTH=3', fragment });
+    expect(decodeParamValues(link, [SITE]).SITE).toBe(big);
+  });
+
+  it('writes base64url without a data: prefix, and reads plain base64 whose + the query made a space', () =>
+  {
+    const query = encodeParamValues('', [SITE], { SITE: 'data:image/svg+xml;base64,ab+/cd==' });
+    expect(query).toBe('SITE=ab-_cd');
+    expect(decodeParamValues('SITE=ab+/cd==', [SITE]).SITE).toBe('ab+/cd==');
   });
 });
 

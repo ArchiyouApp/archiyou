@@ -112,7 +112,7 @@ export class PageProjectNew extends LitElement
     window.addEventListener('focus', this._onReturn);
     window.addEventListener('storage', this._onStorage);
 
-    const fromLink = pendingProjectFromQuery(window.location.search);
+    const fromLink = pendingProjectFromQuery(window.location.search + window.location.hash);
     if (fromLink)
     {
       storePendingProject(fromLink);

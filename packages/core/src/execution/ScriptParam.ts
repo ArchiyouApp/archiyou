@@ -615,20 +615,61 @@ export class ScriptParam
 const RESERVED_QUERY_KEYS = ['lang', 'delivery']
 
 /** Longest geometry value written into a link's query (a few KB of gzip + base64: a plot with
- *  its neighbours, a simple logo) */
+ *  its neighbours, a simple logo). A longer one goes in the fragment (encodeParamFragment) */
 export const QUERY_GEOMETRY_MAX = 4000
+
+/**
+ * The param part of a link, split into its query and its fragment:
+ *
+ *     'WIDTH=1200#SITE3D=H4sI...'  →  { query: 'WIDTH=1200', fragment: 'SITE3D=H4sI...' }
+ *
+ * Either may start with its '?' or '#'. The fragment carries the geometry values too large for
+ * the query: it never reaches the server, so it has no length limit there.
+ */
+export function splitParamLink(link: string): { query: string, fragment: string }
+{
+    const at = link.indexOf('#')
+    return {
+        query: ((at < 0) ? link : link.slice(0, at)).replace(/^\?/, ''),
+        fragment: (at < 0) ? '' : link.slice(at + 1),
+    }
+}
+
+/** A query and a fragment as one link part: 'WIDTH=1200#SITE3D=H4sI...' */
+export function joinParamLink(query: string, fragment: string): string
+{
+    return `${query}${fragment ? `#${fragment}` : ''}`
+}
+
+/** A geometry value as a link carries it: base64url, without a data: prefix or padding, so
+ *  it needs no escaping (the upload control already writes it so; the CLI writes base64) */
+export function geometryLinkValue(value: string): string
+{
+    return String(value).trim().replace(/^data:[^,]*,/i, '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** Whether a param's value goes in the fragment of a link rather than its query */
+function inFragment(param: ScriptParam, value: any): boolean
+{
+    return (param.type as string) === 'geometry' && geometryLinkValue(value).length > QUERY_GEOMETRY_MAX
+}
 
 /**
  * Param values from a query string, coerced by each param's declared type and checked
  * against its schema. Keys that name no param, and values the param rejects, are left
  * out. Param names are matched case-insensitively: people retype these by hand.
+ *
+ * `search` may carry a fragment too ('WIDTH=1200#SITE3D=...', see splitParamLink): its
+ * values are read the same way, after the query's.
  */
 export function decodeParamValues(search: string, params: Array<ScriptParam>): Record<string, any>
 {
     const byName = new Map(params.map(p => [p.name.toUpperCase(), p]))
     const values: Record<string, any> = {}
+    const { query, fragment } = splitParamLink(search)
+    const entries = [...new URLSearchParams(query).entries(), ...new URLSearchParams(fragment).entries()]
 
-    new URLSearchParams(search).forEach((raw, key) =>
+    entries.forEach(([key, raw]) =>
     {
         if (RESERVED_QUERY_KEYS.includes(key.toLowerCase())) return
 
@@ -674,12 +715,40 @@ export function encodeParamValues(search: string, params: Array<ScriptParam>, va
         const value = values[param.name]
         if (value === undefined || sameParamValue(value, openingValue(param))) return
         // A geometry value is a whole file. The server reads the query of a configurator link
-        // (social card) and refuses a request line over 16 KB, so a large file stays out of it
-        if ((param.type as string) === 'geometry' && String(value).length > QUERY_GEOMETRY_MAX) return
+        // (social card) and refuses a request line over 16 KB: a large file goes in the
+        // fragment instead (encodeParamFragment)
+        if (inFragment(param, value)) return
         next.set(param.name, serializeQueryValue(value, param))
     })
 
     return next.toString()
+}
+
+/**
+ * The fragment for a set of values: the geometry values too large for the query
+ * (QUERY_GEOMETRY_MAX), which the server never sees. What else `hash` held is kept as it
+ * stands; a param it named is written again from `values`, or dropped.
+ */
+export function encodeParamFragment(hash: string, params: Array<ScriptParam>, values: Record<string, any>): string
+{
+    const isParam = new Set(params.map(p => p.name.toUpperCase()))
+    const kept = hash.replace(/^#/, '').split('&').filter(part =>
+    {
+        if (!part) return false
+        const key = part.split('=')[0]
+        try { return !isParam.has(decodeURIComponent(key).toUpperCase()) }
+        catch { return true }
+    })
+
+    const large = params
+        .filter(param =>
+        {
+            const value = values[param.name]
+            return value !== undefined && !sameParamValue(value, openingValue(param)) && inFragment(param, value)
+        })
+        .map(param => `${encodeURIComponent(param.name)}=${geometryLinkValue(values[param.name])}`)
+
+    return [...kept, ...large].join('&')
 }
 
 /** What the configurator opens with for this param when the URL says nothing. A published
@@ -694,6 +763,8 @@ function openingValue(param: ScriptParam): any
  *  Kept deliberately literal: `?WIDTH=1200`, not `?WIDTH=%221200%22`. */
 function coerceQueryValue(raw: string, param: ScriptParam): any
 {
+    // base64 has no spaces: a space is a '+' of plain base64 that the query read as one
+    if ((param.type as string) === 'geometry') return raw.trim().replace(/ /g, '+')
     switch (param.type)
     {
         case 'number':
@@ -729,6 +800,7 @@ function coerceQueryValue(raw: string, param: ScriptParam): any
 
 function serializeQueryValue(value: any, param: ScriptParam): string
 {
+    if ((param.type as string) === 'geometry') return geometryLinkValue(value)
     switch (param.type)
     {
         case 'number-ranges':

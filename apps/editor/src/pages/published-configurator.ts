@@ -129,7 +129,7 @@ export class PagePublishedConfigurator extends SignalWatcher(LitElement)
       // ?preset=Large&WIDTH=1200 — a shared link opens on that exact model. Applied
       // after the script is loaded (its params are what type the raw strings) and
       // before <page-configurator> mounts, so the first run is already the right one.
-      applyConfiguratorParamsFromQuery(window.location.search);
+      applyConfiguratorParamsFromQuery(window.location.search + window.location.hash);
       // Opened from a delivery's "Adjust this design": the professional sees that it was
       const delivery = deliveryTokenFromUrl();
       if (delivery) reportAdjustOpened(delivery);

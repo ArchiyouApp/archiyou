@@ -9,7 +9,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import { editorScript } from '../src/state/core.js';
-import { hostMessage, listenToHost, metricValues, parseHostCommand, postToHost, HOST_MESSAGE_SOURCE, HOST_MESSAGE_VERSION } from '../src/services/host-events.js';
+import { geometryValueOf, hostMessage, listenToHost, metricValues, parseHostCommand, postToHost, HOST_MESSAGE_SOURCE, HOST_MESSAGE_VERSION } from '../src/services/host-events.js';
+import { GeometryValue } from '@archiyou/core/src/importer/GeometryValue';
 
 const metricsOutput = (output: unknown) => ({ path: { category: 'metrics' }, output }) as any;
 
@@ -99,6 +100,23 @@ describe('parseHostCommand', () =>
       .toEqual({ type: 'animate', name: 'swing' });
     expect(parseHostCommand({ source: 'archiyou-host', version: 1, type: 'animate', name: null }))
       .toEqual({ type: 'animate', name: null });
+  });
+
+  it('reads a geometry command: base64 as it is, a file as text, an object or bytes encoded as the upload does', () =>
+  {
+    const command = (data: unknown) => parseHostCommand({ source: 'archiyou-host', version: 1, type: 'geometry', name: 'SITE', data });
+    expect(command('H4sIAAAA_b-1')).toEqual({ type: 'geometry', name: 'SITE', value: 'H4sIAAAA_b-1' });
+    expect(command(null)).toEqual({ type: 'geometry', name: 'SITE', value: '' });
+
+    const doc = { type: 'FeatureCollection', features: [] };
+    const fromText = (command(JSON.stringify(doc)) as any).value;
+    expect(new TextDecoder().decode(GeometryValue.decode(fromText).bytes)).toBe(JSON.stringify(doc));
+    expect((command(doc) as any).value).toBe(fromText);
+    expect((command(new TextEncoder().encode(JSON.stringify(doc))) as any).value).toBe(fromText);
+
+    expect(command(42)).toBeNull();
+    expect(parseHostCommand({ source: 'archiyou-host', version: 1, type: 'geometry', name: '', data: 'abc' })).toBeNull();
+    expect(geometryValueOf('<svg xmlns="http://www.w3.org/2000/svg"></svg>')).not.toMatch(/</);
   });
 
   it('ignores an animate command without a name an animation can have', () =>

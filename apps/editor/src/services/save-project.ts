@@ -5,6 +5,9 @@
  *
  *     /projects/new?configurator=urbuild/urhouse:0.4&WIDTH=5400&lang=nl
  *
+ * A geometry param's file too large for a query rides in the fragment, as in the
+ * configurator's own link (`...&lang=nl#SITE3D=H4sI...`).
+ *
  * That page (pages/project-new.ts) makes a project with this design as its first
  * configuration and opens it. Opened from a project's "From configurator", the link also
  * names that project (`&project=<id>`): the design is then added to it instead. Until it can, the design waits here: a visitor who first has
@@ -20,7 +23,7 @@ import { Script } from '@archiyou/core/src/Script';
 
 import { createProject, addConfiguration } from './projects.js';
 import { fetchPublishedScriptVersion } from './publishing.js';
-import { decodeParamValues } from '../state/configurator-url';
+import { decodeParamValues, joinParamLink, splitParamLink } from '../state/configurator-url';
 
 export const SAVE_PROJECT_STORAGE_KEY = 'archiyou:save-project';
 
@@ -34,7 +37,8 @@ export interface PendingProject
 {
   /** The published configurator: `author/name:version`. */
   configurator: string;
-  /** Its configuration as the configurator writes it in a link (`WIDTH=5400&lang=nl`). */
+  /** Its configuration as the configurator writes it in a link (`WIDTH=5400&lang=nl`, and
+   *  `#SITE3D=...` for a large file). */
   query: string;
   /** The project to add it to; none makes a new project. */
   project?: string;
@@ -50,20 +54,23 @@ export function saveProjectUrl(origin: string, author: string, name: string, ver
 {
   const search = new URLSearchParams({ configurator: `${author}/${name}:${version}` });
   if (project) search.set('project', project);
-  new URLSearchParams(query).forEach((value, key) => search.append(key, value));
-  return `${origin}${SAVE_PROJECT_PATH}?${search}`;
+  const { query: values, fragment } = splitParamLink(query);
+  new URLSearchParams(values).forEach((value, key) => search.append(key, value));
+  return `${origin}${SAVE_PROJECT_PATH}?${joinParamLink(search.toString(), fragment)}`;
 }
 
-/** The design a /projects/new link carries, or null without one. */
+/** The design a /projects/new link carries, or null without one. Give the query and the
+ *  fragment: `location.search + location.hash`. */
 export function pendingProjectFromQuery(search: string): PendingProject | null
 {
-  const query = new URLSearchParams(search);
+  const { query: part, fragment } = splitParamLink(search);
+  const query = new URLSearchParams(part);
   const configurator = query.get('configurator');
   if (!configurator || !/^[^/]+\/[^/:]+(:[^/:]+)?$/.test(configurator)) return null;
   const project = query.get('project');
   query.delete('configurator');
   query.delete('project');
-  return { configurator, query: query.toString(), ...(project ? { project } : {}), at: Date.now() };
+  return { configurator, query: joinParamLink(query.toString(), fragment), ...(project ? { project } : {}), at: Date.now() };
 }
 
 /** The design waiting to become a project, or null (none, unreadable or too old). */
@@ -135,7 +142,7 @@ export async function createPendingProject(pending: PendingProject): Promise<str
   const configuration = {
     script: data,
     values,
-    lang: new URLSearchParams(pending.query).get('lang'),
+    lang: new URLSearchParams(splitParamLink(pending.query).query).get('lang'),
     sourceVersionId: data.id ?? null,
   };
   let id = pending.project;

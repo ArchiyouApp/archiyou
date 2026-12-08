@@ -65,6 +65,14 @@ describe('the link', () =>
     expect(pendingProjectFromQuery(new URL(url).search)).toMatchObject({ configurator: 'urbuild/urhouse:0.4', query: 'WIDTH=5400&lang=nl' });
   });
 
+  it('carries a large geometry file in its fragment, as the configurator link does', () =>
+  {
+    const url = saveProjectUrl('https://archiyou.com', 'urbuild', 'urhouse', '0.4', 'WIDTH=5400&lang=nl#SITE3D=H4sIabc');
+    expect(url).toBe('https://archiyou.com/projects/new?configurator=urbuild%2Furhouse%3A0.4&WIDTH=5400&lang=nl#SITE3D=H4sIabc');
+    const { search, hash } = new URL(url);
+    expect(pendingProjectFromQuery(search + hash)).toMatchObject({ query: 'WIDTH=5400&lang=nl#SITE3D=H4sIabc' });
+  });
+
   it('is no design without a configurator, or with something else in its place', () =>
   {
     expect(pendingProjectFromQuery('?WIDTH=5400')).toBeNull();

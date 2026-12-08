@@ -27,7 +27,7 @@
  * lists), `metrics` the metrics of the model on screen ({ name: value }: a number, or the text
  * the script shows, such as '38k'), `query` the configuration as the configurator writes it in
  * a link (every param that differs from what it opens with: 'WIDTH=900&ROOF=flat'), `commands`
- * the commands below that this configurator takes (['apply', 'animate']), `animations` the
+ * the commands below that this configurator takes (['apply', 'geometry', 'animate']), `animations` the
  * animations the script declares (the standard ones can be played too), `via: 'host'`
  * marks a change the page itself asked for with a command. `metrics` follows the other
  * messages of a run, so a page that only shows the model's figures (a price, an area) listens to
@@ -43,6 +43,15 @@
  *   apply     change the model on screen as a link with this query would open it: the preset
  *             first, then the params. What the query does not mention stays as it is; what it
  *             gets wrong is ignored. Answered with `preset` and/or `change` (via: 'host').
+ *             The query may carry a fragment as a link does: 'WIDTH=900#SITE3D=H4sI...'.
+ *
+ *     { source: 'archiyou-host', version: 1, type: 'geometry', name: 'SITE', data: <the file> }
+ *
+ *   geometry  give a geometry param its file: `data` is the file as base64 (optionally gzipped,
+ *             as a link carries it), as text (an SVG, a GeoJSON, CityJSONL), as an object (a
+ *             GeoJSON or CityJSON, parsed) or as bytes (ArrayBuffer, Uint8Array); null or ''
+ *             takes the file away. No size limit but the param's own. Answered with `change`
+ *             (via: 'host'); a param that does not exist or takes no file is ignored.
  *
  *     { source: 'archiyou-host', version: 1, type: 'animate', name: 'flyin', loop: 'loop' }
  *
@@ -62,6 +71,8 @@ import type { ScriptOutputData } from '@archiyou/core/src/execution/types';
 
 import { editorScript, executionResult } from '../state/core.js';
 import { configuratorParams, configuratorValueFor } from '../state/configurator.js';
+import { GeometryValue } from '@archiyou/core/src/importer/GeometryValue';
+
 import { configurationQuery } from '../state/configurator-url.js';
 import { isAnimationName } from '../state/configurator-display.js';
 import type { AnimationLoopMode } from '../state/viewer.js';
@@ -136,13 +147,14 @@ export function postToHost(event: HostEvent): void
 
 export type HostCommand =
   | { type: 'apply', query: string }
+  | { type: 'geometry', name: string, value: string }
   | { type: 'animate', name: string | null, loop?: AnimationLoopMode };
 
 const LOOP_MODES: AnimationLoopMode[] = ['none', 'loop', 'pingpong'];
 
 /** The commands this configurator takes, announced in its `ready` message: a page that finds one
  *  missing (an older configurator) reloads the frame with a new URL instead. */
-export const HOST_COMMANDS: HostCommand['type'][] = ['apply', 'animate'];
+export const HOST_COMMANDS: HostCommand['type'][] = ['apply', 'geometry', 'animate'];
 
 /** A command from the page, or null for anything else a window may post. */
 export function parseHostCommand(data: unknown): HostCommand | null
@@ -150,6 +162,11 @@ export function parseHostCommand(data: unknown): HostCommand | null
   const m = (data && typeof data === 'object') ? data as Record<string, unknown> : null;
   if (m?.source !== HOST_COMMAND_SOURCE || m.version !== HOST_MESSAGE_VERSION) return null;
   if (m.type === 'apply' && typeof m.query === 'string') return { type: 'apply', query: m.query };
+  if (m.type === 'geometry' && typeof m.name === 'string' && m.name.trim())
+  {
+    const value = geometryValueOf(m.data);
+    return (value === undefined) ? null : { type: 'geometry', name: m.name.trim(), value };
+  }
   if (m.type === 'animate' && (m.name === null || typeof m.name === 'string'))
   {
     const name = (typeof m.name === 'string') ? (m.name.trim() || null) : null;
@@ -158,6 +175,25 @@ export function parseHostCommand(data: unknown): HostCommand | null
     return { type: 'animate', name, ...(loop ? { loop } : {}) };
   }
   return null;
+}
+
+/** A geometry param's value for the `data` of a `geometry` command: base64 as it is, text,
+ *  an object or bytes encoded as the upload control does (gzip + base64url); '' for no file,
+ *  undefined for anything else */
+export function geometryValueOf(data: unknown): string | undefined
+{
+  if (data === null || data === '') return '';
+  if (data instanceof ArrayBuffer) return GeometryValue.encode(new Uint8Array(data));
+  if (ArrayBuffer.isView(data)) return GeometryValue.encode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  if (typeof data === 'string')
+  {
+    const text = data.trim();
+    // base64 (or base64url), with or without a data: prefix, is the value itself; text that
+    // is a file (SVG, GeoJSON, DXF, ...) always has a character base64 does not
+    return /^(data:[^,]*,)?[A-Za-z0-9+/_-]+={0,2}$/.test(text) ? text : GeometryValue.encode(data);
+  }
+  if (typeof data === 'object') return GeometryValue.encode(JSON.stringify(data));
+  return undefined;
 }
 
 /** Call `handler` with each command the page around this frame sends. Returns the function
