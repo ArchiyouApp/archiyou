@@ -59,3 +59,5 @@ server's worker runs the current core.)
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| c7dae6c | Editor: Home after signing in | 15:33 (go to the browser after logging in) |
+| e06c56d | Server: the boot log names the database | 11:00 (database pg/pglite at [addr], with an icon) |

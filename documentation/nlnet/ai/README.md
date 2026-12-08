@@ -176,3 +176,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-07 | [Editor: a save conflict that neither button could end](./records/2026-12-07-sync-conflict-dead-end.md) | Claude Opus 5.5 | develop | 2 |
 | 2026-12-07 | [Configurator on a phone: compact layout](./records/2026-12-07-configurator-mobile.md) | Claude Opus 5.5 | develop | 1 + record |
 | 2026-12-08 | [Internal deliveries: outputs instead of an email](./records/2026-12-08-internal-deliveries.md) | Claude Opus 5.5 | develop | 1 + record |
+| 2026-12-08 | [Small follow-ups before a deploy: Home after sign-in, the database in the boot log](./records/2026-12-08-followups.md) | Claude Opus 5.5 | develop | 2 + record |
