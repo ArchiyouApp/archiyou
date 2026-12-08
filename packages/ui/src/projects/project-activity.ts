@@ -83,6 +83,7 @@ export class ProjectActivity extends LitElement
       case 'status.changed':
         return msg(str`Status ${statuses[meta.from as string] ?? meta.from} → ${statuses[meta.to as string] ?? meta.to}`);
       case 'delivery.sent':
+        if (meta.internal) return msg(str`Internal files ${n} made`);
         return meta.to ? msg(str`Delivery ${n} sent to ${meta.to}`) : msg(str`Delivery ${n} sent`);
       case 'delivery.revoked':
         return msg(str`Delivery ${n} link revoked`);

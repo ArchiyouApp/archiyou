@@ -120,6 +120,9 @@ export interface DeliveryData
   offer: DeliveryOffer | null;
   recipientEmail: string | null;
   recipientName: string | null;
+  /** For the professional's own use: files made and kept with the project, not emailed
+   *  to anyone (no recipient). */
+  internal: boolean;
   files: DeliveryFile[];
   status: DeliveryStatus;
   allowAdjust: boolean;
@@ -148,6 +151,8 @@ export interface DeliveryView
   files: DeliveryFile[];
   /** The client's first name, for "Prepared for …". */
   recipient: string | null;
+  /** The professional's own files: nobody to answer it. */
+  internal: boolean;
   sentAt: string | null;
   response: DeliveryResponse | null;
   responseNote: string | null;

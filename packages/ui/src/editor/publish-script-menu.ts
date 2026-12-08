@@ -31,6 +31,7 @@ import '@awesome.me/webawesome/dist/components/select/select.js';
 import '@awesome.me/webawesome/dist/components/option/option.js';
 import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
 import './user-picker.js';
+import { defaultOutputRow } from './fulfillment-outputs.js';
 
 import { CC_LICENCES, FULFILLMENT_DELIVERIES } from '@archiyou/core/src/ScriptSchema';
 import type { CCLicence, FulfillmentAccess, FulfillmentCategory, FulfillmentDelivery, RecordVisibility, ScriptPublishedFulfillmentData } from '@archiyou/core/src/ScriptSchema';
@@ -54,16 +55,12 @@ import {
   ACCESS_SHORT_LABELS,
   DEFAULT_FULFILLMENTS,
   DEFAULT_LICENCE,
-  ENTITY_GROUP_LABELS,
   LICENCE_LABELS,
   OUTPUT_WILDCARD,
-  PUBLISH_ENTITY_GROUPS,
   exportsToRows,
   formatsForGroup,
-  groupHasEntities,
   rowsToExports,
   type OutputRow,
-  type PublishEntityGroup,
 } from './publish-constants.js';
 
 /** Scripts slower than this (ms) are rejected as too heavy to publish for now. */
@@ -407,7 +404,6 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
 
   private _renderFulfillmentEditor()
   {
-    const pipelines = this._pipelines();
     const product = this._fCategory === 'product';
     const record = this._fCategory === 'record';
     return html`
@@ -507,12 +503,11 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
           : record
             ? 'The tables kept with the record, next to the param values: choose Tables with format json. Optional.'
             : 'Each output line resolves to downloadable files. Toggle the formats to include.'}</span>
-        <div class="rows">
-          ${this._fRows.map((row, i) => this._renderOutputRow(row, i, pipelines))}
-        </div>
-        <button class="btn-add" @click=${this._addRow}>
-          <wa-icon library="lucide" name="plus"></wa-icon> Add output
-        </button>
+        <fulfillment-outputs
+          .rows=${this._fRows}
+          .meta=${this._meta}
+          @fulfillment-outputs-change=${(e: CustomEvent<{ rows: OutputRow[] }>) => { this._fRows = e.detail.rows; }}
+        ></fulfillment-outputs>
       </div>
 
       ${this._fError ? html`<div class="error">${this._fError}</div>` : nothing}
@@ -641,58 +636,6 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
           : nothing}
       </div>
     `;
-  }
-
-  private _renderOutputRow(row: OutputRow, i: number, pipelines: string[])
-  {
-    const entityNames = this._entityNames(row.category);
-    const formats = formatsForGroup(row.category);
-    return html`
-      <div class="output-row">
-        <div class="output-selects">
-          <select
-            class="mini-select"
-            title="Pipeline"
-            @change=${(e: Event) => this._updateRow(i, { pipeline: (e.target as HTMLSelectElement).value })}
-          >
-            ${pipelines.map(p => html`<option value=${p} ?selected=${p === row.pipeline}>${p}</option>`)}
-          </select>
-
-          <select
-            class="mini-select"
-            title="Entity group"
-            @change=${(e: Event) => this._setRowGroup(i, (e.target as HTMLSelectElement).value as PublishEntityGroup)}
-          >
-            ${PUBLISH_ENTITY_GROUPS.map(g => html`
-              <option value=${g} ?selected=${g === row.category}>${ENTITY_GROUP_LABELS[g]}</option>`)}
-          </select>
-
-          <select
-            class="mini-select"
-            title="Entity"
-            ?disabled=${!groupHasEntities(row.category)}
-            @change=${(e: Event) => this._updateRow(i, { entity: (e.target as HTMLSelectElement).value })}
-          >
-            <option value=${OUTPUT_WILDCARD} ?selected=${row.entity === OUTPUT_WILDCARD}>all</option>
-            ${entityNames.map(n => html`<option value=${n} ?selected=${n === row.entity}>${n}</option>`)}
-          </select>
-
-          <button class="icon-btn" title="Remove output" @click=${() => this._removeRow(i)}>
-            <wa-icon library="lucide" name="x"></wa-icon>
-          </button>
-        </div>
-
-        <div class="format-tags">
-          ${formats.map(fmt => {
-            const on = row.formats.includes(fmt);
-            return html`
-              <button
-                class="tag ${on ? 'tag-on' : ''}"
-                @click=${() => this._toggleRowFormat(i, fmt)}
-              >${fmt}</button>`;
-          })}
-        </div>
-      </div>`;
   }
 
   // ── Success ──
@@ -1034,52 +977,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
 
   private _defaultRow(): OutputRow
   {
-    // Start with every available format selected.
-    return { pipeline: this._pipelines()[0], category: 'model', entity: OUTPUT_WILDCARD, formats: formatsForGroup('model') };
-  }
-
-  /** The model ('default') and the script's own pipelines (meta lists only those) */
-  private _pipelines(): string[]
-  {
-    return Array.from(new Set<string>(['default', ...(this._meta?.pipelines ?? [])]));
-  }
-
-  private _entityNames(group: PublishEntityGroup): string[]
-  {
-    if (group === 'tables') return this._meta?.tables ?? [];
-    if (group === 'docs')   return this._meta?.docs ?? [];
-    return [];
-  }
-
-  private _updateRow(i: number, patch: Partial<OutputRow>)
-  {
-    this._fRows = this._fRows.map((r, idx) => (idx === i ? { ...r, ...patch } : r));
-  }
-
-  private _setRowGroup(i: number, group: PublishEntityGroup)
-  {
-    // Available entities + formats depend on the group — reset entity and select all formats.
-    this._updateRow(i, { category: group, entity: OUTPUT_WILDCARD, formats: formatsForGroup(group) });
-  }
-
-  private _toggleRowFormat(i: number, fmt: string)
-  {
-    const row = this._fRows[i];
-    if (!row) return;
-    const next = row.formats.includes(fmt)
-      ? row.formats.filter(f => f !== fmt)
-      : [...row.formats, fmt];
-    this._updateRow(i, { formats: next });
-  }
-
-  private _addRow()
-  {
-    this._fRows = [...this._fRows, this._defaultRow()];
-  }
-
-  private _removeRow(i: number)
-  {
-    this._fRows = this._fRows.filter((_, idx) => idx !== i);
+    return defaultOutputRow(this._meta);
   }
 
   // ── Publish ──
@@ -1448,38 +1346,6 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       cursor: pointer;
     }
     .btn-add:hover { border-color: var(--color-primary); color: var(--color-primary); }
-
-    /* Output rows */
-    .rows { display: flex; flex-direction: column; gap: 10px; }
-    .output-row {
-      display: flex; flex-direction: column; gap: 6px;
-      padding: 8px;
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-sm, 4px);
-      background: var(--color-bg);
-    }
-    .output-selects { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .output-selects .mini-select { flex: 1; min-width: 90px; }
-    .output-selects .icon-btn { flex-shrink: 0; margin-left: auto; }
-
-    .format-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-    .tag {
-      padding: 2px 8px;
-      border: 1px solid var(--color-border);
-      border-radius: 999px;
-      background: transparent;
-      color: var(--color-text-muted);
-      font-family: var(--font-mono, monospace);
-      font-size: var(--text-xs);
-      cursor: pointer;
-      transition: all 0.12s;
-    }
-    .tag:hover { border-color: var(--color-primary); }
-    .tag-on {
-      background: var(--color-primary);
-      border-color: var(--color-primary);
-      color: var(--color-white, #fff);
-    }
 
     /* Success */
     .success {

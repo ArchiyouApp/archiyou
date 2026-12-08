@@ -48,8 +48,9 @@ export class PageDelivery extends LitElement
     const d = this._view;
     if (!d) return nothing;
 
-    const model = d.files.find(f => f.kind === 'model');
-    const others = d.files.filter(f => f.kind === 'document' || f.kind === 'sheet' || f.kind === 'attachment');
+    // The viewer shows the GLB; an internal delivery can hold other model formats besides
+    const model = d.files.find(f => f.kind === 'model' && f.mime === 'model/gltf-binary');
+    const others = d.files.filter(f => f !== model && f.kind !== 'preview');
     return html`
       <header class="bar">
         <img class="logo" src="/img/archiyou_logo_header.png" alt="Archiyou">
@@ -160,8 +161,8 @@ export class PageDelivery extends LitElement
   {
     // What the browser shows in place (the server serves these inline): the documents, and
     // of the attachments a PDF or a picture
-    const viewable = f.kind === 'document'
-      || (f.kind === 'attachment' && (f.mime === 'application/pdf' || /^image\/(png|jpeg|webp|gif)$/.test(f.mime)));
+    const viewable = f.mime === 'application/pdf'
+      || (f.kind === 'attachment' && /^image\/(png|jpeg|webp|gif)$/.test(f.mime));
     return html`
       <div class="file">
         <wa-icon library="lucide" name=${KIND_ICONS[f.kind] ?? 'file'}></wa-icon>
@@ -229,7 +230,7 @@ export class PageDelivery extends LitElement
   private async _loadModel()
   {
     const viewer = this.renderRoot.querySelector<ModelViewer>('model-viewer');
-    const model = this._view?.files.find(f => f.kind === 'model');
+    const model = this._view?.files.find(f => f.kind === 'model' && f.mime === 'model/gltf-binary');
     if (!viewer || !model || this._modelLoaded) return;
     this._modelLoaded = true;
     try
