@@ -586,6 +586,11 @@ export class ParamManager
      * print($PARAMS.LOGO.info.format, $PARAMS.LOGO.info.scale)
      *
      * @example
+     * // A GeoJSON site at its real size, around the plot, footprints extruded by their height
+     * $PARAMS.define('SITE', 'geometry', { formats: ['geojson'], extrude: true, visible: false })
+     * print($PARAMS.SITE.info.crs, $PARAMS.SITE.info.origin)   // 'EPSG:28992', the plot in RD
+     *
+     * @example
      * // Advanced: the whole definition as one object
      * $PARAMS.define({ name: 'SIZE', type:'number', schema: { type: 'number', minimum: 0, maximum: 100, default: 50 } })
      */
@@ -1016,7 +1021,17 @@ export class ParamManager
         const archiyou = this.parent?._archiyou;
         entry.build ??= GeometryValue.build(upper, entry.value,
             { ...(param.schema as Record<string, any>), units: param.units },
-            { modeler: archiyou?.modeler, console: archiyou?.console ?? this.parent?.console });
+            {
+                modeler: archiyou?.modeler,
+                console: archiyou?.console ?? this.parent?.console,
+                // origin: 'SITE' — the site this one lines up with (never itself)
+                originOf: (other: string) =>
+                {
+                    if (other.toUpperCase() === upper) return undefined;
+                    const info = this.geometry(other)?.info;
+                    return (info && !info.empty) ? { origin: info.origin, crs: info.crs } : undefined;
+                },
+            });
         return entry.build;
     }
 

@@ -68,7 +68,7 @@ describe('Runner — $import()', () =>
         expect(sceneShapes.length).toBeGreaterThanOrEqual(shapes.length)
     })
 
-    it('auto-scales a degree-sized GeoJSON and warns on the console', async () =>
+    it('reads a GeoJSON at its real size, no auto-scale', async () =>
     {
         stubProxy({ 'http://api/ch': { bytes: GEO_SWITZERLAND, contentType: 'application/geo+json' } })
 
@@ -83,10 +83,10 @@ describe('Runner — $import()', () =>
 
         const scope = runner.getActiveScope() as any
         const max = scope.ch.bbox().maxSize()
-        expect(max).toBeCloseTo(1000, 0) // fitted to a ~1000 scene
+        expect(max / 1e6).toBeGreaterThan(330)  // ~336 km east to west, in mm
 
         const warns = scope._archiyou.console.getBufferedMessages(['warn']).map((m: any) => m.message).join('\n')
-        expect(warns).toMatch(/auto-scaled ×/)
+        expect(warns).not.toMatch(/auto-scaled/)
     })
 
     it('works in per-statement mode too', async () =>

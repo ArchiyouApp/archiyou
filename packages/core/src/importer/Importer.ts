@@ -21,6 +21,7 @@ import type { ImportFormat } from '@archiyou/meshup';
 
 import { assetProxyUrlFor } from '../utils';
 import { GeometryValue, MM_PER } from './GeometryValue';
+import { GeoJsonSite } from './GeoJsonSite';
 
 export interface AssetImportOptions
 {
@@ -178,7 +179,10 @@ export class Importer
             // viewer) and its round trip has to be the identity. Nothing in a glTF says
             // which convention it used, so the two callers have to differ. Only glTF
             // reads this; every other format ignores it.
-            collection = MeshupImporter.load(payload.bytes, { format, up: 'y' });
+            // A GeoJSON is a real place: its CRS, metres, the origin on its plot (GeoJsonSite)
+            collection = (format === 'geojson')
+                ? Importer._site(payload, ctx, opts)
+                : MeshupImporter.load(payload.bytes, { format, up: 'y' });
         }
         catch(e)
         {
@@ -217,13 +221,23 @@ export class Importer
 
         // Real size first: the file's unit into the model's, and SVG's y-down into y-up.
         // Only a file that does not say its unit falls back to the auto-scale
-        const units = GeometryValue.sourceUnits(payload.bytes, format);
-        const modelUnits: string = ctx?.modeler?.units?.() ?? 'mm';
-        if(format === 'svg' && opts.flipY !== false) (result as any).mirrorY?.(0);
-        const toModel = (units.stated && units.mmPerUnit) ? units.mmPerUnit / (MM_PER[modelUnits] ?? 1) : 1;
-        if(toModel !== 1) (result as any).scale?.(toModel, [0, 0, 0]);
+        // A GeoJSON is already at its real size around its plot: only centred or scaled on request
+        if(format === 'geojson')
+        {
+            // autoScale was done while reading (see _site): the kernel refuses to scale curves by
+            // the tiny factor a real place would need
+            Importer._centerAndScale(result, format, { ...opts, center: opts.center ?? false, autoScale: false }, con);
+        }
+        else
+        {
+            const units = GeometryValue.sourceUnits(payload.bytes, format);
+            const modelUnits: string = ctx?.modeler?.units?.() ?? 'mm';
+            if(format === 'svg' && opts.flipY !== false) (result as any).mirrorY?.(0);
+            const toModel = (units.stated && units.mmPerUnit) ? units.mmPerUnit / (MM_PER[modelUnits] ?? 1) : 1;
+            if(toModel !== 1) (result as any).scale?.(toModel, [0, 0, 0]);
 
-        Importer._centerAndScale(result, format, { ...opts, autoScale: opts.autoScale ?? !units.stated }, con);
+            Importer._centerAndScale(result, format, { ...opts, autoScale: opts.autoScale ?? !units.stated }, con);
+        }
 
         con?.info?.(`$import('${payload.url}'): loaded ${count} ${format.toUpperCase()} shape(s) into a new layer.`);
         return result;
@@ -257,14 +271,20 @@ export class Importer
                 con?.warn?.(
                     `$import: auto-scaled ×${Importer._fmtFactor(factor)} to fit a ~${Importer.SCALE_TARGET} scene ` +
                     `(source max dimension was ${Importer._round(maxDim)}). Set { autoScale: false } to keep the original size.`);
-                if(format === 'geojson')
-                {
-                    con?.warn?.(
-                        `$import: GeoJSON coordinates are raw lon/lat degrees — the result is a crude ` +
-                        `visibility fit, not a georeferenced projection.`);
-                }
             }
         }
+    }
+
+    /** A GeoJSON payload as a site in the model's units (see GeoJsonSite), its notes on the console */
+    static _site(payload: AssetPayload, ctx: ImportContext, opts: AssetImportOptions = {}): ShapeCollection
+    {
+        const modelUnits: string = ctx?.modeler?.units?.() ?? 'mm';
+        const fit = opts.autoScale === true;
+        const site = GeoJsonSite.read(new TextDecoder().decode(payload.bytes), fit ? { targetSize: Importer.SCALE_TARGET } : {}, MM_PER[modelUnits] ?? 1);
+        if(fit) ctx?.console?.warn?.(`$import('${payload.url}'): this GeoJSON was at its real size; autoScale made it fit the scene instead.`);
+        site.warnings.forEach(w => ctx?.console?.warn?.(`$import('${payload.url}'): ${w}`));
+        ctx?.console?.info?.(`$import('${payload.url}'): GeoJSON in ${site.crs.name ?? 'metres'}, origin ${site.origin.slice(0, 2).join(', ')}`);
+        return new ShapeCollection(site.shapes as any);
     }
 
     /** Factor that fits `maxDim` to SCALE_TARGET (~1000-unit scene) when it is

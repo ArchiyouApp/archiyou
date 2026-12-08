@@ -211,6 +211,13 @@ export interface ScriptParamDefineOptions
     center?: boolean
     /** 'geometry': closed curves become faces, with the curves inside them as holes (default false) */
     faces?: boolean
+    /** 'geometry', GeoJSON: override the CRS the file names, e.g. 'EPSG:28992' */
+    crs?: string
+    /** 'geometry', GeoJSON: 'plot' (default), 'center', a point in the file's coordinates, or the
+     *  name of another geometry param to share its origin */
+    origin?: 'plot' | 'center' | Array<number> | string
+    /** 'geometry', GeoJSON: extrude polygons by their height (true), or name the height property */
+    extrude?: boolean | string
     // JSON-Schema keywords (pass-through)
     minimum?: number
     maximum?: number

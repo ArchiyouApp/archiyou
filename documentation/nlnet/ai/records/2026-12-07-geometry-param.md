@@ -242,6 +242,16 @@ The helpers `$PARAMS.SITE.toModel([x,y,z])` and `toSource([x,y,z])` convert betw
 ### Visual tweaks to the upload control (human's request)
 The upload button was too large: it is now a plain compact button like the param list's Add button (text-xs, fits the 32 px row). A file dragged over the control did not show clearly and lit up the param separator instead: the control now keeps file drags to itself (dashed primary outline, tinted background, "Drop to use this file") and the param menu ignores file drags for reordering, refusing a file dropped elsewhere so the browser does not open it. Checked headless with screenshots.
 
+### Phase 2: GeoJSON as a real place
+Asked for with "continue the geomparam work in the geomparam worktree". Built in core (`importer/GeoJsonSite.ts`), not in meshup as the plan had it: the reading is coordinate maths on the JSON before any shape exists, and meshup's Curve/Polygon/extrude are enough to build the shapes, so the meshup repo needs no change.
+- CRS from the `crs` member (EPSG:28992/7415 and other projected CRSs as metres), none named → WGS84, numbers too large for degrees → metres with a warning; `crs` overrides.
+- WGS84 projected onto the plane touching the WGS84 ellipsoid at the origin (east/north via ECEF), with an exact inverse for `toSource()`; tested against the radii of curvature to the millimetre.
+- Origin: middle of the `role: 'plot'` feature (else of everything), ground from `ground`/`b3_h_maaiveld` (else the lowest height, else 0); `origin: '<NAME>'` shares another geometry param's origin and warns when the CRSs differ.
+- Polygons: closed curves with holes (faces with `faces`); PolygonZ → a 3D face; `extrude: true` → solids by `height` or 3D BAG roof minus ground, standing on their own ground, courtyards cut out; rings are oriented first (outer counter-clockwise) so solids face outward.
+- Shapes are named after the feature's `name`, else role and number (`building_3`); `info.roles` counts them. Sub-layers per role were left out: `layer()` would change the script's active layer.
+- `$import` reads GeoJSON the same way (real size, around the middle); `{ autoScale: true }` still fits it, done while building because the kernel refuses to scale curves by the tiny factor a real place needs.
+- The test script now uses `extrude: true` and works in mm; saved as a new version of test/geo_extrude_test.
+
 ### Fixes on develop found while testing (their own record)
 Testing in the worktree editor turned up two develop bugs, committed separately on develop with their own record, `2026-12-07-sync-conflict-dead-end.md`: a conflict dialog neither button could close (d738d73), and an older core dropping params of a type it does not know on save, which dropped the geometry param whenever the develop server saved a script of the worktree editor (aa1d0f5).
 

@@ -78,6 +78,29 @@ describe('Runner: geometry param', () =>
         expect(Math.round(scope.w)).toBe(100)
     })
 
+    it('lines a second site up with the first: origin: <NAME>', async () =>
+    {
+        const rd = { type: 'name', properties: { name: 'EPSG:28992' } }
+        // the plot, and one building 30 m east and 10 m north of the plot's middle
+        const site = { type: 'FeatureCollection', crs: rd, features: [
+            { type: 'Feature', properties: { role: 'plot' }, geometry: { type: 'Polygon', coordinates: [[[100, 200], [120, 200], [120, 220], [100, 220], [100, 200]]] } },
+        ] }
+        const buildings = { type: 'FeatureCollection', crs: rd, features: [
+            { type: 'Feature', properties: { height: 9 }, geometry: { type: 'Polygon', coordinates: [[[135, 215], [145, 215], [145, 225], [135, 225], [135, 215]]] } },
+        ] }
+        const code = `
+            $PARAMS.define('SITE', 'geometry', { formats: ['geojson'] });
+            $PARAMS.define('NEAR', 'geometry', { formats: ['geojson'], origin: 'SITE', extrude: true });
+            near = $NEAR.bbox();
+            at = [near.center().x, near.center().y, near.max().z];
+            origins = [$PARAMS.SITE.info.origin, $PARAMS.NEAR.info.origin];
+        `
+        const { result, scope } = await run(code, { SITE: GeometryValue.encode(JSON.stringify(site)), NEAR: GeometryValue.encode(JSON.stringify(buildings)) })
+        expect(result.status).toBe('success')
+        expect(scope.origins[1]).toEqual(scope.origins[0])          // the plot's middle, 110, 210
+        expect(scope.at.map(Math.round)).toEqual([30_000, 10_000, 9_000])
+    })
+
     it('reads nothing when the script never uses $NAME', async () =>
     {
         const buildSpy = vi.spyOn(GeometryValue, 'build')

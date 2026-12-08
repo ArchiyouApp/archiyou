@@ -22,6 +22,7 @@ import { gunzipSync, gzipSync, unzipSync } from 'fflate';
 
 import { MM_PER_UNIT } from '../units/UnitConverter';
 import { GEOMETRY_MAX_BYTES } from '../execution/ScriptParam';
+import { GeoJsonSite, type GeoSite, type GeoSiteSettings } from './GeoJsonSite';
 import type { ModelUnits } from '../modeler/types';
 
 //// TYPES ////
@@ -45,8 +46,16 @@ export interface GeometryParamSettings
     flipY?: boolean
     /** Move the middle of the bounding box to the origin (default true) */
     center?: boolean
-    /** Turn closed curves into faces, with the curves inside them as holes (default false) */
+    /** Closed curves become faces, with the curves inside them as holes (default false) */
     faces?: boolean
+    /** GeoJSON: override the CRS the file names, e.g. 'EPSG:28992' */
+    crs?: string
+    /** GeoJSON: 'plot' (default), 'center', a point in the file's coordinates, or the name of
+     *  another geometry param whose origin to share (both must be in one CRS) */
+    origin?: 'plot' | 'center' | Array<number> | string
+    /** GeoJSON: extrude polygons by their height (true: `height`, else 3D BAG's roof height), or
+     *  name the height property */
+    extrude?: boolean | string
 }
 
 /** What the script can read about a built geometry param: $PARAMS.NAME.info */
@@ -58,11 +67,15 @@ export interface GeometryParamInfo
     format?: ImportFormat
     /** Decoded size of the file */
     bytes: number
-    /** Unit of the file's coordinates ('mm', 'px', 'm', ...), undefined when it has none */
+    /** Unit of the file's coordinates ('mm', 'px', 'm', 'deg', ...), undefined when it has none */
     sourceUnits?: string
+    /** GeoJSON: the coordinate reference system, e.g. 'EPSG:28992' */
+    crs?: string
+    /** GeoJSON: number of shapes per `role` property ('plot', 'building', ...) */
+    roles?: Record<string, number>
     /** Unit of the model ('mm' unless the script set another) */
     units: ModelUnits
-    /** One file unit in model units, fit included */
+    /** One file unit in model units, fit included (GeoJSON: one metre in model units) */
     scale: number
     /** The point of the file (in its own coordinates) that sits at the model's origin */
     origin: [number, number, number]
@@ -96,6 +109,8 @@ export interface GeometryBuildContext
 {
     modeler?: any   // core Modeler: group(), units()
     console?: any   // Archiyou console: warn/error/info
+    /** The origin and CRS of another geometry param, for `origin: '<NAME>'` */
+    originOf?: (name: string) => { origin: Array<number>, crs?: string } | undefined
 }
 
 /** A decoded value */
@@ -236,7 +251,7 @@ export class GeometryValue
                 return { units: name, mmPerUnit: MM_PER[name], stated: XML_MODEL_UNITS[unit ?? ''] !== undefined };
             }
             case 'geojson':
-                return { stated: false, note: 'GeoJSON coordinates are taken as they are, not yet projected to metres' };
+                return { stated: false };
             default:
             {
                 // STL, OBJ: no unit in the file; millimetres by convention
@@ -354,10 +369,21 @@ export class GeometryValue
         //// parse ////
 
         let parsed: Array<any>;
+        let site: GeoSite | undefined;
         try
         {
-            // up:'y' as $import(): glTF from other tools is Y-up; the other formats ignore it
-            parsed = (MeshupImporter.load(decoded.bytes, { format, up: 'y' }) as any).toArray();
+            if (format === 'geojson')
+            {
+                // a real place: its CRS, metres, the origin on the plot, see GeoJsonSite
+                site = GeoJsonSite.read(new TextDecoder().decode(decoded.bytes), GeometryValue._geoSettings(settings, ctx, warn), MM_PER[modelUnits]);
+                site.warnings.forEach(warn);
+                parsed = site.shapes;
+            }
+            else
+            {
+                // up:'y' as $import(): glTF from other tools is Y-up; the other formats ignore it
+                parsed = (MeshupImporter.load(decoded.bytes, { format, up: 'y' }) as any).toArray();
+            }
         }
         catch (e)
         {
@@ -392,6 +418,11 @@ export class GeometryValue
         const curves = parsed.filter(s => s instanceof Curve) as Array<Curve>;
         info.closed = curves.filter(c => c.isClosed()).length;
         info.open = curves.length - info.closed;
+
+        if (site)
+        {
+            return GeometryValue._siteResult(site, parsed, name, info, ctx, warn, settings, label, con);
+        }
 
         //// units, flip, origin, fit ////
 
@@ -434,6 +465,48 @@ export class GeometryValue
         con?.info?.(`${label}: ${info.shapes} shape(s) from ${format.toUpperCase()} (${GeometryValue._kb(info.bytes)}), ` +
                     `1 ${info.sourceUnits ?? 'unit'} = ${GeometryValue._round(info.scale)} ${modelUnits}`);
         return result;
+    }
+
+    /** The GeoJSON settings of a param, with `origin: '<NAME>'` looked up */
+    static _geoSettings(settings: GeometryParamSettings, ctx: GeometryBuildContext, warn: (msg: string) => void): GeoSiteSettings
+    {
+        const named = (typeof settings.origin === 'string' && !['plot', 'center'].includes(settings.origin)) ? settings.origin : undefined;
+        const shared = named ? ctx.originOf?.(named) : undefined;
+        if (named && !shared) warn(`no origin from "${named}" (no such geometry param, or it has no file): the plot's is used`);
+        return {
+            crs:     settings.crs,
+            origin:  named ? shared : settings.origin as GeoSiteSettings['origin'],
+            extrude: settings.extrude,
+            faces:   settings.faces,
+        };
+    }
+
+    /** A read GeoJSON into the scene, with the site's own mapping. Never fitted or centred
+     *  again: the origin is the plot's, and the size is real */
+    static _siteResult(site: GeoSite, parsed: Array<any>, name: string, info: GeometryParamInfo, ctx: GeometryBuildContext,
+        warn: (msg: string) => void, settings: GeometryParamSettings, label: string, con: any): GeometryBuild
+    {
+        if (settings.fit) warn('fit does not apply to a GeoJSON: a site keeps its real size');
+        const layered = GeometryValue._toLayer(new ShapeCollection(parsed as any), name, ctx, warn);
+
+        info.empty = false;
+        info.shapes = parsed.length;
+        info.format = 'geojson';
+        info.crs = site.crs.name;
+        info.sourceUnits = site.sourceUnits;
+        info.scale = GeometryValue._round(site.scale);
+        info.origin = site.origin.map(n => GeometryValue._round(n)) as [number, number, number];
+        info.north = [0, 1, 0];
+        info.roles = site.roles;
+        const bb = layered.bbox();
+        info.bbox = bb ? {
+            min: AXES.map(a => GeometryValue._round(bb.min()[a])) as [number, number, number],
+            max: AXES.map(a => GeometryValue._round(bb.max()[a])) as [number, number, number],
+        } : undefined;
+
+        con?.info?.(`${label}: ${info.shapes} shape(s) from GEOJSON (${GeometryValue._kb(info.bytes)}) in ${info.crs ?? 'metres'}, ` +
+                    `origin ${info.origin.slice(0, 2).join(', ')}`);
+        return { shapes: layered, info, toModel: site.toModel, toSource: site.toSource };
     }
 
     /** Fill in the mapping between file and model, and the final bbox:

@@ -1,33 +1,28 @@
-// geo_extrude_test: a test of geometry params. Upload a GeoJSON and every shape in it is
-// extruded: by its `height` property when it has one, else by HEIGHT.
-// For now GeoJSON coordinates are read as they are, so the test file is in metres (RD New)
-// and the model is too. Projection to model units comes with the next step of geometry params.
+// geo_extrude_test: a test of geometry params. Upload a GeoJSON site: it comes in at its real size
+// (WGS84 degrees or a CRS in metres such as RD New), in mm, around the middle of the feature with
+// role 'plot'. Footprints with a height are extruded by the reader (extrude: true: `height`, or
+// 3D BAG's roof minus ground); shapes without one are extruded here by HEIGHT.
 
-units('m');
-
-$PARAMS.define('SITE', 'geometry', { label: 'GeoJSON', formats: ['geojson'], maxBytes: 500_000 });
-$PARAMS.define('HEIGHT', 'number', { label: 'Height without a height property', min: 1, max: 50, step: 0.5, default: 6, units: 'm' });
+$PARAMS.define('SITE', 'geometry', { label: 'GeoJSON', formats: ['geojson'], maxBytes: 500_000, extrude: true });
+$PARAMS.define('HEIGHT', 'number', { label: 'Height without a height property', min: 1000, max: 50000, step: 500, default: 6000, units: 'mm' });
 
 const info = $PARAMS.SITE.info;
 
 if ($SITE.isEmpty())
 {
     print(info.errors.length ? `SITE refused: ${info.errors[0]}` : 'No GeoJSON yet: upload one in SITE');
-    placeholder = box(10, 10, 0.1).name('placeholder');
+    placeholder = box(10000, 10000, 100).name('placeholder');
 }
 else
 {
-    print(`SITE: ${info.shapes} shape(s) from ${info.format.toUpperCase()}, ${Math.round(info.bytes / 100) / 10} KB`);
-    print(`origin in the file: ${info.origin.slice(0, 2).join(', ')}`);
+    print(`SITE: ${info.shapes} shape(s), ${info.crs}, origin ${info.origin.slice(0, 2).join(', ')}`);
+    print(`roles: ${Object.entries(info.roles).map(([role, n]) => `${role || 'none'} ${n}`).join(', ')}`);
 
-    volumes = $SITE.toArray()
-        .map((shape, i) =>
-        {
-            const height = Number(shape.metadata?.height) || $HEIGHT;
-            const volume = shape.extrude(height);
-            return volume?.name(`${shape.metadata?.role ?? 'shape'}_${i}`);
-        })
+    // what the reader left flat (no height): the plot, say
+    flat = $SITE.toArray()
+        .filter(shape => shape.isCurve() && shape.isClosed())
+        .map(shape => shape.metadata.role === 'plot' ? shape.extrude(100) : shape.extrude($HEIGHT))
         .filter(volume => volume);
 
-    print(`extruded ${volumes.length} shape(s)`);
+    print(`extruded here: ${flat.length} shape(s)`);
 }

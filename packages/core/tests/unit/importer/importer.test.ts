@@ -209,19 +209,24 @@ describe('Importer.build (SVG)', () =>
     });
 });
 
-//// build: GeoJSON (auto-scale + metadata) ////
+//// build: GeoJSON (a real place + metadata) ////
 
 describe('Importer.build (GeoJSON)', () =>
 {
-    it('auto-scales degree-sized coordinates to a ~1000 scene and warns', () =>
+    it('reads WGS84 degrees at their real size, projected around the middle, in mm', () =>
     {
         const { ctx, messages } = makeCtx();
         const col = Importer.build(payload(GEO_SWITZERLAND, 'application/geo+json', 'http://x/switzerland'), {}, ctx);
 
-        const max = (col as any).bbox().maxSize();
-        expect(max).toBeCloseTo(Importer.SCALE_TARGET, 0); // was ~4.4°, fitted to ~1000
-        expect(messages.some(m => m.level === 'warn' && /auto-scaled ×/.test(m.msg))).toBe(true);
-        expect(messages.some(m => m.level === 'warn' && /not a georeferenced projection/.test(m.msg))).toBe(true);
+        // 6.02°–10.44° E, 45.78°–47.83° N: about 336 × 228 km
+        const bb = (col as any).bbox();
+        expect((bb.max().x - bb.min().x) / 1e6).toBeGreaterThan(330);
+        expect((bb.max().x - bb.min().x) / 1e6).toBeLessThan(342);
+        expect((bb.max().y - bb.min().y) / 1e6).toBeGreaterThan(224);
+        expect((bb.max().y - bb.min().y) / 1e6).toBeLessThan(232);
+        expect(Math.abs(bb.center().x) / 1e6).toBeLessThan(1);     // around the middle (no plot)
+        expect(messages.some(m => /auto-scaled/.test(m.msg))).toBe(false);
+        expect(messages.some(m => m.level === 'info' && /GeoJSON in EPSG:4326/.test(m.msg))).toBe(true);
     });
 
     it('carries feature properties onto shape.metadata', () =>
@@ -234,13 +239,11 @@ describe('Importer.build (GeoJSON)', () =>
         expect(shapes.some((s: any) => s.metadata && 'highway' in s.metadata)).toBe(true);
     });
 
-    it('honours { autoScale:false, center:false }', () =>
+    it('still fits it to the scene when asked: { autoScale: true }', () =>
     {
         const { ctx, messages } = makeCtx();
-        const col = Importer.build(payload(GEO_SWITZERLAND, 'application/geo+json', 'http://x/s'),
-            { autoScale: false, center: false }, ctx);
-        const max = (col as any).bbox().maxSize();
-        expect(max).toBeLessThan(10); // untouched, still degree-sized
-        expect(messages.some(m => /auto-scaled/.test(m.msg))).toBe(false);
+        const col = Importer.build(payload(GEO_SWITZERLAND, 'application/geo+json', 'http://x/s'), { autoScale: true }, ctx);
+        expect((col as any).bbox().maxSize()).toBeCloseTo(Importer.SCALE_TARGET, 0);
+        expect(messages.some(m => m.level === 'warn' && /real size; autoScale made it fit/.test(m.msg))).toBe(true);
     });
 });

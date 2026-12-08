@@ -31,7 +31,9 @@ print('seat area', seat.area());               // shows in the run summary
   (`min`/`max`/`step` are short for `minimum`/`maximum`/`multipleOf`; both work).
 - A `geometry` param takes a file (SVG, DXF, GeoJSON, STL, ...): `$NAME` is its shapes at real size
   in model units, `$PARAMS.NAME.info` says what was read. Empty without a file, so check
-  `$NAME.isEmpty()`. Give it a file with `-p NAME=./logo.svg`.
+  `$NAME.isEmpty()`. Give it a file with `-p NAME=./logo.svg`. A GeoJSON is a real place: in mm
+  around the middle of its `role: 'plot'` feature, north +Y; `extrude: true` makes footprints with
+  a `height` into solids.
 - **Name every part** with `.name()`. A shape assigned to a variable is named after it; shapes made in
   a loop or `.map()` show up as `Mesh[3]`, and the summary, the clash report and the inventory check
   refer to parts by name.
