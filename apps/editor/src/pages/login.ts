@@ -8,7 +8,7 @@ import { msg } from '@lit/localize';
 import '@awesome.me/webawesome/dist/components/input/input.js';
 import '@awesome.me/webawesome/dist/components/button/button.js';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
-import { authService, nextPath } from '../services/auth-service.js';
+import { authService, nextPath, HOME_AFTER_SIGN_IN } from '../services/auth-service.js';
 import { pullUserScripts } from '../services/scripts-sync.js';
 
 type Mode = 'login' | 'register';
@@ -85,7 +85,7 @@ export class PageLogin extends LitElement
 
   /** Came from "Save as project" in a configurator (`?for=project`), which waits at `next`. */
   @state() private _forProject = false;
-  private _next = '/';
+  private _next = HOME_AFTER_SIGN_IN;
 
   // ── 3. Lifecycle ──
   /** Vaadin Router hands over the location before the address bar shows it. */

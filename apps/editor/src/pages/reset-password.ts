@@ -6,7 +6,7 @@ import { msg } from '@lit/localize';
 import '@awesome.me/webawesome/dist/components/input/input.js';
 import '@awesome.me/webawesome/dist/components/button/button.js';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
-import { authService } from '../services/auth-service.js';
+import { authService, HOME_AFTER_SIGN_IN } from '../services/auth-service.js';
 import { pullUserScripts } from '../services/scripts-sync.js';
 
 const MIN_PASSWORD = 8;
@@ -101,7 +101,7 @@ export class PageResetPassword extends LitElement
     {
       await authService.resetPassword(this._token, this._password);
       await pullUserScripts();
-      Router.go('/');
+      Router.go(HOME_AFTER_SIGN_IN);
     }
     catch (err)
     {

@@ -200,10 +200,14 @@ export const authService = {
 // deep link on a cold load) can await the restore instead of racing it.
 export const authReady: Promise<PublicUser | null> = authService.refresh();
 
+/** Where someone lands once signed in without a page to return to: Home in the browser,
+ *  their scripts and projects, rather than an empty editor. */
+export const HOME_AFTER_SIGN_IN = '/browser';
+
 /** Where the login page goes once signed in: `?next=` when it is a path on this origin (never
- *  `//host` or a full URL: the login page must not send anyone elsewhere), else home. */
+ *  `//host` or a full URL: the login page must not send anyone elsewhere), else Home. */
 export function nextPath(search: string): string
 {
   const next = new URLSearchParams(search).get('next');
-  return next && /^\/(?![/\\])/.test(next) ? next : '/';
+  return next && /^\/(?![/\\])/.test(next) ? next : HOME_AFTER_SIGN_IN;
 }

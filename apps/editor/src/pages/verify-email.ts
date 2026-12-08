@@ -16,7 +16,7 @@ import { msg } from '@lit/localize';
 // WebAwesome autoloader can't see tags inside a shadow root — register explicitly.
 import '@awesome.me/webawesome/dist/components/button/button.js';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
-import { authService } from '../services/auth-service.js';
+import { authService, HOME_AFTER_SIGN_IN } from '../services/auth-service.js';
 import { SAVE_PROJECT_PATH, hasUnsavedProject } from '../services/save-project.js';
 
 type Status = 'checking' | 'ok' | 'failed' | 'no-token';
@@ -50,7 +50,7 @@ export class PageVerifyEmail extends LitElement
           <wa-icon class="big-icon ok" library="lucide" name="circle-check"></wa-icon>
           <h1>${msg('Email confirmed')}</h1>
           <p>${msg('Thanks! Your account is fully set up — you can now publish and share your work.')}</p>
-          <wa-button variant="brand" size="large" class="submit" @click=${() => Router.go('/')}>
+          <wa-button variant="brand" size="large" class="submit" @click=${() => Router.go(HOME_AFTER_SIGN_IN)}>
             ${msg('Continue to Archiyou')}
           </wa-button>
         `;

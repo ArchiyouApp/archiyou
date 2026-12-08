@@ -160,9 +160,9 @@ describe('after signing in', () =>
   it('goes to a path on this origin, never elsewhere', () =>
   {
     expect(nextPath('?next=%2Fprojects%2Fnew&for=project')).toBe('/projects/new');
-    expect(nextPath('')).toBe('/');
-    expect(nextPath('?next=https://evil.example')).toBe('/');
-    expect(nextPath('?next=//evil.example')).toBe('/');
-    expect(nextPath('?next=/\\evil.example')).toBe('/');
+    expect(nextPath('')).toBe('/browser');
+    expect(nextPath('?next=https://evil.example')).toBe('/browser');
+    expect(nextPath('?next=//evil.example')).toBe('/browser');
+    expect(nextPath('?next=/\\evil.example')).toBe('/browser');
   });
 });

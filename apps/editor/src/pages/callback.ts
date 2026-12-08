@@ -2,7 +2,7 @@ import { LitElement, html, css } from 'lit';
 import { customElement } from 'lit/decorators.js';
 import { Router } from '@vaadin/router';
 import { msg } from '@lit/localize';
-import { authService } from '../services/auth-service.js';
+import { authService, HOME_AFTER_SIGN_IN } from '../services/auth-service.js';
 import { pullUserScripts } from '../services/scripts-sync.js';
 
 @customElement('page-callback')
@@ -22,7 +22,7 @@ export class PageCallback extends LitElement
     {
       await authService.callback();
       await pullUserScripts();
-      Router.go('/');
+      Router.go(HOME_AFTER_SIGN_IN);
     }
     catch (err)
     {
