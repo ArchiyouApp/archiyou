@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from 'lit';
+import { LitElement, html, css, nothing, unsafeCSS } from 'lit';
 import { customElement } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
 import { localized, msg, str } from '@lit/localize';
@@ -13,6 +13,7 @@ import {
 } from '@archiyou/editor/src/state/configurator';
 import { translate } from '@archiyou/editor/src/state/locale';
 import { presetKey } from '@archiyou/core/src/i18n/keys';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
 @localized()
 @customElement('configurator-presets')
@@ -27,7 +28,10 @@ export class ConfiguratorPresets extends SignalWatcher(LitElement)
     this.toggleAttribute('hidden', presets.length === 0);
     if (presets.length === 0) return nothing;
 
+    // Collapsed in the stylesheet, not here: on a phone the header is gone and the chips
+    // always show, so a menu collapsed on the sidebar does not hide them there.
     const collapsed = configuratorPresetMenuCollapsed.get();
+    this.toggleAttribute('collapsed', collapsed);
 
     return html`
       <div class="header" @click=${this._toggleCollapse}>
@@ -37,23 +41,87 @@ export class ConfiguratorPresets extends SignalWatcher(LitElement)
         <wa-icon library="lucide" name=${collapsed ? 'chevron-down' : 'chevron-up'}></wa-icon>
       </div>
 
-      ${!collapsed ? html`
-        <div class="preset-grid">
-          ${presets.map(p => {
-            // p.name stays the identifier used to apply the preset; only the caption
-            // shown on the button is translated.
-            const label = translate.get()(presetKey(p.name), p.name);
-            return html`
-            <button class="preset-btn" title=${msg(str`Apply preset "${label}"`)}
-              @click=${() => this._apply(p.name)}
-            >${label}</button>
-          `;})}
-        </div>
-      ` : nothing}
+      <div class="preset-grid"
+        @pointerdown=${this._onDragStart}
+        @pointermove=${this._onDragMove}
+        @pointerup=${this._onDragEnd}
+        @pointercancel=${this._onDragEnd}
+        @click=${{ handleEvent: (e: Event) => this._swallowDragClick(e), capture: true }}
+      >
+        ${presets.map(p => {
+          // p.name stays the identifier used to apply the preset; only the caption
+          // shown on the button is translated.
+          const label = translate.get()(presetKey(p.name), p.name);
+          return html`
+          <button class="preset-btn" title=${msg(str`Apply preset "${label}"`)}
+            @click=${() => this._apply(p.name)}
+          >${label}</button>
+        `;})}
+      </div>
     `;
   }
 
+  // ── 2. State ──
+
+  /** A mouse press on the chip row: where it started, and whether it became a drag. */
+  private _drag: { id: number, startX: number, startScroll: number, moved: boolean } | null = null;
+
+  /** Set when a drag ends, so the click that follows does not apply the chip under it. */
+  private _justDragged = false;
+
   // ── 4. Behaviour & Methods ──
+
+  /** Drag to scroll with a mouse: on a phone the chips sit on one row that scrolls
+   *  sideways, which a finger swipes natively but a mouse cannot. */
+  private _onDragStart(e: PointerEvent)
+  {
+    // Reset here rather than on a timer: the click may come later than any timeout.
+    this._justDragged = false;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    const grid = e.currentTarget as HTMLElement;
+    if (grid.scrollWidth <= grid.clientWidth) return;
+    this._drag = { id: e.pointerId, startX: e.clientX, startScroll: grid.scrollLeft, moved: false };
+  }
+
+  private _onDragMove(e: PointerEvent)
+  {
+    const drag = this._drag;
+    if (!drag || e.pointerId !== drag.id) return;
+    const grid = e.currentTarget as HTMLElement;
+    const dx = e.clientX - drag.startX;
+
+    // A few pixels of slack, so a slightly shaky click still applies its preset.
+    if (!drag.moved && Math.abs(dx) < 5) return;
+    if (!drag.moved)
+    {
+      drag.moved = true;
+      grid.setPointerCapture(e.pointerId);
+      grid.classList.add('dragging');
+    }
+    grid.scrollLeft = drag.startScroll - dx;
+  }
+
+  private _onDragEnd(e: PointerEvent)
+  {
+    const drag = this._drag;
+    if (!drag || e.pointerId !== drag.id) return;
+    const grid = e.currentTarget as HTMLElement;
+    if (drag.moved)
+    {
+      grid.releasePointerCapture(e.pointerId);
+      grid.classList.remove('dragging');
+      this._justDragged = true;
+    }
+    this._drag = null;
+  }
+
+  private _swallowDragClick(e: Event)
+  {
+    if (!this._justDragged) return;
+    this._justDragged = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }
 
   /** Applying a preset only writes the configurator's runtime values; the page
    *  re-runs the script off `configurator-params-changed`, so announce it here
@@ -153,6 +221,38 @@ export class ConfiguratorPresets extends SignalWatcher(LitElement)
     @media (pointer: coarse)
     {
       .preset-btn { min-height: var(--hit-min); padding: 5px 14px; }
+    }
+
+    :host([collapsed]) .preset-grid { display: none; }
+
+    /* ── Compact: no header, the chips on one row that scrolls sideways ── */
+    @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+    {
+      .header { display: none; }
+
+      :host([collapsed]) .preset-grid,
+      .preset-grid
+      {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: var(--space-sm) var(--space-md);
+        background: var(--color-bg-elevated);
+      }
+
+      .preset-grid::-webkit-scrollbar { display: none; }
+
+      /* Drag to scroll (mouse): no text selection or chip hover while dragging. */
+      .preset-grid.dragging
+      {
+        cursor: grabbing;
+        user-select: none;
+      }
+
+      .preset-grid.dragging .preset-btn { pointer-events: none; }
+
+      .preset-btn { flex-shrink: 0; min-height: 32px; padding: 5px 12px; }
     }
   `;
 }

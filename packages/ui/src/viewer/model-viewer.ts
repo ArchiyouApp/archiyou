@@ -354,6 +354,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
         ? html`<div class="pipeline-note">${msg(str`${this._pickedPipeline} has no 3D output: this is the model`)}</div>`
         : ''}
       ${this.menuPlacement === 'none' ? '' : html`<viewer-menu
+        part="menu"
         ?presentation=${this.presentation}
         placement=${this.menuPlacement}
         .styles=${this.styles}

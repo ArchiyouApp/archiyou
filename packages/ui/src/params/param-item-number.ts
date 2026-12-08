@@ -1,4 +1,4 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { localized, msg } from '@lit/localize';
 import { live } from 'lit/directives/live.js';
@@ -10,6 +10,7 @@ import './param-help.js';
 
 import type { ParamUIMode } from './param-item.js';
 import type { ScriptParam } from '@archiyou/editor/src/state/workspace';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 import { paramMin, paramMax, paramStep, paramValue } from '@archiyou/editor/src/state/workspace';
 import { scriptUnitSystem, configuratorUnitSystem, scriptUnitSystemOverride, configuratorUnitSystemPick } from '@archiyou/editor/src/state/workspace';
 
@@ -632,6 +633,47 @@ export class ParamItemNumber extends SignalWatcher(LitElement)
             .wrap.pres .slider   { height: var(--hit-min); }
             .wrap.pres .step-btn { width: var(--hit-min); height: var(--hit-min); font-size: 14px; }
             .wrap.pres .num-unit { width: 112px; height: 36px; }
+        }
+
+        /* ── Compact configurator (a phone): one line, "LABEL ──●── [value]" ──
+           The two rows dissolve into one flex line; the step arrows go (the value box
+           takes exact numbers), the slider keeps its finger-high drag area. */
+        @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+        {
+            .wrap.pres
+            {
+                flex-direction: row;
+                align-items:    center;
+                gap:            var(--space-sm);
+            }
+
+            .pres-top,
+            .pres-bottom
+            {
+                display: contents;
+            }
+
+            .wrap.pres .pres-label
+            {
+                flex:      0 0 30%;
+                order:     0;
+                /* As small as the group tabs above. */
+                font-size: var(--text-xs);
+            }
+
+            .wrap.pres param-help { order: 1; }
+
+            .wrap.pres .slider    { order: 2; flex: 1 1 auto; min-width: 0; }
+
+            .wrap.pres .frac-hint { order: 3; }
+
+            .wrap.pres .num-unit  { order: 4; width: 116px; height: 32px; }
+
+            .wrap.pres .step-btn,
+            .pres-spacer
+            {
+                display: none;
+            }
         }
     `;
 }

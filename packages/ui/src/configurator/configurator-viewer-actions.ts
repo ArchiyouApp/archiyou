@@ -104,12 +104,12 @@ export class ConfiguratorViewerActions extends SignalWatcher(LitElement)
               href=${projectUrl} target=${this.embedded ? '_blank' : '_self'}></configurator-action-button>` : nothing}
 
         ${sourceUrl ? html`
-          <configurator-action-button icon="code" label=${msg('View source')}
+          <configurator-action-button class="desktop-only" icon="code" label=${msg('View source')}
               hint=${msg("Open this script's source in the editor")}
               href=${sourceUrl} target="_blank"></configurator-action-button>` : nothing}
 
         ${embedUrl ? html`
-          <configurator-action-button icon="code-xml" label=${msg('Embed')}
+          <configurator-action-button class="desktop-only" icon="code-xml" label=${msg('Embed')}
               hint=${msg('Embed this configurator on your site')} toggle ?active=${this._embedOpen}
               @click=${() => { this._embedOpen = !this._embedOpen; this._eventsOpen = false; }}></configurator-action-button>` : nothing}
 
@@ -318,7 +318,10 @@ export class ConfiguratorViewerActions extends SignalWatcher(LitElement)
 
     .panel
     {
-      width: min(420px, 100cqw - 16px);
+      /* Border-box: the padding and border inside the width, or the panel runs 34px
+         past the edge of a phone. */
+      box-sizing: border-box;
+      width: min(420px, 100cqw - 2 * var(--space-sm));
       display: flex;
       flex-direction: column;
       gap: var(--space-md);
@@ -435,6 +438,18 @@ export class ConfiguratorViewerActions extends SignalWatcher(LitElement)
         width: var(--hit-min);
         height: var(--hit-min);
       }
+
+      /* View source and Embed are for someone building a site, not for a phone; the
+         embed panel goes with its button. */
+      .desktop-only,
+      .panel
+      {
+        display: none;
+      }
+
+      /* The group sits top-left here (configurator.ts), so it and its panels hang from
+         the left edge; aligned right, the buttons would jump when a panel opens. */
+      :host { align-items: flex-start; }
     }
   `;
 }

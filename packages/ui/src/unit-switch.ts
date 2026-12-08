@@ -24,18 +24,24 @@ export class UnitSwitch extends LitElement
       <div class="unit-seg" role="group" @click=${(e: Event) => e.stopPropagation()}>
         <button
           class=${`seg-btn ${this.value === 'metric' ? 'active' : ''}`}
+          title=${msg('Metric')}
           @click=${() => this._select('metric')}
-        >${msg('Metric')}</button>
+        >${this.short ? 'mm' : msg('Metric')}</button>
         <button
           class=${`seg-btn ${this.value === 'imperial' ? 'active' : ''}`}
+          title=${msg('Imperial')}
           @click=${() => this._select('imperial')}
-        >${msg('Imperial')}</button>
+        >${this.short ? 'in' : msg('Imperial')}</button>
       </div>
     `;
   }
 
   // ── 2. Properties ──
   @property({ type: String }) value: UnitSystem = 'metric';
+
+  /** Short labels (mm | in) and the small size on touch too: for a tight header row,
+   *  such as the configurator's on a phone. */
+  @property({ type: Boolean, reflect: true }) short = false;
 
   // ── 4. Behaviour ──
   private _select(system: UnitSystem)
@@ -100,6 +106,10 @@ export class UnitSwitch extends LitElement
     @media (pointer: coarse)
     {
       .seg-btn { padding: 8px 14px; font-size: var(--text-sm); }
+
+      /* Short: two letters each, so the row stays small; the whole pill is still
+         ~30px tall, the second tap target sits next to the first. */
+      :host([short]) .seg-btn { padding: 5px 10px; font-size: var(--text-xs); }
     }
   `;
 }

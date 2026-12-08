@@ -32,7 +32,9 @@ const DRAG_SLOP_PX = 6;
 /** Release speed (px/ms) above which the sheet goes with the flick instead of the nearest detent. */
 const FLICK_SPEED = 0.4;
 /** Slotted controls in the header keep their own taps. */
-const INTERACTIVE = new Set(['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA', 'LABEL']);
+// Presses on these in the header are theirs, not a drag or tap of the sheet. WA-DROPDOWN
+// covers its menu too: a language picked in the header must not also resize the sheet.
+const INTERACTIVE = new Set(['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA', 'LABEL', 'WA-DROPDOWN']);
 
 @localized()
 @customElement('bottom-sheet')

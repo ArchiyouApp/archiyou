@@ -1,5 +1,5 @@
-import { LitElement, html, css } from 'lit';
-import { customElement } from 'lit/decorators.js';
+import { LitElement, html, css, unsafeCSS } from 'lit';
+import { customElement, property } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
 import { localized, msg } from '@lit/localize';
 
@@ -12,6 +12,7 @@ import '../unit-switch.js';
 
 import { configuratorUnitSystem, setConfiguratorUnitSystem } from '@archiyou/editor/src/state/workspace';
 import type { UnitSystem } from '@archiyou/core/src/units/UnitConverter';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
 @localized()
 @customElement('configurator-controls')
@@ -41,6 +42,12 @@ export class ConfiguratorControls extends SignalWatcher(LitElement)
       ></configurator-params>
     `;
   }
+
+  // ── 2. Properties ──
+
+  /** The header above shows its own unit switch on a phone, so this row gives up its
+   *  line there. Without a header (ui.header=0) the row stays. */
+  @property({ type: Boolean, attribute: 'unit-in-header', reflect: true }) unitInHeader = false;
 
   // ── 4. Behaviour & Methods ──
   private _forwardParamsChanged(e: Event)
@@ -89,6 +96,14 @@ export class ConfiguratorControls extends SignalWatcher(LitElement)
       min-height: var(--hit-min);
       cursor: help;
       opacity: 0.6;
+    }
+
+    /* ── Compact: a slimmer row, or none when the header has the switch ── */
+    @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+    {
+      .unit-toggle-row { padding: var(--space-xs) var(--space-md); }
+
+      :host([unit-in-header]) .unit-toggle-row { display: none; }
     }
   `;
 }

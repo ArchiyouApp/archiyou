@@ -128,13 +128,48 @@ export class ConfiguratorMetricCard extends LitElement
       white-space: nowrap;
     }
 
-    /* Compact configurator: less padding, so a phone shows more cards. */
+    /* Compact configurator: small grey cards on a row of their own, about three to a
+       phone's width; the label a caption, the value the thing to read. */
     @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
     {
+      :host
+      {
+        /* A third each, also when there are fewer: the cards keep one size. */
+        flex: 0 0 calc((100% - 2 * var(--space-xs)) / 3);
+        min-width: 0;
+        height: auto;
+      }
+
       .card
       {
-        padding: var(--space-xs) var(--space-md);
+        gap: 2px;
+        width: 100%;
+        max-width: none;
+        padding: 6px var(--space-sm);
+        background: var(--color-surface-subtle);
+        border-right: none;
+        border-radius: var(--radius-md, 8px);
       }
+
+      .card-icon { display: none; }
+
+      .card-label
+      {
+        font-size: var(--text-x-xs, 0.625rem);
+        color: var(--color-text-muted, #888);
+      }
+
+      .value-row { gap: 3px; }
+
+      .card-value
+      {
+        font-size: var(--text-sm);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      /* Right after the number, not at the edge: a card this small reads as one value. */
+      .card-unit { margin-left: 0; }
     }
   `;
 }

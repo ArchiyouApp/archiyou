@@ -1,10 +1,11 @@
-import { LitElement, html, css, nothing } from 'lit';
+import { LitElement, html, css, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import './param-help.js';
 
 import type { ScriptParam } from '@archiyou/editor/src/state/workspace';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 import { toVariableName, isProgrammatic } from '@archiyou/editor/src/state/workspace';
 import { paramLabelKey, paramDescriptionKey } from '@archiyou/core/src/i18n/keys';
 import type { TranslatorFn } from '@archiyou/core/src/i18n/resolve';
@@ -29,6 +30,9 @@ export class ParamItem extends LitElement
   /** Set when the slotted control draws its own label row (the number control in
    *  presentation mode puts label and value box on one line above its slider). */
   @property({ type: Boolean }) hideLabel = false;
+  /** Presentation on a phone: label and control on one line, the label in the same
+   *  column as the number control's. For a control that fits beside it (a select, a switch). */
+  @property({ type: Boolean, reflect: true }) inline = false;
   /** Tall row: name + actions on their own header line, control full-width below.
    *  For controls that cannot live on one dense line — an object list with an
    *  expanded entry form. A boolean rather than a third `mode`, because `mode` is
@@ -475,6 +479,36 @@ export class ParamItem extends LitElement
 
     :host([mode="presentation"][disabled]) .pres-label-row { opacity: 0.5; }
     :host([mode="presentation"][disabled]) .pres-slot { opacity: 0.45; pointer-events: none; }
+
+    /* A phone: the configurator's sheet is narrow, the rows sit closer to its edge. */
+    @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+    {
+      :host([mode="presentation"]) { padding: var(--space-xs) var(--space-md); }
+
+      /* As small as the group tabs above: the controls are what to read. */
+      .pres-label { font-size: var(--text-xs); }
+
+      :host([mode="presentation"][inline])
+      {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+      }
+
+      /* 30%: the number control's label column, so the labels line up. */
+      :host([inline]) .pres-label-row
+      {
+        flex: 0 0 30%;
+        min-width: 0;
+        margin-bottom: 0;
+      }
+
+      :host([inline]) .pres-slot
+      {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+    }
   `;
 }
 
