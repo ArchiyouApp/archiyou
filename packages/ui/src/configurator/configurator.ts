@@ -335,12 +335,13 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     return { timedOut: detail === new RunTimedOut(RUN_TIMEOUT_MS).message, detail };
   }
 
-  /** On a phone the default bottom menu would sit right above the sheet, under the
-   *  thumb: it stands upright in the top-right corner instead. A placement the link
-   *  asked for other than the default is kept. */
+  /** The default bottom menu stands upright in the top-right corner instead, under the
+   *  project / source / embed buttons: it leaves the bottom of the model free, and on a
+   *  phone it is not right above the sheet, under the thumb. A placement the link asked
+   *  for other than the default is kept. */
   private _menuPlacement(placement: ViewerMenuPlacement): ViewerMenuPlacement
   {
-    return this._compact && placement === 'bottom' ? 'right' : placement;
+    return placement === 'bottom' ? 'right' : placement;
   }
 
   /** Over the viewer: the visitor sees why nothing changed, and can try again (a run can
@@ -509,6 +510,21 @@ export class PageConfigurator extends SignalWatcher(LitElement)
       z-index: 12;
     }
 
+    /* The view controls (menu-placement right, see _menuPlacement) stand upright in the
+       top-right corner, under the action buttons (32px) when there are any. */
+    model-viewer[menu-placement="right"]::part(menu)
+    {
+      top: var(--space-md);
+      right: var(--space-md);
+      bottom: auto;
+      margin-block: 0;
+    }
+
+    .viewer-pane:has(.viewer-actions:not([hidden])) model-viewer[menu-placement="right"]::part(menu)
+    {
+      top: calc(var(--space-md) + 32px + var(--space-sm));
+    }
+
     /* Top centre, over the model: where the eye is when the model fails to change. */
     .run-error
     {
@@ -583,14 +599,12 @@ export class PageConfigurator extends SignalWatcher(LitElement)
         top: var(--space-sm);
       }
 
-      /* The view controls (menu-placement right, see _menuPlacement) stand upright in
-         the top-right corner instead of centred along the side. */
-      model-viewer[menu-placement="right"]::part(menu)
+      /* The view controls alone in the top-right corner: the action buttons are top-left. */
+      model-viewer[menu-placement="right"]::part(menu),
+      .viewer-pane:has(.viewer-actions:not([hidden])) model-viewer[menu-placement="right"]::part(menu)
       {
         top: var(--space-sm);
         right: var(--space-sm);
-        bottom: auto;
-        margin-block: 0;
       }
     }
   `;
