@@ -39,7 +39,8 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
           </button>
         ` : ''}
 
-        <div class="scroll-area">
+        <!-- On a phone this is a row of its own above the buttons, gone when it has nothing to show. -->
+        <div class=${metrics.length === 0 && !executing ? 'scroll-area idle' : 'scroll-area'}>
           ${metrics.length === 0
             ? executing
               ? html`<span class="empty"><wa-spinner style="font-size:0.9em"></wa-spinner></span>`
@@ -425,18 +426,47 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
       white-space: nowrap;
     }
 
-    /* ── Compact: a slim bar under the configurator's bottom sheet ── */
+    /* ── Compact: the metrics on a row of their own, the buttons full width below ── */
     @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
     {
       :host
       {
-        height: calc(60px + env(safe-area-inset-bottom));
-        flex-basis: calc(60px + env(safe-area-inset-bottom));
+        height: auto;
+        flex-basis: auto;
+        padding: var(--space-sm) var(--space-md) calc(var(--space-sm) + env(safe-area-inset-bottom));
       }
 
-      .download-wrap { padding: 0 var(--space-sm); }
+      .bar
+      {
+        flex-wrap: wrap;
+        gap: var(--space-sm);
+      }
 
-      .download-btn { min-height: var(--hit-min); }
+      .scroll-area
+      {
+        flex: 1 0 100%;
+        gap: var(--space-xs);
+      }
+
+      .scroll-area.idle,
+      .nav-btn
+      {
+        display: none;
+      }
+
+      .download-wrap
+      {
+        flex: 1 1 0;
+        padding: 0;
+        border-left: none;
+      }
+
+      .download-btn
+      {
+        flex: 1;
+        justify-content: center;
+        min-height: var(--hit-min);
+      }
     }
   `;
 }

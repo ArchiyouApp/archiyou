@@ -1,4 +1,4 @@
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { localized, msg } from '@lit/localize';
 
@@ -7,6 +7,7 @@ import type { ScriptParam } from '@archiyou/editor/src/state/workspace';
 import { paramValue, paramOptions } from '@archiyou/editor/src/state/workspace';
 import { paramOptionKey } from '@archiyou/core/src/i18n/keys';
 import type { TranslatorFn } from '@archiyou/core/src/i18n/resolve';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
 @localized()
 @customElement('param-item-options')
@@ -128,6 +129,17 @@ export class ParamItemOptions extends LitElement
         @media (pointer: coarse)
         {
             .select { font-size: var(--input-font-size); min-height: var(--hit-min); }
+        }
+
+        /* A phone's configurator: beside its label, as tall as the number value box.
+           Still 16px text, so iOS doesn't zoom when it opens. */
+        @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+        {
+            :host([mode="presentation"]) .select
+            {
+                min-height: 32px;
+                padding:    4px 8px;
+            }
         }
     `;
 }

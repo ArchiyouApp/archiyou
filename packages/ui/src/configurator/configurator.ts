@@ -13,6 +13,7 @@ import { buildConfiguratorRequest, configuratorValueFor, setConfiguratorValue } 
 import { registerViewerParamStore, sendAnimationCommand, type AnimationLoopMode } from '@archiyou/editor/src/state/viewer';
 import { applyConfiguratorQuery, configurationQuery, syncConfiguratorParamsToUrl } from '@archiyou/editor/src/state/configurator-url';
 import { configuratorDisplay } from '@archiyou/editor/src/state/configurator-display';
+import type { ViewerMenuPlacement } from '@archiyou/editor/src/state/configurator-display';
 import { isPresetKind } from '@archiyou/core/src/animator/standard';
 import { refreshPreviewTranslations, clearPreviewTranslations, configuratorLocale, previewTranslationsVersion } from '@archiyou/editor/src/state/locale';
 import { setChromeLocale } from '@archiyou/editor/src/i18n/locale-config';
@@ -65,6 +66,7 @@ export class PageConfigurator extends SignalWatcher(LitElement)
             ? html`<configurator-header slot="header"></configurator-header>`
             : this._compact ? html`<div slot="header" class="sheet-title">${msg('Parameters')}</div>` : nothing}
           <configurator-controls
+            ?unit-in-header=${display.header}
             @configurator-params-changed=${this._handleParamsChanged}
           ></configurator-controls>
         </bottom-sheet>
@@ -76,7 +78,7 @@ export class PageConfigurator extends SignalWatcher(LitElement)
             .styles=${display.styles}
             ?initialOrtho=${display.ortho}
             .initialGrid=${display.grid}
-            menu-placement=${display.menu}
+            menu-placement=${this._menuPlacement(display.menu)}
           ></model-viewer>
           <configurator-viewer-actions
             class="viewer-actions"
@@ -333,6 +335,14 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     return { timedOut: detail === new RunTimedOut(RUN_TIMEOUT_MS).message, detail };
   }
 
+  /** On a phone the default bottom menu would sit right above the sheet, under the
+   *  thumb: it stands upright in the top-right corner instead. A placement the link
+   *  asked for other than the default is kept. */
+  private _menuPlacement(placement: ViewerMenuPlacement): ViewerMenuPlacement
+  {
+    return this._compact && placement === 'bottom' ? 'right' : placement;
+  }
+
   /** Over the viewer: the visitor sees why nothing changed, and can try again (a run can
    *  time out on a busy server and go through the next time). The script's own message
    *  is the small print; the headline is for someone who did not write it. */
@@ -559,22 +569,28 @@ export class PageConfigurator extends SignalWatcher(LitElement)
         inset: 0 0 var(--sheet-peek) 0;
       }
 
-      /* Top-left, clear of the viewer menu along the bottom edge. */
+      /* Bottom-right, above the resting sheet: the top corners hold the controls. */
       .viewer-attribution
+      {
+        right: var(--space-sm);
+      }
+
+      /* Project / source / embed: top-left. */
+      .viewer-actions
       {
         right: auto;
         left: var(--space-sm);
         top: var(--space-sm);
-        bottom: auto;
-        /* The feedback panel opens below the bar instead of above it. */
-        flex-direction: column-reverse;
-        align-items: flex-start;
       }
 
-      .viewer-actions
+      /* The view controls (menu-placement right, see _menuPlacement) stand upright in
+         the top-right corner instead of centred along the side. */
+      model-viewer[menu-placement="right"]::part(menu)
       {
-        right: var(--space-sm);
         top: var(--space-sm);
+        right: var(--space-sm);
+        bottom: auto;
+        margin-block: 0;
       }
     }
   `;

@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from 'lit';
+import { LitElement, html, css, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
 import { localized, msg, str } from '@lit/localize';
@@ -10,12 +10,16 @@ import { editorScript, executionResult } from '@archiyou/editor/src/state/worksp
 import { translate } from '@archiyou/editor/src/state/locale';
 import { assetUrl } from '@archiyou/editor/src/services/api';
 import { getServerExecutionTarget } from '@archiyou/editor/src/services/execution-service';
+import { configuratorUnitSystem, setConfiguratorUnitSystem } from '@archiyou/editor/src/state/workspace';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
+import type { UnitSystem } from '@archiyou/core/src/units/UnitConverter';
 
 import {
   TITLE_KEY, DESCRIPTION_KEY, DETAILS_KEY,
 } from '@archiyou/core/src/i18n/keys';
 
 import './configurator-locale-select.js';
+import '../unit-switch.js';
 
 @localized()
 @customElement('configurator-header')
@@ -43,12 +47,23 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
 
         <div class="titles">
           <span class="name" title=${name}>${name}</span>
-          ${author
-            ? html`<span class="author">${msg(html`by <span class="author-name">${author}</span>`)}</span>`
-            : nothing}
+          <span class="sub">
+            ${author
+              ? html`<span class="author">${msg(html`by <span class="author-name">${author}</span>`)}</span>`
+              : nothing}
+            ${this._renderMeta(version)}
+          </span>
         </div>
 
         ${this._renderVersion(version)}
+
+        <!-- On a phone the unit row below gives up its line: the switch sits up here. -->
+        <unit-switch
+          class="units"
+          short
+          .value=${configuratorUnitSystem.get()}
+          @unit-system-change=${(e: CustomEvent<UnitSystem>) => setConfiguratorUnitSystem(e.detail)}
+        ></unit-switch>
       </div>
 
       ${this._renderAbout(script)}
@@ -74,6 +89,19 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
       </span>`;
   }
 
+  /** On a phone the version and where it runs are small print after the author, instead
+   *  of a pill of their own (which the stylesheet then hides, all but its language). */
+  private _renderMeta(version: string | null)
+  {
+    const onServer = getServerExecutionTarget() !== null;
+    return html`
+      <span class="meta">
+        ${version ? html`<span class="meta-version">v${version}</span>` : nothing}
+        <wa-icon library="lucide" name=${onServer ? 'cloud' : 'monitor'}
+                 label=${this._whereTip(onServer)}></wa-icon>
+      </span>`;
+  }
+
   /** Where the last run was executed and how long it took; just where, before the first run */
   private _whereTip(onServer: boolean)
   {
@@ -83,8 +111,8 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
     return onServer ? msg(str`Executed on the server in ${ms} ms`) : msg(str`Executed on the client in ${ms} ms`);
   }
 
-  /** Description under the title block, expanded by default. The longer
-   *  `details` text stays behind a Show more / Show less toggle. */
+  /** Description and the longer `details` text, both behind a Show more / Show less
+   *  toggle: the title block stays one line until the visitor asks for more. */
   private _renderAbout(script: ReturnType<typeof editorScript.get>)
   {
     const t = translate.get();
@@ -95,24 +123,23 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
 
     return html`
       <div class="about">
-        ${description ? html`<p class="description">${description}</p>` : nothing}
+        ${this._expanded && description ? html`<p class="description">${description}</p>` : nothing}
 
         ${this._expanded && details
-          ? html`<p class="details">${details}</p>`
+          ? html`<p class="details ${description ? '' : 'first'}">${details}</p>`
           : nothing}
 
-        ${details ? html`
-          <button class="more-btn" @click=${() => { this._expanded = !this._expanded; }}>
-            <wa-icon library="lucide" name=${this._expanded ? 'chevron-up' : 'chevron-down'}></wa-icon>
-            ${this._expanded ? msg('Show less') : msg('Show more')}
-          </button>` : nothing}
+        <button class="more-btn" @click=${() => { this._expanded = !this._expanded; }}>
+          <wa-icon library="lucide" name=${this._expanded ? 'chevron-up' : 'chevron-down'}></wa-icon>
+          ${this._expanded ? msg('Show less') : msg('Show more')}
+        </button>
       </div>
     `;
   }
 
   // ── 2. State ──
 
-  /** Details visible? Collapsed by default so the description stays the summary. */
+  /** Description and details visible? Collapsed by default. */
   @state() private _expanded = false;
 
   // ── 4. Behaviour & Methods ──
@@ -197,7 +224,8 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
       min-width: 0;
     }
 
-    .author
+    /* The line under the title: the author, and on a phone the version after it. */
+    .sub
     {
       font-family: var(--font-sans);
       font-size: var(--text-sm);
@@ -255,7 +283,7 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
 
     .where:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: var(--radius-sm, 4px); }
 
-    /* ── About: description (always shown) + details behind Show more ── */
+    /* ── About: description + details, both behind Show more ── */
 
     .about
     {
@@ -282,6 +310,16 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
       border-top: 1px solid var(--color-border);
     }
 
+    /* Without a description above it, no divider to set it off from. */
+    .details.first
+    {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+
+    .more-btn:first-child { margin-top: 0; }
+
     .more-btn
     {
       display: inline-flex;
@@ -301,6 +339,79 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
     .more-btn:hover { color: var(--color-text); text-decoration: underline; }
 
     .more-btn wa-icon { font-size: var(--text-x-xs, 0.625rem); }
+
+    /* Phone-only parts: hidden on the docked sidebar. */
+    .meta,
+    .units
+    {
+      display: none;
+    }
+
+    /* ── Compact: one tight row; the version is small print, no pill ── */
+    @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+    {
+      :host
+      {
+        /* Clear of the sheet's grab handle above the title. */
+        padding: var(--space-lg) var(--space-md) var(--space-sm);
+      }
+
+      .header { gap: var(--space-sm); }
+
+      .avatar,
+      .thumb
+      {
+        width: 28px;
+        height: 28px;
+      }
+
+      .avatar { font-size: var(--text-sm); }
+
+      .name { font-size: var(--text-base); }
+
+      .sub { font-size: var(--text-xs); }
+
+      .meta
+      {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-xs);
+        margin-left: var(--space-xs);
+        font-family: var(--font-mono, monospace);
+        font-size: var(--text-x-xs, 0.625rem);
+        vertical-align: middle;
+      }
+
+      .meta::before { content: '·'; margin-right: var(--space-xs); font-family: var(--font-sans); }
+
+      .meta wa-icon { font-size: var(--text-x-xs, 0.625rem); }
+
+      /* The pill keeps only its language picker, as plain text. */
+      .version
+      {
+        padding: 0;
+        background: none;
+        border: none;
+        font-family: var(--font-sans);
+        font-weight: 600;
+      }
+
+      .version > span:first-child:not(.where),
+      .version .where
+      {
+        display: none;
+      }
+
+      configurator-locale-select::part(wrap)
+      {
+        padding-left: 0;
+        border-left: none;
+      }
+
+      .units { display: inline-flex; }
+
+      .about { margin-top: var(--space-xs); }
+    }
   `;
 }
 

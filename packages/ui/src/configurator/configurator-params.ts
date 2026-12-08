@@ -1,4 +1,4 @@
-import { LitElement, html, css, nothing } from 'lit';
+import { LitElement, html, css, nothing, unsafeCSS } from 'lit';
 import { customElement } from 'lit/decorators.js';
 import { SignalWatcher } from '@lit-labs/signals';
 import { localized, msg } from '@lit/localize';
@@ -30,6 +30,7 @@ import { configuratorParams, configuratorValueFor, setConfiguratorValue } from '
 import { activeParamEntry, executing, isObjectListParam } from '@archiyou/editor/src/state/workspace';
 import { translate } from '@archiyou/editor/src/state/locale';
 import { groupKey } from '@archiyou/core/src/i18n/keys';
+import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
 import type { ScriptParam, ParamValueChangeDetail, ParamEntryRef } from '@archiyou/editor/src/state/workspace';
 
@@ -49,6 +50,9 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
     // A run is under way (local or on the server): the spinner takes the icon's place and
     // the fields are covered until the result is in, so nothing is changed half-way.
     const busy      = executing.get();
+    // Collapsed in the stylesheet, not here: on a phone the header is gone (the sheet
+    // is what folds away there), so the fields always show.
+    this.toggleAttribute('collapsed', collapsed);
 
     return html`
       <div class="header" @click=${this._toggleCollapse}>
@@ -60,30 +64,28 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
         <wa-icon library="lucide" name=${collapsed ? 'chevron-down' : 'chevron-up'}></wa-icon>
       </div>
 
-      ${!collapsed ? html`
-        <div class="body" aria-busy=${busy ? 'true' : 'false'} @param-value-change=${this._handleParamValueChange}>
-          <!-- Takes the clicks while a run is under way. A drag already going on keeps
-               going: the slider holds the pointer capture, so its events never reach this. -->
-          ${busy ? html`<div class="blocker"></div>` : nothing}
-          ${groups.length <= 1
-            ? this._renderGroup('main', params)
-            : html`
-                <wa-tab-group>
-                  ${groups.map(g => html`<wa-tab panel=${g}>${this._groupLabel(g)}</wa-tab>`)}
-                  ${groups.map(g => html`
-                    <wa-tab-panel name=${g}>
-                      ${this._renderGroup(g, params)}
-                    </wa-tab-panel>
-                  `)}
-                </wa-tab-group>
-              `
-          }
-          ${params.length === 0
-            ? html`<div class="empty">${msg('No parameters defined')}</div>`
-            : nothing
-          }
-        </div>
-      ` : nothing}
+      <div class="body" aria-busy=${busy ? 'true' : 'false'} @param-value-change=${this._handleParamValueChange}>
+        <!-- Takes the clicks while a run is under way. A drag already going on keeps
+             going: the slider holds the pointer capture, so its events never reach this. -->
+        ${busy ? html`<div class="blocker"></div>` : nothing}
+        ${groups.length <= 1
+          ? this._renderGroup('main', params)
+          : html`
+              <wa-tab-group>
+                ${groups.map(g => html`<wa-tab panel=${g}>${this._groupLabel(g)}</wa-tab>`)}
+                ${groups.map(g => html`
+                  <wa-tab-panel name=${g}>
+                    ${this._renderGroup(g, params)}
+                  </wa-tab-panel>
+                `)}
+              </wa-tab-group>
+            `
+        }
+        ${params.length === 0
+          ? html`<div class="empty">${msg('No parameters defined')}</div>`
+          : nothing
+        }
+      </div>
     `;
   }
 
@@ -157,9 +159,11 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 
     // The number control draws its own label row (label + value box on one line,
-    // slider underneath), so param-item stands back for it.
+    // slider underneath), so param-item stands back for it. An options list and a
+    // switch are short enough to sit next to their label on a phone (inline).
     return groupParams.map(p => html`
-      <param-item .param=${p} .t=${translate.get()} readonly mode="presentation" ?hideLabel=${p.type === 'number'}>
+      <param-item .param=${p} .t=${translate.get()} readonly mode="presentation"
+          ?hideLabel=${p.type === 'number'} ?inline=${p.type === 'options' || p.type === 'boolean'}>
         ${this._renderControl(p)}
       </param-item>
     `);
@@ -323,6 +327,22 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
     wa-tab-panel::part(base)
     {
       padding: 0;
+    }
+
+    :host([collapsed]) .body { display: none; }
+
+    /* ── Compact: no header; the tabs and fields straight under the presets ── */
+    @container configurator (width < ${unsafeCSS(BREAKPOINT_COMPACT)})
+    {
+      .header { display: none; }
+
+      :host([collapsed]) .body { display: block; }
+
+      .body { background: var(--color-bg-elevated); }
+
+      wa-tab-group::part(tabs) { padding: 0 var(--space-xs); }
+
+      wa-tab::part(base) { padding: var(--space-xs) var(--space-sm); }
     }
   `;
 }
