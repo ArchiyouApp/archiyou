@@ -30,6 +30,7 @@ const USAGE = `archiyou <command>
       --pipeline <name>[:dxf,svg,glb]   write what a pipeline of the script makes (its drawings)
                               to --out as <name>.<format>; default dxf (repeatable)
       --clash                 list parts that share volume (touching does not count)
+      --docs                  write each document the script makes (docs.create) as <name>.pdf in --out
       --check <inventory.json>  compare the parts with an inventory (counts, axes, floor, relations)
       --makedb <file.json>    a snapshot of the make database for make.db() (archiyou makedb)
       --api <url>             the Archiyou server whose datasets $records() reads (or ARCHIYOU_API);

@@ -261,9 +261,20 @@ export class Page
     _sizeToWidthHeight(size:PageSize)
     {
         const pageMm = PAGE_SIZE_TO_WIDTH_HEIGHT_MM[size];
+        // the sizes are listed landscape: portrait turns them
+        const [long, short] = [Math.max(pageMm.w, pageMm.h), Math.min(pageMm.w, pageMm.h)];
+        const [w, h] = this._orientation === 'portrait' ? [short, long] : [long, short];
 
         // Convert to units in Document
-        this.width(convertValueFromToUnit(pageMm.w, 'mm', this._units));
-        this.height(convertValueFromToUnit(pageMm.h, 'mm', this._units));
+        this.width(convertValueFromToUnit(w, 'mm', this._units));
+        this.height(convertValueFromToUnit(h, 'mm', this._units));
+    }
+
+    /** Turn the page: 'portrait' or 'landscape', keeping its size */
+    setOrientation(o:PageOrientation):this
+    {
+        this._orientation = o;
+        if(this._size){ this._sizeToWidthHeight(this._size); }
+        return this;
     }   
 }

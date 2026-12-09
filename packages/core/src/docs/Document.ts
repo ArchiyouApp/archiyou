@@ -321,7 +321,7 @@ export class Document
     {
         if(!isPageOrientation(o)){ throw new Error(`Document::orientation: Invalid page orientation. Use 'landscape' or 'portrait'`);}
         this._checkPageIsActive();
-        this._activePage._orientation = o;
+        this._activePage.setOrientation(o);
 
         return this;
     }

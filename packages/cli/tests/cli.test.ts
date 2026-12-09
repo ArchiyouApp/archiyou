@@ -178,6 +178,22 @@ $pipeline('drawings', function(){ return { front: all().elevation('front') } });
         expect(readFileSync(join(outDir, 'drawings.svg'), 'utf8')).toContain('<svg');
     });
 
+    it('--docs writes each document as a PDF; without a document it says so', () =>
+    {
+        const script = join(tmp, 'report.js');
+        writeFileSync(script, `${readFileSync(join(FIXTURES, 'plate.js'), 'utf8')}
+docs.create('report').pageOrientation('portrait').page('one')
+    .chart({ type: 'bar', categories: ['a', 'b'], series: [{ name: 'heating', values: [604, 130] }] }, { title: 'Heating' })`);
+        const outDir = join(tmp, 'report');
+
+        const r = cli(['run', script, '--views', 'none', '--docs', '--out', outDir]);
+        expect(r.status).toBe(0);
+        expect(readFileSync(join(outDir, 'report.pdf')).subarray(0, 5).toString()).toBe('%PDF-');
+
+        const none = cli(['run', join(FIXTURES, 'plate.js'), '--views', 'none', '--docs', '--out', join(tmp, 'none')]);
+        expect(none.stdout).toContain('--docs: the script makes no document');
+    });
+
     it('--check compares the parts with an inventory', () =>
     {
         const ok = cli(['run', join(FIXTURES, 'plate.js'), '--check', join(FIXTURES, 'plate.inventory.json'), '--views', 'none']);
