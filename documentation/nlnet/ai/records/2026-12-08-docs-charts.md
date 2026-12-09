@@ -67,8 +67,14 @@ Hover and interaction, animation, two y axes, a dark theme, area charts.
 - The generated API help and completions get only the `chart` entries. Running the generators in
   this worktree also picks up unrelated drift (the `material` options, `Make.translator`) and
   misses the meshup classes, so the generated files were not committed as they were.
-- Step 6 (the energy module draws with `doc.chart()`) waits until this branch is merged: the
-  energy module is in another repository.
+- Step 6 was moved up at the human's request: a basic report of the tiny house made through Archiyou.
+  The energy module (another repository) writes an Archiyou script with `doc.text()`, `doc.table()`
+  and `doc.chart()` and runs it with the CLI. For that, core got two more changes:
+  - `archiyou run --docs` writes each document the script makes as `<name>.pdf` (the runner's
+    `default/docs/*/pdf` output, which the CLI did not ask for);
+  - a page's orientation now turns its size: `pageOrientation('portrait')` and `orientation()` were
+    kept as data only, and every page was drawn and exported landscape.
+  `grafiek.ts` in the energy module stays until the HTML stand-in (`render.mts`) is no longer needed.
 
 ### Decisions by the human before the work
 

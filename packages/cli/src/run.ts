@@ -65,6 +65,8 @@ interface RunOptions
     refs: Array<string>;
     overlays: Array<OverlaySpec>;
     clash: boolean;
+    /** Write every document the script makes as <name>.pdf in outDir */
+    docs?: boolean;
     inventory?: Inventory;
     expect?: Vec3;           // the size asked for: a mismatch line when the model is off
     pipelines: Array<PipelineSpec>;   // pipelines whose output is written to outDir
@@ -296,7 +298,8 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         modules: catalog,
         content,
         outputs: o.outDir
-            ? ['default/model/glb', 'default/metrics/*/json', ...o.pipelines.flatMap(p => p.formats.map(f => pipelinePath(p.name, f))), ...tables]
+            ? ['default/model/glb', 'default/metrics/*/json', ...o.pipelines.flatMap(p => p.formats.map(f => pipelinePath(p.name, f))), ...tables,
+                ...(o.docs ? ['default/docs/*/pdf'] : [])]
             : ['default/metrics/*/json', ...tables],
         messages: ['user', 'warn'],
     }));
@@ -392,6 +395,18 @@ async function runOnce(o: RunOptions): Promise<RunResult>
             writeFileSync(file, typeof output === 'string' ? output : Buffer.from(output));
             result.files[`${name}.${format}`] = file;
         });
+        // --docs: each document as <name>.pdf
+        outputs.filter(op => op.path?.category === 'docs' && op.path?.format === 'pdf' && op.output).forEach(op =>
+        {
+            const doc = String(op.path.entityName ?? 'document');
+            const file = join(o.outDir as string, `${doc.replace(/[^\w.-]+/g, '-')}.pdf`);
+            writeFileSync(file, Buffer.from(op.output));
+            result.files[`${doc}.pdf`] = file;
+        });
+        if (o.docs && !outputs.some(op => op.path?.category === 'docs'))
+        {
+            result.warnings.push('--docs: the script makes no document (docs.create(...))');
+        }
         if (o.views.length > 0 || o.refs.length > 0 || o.overlays.length > 0)
         {
             const sheet = await quiet(o.verbose, () => viewsSheet(modeler, o));
@@ -963,6 +978,7 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
         refs: (args.values.ref ?? []).map(userPath),
         overlays: (args.values.overlay ?? []).map(parseOverlay),
         clash: args.bools.has('clash'),
+        docs: args.bools.has('docs'),
         inventory: readInventory(args.values.check?.[0]),
         expect: parseSize(args.values.expect?.[0]),
         pipelines: (args.values.pipeline ?? []).map(parsePipeline),
