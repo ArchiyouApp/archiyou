@@ -34,6 +34,8 @@ import { TextArea } from './TextArea'
 import { Table } from './Table'
 import { Image } from './Image'
 import { Graphic } from './Graphic'
+import { Chart } from './Chart'
+import { isChartSpec } from './chart/spec'
 
 import { ShapeCollection } from '@archiyou/meshup'
 import { isKernelShapeOrCollection } from '../modeler/typeguards'
@@ -49,7 +51,7 @@ import type { DocUnits, PageSize, PageOrientation, DocData,
     AnyPageContainer, TableContainerOptions as TableOptions, DocPathStyle,
     ContainerAlignment, ContainerHAlignment, ContainerVAlignment,
     ContainerPositionLike, ContainerPositionAbs, DocUnitsWithPerc, PercentageString,
-    ValueWithUnitsString, WidthHeightInput, ContainerTableInput,
+    ValueWithUnitsString, WidthHeightInput, ContainerTableInput, ContainerChartInput, ChartOptions,
     DocGraphicInputRect, DocGraphicInputCircle, DocGraphicInputOrthoLine,
     ContainerBlock, TitleBlockInput, LabelBlockOptions, InstructableOptions, DocSVGPage, ViewOptions } from './types'
 
@@ -495,6 +497,64 @@ export class Document
 
         this._activeContainer = newTable;
 
+        return this;
+    }
+
+    /** Add a chart to the active page: a line, bar, scatter or pie chart, from a spec, a Calc table
+     *  by name, or rows of your own. As wide as the page's content area, as high as its width
+     *  asks (change with .width() and .height(), or the options width and height).
+     *  @param input  A spec: { type: 'line'|'bar'|'scatter'|'pie', ... } (see the examples), the
+     *     name of a Calc table, or rows like [{ month: 'Jan', heating: 120 }].
+     *  @param options  Which columns of a table it shows, and how it looks (ChartOptions):
+     *   - type: 'line', 'bar' (default), 'scatter' or 'pie'
+     *   - x: the column along x, with the categories, or with the names of the slices (default the
+     *     first column with text); y: the columns with values, each a series (default every column
+     *     with numbers); label: a scatter's column with the names of its points
+     *   - unit, xUnit, yUnit; stacked and horizontal (bars); threshold: { y, name } (scatter)
+     *   - title (above), caption (below); colors: the palette, in order; decimals (of values)
+     *   - width, height: like .width() and .height()
+     *
+     *  Series take the colours in order, a legend comes by itself from two series on, and numbers
+     *  are written in the user's language. A pie shows at most 5 slices (max), the smallest are
+     *  joined as 'other'. A table the document's pipeline makes is found when the document is made.
+     *
+     *  @example
+     *  calc.table('energy', [{ month: 'Jan', heating: 120, cooling: 0 }, { month: 'Jul', heating: 0, cooling: 45 }])
+     *  docs.create('energy').page('year')
+     *      .chart({ type: 'line', x: [1, 2, 3, 4], unit: '°C', series: [
+     *          { name: 'indoor', values: [20, 21, 23, 22] },
+     *          { name: 'outdoor', values: [12, 15, 19, 16], dashed: true }] }, { title: 'Temperature' })
+     *      .chart({ type: 'bar', categories: ['as drawn', 'insulated'], unit: 'kWh',
+     *          series: [{ name: 'heating', values: [604, 130] }] })
+     *      .chart({ type: 'scatter', xUnit: 'kWh', yUnit: 'h', threshold: { y: 50, name: 'limit' },
+     *          points: [{ x: 604, y: 80, label: 'as drawn' }, { x: 130, y: 20, label: 'insulated' }] })
+     *      .chart({ type: 'pie', unit: 'W/K', slices: [{ name: 'walls', value: 80 }, { name: 'roof', value: 36 }] })
+     *      .chart('energy', { type: 'line', x: 'month', y: ['heating', 'cooling'], unit: 'kWh' })
+    */
+    chart(input:ContainerChartInput, options?:ChartOptions):this
+    {
+        const calc = this._docs._archiyou?.calc;
+        if(typeof input === 'string' && !calc){ throw new Error(`Document::chart: Cannot get table data from Calc module. Calc is not initialized. Use calc.init()`); }
+        if(!(typeof input === 'string' || Array.isArray(input) || isChartSpec(input)))
+        {
+            throw new Error(`Document::chart: Please give a spec like { type: 'bar', categories: ['A', 'B'], series: [{ name: 'heating', values: [604, 130] }] }, the name of a Calc table, or rows like [{ month: 'Jan', heating: 120 }]`);
+        }
+        const known = typeof input === 'string' && calc.tables().includes(input);
+        if(typeof input === 'string' && !known && this._pipelines.length === 0)
+        {
+            throw new Error(`Document::chart: Cannot get table data from Calc module. No such table: '${input}'. Available tables: ${calc.tables().join(',')}`);
+        }
+
+        // a table: its rows now, or (the document's pipeline makes it) when the document is made
+        const chart = (typeof input === 'string')
+            ? (known ? new Chart(null, options).fromCalcTable(calc.db.table(input)) : new Chart(null, options))
+            : new Chart(input as any, options);
+        if(typeof input === 'string' && !known){ chart._ref = input; }
+        chart.on(this._getOrMakeActivePage());
+        if(options?.width !== undefined){ chart.width(options.width); }
+        if(options?.height !== undefined){ chart.height(options.height); }
+
+        this._activeContainer = chart;
         return this;
     }
 
@@ -2054,7 +2114,7 @@ export class Document
             if(typeof c._text === 'string'){ c._text = translator.doc(key('text'), c._text); }
             if(typeof c._title === 'string'){ c._title = translator.doc(key('title'), c._title); }
             if(typeof c._caption === 'string'){ c._caption = translator.doc(key('caption'), c._caption); }
-            if(c._type === 'table'){ c._translator = translator; } // its rows come when it is drawn (Table._resolve)
+            if(c._type === 'table' || c._type === 'chart'){ c._translator = translator; } // its rows come when it is drawn (Table._resolve, Chart._resolve)
         }));
         return this;
     }

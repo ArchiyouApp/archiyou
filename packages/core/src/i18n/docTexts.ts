@@ -17,6 +17,7 @@
 import type { DocData } from '../docs/types'
 import { docTextKey, type DocTextField } from './keys'
 import { textPattern } from './output'
+import { chartTexts } from '../docs/chart/spec'
 
 /** At most this many texts from tables: a long part list is mostly names, and the texts of a
  *  version should stay a small set to translate */
@@ -69,6 +70,11 @@ export function documentTexts(docs: DocsInput): Record<string, string>
                 Object.keys(rows[0] ?? {}).forEach(column => putCell(columns[column]?.label ?? column))
                 rows.forEach(row => Object.values(row ?? {}).forEach(putCell))
                 ;(c.content?.footer ?? []).forEach((f: any) => Object.values(f?.values ?? {}).forEach(putCell))
+            }
+            if (c.type === 'chart')
+            {
+                const settings = c.content?.settings ?? {}
+                ;[...chartTexts(c.content?.data), settings.title, settings.caption].forEach(putCell)
             }
         })))
     return texts
