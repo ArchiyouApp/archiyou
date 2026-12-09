@@ -435,6 +435,17 @@ export const config = {
     maxDataBytes: Number(process.env.SERVER_RECORD_MAX_DATA_BYTES ?? 256 * 1024),
   },
 
+  /**
+   * Community (routes/community.ts): the public catalogue of open designs. Read by anyone,
+   * so limited per IP like the other public reads.
+   */
+  community: {
+    readRateLimit: {
+      max: Number(process.env.SERVER_COMMUNITY_READ_RATE_LIMIT ?? 300),
+      timeWindow: process.env.SERVER_COMMUNITY_READ_RATE_WINDOW ?? '1 minute',
+    },
+  },
+
   thumbnails: {
     path: process.env.SERVER_THUMBNAIL_PATH ?? './data/thumbnails',
     /** Public prefix the files are served under. Relative → same origin as the API. */

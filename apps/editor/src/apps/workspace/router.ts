@@ -86,6 +86,18 @@ export const routes: Route[] = [
         component: 'page-browser',
         action: async () => { await import('../../pages/browser.js'); },
       },
+      {
+        // The catalogue of open designs (pages/community.ts)
+        path: 'community',
+        component: 'page-community',
+        action: async () => { await import('../../pages/community.js'); },
+      },
+      {
+        // One open design: its configurator, framed, and what it is (pages/design.ts)
+        path: 'designs/:author/:name',
+        component: 'page-design',
+        action: async () => { await import('../../pages/design.js'); },
+      },
       // Script deep links (see services/script-links.ts):
       //   /editor/{author}/{name}[:{version}]  someone else's shared script
       //   /editor/{name}[:{version|latest}]    one of my own

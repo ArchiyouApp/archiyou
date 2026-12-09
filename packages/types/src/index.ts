@@ -6,3 +6,4 @@ export * from './projects';
 export * from './configurators';
 export * from './signals';
 export * from './records';
+export * from './community';

@@ -53,6 +53,12 @@ export class NavBar extends SignalWatcher(LitElement)
         <img src="/img/ay_logo_white.png" alt="Archiyou">
       </span>
 
+      <!-- A plain link: the router takes the click, and it opens in a new tab like any link -->
+      <a class="link" href="/community" title=${msg('Community')}>
+        <wa-icon library="lucide" name="globe"></wa-icon>
+        <span class="link-label">${msg('Community')}</span>
+      </a>
+
       <div class="spacer"></div>
 
       ${signedIn ? this._renderUserMenu(user) : this._renderSignedOut()}
@@ -261,6 +267,38 @@ export class NavBar extends SignalWatcher(LitElement)
       cursor: pointer;
     }
     .brand img { height: 32px; }
+
+    .link {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+      min-height: var(--hit-min, 24px);
+      margin-left: var(--space-lg);
+      padding: 0 var(--space-sm);
+      border-radius: var(--radius-md);
+      color: var(--color-white);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      text-decoration: none;
+      opacity: 0.85;
+    }
+
+    .link:hover,
+    .link:focus-visible {
+      opacity: 1;
+      background: rgb(255 255 255 / 0.08);
+    }
+
+    /* A phone keeps the link's icon, and the bar tightens so the logo, the link, the account
+       button and the theme toggle fit one line at touch sizes */
+    @media (max-width: 30rem) {
+      :host { gap: var(--space-xs); }
+      .brand { margin-left: var(--space-xs); }
+      .brand img { height: 24px; }
+      .link { margin-left: 0; padding: 0 var(--space-xs); }
+      .link-label { display: none; }
+    }
 
     .spacer { flex: 1; }
 

@@ -97,6 +97,12 @@ export class PageBrowser extends SignalWatcher(LitElement)
           .items=${sections.map((s): BrowserMenuItem => ({ name: s.name, icon: s.icon, route: s.route, disabled: s.disabled }))}
         ></browser-menu-section>
 
+        <!-- Everyone's open designs: their own page, not a section of this one -->
+        <browser-menu-section
+          section=${msg('Community')}
+          .items=${[{ name: msg('All designs'), icon: 'globe', route: '/community' } satisfies BrowserMenuItem]}
+        ></browser-menu-section>
+
         <!-- Operators only. Cosmetic: /admin redirects anyone else, and every admin
              request is gated server-side by requireAdmin. -->
         ${userState.get().isAdmin
