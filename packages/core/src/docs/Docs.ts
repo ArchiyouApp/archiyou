@@ -36,7 +36,7 @@ import { ShapeCollection } from '@archiyou/meshup';
 import type { PageOrientation, ScaleInput, ImageOptions, TextOptions,
         ContainerAlignment, ContainerHAlignment, ContainerVAlignment,
         ContainerPositionLike, PageSize, DocPathStyle, WidthHeightInput,
-        ContainerTableInput, TableContainerOptions as TableOptions,
+        ContainerTableInput, TableContainerOptions as TableOptions, ContainerChartInput, ChartOptions,
         DocGraphicInputRect, DocGraphicInputCircle, DocGraphicInputOrthoLine,
         ContainerBlock, TitleBlockInput, LabelBlockOptions, InstructableOptions,
         DocSettings, DocUnits, DocData, DocSVGPage, ViewOptions } from './types'
@@ -334,6 +334,7 @@ export class Docs
     text(text:string|number, options?:TextOptions):Document { return this.checkAndMakeDefaultDoc().text(text, options); }
     textarea(text:string|number, options?:TextOptions):Document { return this.checkAndMakeDefaultDoc().textarea(text, options); }
     table(nameOrData:ContainerTableInput, options?:TableOptions):Document { return this.checkAndMakeDefaultDoc().table(nameOrData, options); }
+    chart(input:ContainerChartInput, options?:ChartOptions):Document { return this.checkAndMakeDefaultDoc().chart(input, options); }
     rect(input?:number|string|DocGraphicInputRect, style?:DocPathStyle):Document { return this.checkAndMakeDefaultDoc().rect(input, style); }
     circle(input?:number|string|DocGraphicInputCircle, style?:DocPathStyle):Document { return this.checkAndMakeDefaultDoc().circle(input, style); }
     hline(input?:string|number|DocGraphicInputOrthoLine, thickness?:number|string, color?:string):Document { return this.checkAndMakeDefaultDoc().hline(input, thickness, color); }

@@ -84,7 +84,7 @@ export interface PageData {
 
 //// DOC:PAGE:CONTAINER ////
 
-export type ContainerType = 'view'|'image'|'text'|'textarea'|'table'|'graphic'
+export type ContainerType = 'view'|'image'|'text'|'textarea'|'table'|'graphic'|'chart'
 export type ContainerHAlignment = 'left'|'center'|'right'
 export type ContainerVAlignment = 'top' | 'center' | 'bottom'
 export type ContainerAlignment = [ContainerHAlignment,ContainerVAlignment] // like [left,top]
@@ -299,6 +299,120 @@ export interface TableContainerOptions
     fontcolor?: string
     /** Old: the unit of each column with lengths, { length: 'mm' }; columns: { length: { unit } } */
     units?: Record<string, ModelUnits>
+}
+
+//// DOCS:PAGE:CONTAINER:CHART ////
+
+export type ChartType = 'line'|'bar'|'scatter'|'pie'
+
+/** A row of values in a line or bar chart. Without a colour it takes the next one of the palette. */
+export interface ChartSeries
+{
+    name: string
+    values: Array<number|null>
+    color?: string
+    /** Line: dashed (a limit, a reference) */
+    dashed?: boolean
+    /** Line: thicker (the one that matters) */
+    bold?: boolean
+}
+
+/** Values over x: numbers (hours, days) or names (months) */
+export interface ChartLineSpec
+{
+    type: 'line'
+    x: Array<number|string>
+    series: Array<ChartSeries>
+    /** Of the values: '°C' */
+    unit?: string
+    xUnit?: string
+    /** Labels on the x axis instead of ticks: [{ x: 0, text: 'Mon' }] */
+    xLabels?: Array<{ x: number, text: string }>
+    /** Extra vertical grid lines at these x (day boundaries) */
+    xGrid?: Array<number>
+}
+
+/** A bar per category per series: side by side, stacked, or horizontal */
+export interface ChartBarSpec
+{
+    type: 'bar'
+    categories: Array<string>
+    series: Array<ChartSeries>
+    unit?: string
+    /** One bar per category, the series on top of each other (negative ones downwards) */
+    stacked?: boolean
+    /** Bars from left to right, the categories under each other (long names, a balance) */
+    horizontal?: boolean
+}
+
+export interface ChartPoint
+{
+    x: number
+    y: number
+    /** On hover */
+    name?: string
+    /** Next to the point */
+    label?: string
+    color?: string
+}
+
+/** Points with a name, and a threshold line */
+export interface ChartScatterSpec
+{
+    type: 'scatter'
+    points: Array<ChartPoint>
+    xUnit?: string
+    yUnit?: string
+    /** A horizontal line: a limit */
+    threshold?: { y: number, name?: string }
+    /** What the colours of the points mean */
+    legend?: Array<{ name: string, color: string }>
+}
+
+/** Parts of a whole */
+export interface ChartPieSpec
+{
+    type: 'pie'
+    slices: Array<{ name: string, value: number, color?: string }>
+    unit?: string
+    /** At most this many slices; the smallest are joined as 'other'. Default 5 */
+    max?: number
+}
+
+export type ChartSpec = ChartLineSpec|ChartBarSpec|ChartScatterSpec|ChartPieSpec
+
+/** A chart: a spec, the name of a Calc table, or rows of your own */
+export type ContainerChartInput = ChartSpec|string|DataRows
+
+/** How a chart looks, and which columns it shows when it is made from a table: `.chart(input, options)` */
+export interface ChartOptions
+{
+    /** From a table: 'line', 'bar' (default), 'scatter' or 'pie' */
+    type?: ChartType
+    /** From a table: the column along x (line), with the categories (bar) or with the names of the
+     *  slices (pie); default the first column with text. Scatter: the column with x values */
+    x?: string
+    /** From a table: the columns with the values, each a series. Default every column with numbers */
+    y?: string|Array<string>
+    /** From a table, scatter: the column with the points' labels */
+    label?: string
+    unit?: string
+    xUnit?: string
+    yUnit?: string
+    stacked?: boolean
+    horizontal?: boolean
+    threshold?: { y: number, name?: string }
+    /** Above the chart */
+    title?: string
+    /** Below the chart */
+    caption?: string
+    /** The palette, in order (default: the documents' eight colours) */
+    colors?: Array<string>
+    /** Decimals of the values in hover texts and the pie's legend. Default 0 */
+    decimals?: number
+    width?: WidthHeightInput
+    /** Default 'auto': from the width, or from the rows of horizontal bars */
+    height?: WidthHeightInput
 }
 
 //// DOCS:PAGE:CONTAINER:TEXT ////
