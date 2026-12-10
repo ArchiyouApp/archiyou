@@ -76,8 +76,8 @@
     "web-ifc": "0.0.77"
   },
   "dependencies": {
-    "@archiyou/collada-wasm": "workspace:^",
     "@archiyou/cadrs-wasm": "workspace:^",
+    "@archiyou/collada-wasm": "workspace:^",
     "@archiyou/gdrr2bp-wasm": "workspace:^",
     "@archiyou/meshup": "workspace:^",
     "@archiyou/pack3d-wasm": "workspace:^",
@@ -95,6 +95,7 @@
     "svg-path-parser": "^1.1.0",
     "svg2pdf.js": "^2.7.0",
     "typebox": "^1.1.21",
+    "uqr": "^0.1.3",
     "write-excel-file": "^3.0.8"
   },
   "repository": {

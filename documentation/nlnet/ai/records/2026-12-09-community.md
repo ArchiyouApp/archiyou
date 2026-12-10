@@ -228,6 +228,18 @@ On approval: a record `documentation/nlnet/ai/records/2026-12-09-community.md`, 
   but no screen yet: there is no account page, so it moves to the author's Community section (M4).
 - M2: the operator's list and the unsubscribe page are in English, like the rest of /admin and
   the mails themselves.
+- M3: QR codes are encoded with `uqr` 0.1.3 (MIT, no dependencies, 27 kB unminified). Core had no
+  `encodeParamValues`; `encodeParamChanges` in `execution/ScriptParam.ts` now writes the values
+  that differ from the defaults, the way configurator links do.
+- M3: the title block only adds the code for a version published as public; a private or
+  unpublished run gets no code. `titleblock({ qr: false })` leaves it out.
+- M3: core's docs draw a size in mm a little smaller than asked (a '20mm' code is about 18.7 mm
+  wide on the page). This was already so for every container and is not changed here; the
+  tests compare the code with an image of the same size.
+- M3: the repo has no Playwright suite, so the share form was checked with a one-off Playwright
+  script at 390 × 844: a build with a photo, a rating and a name; a question; a design that is
+  not open. That script is not committed.
+- M3: the share form's strings are not translated yet; they use `msg()`, so that can follow.
 
 ## Commits
 | Commit | Subject | Prompt it answers |

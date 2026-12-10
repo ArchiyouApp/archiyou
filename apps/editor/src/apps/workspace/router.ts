@@ -75,6 +75,14 @@ export const routes: Route[] = [
     action: async () => { await import('../../pages/delivery.js'); },
   },
 
+  // --- Share a build of an open design, or ask about it: where the QR code on its plans
+  //     lands (standalone, phone first, no CAD kernel). Before the layout's designs/:author/:name ---
+  {
+    path: '/designs/:author/:name/share',
+    component: 'page-design-share',
+    action: async () => { await import('../../pages/design-share.js'); },
+  },
+
   // --- App (with nav-bar layout) ---
   {
     path: '/',
