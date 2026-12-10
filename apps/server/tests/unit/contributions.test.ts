@@ -381,3 +381,68 @@ describe('mail', () =>
     expect((await app.inject({ method: 'GET', url: '/unsubscribe' })).statusCode).toBe(422);
   });
 });
+
+describe('counts and the author\'s list (M4)', () =>
+{
+  it('counts the shown builds and talk of a design, and averages its ratings', async () =>
+  {
+    const { communityStore } = await import('../../src/services/CommunityStore');
+    const before = await communityStore.getDesign('maker', 'bookshelf');
+
+    const rated = (await post(form({ kind: 'build', text: 'four', rating: 4 }))).json().data.id;
+    await post(form({ kind: 'build', text: 'no rating' }));
+    const hidden = (await post(form({ kind: 'build', text: 'one', rating: 1 }))).json().data.id;
+    await setStatus(hidden, 'hidden', auth('maker'));
+    const question = (await post(form({ text: 'counted once' }))).json().data.id;
+    await post(form({ text: 'a reply is not counted', parentId: question }));
+
+    const after = await communityStore.getDesign('maker', 'bookshelf');
+    expect(after!.builds - before!.builds).toBe(2);
+    expect(after!.talk - before!.talk).toBe(1);
+    expect(after!.ratings - before!.ratings).toBe(1);
+    expect(after!.rating).toBeGreaterThanOrEqual(1);
+    expect(after!.rating).toBeLessThanOrEqual(5);
+    expect(rated).toEqual(expect.any(String));
+  });
+
+  it('sorts the catalogue by most built, and lists one author\'s designs', async () =>
+  {
+    const { communityStore } = await import('../../src/services/CommunityStore');
+    const { scriptStore } = await import('../../src/services/ScriptStore');
+    const file = await scriptStore.create('alice', { name: 'stool', code: 'box();' });
+    await scriptStore.publish('alice', file.fileId as string, { name: 'stool', code: 'box();', version: '1.0.0', published: { public: true } });
+
+    const built = await communityStore.listDesigns({ sort: 'built' });
+    expect(built.designs.map((d) => d.name)).toEqual(['bookshelf', 'stool']);
+    expect(built.designs[1]).toMatchObject({ builds: 0, talk: 0, rating: null, ratings: 0 });
+    // the newest first otherwise: the stool came later
+    expect((await communityStore.listDesigns({})).designs[0].name).toBe('stool');
+
+    expect((await communityStore.listDesigns({ author: 'Alice' })).designs.map((d) => d.name)).toEqual(['stool']);
+  });
+
+  it('puts the questions the author has not answered first, and marks them', async () =>
+  {
+    const open = (await post(form({ text: 'still open?' }))).json().data.id;
+    const done = (await post(form({ text: 'answered soon' }))).json().data.id;
+    await post(form({ text: 'Here you go', parentId: done }), auth('maker'));
+    // someone else's reply does not answer it
+    await post(form({ text: 'me too', parentId: open }), auth('alice'));
+
+    const list = async (query = '') =>
+      (await app.inject({ method: 'GET', url: `/contributions/mine${query}`, headers: auth('maker') })).json().data.contributions as ModeratedContribution[];
+    const mine = await list();
+    // a hidden question waits for nobody: only the shown ones come first
+    const waiting = (c: ModeratedContribution) => c.answered === false && c.status === 'shown';
+    const firstOther = mine.findIndex((c) => !waiting(c));
+    expect(mine.filter(waiting).map((c) => c.id)).toContain(open);
+    expect(mine.slice(0, firstOther).every(waiting)).toBe(true);
+    expect(mine.slice(firstOther).some(waiting)).toBe(false);
+    expect(mine.find((c) => c.id === done)?.answered).toBe(true);
+    expect(mine.find((c) => c.kind === 'build')?.answered).toBeNull();
+
+    const fileId = (await (await import('../../src/services/CommunityStore')).communityStore.getDesign('maker', 'bookshelf'))!.fileId;
+    expect((await list(`?fileId=${fileId}`)).length).toBe(mine.length);
+    expect(await list('?fileId=nothing-here')).toEqual([]);
+  });
+});

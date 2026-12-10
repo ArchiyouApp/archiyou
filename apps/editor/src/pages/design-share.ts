@@ -22,21 +22,9 @@ import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import '@archiyou/ui/community/share-contribution-form.js';
 
 import { ApiError } from '../services/api.js';
-import { designPath, fetchCommunityDesign } from '../services/community.js';
+import { designPath, fetchCommunityDesign, valuesFromQuery } from '../services/community.js';
 
 type Status = 'loading' | 'form' | 'sent' | 'missing' | 'error';
-
-/** The sizes in the link, as the script's values: numbers where they read as one. */
-function valuesFromQuery(query: URLSearchParams): Record<string, unknown>
-{
-  return [...query.entries()]
-    .filter(([key]) => key !== 'v' && key !== 'kind')
-    .reduce<Record<string, unknown>>((acc, [key, raw]) =>
-    {
-      const number = raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
-      return { ...acc, [key]: number ?? (raw === 'true' ? true : raw === 'false' ? false : raw) };
-    }, {});
-}
 
 @customElement('page-design-share')
 export class PageDesignShare extends LitElement
@@ -141,7 +129,7 @@ export class PageDesignShare extends LitElement
     const query = new URLSearchParams(window.location.search);
     this._version = query.get('v');
     this._kind = query.get('kind') === 'talk' ? 'talk' : 'build';
-    this._values = valuesFromQuery(query);
+    this._values = valuesFromQuery(window.location.search, ['v', 'kind']);
     void this._load();
   }
 

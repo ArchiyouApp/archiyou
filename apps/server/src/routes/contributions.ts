@@ -9,7 +9,8 @@
  *   PATCH /contributions/:id                          { status }: hide or show again (the design's
  *                                                     author, the operator, or the sender's token)
  *   POST  /contributions/:id/report                   anyone, rate limited
- *   GET   /contributions/mine?status=&limit=&offset=  everything on the caller's designs
+ *   GET   /contributions/mine?fileId=&status=&limit=&offset=  everything on the caller's designs,
+ *                                                     unanswered questions first
  *   GET   /unsubscribe?token=                         what a mail's unsubscribe link stops
  *   POST  /unsubscribe?token=                         stop it (also RFC 8058 one-click; the token
  *                                                     is in the query: it is longer than a path
@@ -72,6 +73,8 @@ const ListQuerySchema = Type.Object({
 });
 
 const MineQuerySchema = Type.Object({
+  /** One design's (its script file). */
+  fileId: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9-]{1,64}$' })),
   status: Type.Optional(Type.Union(CONTRIBUTION_STATUSES.map((s) => Type.Literal(s)))),
   limit: Type.Optional(Type.String({ pattern: '^[0-9]{1,3}$' })),
   offset: Type.Optional(Type.String({ pattern: '^[0-9]{1,6}$' })),
@@ -252,7 +255,7 @@ export async function registerContributionRoutes(fastify: FastifyInstance): Prom
   fastify.get('/contributions/mine', { preHandler: [fastify.authenticate] }, async (request) =>
   {
     const query = parse(MineQuerySchema, request.query ?? {});
-    const data = await contributionStore.listForAuthor(request.user.sub, { status: query.status, ...page(query, 50, 200) });
+    const data = await contributionStore.listForAuthor(request.user.sub, { fileId: query.fileId, status: query.status, ...page(query, 50, 200) });
     return { success: true, data };
   });
 

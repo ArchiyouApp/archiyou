@@ -27,13 +27,11 @@ import '@awesome.me/webawesome/dist/components/input/input.js';
 import '@awesome.me/webawesome/dist/components/rating/rating.js';
 import '@awesome.me/webawesome/dist/components/textarea/textarea.js';
 
-import { postContribution, uploadContributionPhoto } from '@archiyou/editor/src/services/community';
+import { keepContributionToken, postContribution, uploadContributionPhoto } from '@archiyou/editor/src/services/community';
 
 /** Longest side of a photo as it is sent. */
 const PHOTO_MAX_SIDE = 2000;
 const PHOTO_QUALITY = 0.85;
-/** Where the sender's tokens are kept, by contribution id: they let this browser hide what it sent. */
-export const CONTRIBUTION_TOKENS_KEY = 'archiyou:contribution-tokens';
 
 interface PickedPhoto
 {
@@ -54,20 +52,6 @@ async function shrinkPhoto(file: File): Promise<Blob>
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', PHOTO_QUALITY));
   if (!blob) throw new Error(msg('This photo could not be read.'));
   return blob;
-}
-
-/** Keep the sender's token with this browser (best effort). */
-function keepToken(id: string, token: string)
-{
-  try
-  {
-    const kept = JSON.parse(localStorage.getItem(CONTRIBUTION_TOKENS_KEY) ?? '{}') as Record<string, string>;
-    localStorage.setItem(CONTRIBUTION_TOKENS_KEY, JSON.stringify({ ...kept, [id]: token }));
-  }
-  catch
-  {
-    /* storage unavailable: hiding it later goes through the author */
-  }
 }
 
 @customElement('share-contribution-form')
@@ -287,7 +271,7 @@ export class ShareContributionForm extends SignalWatcher(LitElement)
         startedAt: this._startedAt,
         website: this._website,
       });
-      keepToken(id, token);
+      keepContributionToken(id, token);
 
       const photos = build ? this._photos : [];
       // One at a time: a phone on a building site has little bandwidth to share

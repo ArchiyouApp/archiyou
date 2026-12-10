@@ -6,7 +6,7 @@
  */
 
 import type {
-  CommunityContributionsPage, CommunityDesign, CommunityDesignsPage, CommunitySort, CommunityTag, ContributionKind,
+  CommunityContributionsPage, CommunityDesign, CommunityDesignsPage, CommunityNotificationSettings, CommunitySort, CommunityTag, ContributionKind,
   ContributionPhoto, ContributionStatus, ModeratedContribution, NewContributionRequest, NewContributionResponse, UnsubscribeInfo,
 } from '@archiyou/types';
 
@@ -18,6 +18,8 @@ export interface CommunityListQuery
 {
   tag?: string;
   q?: string;
+  /** Only this author's designs. */
+  author?: string;
   sort?: CommunitySort;
   limit?: number;
   offset?: number;
@@ -59,10 +61,66 @@ export function designPath(design: Pick<CommunityDesign, 'author' | 'name'>): st
   return `/designs/${encodeURIComponent(design.author)}/${encodeURIComponent(design.name)}`;
 }
 
+/** A design's address on a configuration: `/designs/maker/shelf?WIDTH=900`, the sizes of a build. */
+export function designPathWith(design: Pick<CommunityDesign, 'author' | 'name'>, values: Record<string, unknown>): string
+{
+  const query = new URLSearchParams(
+    Object.entries(values).map(([key, value]) => [key, typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value)]),
+  ).toString();
+  return `${designPath(design)}${query ? `?${query}` : ''}`;
+}
+
+/** A configuration from an address's query (`WIDTH=900&MATERIAL=oak`), as the script's values:
+ *  numbers and booleans where they read as one. Leaves out the keys in `skip`. */
+export function valuesFromQuery(search: string, skip: string[] = []): Record<string, unknown>
+{
+  return [...new URLSearchParams(search).entries()]
+    .filter(([key]) => !skip.includes(key) && key !== 'embed')
+    .reduce<Record<string, unknown>>((acc, [key, raw]) =>
+    {
+      const number = raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      return { ...acc, [key]: number ?? (raw === 'true' ? true : raw === 'false' ? false : raw) };
+    }, {});
+}
+
 // ── Contributions: builds and talk (apps/server/src/routes/contributions.ts) ──
 
 /** The header that proves a request comes from a contribution's sender. */
 const TOKEN_HEADER = 'X-Contribution-Token';
+/** Where this browser keeps the tokens of what it sent, by contribution id: they let the
+ *  sender hide it again. Nowhere else: a token is not tied to an account. */
+const TOKENS_KEY = 'archiyou:contribution-tokens';
+
+function keptTokens(): Record<string, string>
+{
+  try
+  {
+    return JSON.parse(localStorage.getItem(TOKENS_KEY) ?? '{}') as Record<string, string>;
+  }
+  catch
+  {
+    return {};
+  }
+}
+
+/** Keep the sender's token of a contribution with this browser (best effort). */
+export function keepContributionToken(id: string, token: string): void
+{
+  try
+  {
+    localStorage.setItem(TOKENS_KEY, JSON.stringify({ ...keptTokens(), [id]: token }));
+  }
+  catch
+  {
+    /* storage unavailable: hiding it later goes through the author */
+  }
+}
+
+/** The token this browser kept for a contribution it sent, if any. */
+export function contributionToken(id: string): string | null
+{
+  return keptTokens()[id] ?? null;
+}
 
 /** Send a build, a question or remark, or a reply. Returns its id and the sender's token. */
 export async function postContribution(request: NewContributionRequest): Promise<NewContributionResponse>
@@ -110,6 +168,36 @@ export async function setContributionStatus(id: string, status: ContributionStat
 export async function reportContribution(id: string): Promise<void>
 {
   await api.post(`/contributions/${encodeURIComponent(id)}/report`, {});
+}
+
+/** Everything sent to the signed-in author's designs (or one of them), hidden ones too:
+ *  the questions they have not answered first. */
+export async function fetchMyContributions(query: { fileId?: string; status?: ContributionStatus; limit?: number; offset?: number } = {}):
+  Promise<{ total: number; contributions: ModeratedContribution[] }>
+{
+  const params = new URLSearchParams(
+    Object.entries(query).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]),
+  ).toString();
+  const res = await api.get<Envelope<{ total: number; contributions: ModeratedContribution[] }>>(
+    `/contributions/mine${params ? `?${params}` : ''}`,
+  );
+  return res.data ?? { total: 0, contributions: [] };
+}
+
+/** The signed-in author's community mail: on or off, and the designs switched off one by one. */
+export async function fetchNotificationSettings(): Promise<CommunityNotificationSettings>
+{
+  const res = await api.get<Envelope<CommunityNotificationSettings>>('/community/notifications');
+  if (!res.data) throw new Error(res.error ?? 'The settings could not be loaded.');
+  return res.data;
+}
+
+/** Switch the mail about all designs ('all') or one (its file id) on or off. */
+export async function setNotification(scope: string, on: boolean): Promise<CommunityNotificationSettings>
+{
+  const res = await api.put<Envelope<CommunityNotificationSettings>>('/community/notifications', { scope, on });
+  if (!res.data) throw new Error(res.error ?? 'The setting could not be changed.');
+  return res.data;
 }
 
 /** What an unsubscribe link stops. Throws ApiError 404 for a link that is not valid. */

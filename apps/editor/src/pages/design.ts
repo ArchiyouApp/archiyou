@@ -2,7 +2,9 @@
  * <page-design> — one open design, at /designs/:author/:name (design F, "single column").
  *
  * The live configurator at full width, then what the design is: title, author, version,
- * licence, when it changed, its description and tags. Builds and talk follow later.
+ * licence, when it changed, its description and tags; then what people made of it and said
+ * about it (<design-contributions>, plans/COMMUNITY.md M4). "Open with these sizes" on a build
+ * puts the configurator on that build's sizes.
  *
  * The configurator is the published one in a frame, as any site embeds it
  * (/configurators/:author/:name:version?embed=1). It cannot sit in this page directly: it
@@ -23,10 +25,12 @@ import type { CommunityDesign } from '@archiyou/types';
 import '@awesome.me/webawesome/dist/components/button/button.js';
 import '@awesome.me/webawesome/dist/components/format-date/format-date.js';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
+import '@awesome.me/webawesome/dist/components/rating/rating.js';
 import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
+import '@archiyou/ui/community/design-contributions.js';
 
 import { ApiError } from '../services/api.js';
-import { fetchCommunityDesign } from '../services/community.js';
+import { designPathWith, fetchCommunityDesign, valuesFromQuery } from '../services/community.js';
 
 /** The envelope of what a published configurator posts to the page around it. The same as
  *  HOST_MESSAGE_SOURCE in services/host-events, written out: importing that module would pull
@@ -81,6 +85,19 @@ export class PageDesign extends SignalWatcher(LitElement)
           ${d.licence ? html`<span>${licenceLabel(d.licence)}</span>` : nothing}
           <span>${msg('updated')} <wa-format-date date=${d.updated} day="numeric" month="short" year="numeric"></wa-format-date></span>
         </p>
+        ${d.builds || d.rating
+          ? html`
+            <p class="stats">
+              ${d.rating
+                ? html`
+                  <span class="rating">
+                    <wa-rating readonly size="small" value=${d.rating} precision="0.5" label=${msg(str`Rated ${d.rating} of 5`)}></wa-rating>
+                    ${d.rating.toFixed(1)} <span class="muted">(${d.ratings})</span>
+                  </span>`
+                : nothing}
+              <span>${d.builds === 1 ? msg('1 build') : msg(str`${d.builds} builds`)}</span>
+            </p>`
+          : nothing}
         ${d.description ? html`<p class="description">${d.description}</p>` : nothing}
         ${d.tags.length
           ? html`
@@ -94,6 +111,13 @@ export class PageDesign extends SignalWatcher(LitElement)
             ${msg('Open full screen')}
           </wa-button>
         </div>
+
+        <design-contributions
+          .design=${d}
+          .values=${valuesFromQuery(this._query.split('#')[0])}
+          @open-values=${this._openValues}
+          @contributions-changed=${this._refresh}
+        ></design-contributions>
       </article>
     `;
   }
@@ -111,8 +135,10 @@ export class PageDesign extends SignalWatcher(LitElement)
   override connectedCallback()
   {
     super.connectedCallback();
-    // Read once: the frame is made with it, and from then on the frame tells what changed.
-    this._query = window.location.search.replace(/^\?/, '') + window.location.hash;
+    // Read once: the frame is made with it, and from then on the frame tells what changed. An
+    // anchor to a build or a question is this page's, not the configurator's.
+    const hash = /^#contribution-/.test(window.location.hash) ? '' : window.location.hash;
+    this._query = window.location.search.replace(/^\?/, '') + hash;
     this._frameQuery = this._query;
     window.addEventListener('message', this._onFrameMessage);
     void this._load();
@@ -153,6 +179,35 @@ export class PageDesign extends SignalWatcher(LitElement)
       this._error = (err as Error)?.message || msg('The design could not be loaded.');
     }
   }
+
+  /** The counts changed (something was added or hidden): read the design again, quietly. */
+  private _refresh = async () =>
+  {
+    const d = this._design;
+    if (!d) return;
+    try
+    {
+      this._design = await fetchCommunityDesign(d.author, d.name);
+    }
+    catch
+    {
+      /* the counts stay as they were */
+    }
+  };
+
+  /** A build's "Open with these sizes": the configurator, and the address, on its sizes. */
+  private _openValues = (e: CustomEvent<{ values: Record<string, unknown> }>) =>
+  {
+    const d = this._design;
+    if (!d) return;
+    const path = designPathWith(d, e.detail.values);
+    const query = path.includes('?') ? path.slice(path.indexOf('?') + 1) : '';
+    this._query = query;
+    // A new src: the frame starts again, on these sizes
+    this._frameQuery = query;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+    this.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   /** The published configurator, embedded, on the configuration of this page's address.
    *  Pinned to the version shown, so the page and the model agree. */
@@ -258,6 +313,31 @@ export class PageDesign extends SignalWatcher(LitElement)
       margin: 0;
       font-size: var(--text-sm);
       color: var(--color-text-gray);
+    }
+
+    .stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-xs) var(--space-lg);
+      margin: 0;
+      font-size: var(--text-sm);
+      font-weight: 600;
+    }
+
+    .rating {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+    }
+
+    .muted {
+      font-weight: 400;
+      color: var(--color-text-gray);
+    }
+
+    design-contributions {
+      margin-top: var(--space-xl);
     }
 
     .description {

@@ -1,6 +1,6 @@
 /**
  * <community-design-card> — one open design in the community catalogue: its preview, title,
- * author and first tag. The whole card is a link to the design's page, so it opens in a new
+ * author, first tag, and how many builds people showed of it with their average rating. The whole card is a link to the design's page, so it opens in a new
  * tab like any link (the router takes a plain click).
  */
 
@@ -35,7 +35,22 @@ export class CommunityDesignCard extends LitElement
         <div class="body">
           <span class="title" title=${d.title}>${d.title}</span>
           <span class="author">${msg(str`by ${d.author}`)}</span>
-          ${d.tags.length ? html`<span class="tag">${d.tags[0]}</span>` : nothing}
+          <span class="foot">
+            ${d.tags.length ? html`<span class="tag">${d.tags[0]}</span>` : nothing}
+            ${d.builds || d.rating
+              ? html`
+                <span class="stats">
+                  ${d.builds
+                    ? html`<span title=${d.builds === 1 ? msg('1 build') : msg(str`${d.builds} builds`)}>
+                        <wa-icon library="lucide" name="hammer"></wa-icon>${d.builds}</span>`
+                    : nothing}
+                  ${d.rating
+                    ? html`<span title=${msg(str`Rated ${d.rating} of 5`)}>
+                        <wa-icon library="lucide" name="star"></wa-icon>${d.rating.toFixed(1)}</span>`
+                    : nothing}
+                </span>`
+              : nothing}
+          </span>
         </div>
       </a>
     `;
@@ -122,8 +137,31 @@ export class CommunityDesignCard extends LitElement
       color: var(--color-text-gray);
     }
 
-    .tag {
+    .foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      width: 100%;
       margin-top: var(--space-xs);
+    }
+
+    .stats {
+      display: flex;
+      gap: var(--space-md);
+      margin-left: auto;
+      font-size: var(--text-xs);
+      font-weight: 600;
+      color: var(--color-text-gray);
+    }
+
+    .stats span {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
+    }
+
+    .tag {
       padding: 2px var(--space-sm);
       border-radius: var(--radius-sm);
       background: var(--color-surface-subtle);

@@ -92,7 +92,7 @@ function toPublic(row: ContributionRow, photos: ContributionPhotoRow[]): Communi
   };
 }
 
-function toModerated(row: ContributionRow, photos: ContributionPhotoRow[]): ModeratedContribution
+function toModerated(row: ContributionRow, photos: ContributionPhotoRow[], answered: Set<string>): ModeratedContribution
 {
   return {
     ...toPublic(row, photos),
@@ -100,8 +100,29 @@ function toModerated(row: ContributionRow, photos: ContributionPhotoRow[]): Mode
     hiddenBy: (row.hiddenBy as Moderator | null) ?? null,
     reports: row.reports,
     wantsAnswer: !!row.email,
+    answered: row.kind === 'talk' && !row.parentId ? answered.has(row.id) : null,
   };
 }
+
+/** What a design's card and page count of what was sent to it. */
+export interface DesignStats
+{
+  builds: number;
+  talk: number;
+  /** Average of the ratings given, to one decimal, or null. */
+  rating: number | null;
+  ratings: number;
+}
+
+export const NO_STATS: DesignStats = { builds: 0, talk: 0, rating: null, ratings: 0 };
+
+/** A shown reply by the design's own author to this row: the row is answered. */
+const AUTHOR_REPLIED = sql`exists (select 1 from contributions r where r.parent_id = ${contributions.id}
+  and r.username = ${contributions.scriptAuthor} and r.status = 'shown')`;
+
+/** A shown question or remark the design's author has not answered yet. */
+const UNANSWERED = sql`(${contributions.kind} = 'talk' and ${contributions.parentId} is null
+  and ${contributions.status} = 'shown' and not ${AUTHOR_REPLIED})`;
 
 export class ContributionStore
 {
@@ -202,13 +223,46 @@ export class ContributionStore
     };
   }
 
-  /** Everything sent to one author's designs, hidden ones too, newest first: to moderate. */
-  async listForAuthor(author: string, opts: { status?: ContributionStatus; limit?: number; offset?: number } = {}):
+  /** Shown builds and talk per design (top level only), for the catalogue and the design page.
+   *  Every design when `fileIds` is left out. */
+  async stats(fileIds?: string[]): Promise<Map<string, DesignStats>>
+  {
+    if (fileIds && fileIds.length === 0) return new Map();
+    const rows = await db.select({
+      fileId: contributions.scriptFileId,
+      builds: sql<number>`count(*) filter (where ${contributions.kind} = 'build')`.mapWith(Number),
+      talk: sql<number>`count(*) filter (where ${contributions.kind} = 'talk')`.mapWith(Number),
+      ratings: sql<number>`count(${contributions.rating})`.mapWith(Number),
+      average: sql<number | null>`avg(${contributions.rating})`.mapWith((v) => (v === null ? null : Number(v))),
+    })
+      .from(contributions)
+      .where(and(
+        eq(contributions.status, 'shown'),
+        isNull(contributions.parentId),
+        fileIds ? inArray(contributions.scriptFileId, fileIds) : undefined,
+      ))
+      .groupBy(contributions.scriptFileId);
+    return new Map(rows.map((r) => [r.fileId, {
+      builds: r.builds,
+      talk: r.talk,
+      ratings: r.ratings,
+      rating: r.ratings && r.average !== null ? Math.round(r.average * 10) / 10 : null,
+    }]));
+  }
+
+  /** Everything sent to one author's designs (or one of them), hidden ones too, to moderate:
+   *  the questions they have not answered first, then the newest. */
+  async listForAuthor(author: string,
+    opts: { fileId?: string; status?: ContributionStatus; limit?: number; offset?: number } = {}):
     Promise<{ total: number; contributions: ModeratedContribution[] }>
   {
     return this.moderated(
-      and(eq(contributions.scriptAuthor, author.toLowerCase()), opts.status ? eq(contributions.status, opts.status) : undefined),
-      [desc(contributions.created)],
+      and(
+        eq(contributions.scriptAuthor, author.toLowerCase()),
+        opts.fileId ? eq(contributions.scriptFileId, opts.fileId) : undefined,
+        opts.status ? eq(contributions.status, opts.status) : undefined,
+      ),
+      [desc(UNANSWERED), desc(contributions.created)],
       opts,
     );
   }
@@ -231,8 +285,9 @@ export class ContributionStore
       .orderBy(...order, asc(contributions.id))
       .limit(opts.limit ?? 50)
       .offset(opts.offset ?? 0);
-    const photos = await this.photosOf(rows.map((r) => r.id));
-    return { total: count?.n ?? 0, contributions: rows.map((r) => toModerated(r, photos)) };
+    const ids = rows.map((r) => r.id);
+    const [photos, answered] = await Promise.all([this.photosOf(ids), this.answeredOf(ids)]);
+    return { total: count?.n ?? 0, contributions: rows.map((r) => toModerated(r, photos, answered)) };
   }
 
   /** Hide or show again. A moderator cannot undo what one above them decided. */
@@ -249,7 +304,7 @@ export class ContributionStore
       .set({ status, hiddenBy: status === 'hidden' ? by : null })
       .where(eq(contributions.id, id))
       .returning();
-    return toModerated(updated, await this.photosOf([id]));
+    return toModerated(updated, await this.photosOf([id]), await this.answeredOf([id]));
   }
 
   /** Someone reports it: counted, for the operator's list. Returns the new count. */
@@ -292,6 +347,15 @@ export class ContributionStore
       .where(and(eq(contributionPhotos.contributionId, contributionId), eq(contributionPhotos.id, photoId)))
       .limit(1);
     return row;
+  }
+
+  /** Of these ids, the ones the design's author answered. */
+  private async answeredOf(ids: string[]): Promise<Set<string>>
+  {
+    if (ids.length === 0) return new Set();
+    const rows = await db.select({ id: contributions.id }).from(contributions)
+      .where(and(inArray(contributions.id, ids), AUTHOR_REPLIED));
+    return new Set(rows.map((r) => r.id));
   }
 
   private async photosOf(ids: string[]): Promise<ContributionPhotoRow[]>

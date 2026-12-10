@@ -179,6 +179,7 @@ export class PageCommunity extends SignalWatcher(LitElement)
 
   private _sortLabel(sort: CommunitySort): string
   {
+    if (sort === 'built') return msg('Most built');
     return sort === 'updated' ? msg('Recently updated') : msg('Newest');
   }
 

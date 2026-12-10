@@ -3,7 +3,8 @@
  *
  * A design is a script file with at least one published version its author made public
  * (`published.public`). It is shown as its newest such version; `created` is when the
- * first one appeared, `updated` when the newest one last changed.
+ * first one appeared, `updated` when the newest one last changed. Each carries the builds,
+ * talk and average rating people sent to it (ContributionStore.stats).
  *
  * Read straight from `script_versions`, but without the `code` column: the catalogue needs
  * none of it, and code is most of a row. The rows are grouped, filtered and paged here
@@ -19,6 +20,7 @@ import type { CommunityDesign, CommunityDesignsPage, CommunitySort, CommunityTag
 
 import { db } from '../db/client';
 import { scriptVersions } from '../db/schema';
+import { contributionStore, NO_STATS, type DesignStats } from './ContributionStore';
 
 /** Longest page a client may ask for. */
 export const COMMUNITY_PAGE_MAX = 100;
@@ -30,6 +32,8 @@ export interface CommunityQuery
   tag?: string;
   /** Words to find in the title, name, description, author or tags. */
   q?: string;
+  /** Only this author's designs (their handle). */
+  author?: string;
   sort?: CommunitySort;
   limit?: number;
   offset?: number;
@@ -69,8 +73,8 @@ function newestFirst(a: PublishedRow, b: PublishedRow): number
   return cmp !== 0 ? cmp : b.updated.getTime() - a.updated.getTime();
 }
 
-/** One design from all its public versions (at least one). */
-function toDesign(versions: PublishedRow[]): CommunityDesign
+/** One design from all its public versions (at least one), with what was sent to it. */
+function toDesign(versions: PublishedRow[], stats: Map<string, DesignStats>): CommunityDesign
 {
   const newest = [...versions].sort(newestFirst)[0];
   const first = versions.reduce((min, v) => (v.created < min ? v.created : min), newest.created);
@@ -86,6 +90,7 @@ function toDesign(versions: PublishedRow[]): CommunityDesign
     thumbnail: newest.thumbnail,
     created: first.toISOString(),
     updated: newest.updated.toISOString(),
+    ...(stats.get(newest.fileId) ?? NO_STATS),
   };
 }
 
@@ -99,6 +104,7 @@ function matches(design: CommunityDesign, q: string): boolean
 const SORTS: Record<CommunitySort, (a: CommunityDesign, b: CommunityDesign) => number> = {
   newest: (a, b) => b.created.localeCompare(a.created),
   updated: (a, b) => b.updated.localeCompare(a.updated),
+  built: (a, b) => b.builds - a.builds || (b.rating ?? 0) - (a.rating ?? 0) || b.created.localeCompare(a.created),
 };
 
 export class CommunityStore
@@ -108,7 +114,9 @@ export class CommunityStore
   {
     const tag = query.tag?.trim().toLowerCase();
     const q = query.q?.trim();
+    const author = query.author?.trim().toLowerCase();
     const matching = (await this.allDesigns())
+      .filter((d) => !author || d.author === author)
       .filter((d) => !tag || d.tags.some((t) => t.toLowerCase() === tag))
       .filter((d) => !q || matches(d, q))
       .sort(SORTS[query.sort ?? 'newest']);
@@ -148,23 +156,24 @@ export class CommunityStore
     if (rows.length === 0) return null;
     // A name may have moved to another file; the most recently changed one has it now.
     const fileId = [...rows].sort((a, b) => b.updated.getTime() - a.updated.getTime())[0].fileId;
-    return toDesign(rows.filter((r) => r.fileId === fileId));
+    return toDesign(rows.filter((r) => r.fileId === fileId), await contributionStore.stats([fileId]));
   }
 
   /** One design by its script file, or null when it is not (or no longer) public. */
   async getDesignByFile(fileId: string): Promise<CommunityDesign | null>
   {
     const rows = await this.publicRows(eq(scriptVersions.fileId, fileId));
-    return rows.length ? toDesign(rows) : null;
+    return rows.length ? toDesign(rows, await contributionStore.stats([fileId])) : null;
   }
 
   private async allDesigns(): Promise<CommunityDesign[]>
   {
-    const byFile = (await this.publicRows()).reduce(
+    const [rows, stats] = await Promise.all([this.publicRows(), contributionStore.stats()]);
+    const byFile = rows.reduce(
       (acc, row) => acc.set(row.fileId, [...(acc.get(row.fileId) ?? []), row]),
       new Map<string, PublishedRow[]>(),
     );
-    return [...byFile.values()].map(toDesign);
+    return [...byFile.values()].map((versions) => toDesign(versions, stats));
   }
 
   /** The published, versioned rows that are public, without their code. */

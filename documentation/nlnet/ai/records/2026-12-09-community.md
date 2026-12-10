@@ -240,6 +240,16 @@ On approval: a record `documentation/nlnet/ai/records/2026-12-09-community.md`, 
   script at 390 × 844: a build with a photo, a rating and a name; a question; a design that is
   not open. That script is not committed.
 - M3: the share form's strings are not translated yet; they use `msg()`, so that can follow.
+- M4: the counts (builds, questions, average rating) are worked out per request with one grouped
+  query over `contributions`, like the catalogue itself; no counters are stored.
+- M4: the author's section is "My open designs" at `/browser/community`, under Community in the
+  sidebar. It is not an asset section, so it has no tab: on a narrow screen, where the sidebar
+  is hidden, it is reached by its link only.
+- M4: the author answers from that list or on the design page; a question counts as answered
+  once the author has a shown reply under it. Hidden questions are not counted as waiting.
+- M4: a build's "Open with these sizes" reloads the configurator frame on those sizes and puts
+  them in the page's address.
+- M4: the new strings are not translated yet, like those of M3.
 
 ## Commits
 | Commit | Subject | Prompt it answers |

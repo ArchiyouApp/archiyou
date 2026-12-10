@@ -8,10 +8,11 @@
  * one per script file, shown as its newest published version.
  */
 
-/** How the catalogue is ordered: by when a design first appeared, or when it last changed. */
-export type CommunitySort = 'newest' | 'updated';
+/** How the catalogue is ordered: by when a design first appeared, when it last changed, or
+ *  by how many builds of it people showed. */
+export type CommunitySort = 'newest' | 'updated' | 'built';
 
-export const COMMUNITY_SORTS: readonly CommunitySort[] = ['newest', 'updated'];
+export const COMMUNITY_SORTS: readonly CommunitySort[] = ['newest', 'updated', 'built'];
 
 /** One design: what a card and the design page show of it, without its code. */
 export interface CommunityDesign
@@ -35,6 +36,14 @@ export interface CommunityDesign
   created: string;
   /** ISO: when its newest public version changed. */
   updated: string;
+  /** Builds people showed of it (shown ones). */
+  builds: number;
+  /** Questions and remarks on it (shown ones, without the replies). */
+  talk: number;
+  /** The average rating of its builds, 1–5 to one decimal, or null when none rated it. */
+  rating: number | null;
+  /** How many builds gave a rating. */
+  ratings: number;
 }
 
 /** GET /community/designs */
@@ -114,6 +123,8 @@ export interface ModeratedContribution extends CommunityContribution
   reports: number;
   /** Whether the sender left an address to hear about an answer (the address is never served). */
   wantsAnswer: boolean;
+  /** A question or remark: whether the design's author answered it. Null for builds and replies. */
+  answered: boolean | null;
 }
 
 /** POST /contributions */
