@@ -43,6 +43,14 @@ export const routes: Route[] = [
     action: async () => { await import('../../pages/verify-email.js'); },
   },
 
+  {
+    // Landing page for the unsubscribe link in a community mail (pages/unsubscribe.ts); the
+    // server builds the link (apps/server/src/services/EmailOptouts.ts).
+    path: '/unsubscribe',
+    component: 'page-unsubscribe',
+    action: async () => { await import('../../pages/unsubscribe.js'); },
+  },
+
   // --- "Save as project" from a configurator: keeps the design through sign-in, sign-up
   //     and email confirmation, then opens the new project (pages/project-new.ts). Before
   //     the layout's projects/:id, which would take "new" for an id ---

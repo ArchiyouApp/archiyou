@@ -11,6 +11,9 @@
  *                                          ?severity, ?sort, ?limit, ?offset)
  *   GET  /admin/records                    every dataset: its size and when it last changed
  *   GET  /admin/records/:keeper/:dataset   who published what and when (not the values)
+ *   GET  /admin/contributions              builds and talk on open designs, most reported first
+ *                                          (?sort=reported|newest, ?status, ?limit, ?offset); hiding
+ *                                          one is PATCH /contributions/:id (routes/contributions.ts)
  *
  * Its one power is `published.validated`, which clears a specific published version to
  * run SERVER-SIDE — unsandboxed, in the execution worker's Node process, for callers who
@@ -34,8 +37,10 @@ import { Type } from 'typebox';
 import { scriptStore } from '../services/ScriptStore';
 import { feedbackStore, type FeedbackSort } from '../services/FeedbackStore';
 import { recordStore } from '../services/RecordStore';
+import { contributionStore } from '../services/ContributionStore';
 import { signalStore } from '../signals/SignalStore';
 import {
+  CONTRIBUTION_STATUSES, type ContributionStatus,
   SIGNAL_RANGES, SIGNAL_SEVERITIES, SIGNAL_SORTS, SIGNAL_SOURCES, SIGNAL_TYPES,
   type SignalRange, type SignalSeverity, type SignalSort, type SignalSource, type SignalType,
 } from '@archiyou/types';
@@ -196,6 +201,31 @@ export async function registerAdminRoutes(fastify: FastifyInstance): Promise<voi
     const list = await signalStore.list({ ...filter, q: query.q?.slice(0, 200), limit, offset });
     return { success: true, limit, offset, data: list };
   });
+
+  /** Contributions (routes/contributions.ts): trust first, so this is where checks happen
+   *  afterwards — the most reported on top. */
+  fastify.get<{ Querystring: { sort?: string; status?: string; limit?: string; offset?: string } }>(
+    '/admin/contributions', adminOnly, async (request, reply) =>
+    {
+      const query = request.query;
+      let filter;
+      try
+      {
+        filter = {
+          sort: oneOf<'reported' | 'newest'>('sort', query.sort, ['reported', 'newest']),
+          status: oneOf<ContributionStatus>('status', query.status, CONTRIBUTION_STATUSES),
+        };
+      }
+      catch (error)
+      {
+        reply.code(400);
+        return { success: false, error: (error as Error).message };
+      }
+      const limit = Math.min(Number(query.limit ?? 50) || 50, 200);
+      const offset = Math.max(Number(query.offset ?? 0) || 0, 0);
+      return { success: true, limit, offset, data: await contributionStore.listForOperator({ ...filter, limit, offset }) };
+    },
+  );
 
   /** Records (routes/records.ts): the datasets there are. */
   fastify.get('/admin/records', adminOnly, async () => ({ success: true, data: await recordStore.datasets() }));

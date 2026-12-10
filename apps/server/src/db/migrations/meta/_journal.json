@@ -64,6 +64,13 @@
       "when": 1796328661723,
       "tag": "0008_components",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796854343402,
+      "tag": "0009_contributions",
+      "breakpoints": true
     }
   ]
 }

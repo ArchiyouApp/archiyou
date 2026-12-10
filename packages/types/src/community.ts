@@ -51,3 +51,123 @@ export interface CommunityTag
   tag: string;
   count: number;
 }
+
+// ── Contributions (builds and talk) ─────────────────────────────────────────────────────
+
+/** A build (photos of what someone made) or talk (a question or remark, or a reply to one). */
+export type ContributionKind = 'build' | 'talk';
+export const CONTRIBUTION_KINDS: readonly ContributionKind[] = ['build', 'talk'];
+
+/** Trust first: everything starts 'shown'; the author, the operator or the sender hides it. */
+export type ContributionStatus = 'shown' | 'hidden';
+export const CONTRIBUTION_STATUSES: readonly ContributionStatus[] = ['shown', 'hidden'];
+
+/** Where it came from: the QR code on the plans, the design page, or the fediverse. */
+export type ContributionSource = 'qr' | 'web' | 'fediverse';
+
+/** Most photos one build takes. */
+export const CONTRIBUTION_MAX_PHOTOS = 6;
+/** Longest text kept. */
+export const CONTRIBUTION_TEXT_MAX = 4000;
+
+export interface ContributionPhoto
+{
+  id: string;
+  width: number;
+  height: number;
+  /** Relative to the API, like thumbnails: resolve it with the editor's assetUrl(). */
+  url: string;
+}
+
+/** A contribution as anyone may see it: no address, no token. */
+export interface CommunityContribution
+{
+  id: string;
+  kind: ContributionKind;
+  parentId: string | null;
+  author: string;
+  name: string;
+  /** The version it was made from, when known. */
+  version: string | null;
+  /** The params the maker built it with. */
+  values: Record<string, unknown>;
+  text: string;
+  /** 1–5, builds only. */
+  rating: number | null;
+  /** What the sender called themselves, or their handle when signed in, or null. */
+  displayName: string | null;
+  username: string | null;
+  /** Sent by the design's own author: an answer. */
+  byAuthor: boolean;
+  source: ContributionSource;
+  photos: ContributionPhoto[];
+  created: string;
+  /** Talk: the replies, oldest first. */
+  replies?: CommunityContribution[];
+}
+
+/** For the design's author and the operator, who moderate it. */
+export interface ModeratedContribution extends CommunityContribution
+{
+  status: ContributionStatus;
+  hiddenBy: 'author' | 'operator' | 'sender' | null;
+  reports: number;
+  /** Whether the sender left an address to hear about an answer (the address is never served). */
+  wantsAnswer: boolean;
+}
+
+/** POST /contributions */
+export interface NewContributionRequest
+{
+  author: string;
+  name: string;
+  version?: string | null;
+  kind: ContributionKind;
+  parentId?: string | null;
+  text?: string;
+  rating?: number | null;
+  displayName?: string | null;
+  email?: string | null;
+  values?: Record<string, unknown>;
+  source?: 'qr' | 'web';
+  /** When the form was opened (ms since epoch): a form sent within seconds is a bot's. */
+  startedAt: number;
+  /** Left empty by people: a field they do not see. */
+  website?: string;
+}
+
+/** POST /contributions answers with the token that adds photos to it and lets the sender
+ *  hide it again; keep it with the page, it is not shown anywhere else. */
+export interface NewContributionResponse
+{
+  id: string;
+  token: string;
+}
+
+/** GET /community/designs/:author/:name/contributions */
+export interface CommunityContributionsPage
+{
+  total: number;
+  contributions: CommunityContribution[];
+}
+
+/** GET /unsubscribe/:token: what an unsubscribe link stops. */
+export interface UnsubscribeInfo
+{
+  /** The address or handle, partly hidden ('ma…@example.com'). */
+  recipient: string;
+  /** 'all', or the design it is about. */
+  scope: 'all' | 'design';
+  design: { author: string; name: string; title: string } | null;
+  /** Already unsubscribed. */
+  done: boolean;
+}
+
+/** GET /community/notifications: a signed-in author's community mail. */
+export interface CommunityNotificationSettings
+{
+  /** Email me about builds and questions on my designs. */
+  all: boolean;
+  /** The designs (script file ids) the author switched off one by one. */
+  mutedDesigns: string[];
+}

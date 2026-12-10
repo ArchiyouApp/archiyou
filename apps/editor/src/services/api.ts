@@ -28,10 +28,11 @@ function isBinary(body: unknown): body is BinaryBody {
   return body instanceof ArrayBuffer || ArrayBuffer.isView(body) || (typeof Blob !== 'undefined' && body instanceof Blob);
 }
 
-async function request<T>(method: string, path: string, body?: unknown, bodyType = 'application/json'): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, bodyType = 'application/json', extraHeaders: Record<string, string> = {}): Promise<T> {
   const token = await authService.getToken();
 
   const headers: Record<string, string> = {
+    ...extraHeaders,
     'Content-Type': bodyType,
   };
   if (token) {
@@ -91,8 +92,13 @@ export const api = {
   get<T>(path: string): Promise<T> {
     return request<T>('GET', path);
   },
-  post<T>(path: string, body: unknown): Promise<T> {
-    return request<T>('POST', path, body);
+  post<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
+    return request<T>('POST', path, body, 'application/json', headers);
+  },
+  /** PATCH, with extra headers when a request proves something other than the session
+   *  (a contribution's sender token). */
+  patch<T>(path: string, body: unknown, headers?: Record<string, string>): Promise<T> {
+    return request<T>('PATCH', path, body, 'application/json', headers);
   },
   put<T>(path: string, body: unknown): Promise<T> {
     return request<T>('PUT', path, body);
@@ -102,8 +108,8 @@ export const api = {
     return request<T>('PUT', path, body, bodyType);
   },
   /** POST raw bytes (a file for a project's dossier). */
-  postBinary<T>(path: string, body: BinaryBody, bodyType: string): Promise<T> {
-    return request<T>('POST', path, body, bodyType);
+  postBinary<T>(path: string, body: BinaryBody, bodyType: string, headers?: Record<string, string>): Promise<T> {
+    return request<T>('POST', path, body, bodyType, headers);
   },
   /** A file the API serves only to the signed-in user, as a Blob (an <a href> cannot send
    *  the token). */

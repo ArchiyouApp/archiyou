@@ -151,6 +151,13 @@ export class CommunityStore
     return toDesign(rows.filter((r) => r.fileId === fileId));
   }
 
+  /** One design by its script file, or null when it is not (or no longer) public. */
+  async getDesignByFile(fileId: string): Promise<CommunityDesign | null>
+  {
+    const rows = await this.publicRows(eq(scriptVersions.fileId, fileId));
+    return rows.length ? toDesign(rows) : null;
+  }
+
   private async allDesigns(): Promise<CommunityDesign[]>
   {
     const byFile = (await this.publicRows()).reduce(

@@ -213,6 +213,22 @@ On approval: a record `documentation/nlnet/ai/records/2026-12-09-community.md`, 
 - Asked what "one account per author" meant, then chose one fediverse account for the whole site.
 - Milestones 1 to 5 in order, in a separate worktree and branch `community`.
 
+## Changes to the plan during the work (agent, reported to the human)
+
+- M1: the new strings of the catalogue and the design page are translated into all ten
+  languages by hand, as the i18n test asks for every language to translate the same strings;
+  `localize:extract` would have rewritten every translation file.
+- M2: the unsubscribe token goes in the query (`/unsubscribe?token=`), not the path: it is
+  longer than a path parameter may be (100 characters).
+- M2: the author answers with a reply (`POST /contributions` with `parentId`, signed in), not
+  with `PATCH`; the reply is marked as the author's answer and mails the sender who asked for it.
+- M2: the mails are sent by `ContributionNotifier` straight from the routes, without an event
+  bus; a contribution reported three times also alerts the team.
+- M2: the switch "Email me about builds and questions" has its API (`/community/notifications`)
+  but no screen yet: there is no account page, so it moves to the author's Community section (M4).
+- M2: the operator's list and the unsubscribe page are in English, like the rest of /admin and
+  the mails themselves.
+
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|

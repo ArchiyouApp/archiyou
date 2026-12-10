@@ -21,6 +21,7 @@ import { Router, type RouterLocation } from '@vaadin/router';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import '@awesome.me/webawesome/dist/components/tab-group/tab-group.js';
 import '@archiyou/ui/admin/admin-configurators.js';
+import '@archiyou/ui/admin/admin-contributions.js';
 import '@archiyou/ui/admin/admin-feedback.js';
 import '@archiyou/ui/admin/admin-records.js';
 import '@archiyou/ui/admin/admin-signals.js';
@@ -98,6 +99,13 @@ export class PageAdmin extends SignalWatcher(LitElement)
         label: msg('Feedback'),
         lede: msg('What visitors sent with the feedback button on a configurator. Star what is worth keeping.'),
         render: () => html`<admin-feedback></admin-feedback>`,
+      },
+      {
+        id: 'contributions',
+        icon: 'messages-square',
+        label: msg('Contributions'),
+        lede: msg('Builds, questions and remarks on open designs. They show at once; check them here afterwards, the most reported first. Hiding one here overrules its author.'),
+        render: () => html`<admin-contributions></admin-contributions>`,
       },
       {
         id: 'signals',

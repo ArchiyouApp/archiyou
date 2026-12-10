@@ -28,6 +28,35 @@ interface Message {
   /** A mail to the team about signals: its failure is never signalled, since that would
    *  mail again about a mail that failed. */
   team?: boolean;
+  /** Extra headers (List-Unsubscribe); Mailgun takes them as `h:` fields. */
+  headers?: Record<string, string>;
+}
+
+/** The unsubscribe links of a community mail (services/EmailOptouts.ts): the page for the
+ *  footer, and the one-click URL for the List-Unsubscribe header (RFC 8058). */
+export interface UnsubscribeLinks
+{
+  /** This design only. */
+  design: { page: string; oneClick: string };
+  /** All community mail. */
+  all: { page: string };
+}
+
+/** The headers that make a mail app show its own unsubscribe button (RFC 8058). */
+function unsubscribeHeaders(links: UnsubscribeLinks): Record<string, string>
+{
+  return {
+    'List-Unsubscribe': `<${links.design.oneClick}>`,
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+  };
+}
+
+function unsubscribeFooter(links: UnsubscribeLinks): Array<[string, string]>
+{
+  return [
+    ['Stop mail about this design', links.design.page],
+    ['Stop all community mail', links.all.page],
+  ];
 }
 
 /** What became of a mail: handed to Mailgun, only printed (no Mailgun key or no team
@@ -244,6 +273,70 @@ export class EmailService {
     });
   }
 
+  /** Someone added a build, a question or a remark to one of the author's open designs.
+   *  One mail per contribution; every one can stop them, for this design or all. */
+  async sendContribution(to: string, contribution: {
+    kind: 'build' | 'question' | 'reply';
+    design: string;
+    who: string | null;
+    text: string;
+    rating: number | null;
+    photos: number;
+    link: string;
+    unsubscribe: UnsubscribeLinks;
+  }): Promise<SendOutcome> {
+    const who = contribution.who || 'Someone';
+    const what = {
+      build: { subject: `New build of ${contribution.design}`, text: `${who} built ${contribution.design} and shared it.` },
+      question: { subject: `New question on ${contribution.design}`, text: `${who} asked a question or left a remark on ${contribution.design}.` },
+      reply: { subject: `New reply on ${contribution.design}`, text: `${who} replied in a conversation on ${contribution.design}.` },
+    }[contribution.kind];
+    return this.send({
+      to,
+      subject: what.subject,
+      html: renderEmail({
+        subject: what.subject,
+        text: `${what.text} It is on the design's page already. You can answer it there, or hide it if it does not belong.`,
+        details: [
+          ['Rating', contribution.rating ? `${contribution.rating} of 5` : null],
+          ['Photos', contribution.photos ? String(contribution.photos) : null],
+        ],
+        quote: contribution.text || null,
+        buttonText: contribution.kind === 'build' ? 'See the build' : 'Answer',
+        buttonLink: contribution.link,
+        footerLinks: unsubscribeFooter(contribution.unsubscribe),
+      }),
+      headers: unsubscribeHeaders(contribution.unsubscribe),
+      devNote: `contribution: ${contribution.link}\n   unsubscribe: ${contribution.unsubscribe.design.page}`,
+    });
+  }
+
+  /** The author answered a question or remark whose sender left an address for that. */
+  async sendContributionAnswer(to: string, answer: {
+    design: string;
+    authorName: string;
+    question: string;
+    text: string;
+    link: string;
+    unsubscribe: UnsubscribeLinks;
+  }): Promise<SendOutcome> {
+    return this.send({
+      to,
+      subject: `${answer.authorName} answered you about ${answer.design}`,
+      html: renderEmail({
+        subject: `An answer about ${answer.design}`,
+        text: `${answer.authorName}, who made ${answer.design}, answered what you wrote: "${truncate(answer.question, 200)}"`,
+        quote: answer.text,
+        buttonText: 'See the conversation',
+        buttonLink: answer.link,
+        footerNote: 'You left this address to hear about an answer. It is not shown to anyone.',
+        footerLinks: unsubscribeFooter(answer.unsubscribe),
+      }),
+      headers: unsubscribeHeaders(answer.unsubscribe),
+      devNote: `answer: ${answer.link}\n   unsubscribe: ${answer.unsubscribe.design.page}`,
+    });
+  }
+
   /** An alert to the team about one problem (signals/alerts.ts). Without addresses in
    *  SERVER_SIGNALS_EMAIL it is printed to the console. */
   async sendTeamAlert(alert: {
@@ -285,7 +378,7 @@ export class EmailService {
 
   /** Low-level send. Never throws to callers — a failed/absent send must not leak
    *  whether an account exists (forgot-password always answers 200). */
-  private async send({ to, subject, html, replyTo, devNote, attachments, team }: Message): Promise<SendOutcome> {
+  private async send({ to, subject, html, replyTo, devNote, attachments, team, headers }: Message): Promise<SendOutcome> {
     if (!config.mailgun.key) {
       const files = (attachments ?? []).map((a) => `${a.name} (${byteLength(a.data)} bytes)`).join(', ');
       console.log(
@@ -302,6 +395,7 @@ export class EmailService {
       form.set('subject', subject);
       form.set('html', html);
       form.set('h:Reply-To', replyTo ?? REPLY_TO);
+      Object.entries(headers ?? {}).forEach(([name, value]) => form.set(`h:${name}`, value));
       (attachments ?? []).forEach((a) => form.append('attachment', new Blob([a.data as BlobPart], { type: a.mime }), a.name));
 
       const auth = 'Basic ' + Buffer.from(`api:${config.mailgun.key}`).toString('base64');
@@ -345,6 +439,8 @@ interface EmailContent {
   details?: Array<[string, string | null | undefined]>;
   /** A last line in the grey footer, before the privacy note. */
   footerNote?: string;
+  /** Links in the footer, after the note (unsubscribe). */
+  footerLinks?: Array<[string, string]>;
   /** The closing lines; the Archiyou team's by default. */
   signature?: string[];
 }
@@ -352,7 +448,7 @@ interface EmailContent {
 /** Minimal HTML email (inline styles for mail-client compatibility), ported from
  *  aypy/templates/mailer/archiyou.html: dark header + logo, white rounded card,
  *  CTA button, grey footer. */
-function renderEmail({ subject, text, buttonText, buttonLink, quote, details, footerNote, signature }: EmailContent): string {
+function renderEmail({ subject, text, buttonText, buttonLink, quote, details, footerNote, footerLinks, signature }: EmailContent): string {
   const rows = (details ?? []).filter(([, value]) => !!value);
   const detailsHtml = rows.length
     ? `<table style="color:#444;margin:1em 0;border-collapse:collapse">${rows.map(([label, value]) =>
@@ -392,6 +488,8 @@ function renderEmail({ subject, text, buttonText, buttonLink, quote, details, fo
     </div>
     <div style="background:rgb(189,189,189);font-size:0.8em;padding:1em 4em 1em 2em;color:white;margin-top:3em;font-family:Verdana,Geneva,Tahoma,sans-serif;">
       ${footerNote ? `<p>${escapeHtml(footerNote)}</p>` : ''}
+      ${footerLinks?.length ? `<p>${footerLinks.map(([label, link]) =>
+        `<a href="${escapeAttr(link)}" style="color:white;font-weight:bold;">${escapeHtml(label)}</a>`).join(' · ')}</p>` : ''}
       <p>This email was sent automatically — you can reach us by replying to it. We value your privacy and won’t share your data. See our
         <a href="https://archiyou.com/privacy" style="color:white;font-weight:bold;text-decoration:none;">Privacy Statement</a>.</p>
     </div>
@@ -407,6 +505,10 @@ function formatMoney(amount: number, currency: string): string {
   } catch {
     return `${currency} ${amount}`;
   }
+}
+
+function truncate(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
 function escapeHtml(s: string): string {

@@ -30,7 +30,7 @@ import { pgTable, text, boolean, integer, serial, timestamp, date, json, jsonb, 
 
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
 import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
-import type { DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType } from '@archiyou/types';
+import type { ContributionKind, ContributionSource, ContributionStatus, DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType } from '@archiyou/types';
 
 /**
  * Accounts. Kept minimal — the script model stays in the single script_versions
@@ -443,3 +443,81 @@ export const components = pgTable('components', {
 ]);
 
 export type ComponentRow = typeof components.$inferSelect;
+
+// ── Community (plans/COMMUNITY.md) ───────────────────────────────────────────────────────
+
+/**
+ * Contributions (services/ContributionStore): what people add to an open design — a build
+ * (photos, a line, a rating) or talk (a question or a remark, and the replies to it). Trust
+ * first: a contribution shows at once (`status` 'shown'); the design's author, the operator
+ * or the maker who sent it can hide it, and anyone can report it. Most makers have no
+ * account, so `username` is only set when the sender was signed in; `email` is an address
+ * to hear about an answer, never served. The script columns are a snapshot, like feedback's:
+ * `script_file_id` ties a contribution to its design across versions and renames.
+ * `values` are the params the maker built it with (from the QR code on the plans).
+ * `edit_token` is the hash of the token the sender got back, which lets them add photos
+ * for a while and hide what they sent.
+ */
+export const contributions = pgTable('contributions', {
+  id: text('id').primaryKey(),
+  kind: text('kind').$type<ContributionKind>().notNull(),
+  /** The thread a reply belongs to (talk only, one level deep). */
+  parentId: text('parent_id'),
+  scriptAuthor: text('script_author').notNull(),
+  scriptName: text('script_name').notNull(),
+  scriptFileId: text('script_file_id').notNull(),
+  scriptVersion: text('script_version'),
+  values: jsonb('values').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  text: text('text').notNull().default(''),
+  rating: integer('rating'),
+  displayName: text('display_name'),
+  username: text('username'),
+  email: text('email'),
+  status: text('status').$type<ContributionStatus>().notNull().default('shown'),
+  /** Who hid it, while hidden: 'author' | 'operator' | 'sender'. */
+  hiddenBy: text('hidden_by'),
+  source: text('source').$type<ContributionSource>().notNull(),
+  /** The fediverse object it came from (M5). */
+  remoteUri: text('remote_uri'),
+  reports: integer('reports').notNull().default(0),
+  lastReported: at('last_reported'),
+  editToken: text('edit_token'),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  index('contributions_by_design').on(t.scriptFileId, t.status, t.created),
+  index('contributions_by_author').on(t.scriptAuthor, t.created),
+  index('contributions_by_parent').on(t.parentId),
+  index('contributions_by_reports').on(t.reports, t.lastReported),
+  uniqueIndex('contributions_by_remote').on(t.remoteUri),
+]);
+
+export type ContributionRow = typeof contributions.$inferSelect;
+
+/** A build's photos (services/ContributionPhotoStore keeps the bytes): re-encoded JPEGs,
+ *  in the order they were added. */
+export const contributionPhotos = pgTable('contribution_photos', {
+  id: text('id').primaryKey(),
+  contributionId: text('contribution_id').notNull(),
+  position: integer('position').notNull(),
+  width: integer('width').notNull(),
+  height: integer('height').notNull(),
+  bytes: integer('bytes').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  index('contribution_photos_by_contribution').on(t.contributionId, t.position),
+]);
+
+export type ContributionPhotoRow = typeof contributionPhotos.$inferSelect;
+
+/**
+ * Who does not want the community's mail (services/EmailOptouts). `recipient` is 'user:<handle>'
+ * for an author (so a changed address keeps the choice) or 'email:<address>' for a maker
+ * without an account; `scope` 'all' or a design's script file id.
+ */
+export const emailOptouts = pgTable('email_optouts', {
+  recipient: text('recipient').notNull(),
+  scope: text('scope').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.recipient, t.scope] }),
+]);
