@@ -480,6 +480,26 @@ export const config = {
     maxPhotoSide: Number(process.env.SERVER_CONTRIBUTION_MAX_PHOTO_SIDE ?? 2000),
   },
 
+  /**
+   * The fediverse (services/federation, plans/COMMUNITY.md M5): one actor for the whole site,
+   * `@community@<host of FRONTEND_URL>`, that posts every open design and takes replies as talk.
+   * Its URLs are on FRONTEND_URL: the proxy sends `/.well-known/webfinger`,
+   * `/.well-known/nodeinfo` and `/ap/*` to this server unchanged (Caddyfile).
+   */
+  activitypub: {
+    /** Off with SERVER_ACTIVITYPUB=off: the routes answer 404 and nothing is posted. */
+    enabled: (process.env.SERVER_ACTIVITYPUB ?? 'on') !== 'off',
+    /** The actor's name: `@community@archiyou.com`. */
+    handle: process.env.SERVER_ACTIVITYPUB_HANDLE ?? 'community',
+    /** How often new versions on /community are looked for, to post. */
+    sweepMs: Number(process.env.SERVER_ACTIVITYPUB_SWEEP_MS ?? 60 * 1000),
+    /** A version is posted this long after it was published: its preview is uploaded by the
+     *  browser right after publishing, and the post should carry it. */
+    postDelayMs: Number(process.env.SERVER_ACTIVITYPUB_POST_DELAY_MS ?? 3 * 60 * 1000),
+    /** Photos taken from a fediverse reply: at most this many bytes each. */
+    maxRemotePhotoBytes: Number(process.env.SERVER_ACTIVITYPUB_MAX_PHOTO_BYTES ?? 12 * 1024 * 1024),
+  },
+
   thumbnails: {
     path: process.env.SERVER_THUMBNAIL_PATH ?? './data/thumbnails',
     /** Public prefix the files are served under. Relative → same origin as the API. */

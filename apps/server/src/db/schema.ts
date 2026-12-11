@@ -521,3 +521,60 @@ export const emailOptouts = pgTable('email_optouts', {
 }, (t) => [
   primaryKey({ columns: [t.recipient, t.scope] }),
 ]);
+
+// ── The fediverse (plans/COMMUNITY.md, M5; services/federation) ──────────────────────────
+
+/**
+ * Fedify's key-value store (services/federation/DbKvStore): cached remote documents and
+ * keys, the activities already handled. `key` is the JSON of Fedify's key parts; a row past
+ * `expires` reads as absent and is swept later.
+ */
+export const apKv = pgTable('ap_kv', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  expires: at('expires'),
+}, (t) => [
+  index('ap_kv_by_expires').on(t.expires),
+]);
+
+/** The community actor's key pairs (JWK): RSA for HTTP signatures, Ed25519 for object
+ *  proofs. Made the first time the actor is asked for; never served but the public halves. */
+export const apKeys = pgTable('ap_keys', {
+  identifier: text('identifier').notNull(),
+  algorithm: text('algorithm').notNull(),
+  privateKey: jsonb('private_key').notNull(),
+  publicKey: jsonb('public_key').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.identifier, t.algorithm] }),
+]);
+
+/** Who follows the community actor: their actor id, and where to deliver to them. */
+export const apFollowers = pgTable('ap_followers', {
+  actorId: text('actor_id').primaryKey(),
+  inbox: text('inbox').notNull(),
+  sharedInbox: text('shared_inbox'),
+  /** The id of their Follow, to match an Undo against. */
+  followId: text('follow_id'),
+  created: at('created').notNull().defaultNow(),
+});
+
+/**
+ * The community actor's posts: one Note per version of an open design that appeared on
+ * /community. A reply to a post becomes talk (or a build) on that design. A later version's
+ * post answers the design's first post (`first_post_id`), so they read as one thread.
+ */
+export const apPosts = pgTable('ap_posts', {
+  id: text('id').primaryKey(),
+  scriptFileId: text('script_file_id').notNull(),
+  scriptAuthor: text('script_author').notNull(),
+  scriptName: text('script_name').notNull(),
+  version: text('version').notNull(),
+  firstPostId: text('first_post_id'),
+  published: at('published').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('ap_posts_by_version').on(t.scriptFileId, t.version),
+  index('ap_posts_by_published').on(t.published),
+]);
+
+export type ApPostRow = typeof apPosts.$inferSelect;

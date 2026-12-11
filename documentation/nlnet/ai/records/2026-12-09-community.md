@@ -250,6 +250,31 @@ On approval: a record `documentation/nlnet/ai/records/2026-12-09-community.md`, 
 - M4: a build's "Open with these sizes" reloads the configurator frame on those sizes and puts
   them in the page's address.
 - M4: the new strings are not translated yet, like those of M3.
+- M5: the library is Fedify 2.4.6 (`@fedify/fedify`, `@fedify/vocab`, `@fedify/vocab-runtime`,
+  all MIT), with `temporal-polyfill` 1.0.9 (MIT) for the dates its vocabulary takes: Node 22
+  has no `Temporal` yet. Adding them moved the `drizzle-orm` and `vitest` entries in the
+  lockfile, because `@opentelemetry/api`, which Fedify brings, is an optional peer of both.
+- M5: Fedify's own Fastify plugin needs Fastify 5 and the server runs 4, so
+  `routes/federation.ts` is a small bridge of its own: these paths only, the body kept as the
+  bytes that came in (the signature covers its digest).
+- M5: the 3D part (a GLB per version, with Manyfold's `f3di` properties) is left out: the plan
+  asked to contact Manyfold's maintainer first, and that has not happened. Posts carry the
+  design's card image.
+- M5: posting is a sweep every minute, not a hook on publishing: a version that has been on
+  /community for three minutes and was not posted yet goes out. The preview the card shows is
+  uploaded by the browser after publishing, and nothing is lost over a restart.
+- M5: the actor's keys (RSA and Ed25519) are made the first time and kept in the database
+  (`ap_keys`), as is Fedify's cache (`ap_kv`). Deliveries use Fedify's in-process queue: a
+  delivery still waiting when the server restarts is lost, the post itself is not.
+- M5: a reply is a build when it carries photos, talk otherwise; a reply to such a reply joins
+  its thread. Photos are copied here (public https addresses only, checked at each redirect,
+  at most 12 MB) and re-encoded like the form's. An edited post (`Update`) is not followed.
+- M5: no Mastodon test server: `tests/unit/federation.test.ts` plays the other server at
+  `fetch` (its actor, its key, its photo) and signs its requests with Fedify's `signRequest`.
+- M5: the account's handle is `@community@<host of FRONTEND_URL>`. For `@community@archiyou.com`
+  that host must serve `/.well-known/webfinger`, `/.well-known/nodeinfo` and `/ap/*` from the API
+  (Caddyfile); on next.archiyou.com it would be `@community@next.archiyou.com`.
+- M5: `SERVER_ACTIVITYPUB=off` turns it all off.
 
 ## Commits
 | Commit | Subject | Prompt it answers |

@@ -166,6 +166,12 @@ export class CommunityStore
     return rows.length ? toDesign(rows, await contributionStore.stats([fileId])) : null;
   }
 
+  /** Every open design, in no particular order (the fediverse posts each new version). */
+  async all(): Promise<CommunityDesign[]>
+  {
+    return this.allDesigns();
+  }
+
   private async allDesigns(): Promise<CommunityDesign[]>
   {
     const [rows, stats] = await Promise.all([this.publicRows(), contributionStore.stats()]);

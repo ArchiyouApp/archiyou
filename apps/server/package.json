@@ -40,6 +40,9 @@
     "@fastify/jwt": "^8.0.1",
     "@fastify/rate-limit": "^9.1.0",
     "@fastify/static": "^7.0.4",
+    "@fedify/fedify": "^2.4.6",
+    "@fedify/vocab": "^2.4.6",
+    "@fedify/vocab-runtime": "^2.4.6",
     "@google/genai": "^1.44.0",
     "@resvg/resvg-js": "^2.6.2",
     "archiver": "^7.0.1",
@@ -55,6 +58,7 @@
     "pg": "^8.23.0",
     "semver": "^7.7.4",
     "sharp": "^0.35.4",
+    "temporal-polyfill": "^1.0.9",
     "typebox": "^1.1.21"
   },
   "devDependencies": {

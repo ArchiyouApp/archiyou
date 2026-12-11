@@ -42,6 +42,9 @@ import { registerRecordRoutes } from './routes/records';
 import { registerComponentRoutes } from './routes/components';
 import { registerCommunityRoutes } from './routes/community';
 import { registerContributionRoutes } from './routes/contributions';
+import { registerFederationRoutes } from './routes/federation';
+import { communityFederation } from './services/federation/federation';
+import { startFederationSweep } from './services/federation/sweep';
 import { ContributionError } from './services/ContributionStore';
 import { PhotoError } from './services/ContributionPhotoStore';
 import { signal, startSignals } from './signals/bus';
@@ -268,6 +271,8 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerComponentRoutes); // /components/:user/:scriptAndVersion (as the script is read)
   await fastify.register(registerCommunityRoutes); // /community/* (public catalogue of open designs, rate limited)
   await fastify.register(registerContributionRoutes); // /contributions/*, /unsubscribe/:token (builds and talk, public, rate limited)
+  await fastify.register(registerFederationRoutes); // /.well-known/{webfinger,nodeinfo}, /ap/* (the community's fediverse account)
+  if (config.activitypub.enabled) startFederationSweep(fastify, communityFederation());
   await fastify.register(registerAdminRoutes);    // /admin/* (operator only — users.is_admin)
 }
 

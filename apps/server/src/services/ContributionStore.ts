@@ -349,6 +349,25 @@ export class ContributionStore
     return row;
   }
 
+  /** The contribution that came from this fediverse object, if any. */
+  async byRemoteUri(uri: string): Promise<ContributionRow | undefined>
+  {
+    const [row] = await db.select().from(contributions).where(eq(contributions.remoteUri, uri)).limit(1);
+    return row;
+  }
+
+  /** Delete a contribution and its replies for good (its sender deleted it on their server).
+   *  Returns the photos that were on them, for the caller to delete their files. */
+  async remove(id: string): Promise<ContributionPhotoRow[]>
+  {
+    const replies = await db.select({ id: contributions.id }).from(contributions).where(eq(contributions.parentId, id));
+    const ids = [id, ...replies.map((r) => r.id)];
+    const photos = await this.photosOf(ids);
+    await db.delete(contributionPhotos).where(inArray(contributionPhotos.contributionId, ids));
+    await db.delete(contributions).where(inArray(contributions.id, ids));
+    return photos;
+  }
+
   /** Of these ids, the ones the design's author answered. */
   private async answeredOf(ids: string[]): Promise<Set<string>>
   {
