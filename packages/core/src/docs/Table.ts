@@ -182,23 +182,41 @@ export class Table extends Container
         const rows = (this._data ?? []) as Array<Record<string, any>>;
         const o = this._options;
         const preset = PRESETS[o.style ?? 'clean'] ?? PRESETS.clean;
-        const sizeMm = pointsToMm(convertTextHeightUnitsToFontPoints(o.font?.size ?? o.fontsize ?? this.DEFAULT_FONT_SIZE));
+        const setMm = pointsToMm(convertTextHeightUnitsToFontPoints(o.font?.size ?? o.fontsize ?? this.DEFAULT_FONT_SIZE));
         const headerOption = (typeof o.header === 'object') ? o.header : {};
-        const headerMm = headerOption.size !== undefined ? pointsToMm(headerOption.size) : sizeMm * preset.header.size;
+        const setHeaderMm = headerOption.size !== undefined ? pointsToMm(headerOption.size) : setMm * preset.header.size;
         const columns = rows.length ? this._columns(rows, preset) : [];
-        const anyUnder = !compact && columns.some(c => c.under);
-        const rowH = sizeMm * (o.rowHeight ?? (compact ? Math.min(preset.rowHeight, COMPACT_ROW_HEIGHT)
-                                    : anyUnder ? Math.max(preset.rowHeight, 3.6) : preset.rowHeight));
-        const headH = (o.header !== false) ? Math.max(headerMm * 2.2, sizeMm * preset.header.size * 2.2) : 0;
-        const title = textOf(o.title ?? this._tableStyle?.title);
-        const titleMm = title ? (title.size !== undefined ? pointsToMm(title.size) : sizeMm * 1.3) : 0;
-        const caption = textOf(o.caption ?? this._tableStyle?.caption);
-        const captionMm = caption ? (caption.size !== undefined ? pointsToMm(caption.size) : sizeMm * 0.8) : 0;
         const footer = (o.footer === false) ? [] : this._footerRows;
+        const anyUnder = !compact && columns.some(c => c.under);
+
+        // the cells at a size: the given one, or smaller (`scale`) so every column fits
+        const at = (scale:number) =>
+        {
+            const sizeMm = setMm * scale;
+            const headerMm = setHeaderMm * scale;
+            const rowH = sizeMm * (o.rowHeight ?? (compact ? Math.min(preset.rowHeight, COMPACT_ROW_HEIGHT)
+                                        : anyUnder ? Math.max(preset.rowHeight, 3.6) : preset.rowHeight));
+            const layout = this._layout(rows, columns, footer, { compact, wMm, sizeMm, headerMm, padMm: (o.padding ?? setMm * 0.7) * scale, preset, rowH });
+            return { scale, sizeMm, headerMm, rowH, ...layout };
+        };
+        // Too narrow for its text: the text gets smaller, as much as it takes, never cut off. What
+        // the columns need grows with the size, except the widths given; those alone too wide, it stays.
+        const given = at(1);
+        const scalable = given.need - given.givenMm;
+        const cells = (given.need > wMm + 1e-6 && scalable > 0 && wMm > given.givenMm)
+            ? at((wMm - given.givenMm) / scalable * (1 - 1e-9))
+            : given;
+
+        const { sizeMm, headerMm, rowH } = cells;
+        const headH = (o.header !== false) ? Math.max(headerMm * 2.2, sizeMm * preset.header.size * 2.2) : 0;
+        // the title and the caption keep their size: they are not in the columns
+        const title = textOf(o.title ?? this._tableStyle?.title);
+        const titleMm = title ? (title.size !== undefined ? pointsToMm(title.size) : setMm * 1.3) : 0;
+        const caption = textOf(o.caption ?? this._tableStyle?.caption);
+        const captionMm = caption ? (caption.size !== undefined ? pointsToMm(caption.size) : setMm * 0.8) : 0;
         const top0 = title ? titleMm * 1.9 : 0;
-        const layout = this._layout(rows, columns, footer, { compact, wMm, sizeMm, headerMm, preset, rowH });
-        const end = top0 + headH + layout.rowHs.reduce((a, b) => a + b, 0) + footer.length * rowH;
-        return { preset, sizeMm, headerMm, columns, rowH, headH, title, titleMm, caption, captionMm, footer, top0, end, compact, ...layout,
+        const end = top0 + headH + cells.rowHs.reduce((a, b) => a + b, 0) + footer.length * rowH;
+        return { preset, columns, headH, title, titleMm, caption, captionMm, footer, top0, end, compact, ...cells,
             height: end + (caption ? captionMm * 2.4 : 0.5) };
     }
 
@@ -214,12 +232,12 @@ export class Table extends Container
 
     /** Which columns are drawn and how wide, and how high each row is (a wrapped cell makes it higher) */
     _layout(rows:Array<Record<string, any>>, columns:Array<DrawnColumn>, footer:Array<ComputedFooterRow>,
-        m:{ compact:boolean, wMm:number, sizeMm:number, headerMm:number, preset:Preset, rowH:number })
+        m:{ compact:boolean, wMm:number, sizeMm:number, headerMm:number, padMm:number, preset:Preset, rowH:number })
     {
         const o = this._options;
         const { compact, sizeMm, wMm } = m;
         const subMm = sizeMm * 0.82;
-        const PAD = o.padding ?? sizeMm * 0.7;
+        const PAD = m.padMm;
         const charW = 0.6;
         const headerOption = (typeof o.header === 'object') ? o.header : {};
         const uppercase = headerOption.uppercase ?? m.preset.header.uppercase;
@@ -244,6 +262,7 @@ export class Table extends Container
             ...footer.map(f => cellText(c, f.values?.[c.key]).length * sizeMm * 1.08),
             ...(c.under ? rows.map(r => cellText(c, r[c.under!]).length * subMm) : [])));
         const given = shown.map(c => widthMm(c.width, wMm));
+        const givenMm = shown.reduce((s, _c, i) => s + (given[i] ?? 0), 0);
         const fixed = shown.reduce((s, c, i) => s + (given[i] ?? (c.badge ? natural[i]! : 0)), 0);
         const flex = shown.reduce((s, c, i) => s + (given[i] === undefined && !c.badge ? natural[i]! : 0), 0);
         // the rest share what is left by their content; when it is too little, a column that fits in
@@ -270,7 +289,7 @@ export class Table extends Container
         const linesOf = (c: DrawnColumn, value: string, colW: number): Array<string> =>
         {
             if(!c.wrap){ return [value]; }
-            const max = Math.max(4, Math.floor((colW - 2 * PAD) / (charW * textMm(c) * (c.bold ? 1.08 : 1))));
+            const max = Math.max(4, Math.floor((colW - 2 * PAD) / (charW * textMm(c) * (c.bold ? 1.08 : 1)) + 1e-6));
             const pieces = value.split(/(?<=,)\s*/);
             return pieces.reduce((lines: Array<string>, piece) =>
             {
@@ -282,7 +301,9 @@ export class Table extends Container
         const cellLines = rows.map(r => shown.map((c, i) => linesOf(c, cellText(c, r[c.key]), colWs[i]!)));
         const rowHs = cellLines.map(cells => Math.max(m.rowH, ...cells.map((lines, i) => lines.length > 1
             ? m.rowH + (lines.length - 1) * lineMm(shown[i]!) : 0)));
-        return { shown, colWs, colXs, width, rowHs, cellLines, subMm, PAD, charW, textMm, lineMm };
+        // what the columns need: the widths given, and what the others need for their text
+        const need = fixed + flex;
+        return { shown, colWs, colXs, width, rowHs, cellLines, subMm, PAD, charW, textMm, lineMm, need, givenMm };
     }
 
     /** One line a row: when asked, or ('auto') when the table would not fit as it is */
@@ -351,7 +372,7 @@ export class Table extends Container
 
         // text
         const color = colorOf(o.font?.color ?? o.fontcolor) ?? this.DEFAULT_FONT_COLOR;
-        const PAD = o.padding ?? sizeMm * 0.7;
+        const PAD = m.PAD;
 
         // header, footer, lines
         const headerOption = (typeof o.header === 'object') ? o.header : {};
@@ -376,10 +397,11 @@ export class Table extends Container
         const text = (x: number, y: number, value: string, t: { size: number, color: string, bold?: boolean, align?: Align, cls: string }) =>
             out.push(`<text class="${t.cls}" x="${fmt(x)}" y="${fmt(y)}" font-family="${font}" font-size="${fmt(t.size)}" fill="${escapeXml(t.color)}"`
                 + `${t.bold ? ' font-weight="bold"' : ''}${t.align === 'right' ? ' text-anchor="end"' : t.align === 'center' ? ' text-anchor="middle"' : ''}>${escapeXml(value)}</text>`);
-        // a text no wider than `room` (mm): cut off with '…' where it would run into the next column
+        // a text no wider than `room` (mm): cut off with '…' where it would run into the next column.
+        // Only with widths given too narrow: otherwise the text got smaller until it fits (_metrics).
         const fit = (value: string, room: number, size: number, bold?: boolean) =>
         {
-            const max = Math.floor(room / (charW * size * (bold ? 1.08 : 1)));
+            const max = Math.floor(room / (charW * size * (bold ? 1.08 : 1)) + 1e-6);
             return (value.length <= max || max < 2) ? value : value.slice(0, Math.max(1, max - 1)).trimEnd() + '…';
         };
         const anchorX = (i: number, align: Align) => align === 'right' ? colXs[i]! + colWs[i]! - PAD : align === 'center' ? colXs[i]! + colWs[i]! / 2 : colXs[i]! + PAD;
