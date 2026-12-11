@@ -461,7 +461,7 @@ export class View extends Container
     }
 
     /** Draw at the largest of the usual construction scales that fits the view: 1:5, 1:10,
-     *  1:20, 1:25, 1:30, 1:40, 1:50, 1:100, 1:200 or 1:500 (see AUTO_SCALES). Short for
+     *  1:20, 1:25, 1:30, 1:40, 1:50, 1:60, 1:75, 1:100, 1:150, 1:200 or 1:500 (see AUTO_SCALES). Short for
      *  scale() with that list. */
     autoScale():this
     {

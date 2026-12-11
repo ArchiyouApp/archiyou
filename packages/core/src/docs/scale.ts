@@ -39,9 +39,11 @@ export const IMPERIAL_SCALE_LADDER:Array<number> = [
 ]
 
 /** The scales autoScale() picks from, largest first: the ones a construction drawing uses,
- *  from a detail at 1:5 to a site plan at 1:500 */
+ *  from a detail at 1:5 to a site plan at 1:500. Between 1:50 and 1:200 also 1:60 (ISO 5455),
+ *  1:75 (on the architect's scale rule) and 1:150, so a plan just too big for 1:50 or 1:100
+ *  does not drop to half its size. */
 export const AUTO_SCALES:Array<number> = [
-    1/5, 1/10, 1/20, 1/25, 1/30, 1/40, 1/50, 1/100, 1/200, 1/500,
+    1/5, 1/10, 1/20, 1/25, 1/30, 1/40, 1/50, 1/60, 1/75, 1/100, 1/150, 1/200, 1/500,
 ]
 
 export function scaleLadder(unitSystem?:'metric'|'imperial'):Array<number>

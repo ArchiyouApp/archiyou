@@ -1635,7 +1635,7 @@ export class Document
     }
 
     /** Draw the active view at the largest of the usual construction scales that fits it:
-     *  1:5, 1:10, 1:20, 1:25, 1:30, 1:40, 1:50, 1:100, 1:200 or 1:500. Short for
+     *  1:5, 1:10, 1:20, 1:25, 1:30, 1:40, 1:50, 1:60, 1:75, 1:100, 1:150, 1:200 or 1:500. Short for
      *  scale([1/5, 1/10, ...]); the caption says which one it came out at.
      *
      *  @example

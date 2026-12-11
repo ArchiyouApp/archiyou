@@ -114,6 +114,24 @@ describe('view scale', () =>
         expect(mmPerUnit(view)).toBeCloseTo(1/30, 6)
     })
 
+    // half of a 297mm-wide page is 148.5mm: each drawing misses the scale above by a little and
+    // comes out at about 133mm, where it would have dropped to half (1:100, 1:200) before
+    it.each([
+        [8000, 60],     // 160mm at 1:50
+        [10000, 75],    // 167mm at 1:60
+        [20000, 150],   // 200mm at 1:100
+    ])('autoScale() fills the gaps: a %imm drawing comes out at 1:%i', async (length, scale) =>
+    {
+        const { modeler, modules } = await setup()
+        const shapes = modeler.collection(modeler.rect(length, 800)) as any
+
+        const svg = await pageWith(modules, shapes, doc => doc.autoScale())
+        const view = viewsOf(svg)[0]
+
+        // as 1:n, the viewBox written rounded
+        expect(1 / mmPerUnit(view)).toBeCloseTo(scale, 2)
+    })
+
     it('autoScale() stops at 1:500 and clips what does not fit there', async () =>
     {
         const { modeler, modules } = await setup()
