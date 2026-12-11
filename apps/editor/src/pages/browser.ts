@@ -13,6 +13,10 @@
  *   /browser/shared         Shared Scripts: what I shared (to everyone or to named
  *                           users) and what others shared with me by name
  *   /browser/configurators  My Configurators: the configurators I published
+ *   /browser/shared-configurators  Shared Configurators: the configurators of the shared
+ *                           scripts above: mine whose script I shared, and those of the
+ *                           scripts others shared with me by name (sharing a script shares
+ *                           its configurators too, public or not)
  *   /browser/projects       My Projects: the signed-in professional's projects, filtered by
  *                           status in `?status=` (request | active | won | lost | archived)
  *
@@ -52,7 +56,7 @@ import { listProjects, createProject } from '../services/projects.js';
 import { BREAKPOINT_COMPACT } from '../styles/design-tokens.js';
 import { scripts, openScript, userState, browserSearch, browserSort, setBrowserSearch, setBrowserSort, editorScript } from '../state/workspace';
 
-type SectionId = 'all' | 'scripts' | 'shared' | 'configurators' | 'projects';
+type SectionId = 'all' | 'scripts' | 'shared' | 'configurators' | 'shared-configurators' | 'projects';
 
 /** The projects section's status filter: a status, every live project, or the archived ones. */
 type ProjectFilter = 'all' | ProjectStatus | 'archived';
@@ -167,7 +171,8 @@ export class PageBrowser extends SignalWatcher(LitElement)
   @state() private _shared = new Map<string, ScriptData>();
   /** The files someone shared with me by name (their `onlyUsers` lists me). */
   @state() private _sharedWithMe = new Set<string>();
-  /** Latest published version per file, by fileId: public ones and my own. */
+  /** Latest published version per file, by fileId: public ones, my own and those of the
+   *  scripts shared with me by name. */
   @state() private _configurators = new Map<string, ScriptData>();
   @state() private _loading = false;
   @state() private _error = '';
@@ -214,6 +219,8 @@ export class PageBrowser extends SignalWatcher(LitElement)
         kinds: ['shared'], empty: msg('You have not shared a script, and nobody shared one with you yet.') },
       { id: 'configurators', name: msg('My Configurators'), tab: msg('My Configurators'), icon: 'tv-minimal-play', route: '/browser/configurators',
         kinds: ['configurator'], empty: msg('You have not published a configurator yet.') },
+      { id: 'shared-configurators', name: msg('Shared Configurators'), tab: msg('Shared Configurators'), icon: 'monitor-play', route: '/browser/shared-configurators',
+        kinds: ['configurator'], empty: msg('You have not shared a script with a configurator, and nobody shared one with you yet.') },
       { id: 'projects', name: msg('My Projects'), tab: msg('My Projects'), icon: 'folder', route: '/browser/projects',
         kinds: ['project'], empty: userState.get().anonymous
           ? msg('Sign in to keep projects for your clients.')
@@ -243,8 +250,9 @@ export class PageBrowser extends SignalWatcher(LitElement)
         .map(d => [d.fileId as string, d]));
       this._sharedWithMe = new Set(sharedWithMe.map(d => d.fileId as string));
 
+      // A script shared with me by name brings its configurators along, public or not
       this._configurators = new Map(published
-        .filter(d => d.fileId && (d.published?.public === true || (!!me && d.author === me)))
+        .filter(d => d.fileId && (d.published?.public === true || (!!me && d.author === me) || this._sharedWithMe.has(d.fileId)))
         .map(d => [d.fileId as string, d]));
     }
     catch (err)
@@ -377,9 +385,16 @@ export class PageBrowser extends SignalWatcher(LitElement)
     }
     if (section.kinds.includes('configurator'))
     {
-      // Home: the public ones too; the tab: mine
-      const configurators = [...this._configurators.values()].filter(d => section.id === 'all' || (!!me && d.author === me));
-      assets.push(...configurators.map(d => this._libraryAsset(d, 'configurator', me)));
+      // Home: all of them (public ones, mine, shared with me); My Configurators: mine;
+      // Shared Configurators: as Shared Scripts, both ways: mine whose script I shared, and
+      // those of the scripts others shared with me by name. Its cards say who the share is for.
+      const sharedTab = section.id === 'shared-configurators';
+      const configurators = [...this._configurators.values()].filter(d => section.id === 'all'
+        || (sharedTab
+          ? this._sharedConfigurator(d, me)
+          : !!me && d.author === me));
+      assets.push(...configurators.map(d => this._libraryAsset(d, 'configurator', me,
+        sharedTab ? this._sharedWith(this._shared.get(d.fileId as string) ?? d, me) : undefined)));
     }
     if (section.kinds.includes('project'))
     {
@@ -399,7 +414,18 @@ export class PageBrowser extends SignalWatcher(LitElement)
         : (a, b) => (b.updated ?? 0) - (a.updated ?? 0));
   }
 
-  private _libraryAsset(data: ScriptData, kind: BrowserAssetKind, me: string | null): BrowserAsset
+  /** A configurator that went along with a share: of a script I shared (to everyone or to
+   *  named users), or of one someone else shared with me by name. */
+  private _sharedConfigurator(data: ScriptData, me: string | null): boolean
+  {
+    const fileId = data.fileId as string;
+    return !!me && data.author === me
+      ? this._shared.has(fileId)
+      : this._sharedWithMe.has(fileId);
+  }
+
+  /** `subtitle` overrides the card's subtitle (a shared script's says who it is shared with). */
+  private _libraryAsset(data: ScriptData, kind: BrowserAssetKind, me: string | null, subtitle?: string): BrowserAsset
   {
     return {
       id: data.fileId as string,
@@ -410,7 +436,7 @@ export class PageBrowser extends SignalWatcher(LitElement)
       created: Date.parse(data.created ?? '') || undefined,
       updated: Date.parse(data.updated ?? '') || undefined,
       thumbnail: assetUrl(data.thumbnail),
-      subtitle: kind === 'shared' ? this._sharedWith(data, me) : undefined,
+      subtitle: subtitle ?? (kind === 'shared' ? this._sharedWith(data, me) : undefined),
     };
   }
 
