@@ -30,7 +30,7 @@ import { clean } from '../../calc/formula';
 import { cutPlan, orderOf, noQuantities, DEFAULT_KERF, type OrderLine } from './order';
 import { collectRows, type CollectContext, type PartEntry } from './collect';
 import type { MakeTables } from './tables';
-import { productLabel, type Product } from '../catalog/products';
+import { isSundry, productLabel, productShort, type Product } from '../catalog/products';
 import type { MakeExtras } from '../Make';
 import type { LiveRow, PartDimension, PartIssue, PartQuantities, PartRow, PartsData } from './types';
 import type { Pricing } from '../pricing/Pricing';
@@ -72,6 +72,13 @@ export interface PartsComponent
     measures: ComponentMeasures;
     /** Where the parts came from: published with a version, or made by running the component */
     source: 'published' | 'run';
+}
+
+/** How much of a component parts make, in its unit: 62 m2 of wall, 3 pcs of a door */
+export interface PartsQuantity
+{
+    value: number;
+    unit: ComponentUnit;
 }
 
 /** The whole a component is scaled to, beyond the measure it is scaled by (scaleToArea(),
@@ -155,6 +162,8 @@ export interface OfferOptions
     phases?: boolean;
     /** The prices: default the run's, the make database and make.settings() */
     pricing?: Pricing;
+    /** An area (m2), the floor area of a house: the price per m2 under the total */
+    area?: number;
 }
 
 /** A pricing (make.pricing()), not the options of offer() */
@@ -196,6 +205,8 @@ export class PartManager
     private _component: PartsComponent | null = null;
     /** Scaled from a component's element (scaleToArea(), times(), shape.component()): no real lengths to saw */
     private _scaled: string | null = null;
+    /** Scaled: the whole it was scaled to, in the component's unit */
+    private _quantity: PartsQuantity | null = null;
 
     private constructor(ctx: PartsContext, options: PartsOptions, own: Array<LiveRow> | null, children: Array<PartManager>,
         parent: PartManager | null = null, filter: PartManager['_filter'] = null, by: PartManager['_by'] = null,
@@ -264,6 +275,30 @@ export class PartManager
     info(): PartsComponent | null
     {
         return this._component ? { ...this._component, measures: { ...this._component.measures } } : (this._parent?.info() ?? null);
+    }
+
+    /**
+     *  How much of the component these parts make, in its unit: 62 m2 after scaleToArea(62), 3 pcs
+     *  after times(3), one element as the component was made. Parts combined (make.parts(a, b))
+     *  add theirs up when they have one unit. Null when it is not known: the parts of a model,
+     *  parts given as rows, or combined parts of different units.
+     *
+     *      walls = $component('timberwall').parts().scaleToArea(98.5)
+     *      walls.quantity()        // { value: 98.5, unit: 'm2' }
+     */
+    quantity(): PartsQuantity | null
+    {
+        if (this._quantity) { return { ...this._quantity }; }
+        if (this._component)
+        {
+            const m = this._component.measures;
+            return { value: this._component.unit === 'pcs' ? (m.pcs || 1) : m[UNIT_KEY[this._component.unit]], unit: this._component.unit };
+        }
+        if (this._parent) { return this._parent.quantity(); }
+        if (this._own || !this._children.length) { return null; }
+        const all = this._children.map(child => child.quantity());
+        if (all.some(q => !q) || new Set(all.map(q => q!.unit)).size !== 1) { return null; }
+        return { value: sum(all.map(q => q!.value)), unit: all[0]!.unit };
     }
 
     /**
@@ -404,6 +439,9 @@ export class PartManager
         const pm = new PartManager(this._ctx, this._options, rows, [], null, null, null, issues);
         pm._component = { ...info };
         pm._scaled = how;
+        // the whole: the measure it was scaled by of each target, or of the elements it is
+        pm._quantity = { unit: info.unit, value: sum(targets.map(t => info.unit === 'pcs' ? t.elements
+            : t.measures[unitKey] !== undefined ? Number(t.measures[unitKey]) : ref[unitKey] * t.elements)) };
         return pm;
     }
 
@@ -758,29 +796,41 @@ export class PartManager
     }
 
     /**
-     *  The parts as an offer: a line per group (by()) with its hours, its material, its labour and
-     *  its price incl. margins; under it the subtotal, each surcharge, the total excl. VAT, VAT and
-     *  the total. Without by() one line for all. With `phases` the labour is split by the phase of
+     *  The parts as an offer: a line per group (by()) with what it is, how much, its material, its
+     *  labour and its price incl. margins; under it the subtotal, each surcharge, the total excl.
+     *  VAT, VAT, the total and, given an `area`, the price per m2. Without by() one line for all. With `phases` the labour is split by the phase of
      *  its work in the make database: onsite, preparation, assembly, installation, finishing.
+     *  A line's group is its name in words ('wetRooms' → 'Wet rooms'); its description what it is
+     *  made of, each product by its short name and size (the products tab's `short`):
+     *  'SLS 38x235, Wood fiber board 16, Wood fiber batt 240, Plasterboard 12.5', without the
+     *  fasteners and tape. Its quantity and unit: a component's what it was scaled to (98.5 m2 of
+     *  wall, see quantity()); other parts the sum of their products when these have one unit
+     *  (windows in m2, doors in pcs); else none. An offer is for the client: no hours and no price
+     *  per unit (prices() and operations() have them).
      *
      *      house.by('group').offer()                // walls, roof, floors, ...
      *      house.by('group').offer({ phases: true })
      *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')), { phases: true })
+     *      house.by('group').offer({ phases: true, area: floorAreaNet })   // and the price per m2
      *
      *  The price is worked out by a formula, so the offer can be played with where it ends up: in
      *  the workbook and on its page the margins, surcharges and VAT can be changed, and the prices
-     *  and totals follow; without phases the rate too (labor = hours * rate). With phases the
-     *  labour of each phase is its hours at the pricing's rate: the hours of a phase are no column
-     *  of their own, so a formula cannot reach them.
+     *  and totals follow. The labour is the hours at the pricing's rate: the hours are no column,
+     *  so a formula cannot reach them.
      *
      *  @param options.phases - The labour per phase instead of one column (default false)
+     *  @param options.area - An area (m2), the floor area: the price per m2 under the total
      *  @param options.pricing - The prices, default the run's: the make database and make.settings()
      */
     offer(pricing?: Pricing | OfferOptions, options: OfferOptions = {}): Table
     {
         const given = isPricing(pricing) ? { ...options, pricing } : { ...(pricing ?? {}), ...options };
-        const unknown = Object.keys(given).filter(k => !['phases', 'pricing'].includes(k));
-        if (unknown.length > 0) { throw new Error(`offer(): '${unknown[0]}' is no option. There are: phases, pricing`); }
+        const unknown = Object.keys(given).filter(k => !['phases', 'pricing', 'area'].includes(k));
+        if (unknown.length > 0) { throw new Error(`offer(): '${unknown[0]}' is no option. There are: phases, pricing, area`); }
+        if (given.area !== undefined && !(typeof given.area === 'number' && given.area > 0))
+        {
+            throw new Error(`offer(): the area is a number of m2 above 0, the floor area the price per m2 is of, not ${JSON.stringify(given.area)}`);
+        }
         const p = given.pricing ?? this._ctx.pricing();
         const s = p.settings();
         const t = this._t();
@@ -801,29 +851,86 @@ export class PartManager
         const laborColumns = given.phases ? phases : ['labor'];
         const rows = costs.map(({ g, c }) =>
         {
-            const last = Object.values(g.keys).map(k => k.split('/').pop() ?? k).pop();
+            const q = this._lineQuantity(g.keys, g.lines);
             return {
-                ...g.keys, description: t.text(words(last && last !== '(none)' ? last : this.label())), hours: clean(c.hours), material: clean(c.material),
+                ...g.keys, ...(g.keys.group !== undefined ? { group: this._groupName(g.keys.group) } : {}),
+                description: this._madeOf(g.lines), quantity: q ? r(q.value, 2) : '', unit: q ? t.word(q.unit) : '',
+                material: clean(c.material), ...(given.phases ? {} : { labor: clean(c.labor) }),
                 ...Object.fromEntries(phases.map(phase => [phase, clean(c.phases[phase] ?? 0)])),
             };
         });
-        const columns = [...this._keyColumns(), 'description', 'hours', 'material', ...laborColumns, price];
+        const columns = [...this._keyColumns(), 'description', 'quantity', 'unit', 'material', ...laborColumns, price];
         const table = this._table('offer', rows, columns);
         const money = { format: '#,##0.00', align: 'right' as const };
         const labor = laborColumns.map(column => `col(${JSON.stringify(column)})`).join(' + ');
-        table.vars({ ...(given.phases ? {} : { rate: s.rate }), margins: s.margins, surcharges: s.surcharges, vat: s.vat });
-        if (!given.phases) { table.formula('labor', '=hours * rate'); }
+        table.vars({ margins: s.margins, surcharges: s.surcharges, vat: s.vat, ...(given.area ? { area: given.area } : {}) });
         table.formula(price, `=material * (1 + margins.material / 100) * (1 + margins.general / 100) + (${labor}) * (1 + margins.labor / 100) * (1 + margins.general / 100)`)
-            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), hours: { format: '0.0', align: 'right' }, material: money,
-                ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money } });
+            .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), description: { wrap: true }, quantity: { format: '#,##0.0#', align: 'right' },
+                material: money, ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money } });
         const surcharges = Object.keys(s.surcharges).map(k => `surcharges.${k}`).join(' + ');
         const exclVat = `${P} * (1 + (${surcharges || 0}) / 100)`;
-        table.footer({ description: t.word('Subtotal'), hours: 'sum', material: 'sum', ...Object.fromEntries(laborColumns.map(column => [column, 'sum'])), [price]: 'sum' });
+        table.footer({ description: t.word('Subtotal'), material: 'sum', ...Object.fromEntries(laborColumns.map(column => [column, 'sum'])), [price]: 'sum' });
         Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) =>
             table.footer({ description: `${t.word(words(k))} (${v} %)`, [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
         table.footer({ description: t.word('Total excl. VAT'), [price]: `=${exclVat}` });
         table.footer({ description: `${t.word('VAT')} (${s.vat} %)`, [price]: `=${exclVat} * vat / 100` }, { line: false, bold: false });
-        return this._shown(table.footer({ description: t.word('Total incl. VAT'), [price]: `=${exclVat} * (1 + vat / 100)` }));
+        table.footer({ description: t.word('Total incl. VAT'), [price]: `=${exclVat} * (1 + vat / 100)` });
+        if (given.area)
+        {
+            const locale = t.numberLocale();
+            const area = r(given.area, 2);
+            table.footer({ description: `${t.word('Price per m2')} (${locale ? area.toLocaleString(locale) : area} m2)`, [price]: `=${exclVat} * (1 + vat / 100) / area` },
+                { line: false, bold: false });
+        }
+        return this._shown(table);
+    }
+
+    /** A group path in words, in the user's language: 'walls/southWall' → 'Walls / South wall';
+     *  the parts in no group by its own name */
+    private _groupName(path: string): string
+    {
+        const t = this._t();
+        return path === '(none)' ? t.text(this.label()) : path.split('/').map(name => t.text(words(name))).join(' / ');
+    }
+
+    /** How much an offer line is: the quantity() of the parts of its group (by('group')) or of
+     *  all (no by()); else the sum of its products when they have one unit; else null */
+    private _lineQuantity(keys: Record<string, string>, lines: Array<PriceLine>): { value: number, unit: string } | null
+    {
+        const dims = this._by?.dims ?? [];
+        const parts = dims.length === 0 ? this : dims.length === 1 && dims[0] === 'group' && keys.group !== '(none)' ? this._groupParts(keys.group!) : null;
+        const own = parts?.quantity();
+        if (own) { return own; }
+        const products = lines.filter(l =>
+        {
+            const product = l.kind === 'product' ? this._ctx.tables.products.get(l.id) : undefined;
+            return l.kind === 'product' && !(product && isSundry(product));
+        });
+        const units = new Set(products.map(l => l.unit));
+        return products.length && units.size === 1 ? { value: sum(products.map(l => l.quantity)), unit: [...units][0]! } : null;
+    }
+
+    /** The combined parts a group path is of ('walls', 'walls/southWall'), from the parts this view is of */
+    private _groupParts(path: string): PartManager | null
+    {
+        let root: PartManager = this;
+        while (root._parent) { root = root._parent; }
+        return path.split('/').reduce<PartManager | null>((node, name) =>
+            node?._children.find(child => (child._name ?? child._onlyComponent()) === name) ?? null, root);
+    }
+
+    /** What price lines are made of: their products by short name and size, in the order they
+     *  come, each once; no fasteners or tape. A product without a short name by its label. */
+    private _madeOf(lines: Array<PriceLine>): string
+    {
+        const t = this._t();
+        const locale = t.numberLocale();
+        const number = (value: number) => (locale ? value.toLocaleString(locale) : String(value));
+        const names = lines.filter(l => l.kind === 'product')
+            .map(l => this._ctx.tables.products.get(l.id))
+            .filter((p): p is Product => !!p && !isSundry(p))
+            .map(p => productShort(p, short => t.word(short, 'product_short'), number) ?? productLabel(p, this._productType));
+        return [...new Set(names)].join(', ');
     }
 
     /** The price lines: per product (and group) its material, per operation its labour */

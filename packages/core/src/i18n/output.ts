@@ -13,7 +13,7 @@
  *      used while the text is still the one published: published.texts), a table's text cell
  *      or a group name by its text (`text.<the text>`); numbers in them are {0} {1} ...;
  *   2. the make database's tab `translation`, rows of a display kind (word, product_type,
- *      material_name, operation_name) with a column per language ('english', 'dutch', ...);
+ *      product_short, material_name, operation_name) with a column per language ('english', 'dutch', ...);
  *   3. the text as written.
  * Without a locale (a CLI run, a request without one) everything shows as written.
  */
@@ -22,7 +22,7 @@ import { baseLocale } from './locales'
 
 /** The kinds of the `translation` tab that are shown, not ids (its other rows rename the
  *  Dutch ids of before 2026-12, see make/db/vocabulary.ts) */
-export const DISPLAY_KINDS = ['word', 'product_type', 'material_name', 'operation_name'] as const
+export const DISPLAY_KINDS = ['word', 'product_type', 'product_short', 'material_name', 'operation_name'] as const
 export type DisplayKind = typeof DISPLAY_KINDS[number]
 
 /** The column of the `translation` tab per language: its English name, or the code itself */

@@ -23,6 +23,8 @@ export interface ProductRow
     height?: number | null;
     length?: number | null;
     'base unit'?: string | null;
+    /** Its short trade name without its size, as an offer lists it: 'SLS', 'ESB', 'Wood fiber batt' */
+    short?: string | null;
     [column: string]: unknown;
 }
 
@@ -214,5 +216,27 @@ export function productLabel(p: Product, translate: (type: string) => string = (
     const size = p.measure === 'linear' && p.dims.length === 2 ? p.dims.map(d => Math.round(d)).join('x')
         : p.measure === 'sheet' && p.thickness ? `${p.thickness} mm` : '';
     return size ? `${type} ${size}` : type;
+}
+
+/** A product by its short name, as an offer lists it ('SLS 38x235', 'ESB 12', 'Breather'): the
+ *  products tab's `short` with the size that tells it apart, a beam's cross-section or a board's
+ *  or batt's thickness; null when it has no short name (then productLabel() names it).
+ *  `translate` gives the name in the user's language (the `product_short` rows of the tab
+ *  `translation`), `number` writes the thickness as the user does (12,5). */
+export function productShort(p: Product, translate: (short: string) => string = (short) => short,
+    number: (value: number) => string = (value) => String(value)): string | null
+{
+    const short = String(p.row['short'] ?? '').trim();
+    if (!short) { return null; }
+    const size = p.measure === 'linear' && p.dims.length === 2 ? p.dims.map(d => Math.round(d)).join('x')
+        : SAWN.has(p.form) && p.thickness ? number(p.thickness) : '';
+    const name = translate(short);
+    return size ? `${name} ${size}` : name;
+}
+
+/** Fasteners and tape: what a list of what something is made of leaves out */
+export function isSundry(p: Product): boolean
+{
+    return p.row['application'] === 'fasteners' || p.groups.includes('TAPE');
 }
 

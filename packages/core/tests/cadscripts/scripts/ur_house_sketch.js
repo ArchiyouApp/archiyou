@@ -838,8 +838,9 @@ function scenarioOffer(offer, phases)
 $pipeline('offer', function(scope)
 {
     house = houseParts(scope);
-    // labour per phase: onsite, preparation, assembly, installation, finishing; 'DIY' where the client does it
-    const offer = house.by('group').offer({ phases: true });
+    // labour per phase: onsite, preparation, assembly, installation, finishing; 'DIY' where the client does it;
+    // under the total the price per m2 net floor area
+    const offer = house.by('group').offer({ phases: true, area: scope.floorAreaNet });
     return { offer: scenarioOffer(offer, SCENARIO_PHASES[scope.SCENARIO] ?? SCENARIO_PHASES['Full Service']) };
 });
 

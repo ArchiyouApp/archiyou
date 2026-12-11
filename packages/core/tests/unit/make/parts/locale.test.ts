@@ -21,8 +21,9 @@ function snapshot(): MakeDbSnapshot
                 ['softwood_structural', 'Spruce C24', 'structural_timber', 450, 0.13],
             ],
             products: [
-                ['product_group', 'product_id', 'type', 'form', 'material', 'thickness', 'width', 'height', 'length', 'price', 'price unit', 'price per base unit'],
-                ['SLS', 'sls-38x140', 'Structural stud, C24', 'beam', 'softwood_structural', '', 38, 140, 5400, 2, 'm', 10.8],
+                ['product_group', 'product_id', 'type', 'short', 'form', 'material', 'thickness', 'width', 'height', 'length', 'price', 'price unit', 'price per base unit'],
+                ['SLS', 'sls-38x140', 'Structural stud, C24', 'Stud', 'beam', 'softwood_structural', '', 38, 140, 5400, 2, 'm', 10.8],
+                ['PLASTERBOARD', 'plasterboard-12.5', 'Plasterboard', 'Plasterboard', 'board', '', 12.5, 1200, '', 2600, 4, 'm2', 4],
             ],
             operations: [
                 ['name', 'phase', 'work unit', 'time (seconds)', 'cost (EUR per work unit)'],
@@ -37,6 +38,8 @@ function snapshot(): MakeDbSnapshot
                 ['kind', 'dutch', 'english'],
                 ['phase', 'montage', 'installation'], // a Dutch id of before 2026-12: not shown
                 ['word', 'omschrijving', 'description'],
+                ['product_short', 'stijl', 'Stud'],
+                ['product_short', 'gipsplaat', 'Plasterboard'],
                 ['word', 'uren', 'hours'],
                 ['word', 'materiaal', 'material'],
                 ['word', 'prijs', 'price'],
@@ -110,7 +113,18 @@ describe('make in the user\'s language', () =>
     it('shows the script\'s own texts by its translations, with other numbers too', async () =>
     {
         const { scope } = await run(HOUSE, { locale: 'nl', translations: { 'text.Wet rooms': 'Natte cellen' } })
-        expect(scope.O.toData().map((r: any) => r.description)).toEqual(['Frame', 'Natte cellen'])
+        expect(scope.O.toData().map((r: any) => r.group)).toEqual(['Frame', 'Natte cellen'])
+    })
+
+    it('lists what an offer line is made of by short names in the user\'s language, with their numbers', async () =>
+    {
+        const code = HOUSE + `board = box(2600, 1200, 12.5).product('plasterboard-12.5'); P = make.parts().by('group').offer();`
+        const nl = await run(code, { locale: 'nl' })
+        expect(nl.result.errors ?? []).toEqual([])
+        // the board is in the frame's layer too; the parts in no group (the work on the wall) have no products
+        expect(nl.scope.P.toData().map((r: any) => r.description)).toEqual(['Stijl 38x140, Gipsplaat 12,5', ''])
+        const en = await run(code)
+        expect(en.scope.P.toData().map((r: any) => r.description)).toEqual(['Stud 38x140, Plasterboard 12.5', ''])
     })
 
     it('shows everything as written without a locale', async () =>

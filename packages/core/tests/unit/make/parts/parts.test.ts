@@ -22,10 +22,10 @@ function snapshot(): MakeDbSnapshot
                 ['woodfiber', 'Wood fibre', 'insulation', 250, 0.048],
             ],
             products: [
-                ['product_group', 'product_id', 'term', 'type', 'form', 'material', 'thickness', 'width', 'height', 'length', 'price', 'price unit', 'price per base unit', 'price per m2'],
-                ['SLS', 'sls-38x140', 'Structural stud C24 38x140', 'Structural stud', 'beam', 'softwood_structural', '', 38, 140, 5400, 2, 'm', 10.8, ''],
-                ['SHEATHING', 'woodfiber-16', 'Wood fibre board 16', 'Wood fibre board', 'board', 'woodfiber', 16, 600, '', 2500, '', '', 12, 8],
-                ['TAPE', 'tape-60', 'Tape 60 mm', 'Tape', 'roll', '', '', 60, '', 25000, 0.5, 'm', 12.5, ''],
+                ['product_group', 'product_id', 'term', 'type', 'short', 'form', 'material', 'thickness', 'width', 'height', 'length', 'price', 'price unit', 'price per base unit', 'price per m2'],
+                ['SLS', 'sls-38x140', 'Structural stud C24 38x140', 'Structural stud', 'SLS', 'beam', 'softwood_structural', '', 38, 140, 5400, 2, 'm', 10.8, ''],
+                ['SHEATHING', 'woodfiber-16', 'Wood fibre board 16', 'Wood fibre board', 'Wood fibre', 'board', 'woodfiber', 16, 600, '', 2500, '', '', 12, 8],
+                ['TAPE', 'tape-60', 'Tape 60 mm', 'Tape', 'Tape', 'roll', '', '', 60, '', 25000, 0.5, 'm', 12.5, ''],
             ],
             operations: [
                 ['name', 'phase', 'work unit', 'time (seconds)', 'cost (EUR per work unit)'],
@@ -309,7 +309,25 @@ describe('prices of parts', () =>
     it('says which options offer() has', async () =>
     {
         const { result } = await run(WALL + `make.parts().offer({ phase: true })`)
-        expect(result.errors[0].message).toContain("offer(): 'phase' is no option. There are: phases, pricing")
+        expect(result.errors[0].message).toContain("offer(): 'phase' is no option. There are: phases, pricing, area")
+    })
+
+    it('shows the price per m2 of an area under the total, and follows the total', async () =>
+    {
+        const { result, scope } = await run(WALL + `
+            O = make.parts().offer({ area: 12.5 }); FOOT = O.computeFooterRows().map(f => f.values);
+            C = make.parts().cost();
+            try { make.parts().offer({ area: 0 }) } catch(e) { ZERO = e.message }
+        `)
+        expect(result.errors ?? []).toEqual([])
+        const last = scope.FOOT[scope.FOOT.length - 1]
+        expect(last.description).toBe('Price per m2 (12.5 m2)')
+        expect(close(last['price (EUR)'])).toBe(close(scope.C.total / 12.5))
+        expect(scope.O.vars().area).toBe(12.5)
+        scope.O.vars({ vat: 0 })
+        const foot = scope.O.computeFooterRows().map((f: any) => f.values)
+        expect(close(foot[foot.length - 1]['price (EUR)'])).toBe(close((scope.C.total - scope.C.vat) / 12.5))
+        expect(scope.ZERO).toContain('the area is a number of m2 above 0')
     })
 
     it('makes an offer per group, whose groups add up to the total', async () =>
@@ -324,20 +342,18 @@ describe('prices of parts', () =>
             C = house.cost();
             GROUPS = ['frame', 'sheathing', 'roof', '(none)'].map(g => house.where(r => (r.group[0] ?? '(none)') === g).cost().subtotal);
         `)
-        expect(scope.ROWS.map((r: any) => [r.group, r.description])).toEqual([['frame', 'Frame'], ['sheathing', 'Sheathing'], ['roof', 'Roof'], ['(none)', 'House']])
+        // a line per group by its name; what it is made of by short name and size, without the tape
+        expect(scope.ROWS.map((r: any) => [r.group, r.description])).toEqual([['Frame', 'SLS 38x140'], ['Sheathing', 'Wood fibre 16'], ['Roof', 'SLS 38x140'], ['House', '']])
         expect(close(scope.GROUPS.reduce((a: number, b: number) => a + b, 0))).toBe(close(scope.C.subtotal))
         const foot = Object.fromEntries(scope.FOOT.map((v: any) => [v.description, v['price (EUR)']]))
         expect(close(foot['Subtotal'])).toBe(close(scope.C.subtotal))
         expect(close(foot['Overhead (5 %)'])).toBe(close(scope.C.surcharges.overhead))
         expect(close(foot['VAT (21 %)'])).toBe(close(scope.C.vat))
         expect(close(foot['Total incl. VAT'])).toBe(close(scope.C.total))
-        // worked out by formulas, with the pricing's settings as its values: a scenario follows
-        expect(scope.O.columns().slice(-4)).toEqual(['hours', 'material', 'labor', 'price (EUR)'])
-        expect(scope.O.formula('labor')).toBe('=hours * rate')
-        expect(scope.O.vars().rate).toBe(40)
+        // for the client: what, how much and the prices; no hours, no price per unit
+        expect(scope.O.columns().slice(-6)).toEqual(['description', 'quantity', 'unit', 'material', 'labor', 'price (EUR)'])
         expect(close(scope.ROWS.reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor))
-        scope.O.vars({ rate: 80 })
-        expect(close(scope.O.toData().reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor * 2))
+        expect(scope.O.vars().rate).toBeUndefined() // the labour is the hours at the rate: no column a formula could reach
 
         // phases: the labour per phase of the work, in building order, together the labour of the
         // parts, and the same prices
@@ -348,7 +364,6 @@ describe('prices of parts', () =>
         expect(close(scope.PROWS.reduce((t: number, r: any) => t + r.installation, 0))).toBe(close(scope.C.phases.installation ?? 0))
         const priceOf = (rows: Array<any>) => rows.reduce((t: number, r: any) => t + r['price (EUR)'], 0)
         expect(close(priceOf(scope.PROWS))).toBe(close(scope.C.subtotal))
-        expect(scope.OP.vars().rate).toBeUndefined() // the phases are worked out at the rate: changing it would change nothing
         // a margin still follows
         const m = scope.OP.vars().margins
         scope.OP.vars({ margins: { ...m, labor: m.labor + 100 } })
@@ -468,6 +483,33 @@ describe('a component\'s parts, scaled', () =>
         expect(sum(studs(scope.TIMES), 'pcs')).toBe(15)
         expect(scope.SIDE).toContain("'elements' is no side")
         expect(scope.CUTS).toContain('scaled from a component')
+    })
+
+    it('knows how much of the component its parts make, and an offer line shows it', async () =>
+    {
+        const { result, scope } = await run(`
+            wall = $component('wallscript').parts();
+            Q = [wall.quantity(), wall.scaleToArea(9.6).quantity(), wall.times(3).quantity()];
+            walls = wall.scaleToArea(9.6);
+            more = wall.scaleToArea(4.8);
+            boards = make.parts([{ product: 'woodfiber-16', area: 2 }, { product: 'woodfiber-16', area: 1 }, { product: 'tape-60', length: 4 }]);
+            mixed = make.parts([{ product: 'woodfiber-16', area: 2 }, { product: 'sls-38x140', length: 3 }]);
+            BOTH = make.parts(walls, more).quantity();
+            house = make.parts(walls, boards, mixed);
+            HOUSE = house.quantity();
+            O = house.by('group').offer(); ROWS = O.toData();
+        `, { wallscript: COMPONENT })
+        expect(result.errors ?? []).toEqual([])
+        // one element as it was made (2.4 x 2 m), what it was scaled to, three elements
+        expect(scope.Q.map((q: any) => [close(q.value), q.unit])).toEqual([[4.8, 'm2'], [9.6, 'm2'], [14.4, 'm2']])
+        expect([close(scope.BOTH.value), scope.BOTH.unit]).toEqual([14.4, 'm2'])
+        expect(scope.HOUSE).toBeNull() // parts given as rows are of no component
+        // a component's line by what it was scaled to; products of one unit added up (the tape left
+        // out, as in the description); products of different units none
+        const line = (group: string) => scope.ROWS.find((r: any) => r.group === group)
+        expect([line('Walls').quantity, line('Walls').unit]).toEqual([9.6, 'm2'])
+        expect([line('Boards').quantity, line('Boards').unit]).toEqual([3, 'm2'])
+        expect([line('Mixed').quantity, line('Mixed').unit]).toEqual(['', ''])
     })
 
     it('a shape that stands for a component brings its parts, fitted to it, in its own group', async () =>
@@ -635,7 +677,7 @@ describe('parts given as rows', () =>
         `)
         expect(result.errors ?? []).toEqual([])
         expect(scope.K).toEqual([['added', 'sls-38x140', 6, 'unit'], ['added', 'install_wall', 1, 'element']])
-        expect(scope.G).toEqual(['wall', 'kitchen'])
+        expect(scope.G).toEqual(['Wall', 'Kitchen'])
         expect(scope.CHECK.some((m: string) => m.includes("'nothing-like-it' is no product or operation"))).toBe(true)
     })
 })
