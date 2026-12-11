@@ -351,6 +351,9 @@ async function runOnServer(
     // in metric — the server has no other way to know.
     unitSystem: request.unitSystem,
     docUnitSystem: request.docUnitSystem,
+    // The visitor's language: without it the server makes the tables and the documents as
+    // written, also when the published version carries their translations.
+    locale: request.locale,
   });
 
   if (!response.data)
