@@ -344,10 +344,10 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     return { timedOut: detail === new RunTimedOut(RUN_TIMEOUT_MS).message, detail };
   }
 
-  /** The default bottom menu stands upright in the top-right corner instead, under the
-   *  project / source / embed buttons: it leaves the bottom of the model free, and on a
-   *  phone it is not right above the sheet, under the thumb. A placement the link asked
-   *  for other than the default is kept. */
+  /** The default bottom menu stands upright on the right instead: in the middle of the
+   *  right edge on a desktop, in the top-right corner on a phone. It leaves the bottom of
+   *  the model free, and on a phone it is not right above the sheet, under the thumb. A
+   *  placement the link asked for other than the default is kept. */
   private _menuPlacement(placement: ViewerMenuPlacement): ViewerMenuPlacement
   {
     return placement === 'bottom' ? 'right' : placement;
@@ -511,27 +511,31 @@ export class PageConfigurator extends SignalWatcher(LitElement)
       z-index: 12;
     }
 
+    /* Its last button right above the view controls' centre line: the menu (viewer-menu) is
+       48px across (6px padding and a 1px border around 34px buttons), an action button 34px
+       (32px and a 1px border; on a touch screen --hit-min and the border), so the group
+       stands half the difference further in than the menu. */
     .viewer-actions
     {
+      --menu-width: 48px;
+      --action-width: 34px;
       position: absolute;
-      right: var(--space-md);
+      right: calc(var(--space-md) + (var(--menu-width) - var(--action-width)) / 2);
       top: var(--space-md);
       z-index: 12;
     }
 
-    /* The view controls (menu-placement right, see _menuPlacement) stand upright in the
-       top-right corner, under the action buttons (32px) when there are any. */
-    model-viewer[menu-placement="right"]::part(menu)
+    @media (pointer: coarse)
     {
-      top: var(--space-md);
-      right: var(--space-md);
-      bottom: auto;
-      margin-block: 0;
+      .viewer-actions { --action-width: calc(var(--hit-min, 44px) + 2px); }
     }
 
-    .viewer-pane:has(.viewer-actions:not([hidden])) model-viewer[menu-placement="right"]::part(menu)
+    /* The view controls (menu-placement right, see _menuPlacement) stand upright in the
+       middle of the right edge (model-viewer centres them), the action group's last button
+       right above their centre line (.viewer-actions). */
+    model-viewer[menu-placement="right"]::part(menu)
     {
-      top: calc(var(--space-md) + 32px + var(--space-sm));
+      right: var(--space-md);
     }
 
     /* Top centre, over the model: where the eye is when the model fails to change. */
@@ -609,11 +613,12 @@ export class PageConfigurator extends SignalWatcher(LitElement)
       }
 
       /* The view controls alone in the top-right corner: the action buttons are top-left. */
-      model-viewer[menu-placement="right"]::part(menu),
-      .viewer-pane:has(.viewer-actions:not([hidden])) model-viewer[menu-placement="right"]::part(menu)
+      model-viewer[menu-placement="right"]::part(menu)
       {
         top: var(--space-sm);
         right: var(--space-sm);
+        bottom: auto;
+        margin-block: 0;
       }
     }
   `;
