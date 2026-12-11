@@ -65,3 +65,10 @@ Six small changes asked for one after another in one session, each committed on 
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 0d07c95 | Editor: Shared Configurators tab, both ways | 12:53, 13:00 (Shared Configurators tab; two-way with the subtitles) |
+| 5655667 | Docs: tables scale their text to fit, never cut values off | 13:10 (specification values truncated) |
+| 66965de | Metrics: numbers in the visitor's locale | 13:15 (locale-sensitive number formatting) |
+| 6a2e98d | Editor: server runs send the visitor's locale | 13:20 (translations not on the 0.95 configurator) |
+| 87df7c3 | Configurator: view controls in the middle of the right edge | 13:36, 13:42 (align the groups; position only) |
+| 9d24c68 | Docs: autoScale() also picks 1:60, 1:75 and 1:150 | 15:20, 15:21 (scales between 1:50 and 1:100; 1:60 too) |
+| (this commit) | Record: small improvements of 2026-12-11, closed | 15:23 (commit the small work) |
