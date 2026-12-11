@@ -14,7 +14,7 @@ import './configurator-order-form.js';
 import './configurator-record-form.js';
 
 import { editorScript, executing as scriptExecuting, executionResult, deliveryTokenFromUrl } from '@archiyou/editor/src/state/workspace';
-import { translate } from '@archiyou/editor/src/state/locale';
+import { translate, configuratorLocale } from '@archiyou/editor/src/state/locale';
 import { isDownload, isProduct, isRecord } from '@archiyou/editor/src/services/fulfillment';
 import type { Metric } from '@archiyou/core/src/calc/types';
 import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
@@ -46,7 +46,7 @@ export class ConfiguratorMetricBar extends SignalWatcher(LitElement)
               ? html`<span class="empty"><wa-spinner style="font-size:0.9em"></wa-spinner></span>`
               : ''
             : metrics.map(m => html`
-                <configurator-metric-card .metric=${m} .t=${translate.get()}></configurator-metric-card>
+                <configurator-metric-card .metric=${m} .t=${translate.get()} .locale=${configuratorLocale.get()}></configurator-metric-card>
               `)
           }
         </div>

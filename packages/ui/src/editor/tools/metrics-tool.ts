@@ -5,6 +5,7 @@ import { SignalWatcher } from '@lit-labs/signals';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
 
 import { executionResult } from '@archiyou/editor/src/state/workspace';
+import { outputLocale } from '@archiyou/editor/src/state/locale';
 import type { Metric } from '@archiyou/core/src/calc/types';
 import './metric-card.js';
 
@@ -31,7 +32,7 @@ export class EditorMetricsTool extends SignalWatcher(LitElement)
     return html`
       <div class="metrics-grid">
         ${metrics.map(metric => html`
-          <editor-metric-card .metric=${metric}></editor-metric-card>
+          <editor-metric-card .metric=${metric} .locale=${outputLocale.get()}></editor-metric-card>
         `)}
       </div>
     `;

@@ -5,6 +5,7 @@ import '@awesome.me/webawesome/dist/components/icon/icon.js';
 
 import type { Metric } from '@archiyou/core/src/calc/types';
 import { METRIC_DEFAULT_ICON } from '@archiyou/core/src/constants';
+import { formatMetricValue } from '@archiyou/core/src/i18n/numbers';
 
 @customElement('editor-metric-card')
 export class EditorMetricCard extends LitElement
@@ -19,7 +20,8 @@ export class EditorMetricCard extends LitElement
     const pre  = metric.options?.pre  ?? '';
     const unit = metric.options?.unit ?? '';
     const label = metric.label || metric.name;
-    const value = metric.data;
+    // 1123120 as the reader writes it: 1.123.120 in Dutch, 1,123,120 in English
+    const value = formatMetricValue(metric.data, this.locale);
 
     return html`
       <div class="card">
@@ -34,6 +36,8 @@ export class EditorMetricCard extends LitElement
 
   // ── 2. Properties ──
   @property({ attribute: false }) metric: Metric | null = null;
+  /** The language its numbers are written in; the browser's when there is none. */
+  @property({ attribute: false }) locale: string | null = null;
 
   // ── 5. Styles ──
   static override styles = css`

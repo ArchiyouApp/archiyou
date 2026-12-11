@@ -6,6 +6,7 @@ import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import type { Metric } from '@archiyou/core/src/calc/types';
 import type { TranslatorFn } from '@archiyou/core/src/i18n/resolve';
 import { metricKey } from '@archiyou/core/src/i18n/keys';
+import { formatMetricValue } from '@archiyou/core/src/i18n/numbers';
 import { METRIC_DEFAULT_ICON } from '@archiyou/core/src/constants';
 import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
@@ -22,7 +23,8 @@ export class ConfiguratorMetricCard extends LitElement
     const pre   = metric.options?.pre  ?? '';
     const unit  = metric.options?.unit ?? '';
     const label = this.t(metricKey(metric.label || metric.name), metric.label || metric.name);
-    const value = metric.data;
+    // 1123120 as the visitor writes it: 1.123.120 in Dutch, 1,123,120 in English
+    const value = formatMetricValue(metric.data, this.locale);
 
     return html`
       <div class="card">
@@ -42,6 +44,8 @@ export class ConfiguratorMetricCard extends LitElement
   @property({ attribute: false }) metric: Metric | null = null;
   /** The configurator's translator; the metric's own text when there is none. */
   @property({ attribute: false }) t: TranslatorFn = (_key, fallback) => fallback;
+  /** The configurator's language, for how its numbers are written; the browser's when there is none. */
+  @property({ attribute: false }) locale: string | null = null;
 
   // ── 5. Styles ──
   static override styles = css`
