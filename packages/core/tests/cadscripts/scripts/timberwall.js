@@ -5,7 +5,7 @@ $PARAMS.define('WIDTH', 'number', { label: "Width", group: "main", units: "mm", 
 $PARAMS.define('HEIGHT', 'number', { label: "Height", group: "main", units: "mm", order: 1, default: 2700, minimum: 1000, maximum: 3000, multipleOf: 1 });
 $PARAMS.define('DEPTH', 'options', { label: "Depth", group: "main", order: 2, default: 235, options: [120, 140, 184, 235] });
 $PARAMS.define('INSULATION', 'options', { label: "Insulation", group: "layers", order: 3, default: "woodwool", options: ["none", "glasswool", "woodwool", "hempflax"] });
-$PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "esb15", options: ["none", "woodfiber16", "esb15"] });
+$PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "esb15", options: ["none", "woodfiber16", "esb15", "woodfiber100"] });
 $PARAMS.define('MEMBRANE', 'options', { label: "Vapour control (inside)", group: "layers", order: 5, default: "none", options: ["none", "vapor_control"] });
 $PARAMS.define('LINING', 'options', { label: "Lining (inside)", group: "layers", order: 6, default: "plasterboard12.5", options: ["none", "plasterboard12.5"] });
 $PARAMS.define('TOP_CONNECT', 'boolean', { label: "Double Top", group: "main", order: 7, default: true });
@@ -33,6 +33,10 @@ SHEATHINGS = {
     woodfiber16: { product: 'woodfiber-sheathing-16-tg4-635x2510', thickness: 16, board: [2510, 635] },
     // worked as the wood fiber board it replaces (its block has no ESB): not as the gypsum, a board too
     esb15: { product: 'esb-15-tg4-675x2580', thickness: 15, board: [2580, 675], recipe: 'woodfiber-sheathing-16-tg4-635x2510' },
+    // an insulating board outside the frame (Rc 8): tongue and groove, so its seams are not taped,
+    // and screwed through into the studs (100 mm in)
+    woodfiber100: { product: 'woodfiber-sarking-100', thickness: 100, board: [1780, 600], taped: false,
+        screw: { product: 'screw-stainless-8x200', pitch: 200, label: 'insulating board on the frame' } },
 };
 MEMBRANES = { vapor_control: { product: 'vapor-control-1500x50000', thickness: 0.2 } };
 LININGS = { 'plasterboard12.5': { product: 'plasterboard-12.5-1200', thickness: 12.5 } };
@@ -61,6 +65,18 @@ $PARAMS.preset('esb', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'esb15', 
     { component: 'timber_frame_wall_esb', label: 'Timber frame wall 235, wood fiber, ESB', variantOf: 'timber_frame_wall' });
 $PARAMS.preset('140', { DEPTH: 140, INSULATION: 'woodwool', SHEATHING: 'woodfiber16', LINING: 'plasterboard12.5' },
     { component: 'timber_frame_wall_140', label: 'Timber frame wall 140, wood fiber', variantOf: 'timber_frame_wall' });
+// by insulation, as the house configurator offers it (Rc in m2K/W, estimated: wood wool between
+// studs every 600, the boards on them): none (a shed, unheated: no lining either), Rc 3 below the
+// minimum for a new home (a garden room, a studio), Rc 5 above it (4.7 for a wall), Rc 8 with an
+// insulating board outside
+$PARAMS.preset('none', { DEPTH: 120, INSULATION: 'none', SHEATHING: 'woodfiber16', LINING: 'none' },
+    { component: 'timber_frame_wall_none', label: 'Timber frame wall, not insulated (SLS 120)', variantOf: 'timber_frame_wall' });
+$PARAMS.preset('rc3', { DEPTH: 120, INSULATION: 'woodwool', SHEATHING: 'woodfiber16', LINING: 'plasterboard12.5' },
+    { component: 'timber_frame_wall_rc3', label: 'Timber frame wall Rc 3 (SLS 120, wood fiber)', variantOf: 'timber_frame_wall' });
+$PARAMS.preset('rc5', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'woodfiber16', LINING: 'plasterboard12.5' },
+    { component: 'timber_frame_wall_rc5', label: 'Timber frame wall Rc 5 (SLS 235, wood fiber)', variantOf: 'timber_frame_wall' });
+$PARAMS.preset('rc8', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'woodfiber100', LINING: 'plasterboard12.5' },
+    { component: 'timber_frame_wall_rc8', label: 'Timber frame wall Rc 8 (SLS 235, wood fiber 100 outside)', variantOf: 'timber_frame_wall' });
 
 //// PARAM DYNAMICS ////
 
@@ -160,7 +176,7 @@ screws = [
     make.fasten(horizontals, verticals, { ...SCREWS.frame, show: $FASTENERS }),
     topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), { ...SCREWS.double, show: $FASTENERS }) : null,
     // the boards on the studs (as many as the wall is large) and on the plates (as long as it is)
-    ...[[sheathing, SCREWS.sheathing], [lining, SCREWS.lining]].filter(([board]) => board).flatMap(([board, spec]) => [
+    ...[[sheathing, { ...SCREWS.sheathing, ...(sheathingSpec?.screw ?? {}) }], [lining, SCREWS.lining]].filter(([board]) => board).flatMap(([board, spec]) => [
         make.fasten(board, verticals, { ...spec, show: $FASTENERS }),
         make.fasten(board, horizontals, { ...spec, per: 'length', show: $FASTENERS }),
     ]),
@@ -244,10 +260,10 @@ if(sheathing)
 {
     const [boardLength, boardHeight] = sheathingSpec.board;
     const rows = Math.ceil($HEIGHT / boardHeight);
-    const seams = (rows - 1) * $WIDTH + rows * (Math.ceil($WIDTH / boardLength) - 1) * boardHeight;
+    const seams = sheathingSpec.taped === false ? 0 : (rows - 1) * $WIDTH + rows * (Math.ceil($WIDTH / boardLength) - 1) * boardHeight;
     const edges = 2 * ($WIDTH + $HEIGHT);
-    make.add(TAPE, { length: (seams + edges) / 1000 }, { label: 'board seams and element edges' });
-    make.add('tape', { length: seams / 1000 }, { label: 'board seams' });
+    make.add(TAPE, { length: (seams + edges) / 1000 }, { label: seams ? 'board seams and element edges' : 'element edges' });
+    if(seams) { make.add('tape', { length: seams / 1000 }, { label: 'board seams' }); }
     make.add('seal_joints', { length: edges / 1000 }, { label: 'element edges' });
 }
 

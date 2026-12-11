@@ -47,6 +47,8 @@ $PARAMS.define('OPENINGS', 'list', {
 
 // what the client takes from the builder; the client does the rest (see SCENARIO_PHASES)
 $PARAMS.define('SCENARIO', 'options', { label: "Scenario", group: 'build scenario', default: "Full Service", options: ["Full Service", "DIY Casco Afbouw", "DIY Bouwpakket", "DIY Full"] });
+// how well the walls and the roof are insulated (see INSULATION_LEVELS)
+$PARAMS.define('INSULATION', 'options', { label: "Insulation", group: 'build-up', default: "Medium (Rc 5/6)", options: ["None", "Light (Rc 3)", "Medium (Rc 5/6)", "Heavy (Rc 8)"] });
 
 
 //// PARAMS ////
@@ -63,6 +65,7 @@ ROOF_RIDGE_AT_PERC = $ROOF_RIDGE_AT_PERC; // from left
 ROOF_RIDGE_SLOPES_SAME = $ROOF_RIDGE_SLOPES_SAME; // or height
 
 SCENARIO = $SCENARIO; // what the client takes from the builder: see SCENARIO_PHASES
+INSULATION = $INSULATION;
 
 OVERHANGS_SAME = $OVERHANGS_SAME;
 OVERHANG_SIZE = $OVERHANG_SIZE; // parallel to ground plane
@@ -91,8 +94,25 @@ line([0,0,0],[0,DEPTH,0]).dim({ offset: -1000 }).param('DEPTH');
 
 //// SETTINGS ////
 MIN_WALL_HEIGHT = 1000;
-WALL_THICKNESS = 250;
-ROOF_THICKNESS = 250;
+
+// Per insulation level: the preset of the wall and roof components (timberwall, ur_roof), and how
+// thick they make the walls and the roof (mm), for the shape of the house and its net floor area.
+// Rc (m2K/W, estimated) walls / roof; the minimum for a new home is 4.7 / 6.3 (Bbl):
+//   None    not insulated, no lining: a shed, unheated
+//   Light   SLS 120 with wood wool: 2.8 / 2.9, a garden room or a studio, not a home
+//   Medium  SLS 235 with wood wool, a board of 60 on the rafters: 5.3 / 6.7, a home
+//   Heavy   SLS 235 with wood wool and a board of 100 outside: 7.7 / 7.7, room to spare for BENG
+// The wall: the frame, its sheathing and its lining. The roof: rafters, board, membrane, lats and
+// the tiles on them (36)
+INSULATION_LEVELS = {
+    'None': { preset: 'none', wall: 140, roof: 200 },
+    'Light (Rc 3)': { preset: 'rc3', wall: 150, roof: 200 },
+    'Medium (Rc 5/6)': { preset: 'rc5', wall: 265, roof: 355 },
+    'Heavy (Rc 8)': { preset: 'rc8', wall: 350, roof: 395 },
+};
+INSULATION_LEVEL = INSULATION_LEVELS[INSULATION] ?? INSULATION_LEVELS['Medium (Rc 5/6)'];
+WALL_THICKNESS = INSULATION_LEVEL.wall;
+ROOF_THICKNESS = INSULATION_LEVEL.roof;
 ROOF_MINIMUM_HEIGHT = 500;
 FLOOR_THICKNESS = 300;
 
@@ -735,7 +755,7 @@ calc.table(
 
 /** The parts of the house, as one part manager over its groups (the offer's lines). `scope` holds
  *  what they are sized by: the openings, WIDTH and DEPTH, the floor, wall and roof areas, the
- *  number of floors. Up to SMALL_HOUSE_AREA m2 net floor area (a shed, a cabin) there is no
+ *  number of floors, the insulation. Up to SMALL_HOUSE_AREA m2 net floor area (a shed, a cabin) there is no
  *  bathroom, kitchen or heating. Used by the offer (a pipeline) and by the price (a metric, on every run). */
 SMALL_HOUSE_AREA = 20; // m2 net floor area: up to it no bathroom, kitchen or heating
 
@@ -751,11 +771,13 @@ function houseParts(scope)
     const floor = scope.floorAreaGross;
 
     // the components: the foundation under the whole house; the walls as long as the house goes
-    // round and as high as they are, their area without the openings; the roof by its area
+    // round and as high as they are, their area without the openings; the roof by its area. The
+    // walls and the roof as insulated as asked (INSULATION_LEVELS)
+    const level = INSULATION_LEVELS[scope.INSULATION] ?? INSULATION_LEVELS['Medium (Rc 5/6)'];
     foundation = $component('ur_floor_foundation').parts().scaleToArea(footprint);
-    walls = $component('timberwall').preset('standard').parts()   // wood fibre sheathing (Agepan 16) outside
+    walls = $component('timberwall').preset(level.preset).parts()
         .scaleToArea(net(scope.areaWalls), { length: perimeter, height: scope.areaWalls / perimeter });
-    roof = $component('ur_roof').parts().scaleToArea(scope.areaRoof);
+    roof = $component('ur_roof').preset(level.preset).parts().scaleToArea(scope.areaRoof);
 
     // windows by their area: down to the floor fixed (1000 x 2400, 2.4 m2 each), the others tilt
     // and turn (1000 x 1400, 1.4 m2 each), priced and installed per m2; doors wider than 1800 slide
@@ -858,7 +880,7 @@ calc.metric('gutter height', gutterHeightMin === gutterHeightMax ? gutterHeightM
 
 // the price for the client in the scenario chosen, incl. VAT (what a website shows as its price),
 // and per m2 net floor area
-houseCost = houseParts({ openings, WIDTH, DEPTH, floorAreaGross, floorAreaNet, areaWalls, areaRoof, NUM_FLOORS, upperFloorsArea }).cost();
+houseCost = houseParts({ openings, WIDTH, DEPTH, floorAreaGross, floorAreaNet, areaWalls, areaRoof, NUM_FLOORS, upperFloorsArea, INSULATION }).cost();
 housePrice = scenarioPrice(houseCost, SCENARIO_PHASES[SCENARIO] ?? SCENARIO_PHASES['Full Service'], make.settings());
 calc.metric('build scenario', SCENARIO, { label: 'build scenario' });
 calc.metric('price', Math.round(housePrice), { label: 'price (incl. VAT)', unit: 'EUR', icon: 'currency-eur' });

@@ -36,10 +36,22 @@ $PARAMS.define('OVERHANG_SIDE', 'number', { label: 'OVERHANG_LEFT', group: 'main
 $PARAMS.define('OVERHANG_FRONTAL', 'number', { label: 'OVERHANG_FRONT', group: 'main', order: 4, default: 500, min: 0, max: 1000, step: 1 });
 $PARAMS.define('ROOF_TYPE', 'options', { label: 'Roof type', group: 'main', default: 'gable', options: ['gable', 'shed'] });
 $PARAMS.define('RIDGE_PERC', 'number', { label: 'Ridge at %', group: 'main', order: 7, default: 50, min: 20, max: 80, step: 1 });
+$PARAMS.define('RAFTER_HEIGHT', 'options', { label: 'Rafter depth (SLS 38x..)', group: 'build-up', units: 'mm', order: 8, default: 170, options: [120, 170, 235] });
+$PARAMS.define('SHEATHING', 'options', { label: 'Sheathing (on the rafters)', group: 'build-up', order: 9, default: 'woodfiber16', options: ['woodfiber16', 'woodfiber60', 'woodfiber100'] });
+$PARAMS.define('INSULATION', 'options', { label: 'Insulation (between the rafters)', group: 'build-up', order: 10, default: 'woodwool', options: ['woodwool', 'none'] });
 
 // the component it is: a roof, published per m2 of its slopes (overhangs included; its size is
 // said at the end, when the slopes are made)
 make.component('roof', { unit: 'm2' });
+
+// by insulation, as the house configurator offers it (Rc in m2K/W, estimated: wood wool between
+// rafters every 400, the board on them): none (a shed, unheated), Rc 3 below the minimum for a new
+// home, Rc 6.7 above it (6.3 for a roof) with an insulating board of 60 on deeper rafters, Rc 8
+// with one of 100
+$PARAMS.preset('none', { RAFTER_HEIGHT: 120, SHEATHING: 'woodfiber16', INSULATION: 'none' }, { component: 'roof_none', label: 'Roof, not insulated (SLS 120)', variantOf: 'roof' });
+$PARAMS.preset('rc3', { RAFTER_HEIGHT: 120, SHEATHING: 'woodfiber16', INSULATION: 'woodwool' }, { component: 'roof_rc3', label: 'Roof Rc 3 (SLS 120, wood fiber)', variantOf: 'roof' });
+$PARAMS.preset('rc5', { RAFTER_HEIGHT: 235, SHEATHING: 'woodfiber60', INSULATION: 'woodwool' }, { component: 'roof_rc5', label: 'Roof Rc 6.5 (SLS 235, wood fiber 60 on top)', variantOf: 'roof' });
+$PARAMS.preset('rc8', { RAFTER_HEIGHT: 235, SHEATHING: 'woodfiber100', INSULATION: 'woodwool' }, { component: 'roof_rc8', label: 'Roof Rc 8 (SLS 235, wood fiber 100 on top)', variantOf: 'roof' });
 
 SPAN = $SPAN; // span inside wall-to-wall inside
 HEIGHT = $HEIGHT; // height of ridge of front wall from topplate of side wall
@@ -57,14 +69,22 @@ PURLIN_SECTION_HEIGHT = 200;
 PURLIN_CTC_MAX =  1500;  // distance between centerlines of purlines
 
 RAFTER_SECTION_WIDTH = 38;
-RAFTER_SECTION_HEIGHT = 170;
+RAFTER_SECTION_HEIGHT = Number($RAFTER_HEIGHT);
 RAFTER_KEEP_ZOFFSET = 40;
 RAFTER_DISTANCE = 400;
 
 INSULATION_COLOR = '#f2b8c6'; // light, to tell it from the dark waterproofing over it
 INNER_BOARDING = false; // the boarding on the underside of the rafters: left out for now
 BOARDING_INNER_THICKNESS = 12; // on the underside of the rafters, between the purlins
-BOARDING_OUTER_THICKNESS = 18; // sheathing on the rafters
+// the sheathing on the rafters: Agepan 16, or an insulating board of 60 or 100 (tongue and
+// groove), held by the lats screwed through it into the rafters
+SHEATHINGS = {
+    woodfiber16: { product: 'woodfiber-sheathing-16-tg4-635x2510', thickness: 18, label: 'sheathing on the rafters (Agepan 16)' },
+    woodfiber60: { product: 'woodfiber-sarking-60', thickness: 60, label: 'insulating board on the rafters (60)', insulating: true },
+    woodfiber100: { product: 'woodfiber-sarking-100', thickness: 100, label: 'insulating board on the rafters (100)', insulating: true },
+};
+SHEATHING = SHEATHINGS[$SHEATHING];
+BOARDING_OUTER_THICKNESS = SHEATHING.thickness; // sheathing on the rafters
 WATERPROOFING_THICKNESS = 2; // membrane on the sheathing
 TILE_LAT_SECTION_WIDTH = 48; // across the rafter it lies on
 TILE_LAT_SECTION_HEIGHT = 24;
@@ -526,9 +546,11 @@ rafters = ofLayer('rafters');
 purlins = ofLayer('purlins');
 rafters.product(`sls-${RAFTER_SECTION_WIDTH}x${RAFTER_SECTION_HEIGHT}`, { fit: false, label: 'rafters' });
 purlins.product(`douglas-${PURLIN_SECTION_WIDTH}x${PURLIN_SECTION_HEIGHT}`, { fit: false, label: 'purlins and their blocks' });
-// a batt of 180 fills the 170 between the rafters
-ofLayer('insulation').product('woodfiber-flex-180', { fit: false, label: 'insulation between the rafters' });
-ofLayer('boardingOuter').product('woodfiber-sheathing-16-tg4-635x2510', { fit: false, label: 'sheathing on the rafters (Agepan 16)' });
+// a batt a little thicker than the rafters fills the space between them (180 for 170, 240 for 235);
+// not insulated, it is not there (hidden: not built)
+if($INSULATION === 'none') { ofLayer('insulation').hide(); }
+else { ofLayer('insulation').product({ 120: 'woodfiber-flex-120', 170: 'woodfiber-flex-180', 235: 'woodfiber-flex-240' }[RAFTER_SECTION_HEIGHT], { fit: false, label: 'insulation between the rafters' }); }
+ofLayer('boardingOuter').product(SHEATHING.product, { fit: false, label: SHEATHING.label });
 ofLayer('waterproofing').product('breather-roof-1500x50000', { fit: false, label: 'membrane on the sheathing' });
 ofLayer('tileLats').product('batten-treated-21x48', { fit: false, label: 'lats on the membrane' });
 
@@ -542,9 +564,11 @@ make.component('roof', { unit: 'm2', size: { length: roofAreaM2*1e6 / ROOF_LENGT
 // What the model does not show: the screws (the rafters on the purlins, the sheathing, the lats)
 const alongSlope = (shape) => { const b = shape.bbox(); return Math.hypot(b.width(), b.height()) / 1000; };
 latsLength = ofLayer('tileLats').toArray().reduce((sum, lat) => sum + alongSlope(lat), 0);
-make.add('screw-stainless-6x100', { pcs: 3*2*rafters.toArray().length }, { label: '3 per rafter end' });
-make.add('screw-stainless-4.5x50', { pcs: Math.ceil(12*roofAreaM2) }, { label: 'sheathing: 12 per m2' });
-make.add('screw-stainless-5x80', { pcs: Math.ceil(latsLength/0.3) }, { label: 'lats: every 300 mm' });
+// a deeper rafter on its purlin takes a longer screw; through an insulating board the lats take one
+// through it into the rafters (lat 21 + board 100 + 79 in the rafter), and hold the board
+make.add(RAFTER_SECTION_HEIGHT > 170 ? 'screw-stainless-6x140' : 'screw-stainless-6x100', { pcs: 3*2*rafters.toArray().length }, { label: '3 per rafter end' });
+if(!SHEATHING.insulating) { make.add('screw-stainless-4.5x50', { pcs: Math.ceil(12*roofAreaM2) }, { label: 'sheathing: 12 per m2' }); }
+make.add(SHEATHING.insulating ? 'screw-stainless-8x200' : 'screw-stainless-5x80', { pcs: Math.ceil(latsLength/0.3) }, { label: 'lats: every 300 mm' });
 
 //// WORK ////
 // What the recipes of the products do not say, because it depends on how they are used here: the
