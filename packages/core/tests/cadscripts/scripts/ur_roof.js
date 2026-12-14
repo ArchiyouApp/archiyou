@@ -23,22 +23,28 @@
 
 //// SETTINGS ////
 
-PURLIN_MAX_LENGTH = 3500; // this is determine the bent positions 
+PURLIN_MAX_LENGTH = 5000; // this is determine the bent positions 
+// NOTE: this is not span - its a bent because the purlin stock beam is not long enough
 PURLIN_BENT_BLOCKING_INSET = 30; // down along x axis
 
 
 //// PARAMS ////
 
 $PARAMS.define('SPAN', 'number', { label: 'Size', group: 'main', default: 5000, min: 3000, max: 9000, step: 1 });
-$PARAMS.define('HEIGHT', 'number', { label: 'HEIGHT', group: 'main', order: 1, default: 3000, min: 2000, max: 6000, step: 1 });
+$PARAMS.define('HEIGHT', 'number', { label: 'HEIGHT', group: 'main', order: 1, default: 3000, min: 500, max: 6000, step: 1 });
 $PARAMS.define('DEPTH', 'number', { label: 'DEPTH', group: 'main', order: 2, default: 5000, min: 2000, max: 12000, step: 1 });
-$PARAMS.define('OVERHANG_SIDE', 'number', { label: 'OVERHANG_LEFT', group: 'main', order: 3, default: 500, min: 0, max: 1000, step: 1 });
-$PARAMS.define('OVERHANG_FRONTAL', 'number', { label: 'OVERHANG_FRONT', group: 'main', order: 4, default: 500, min: 0, max: 1000, step: 1 });
-$PARAMS.define('ROOF_TYPE', 'options', { label: 'Roof type', group: 'main', default: 'gable', options: ['gable', 'shed'] });
-$PARAMS.define('RIDGE_PERC', 'number', { label: 'Ridge at %', group: 'main', order: 7, default: 50, min: 20, max: 80, step: 1 });
-$PARAMS.define('RAFTER_HEIGHT', 'options', { label: 'Rafter depth (SLS 38x..)', group: 'build-up', units: 'mm', order: 8, default: 170, options: [120, 170, 235] });
-$PARAMS.define('SHEATHING', 'options', { label: 'Sheathing (on the rafters)', group: 'build-up', order: 9, default: 'woodfiber16', options: ['woodfiber16', 'woodfiber60', 'woodfiber100'] });
-$PARAMS.define('INSULATION', 'options', { label: 'Insulation (between the rafters)', group: 'build-up', order: 10, default: 'woodwool', options: ['woodwool', 'none'] });
+// overhangs as in ur_house_sketch: one size for all sides, or one per side
+$PARAMS.define('OVERHANGS_SAME', 'boolean', { label: 'Overhangs same', group: 'main', order: 3, default: true });
+$PARAMS.define('OVERHANG_SIZE', 'number', { label: 'Overhangs size', group: 'main', units: 'mm', order: 4, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('OVERHANG_FRONT', 'number', { label: 'Overhang front', group: 'main', units: 'mm', order: 5, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('OVERHANG_BACK', 'number', { label: 'Overhang back', group: 'main', units: 'mm', order: 6, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('OVERHANG_LEFT', 'number', { label: 'Overhang left', group: 'main', units: 'mm', order: 7, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('OVERHANG_RIGHT', 'number', { label: 'Overhang right', group: 'main', units: 'mm', order: 8, default: 500, min: 0, max: 1000, step: 1 });
+$PARAMS.define('ROOF_TYPE', 'options', { label: 'Roof type', group: 'main', order: 9, default: 'gable', options: ['gable', 'shed'] });
+$PARAMS.define('RIDGE_PERC', 'number', { label: 'Ridge at %', group: 'main', order: 10, default: 50, min: 20, max: 80, step: 1 });
+$PARAMS.define('RAFTER_HEIGHT', 'options', { label: 'Rafter depth (SLS 38x..)', group: 'build-up', units: 'mm', order: 11, default: 170, options: [120, 170, 235] });
+$PARAMS.define('SHEATHING', 'options', { label: 'Sheathing (on the rafters)', group: 'build-up', order: 12, default: 'woodfiber16', options: ['woodfiber16', 'woodfiber60', 'woodfiber100'] });
+$PARAMS.define('INSULATION', 'options', { label: 'Insulation (between the rafters)', group: 'build-up', order: 13, default: 'woodwool', options: ['woodwool', 'none'] });
 
 // the component it is: a roof, published per m2 of its slopes (overhangs included; its size is
 // said at the end, when the slopes are made)
@@ -59,10 +65,12 @@ DEPTH = $DEPTH; // Depth from front wall to back (including wall depth)
 ROOF_TYPE = $ROOF_TYPE; // gable or shed
 RIDGE_PERC = $RIDGE_PERC; // gable: ridge from left, in % of the span
 WALL_DEPTH = 235; // of side and front wall
-OVERHANG_LEFT = $OVERHANG_SIDE; // on x axis
-OVERHANG_RIGHT = $OVERHANG_SIDE;
-OVERHANG_FRONT = $OVERHANG_FRONTAL;
-OVERHANG_BACK = $OVERHANG_FRONTAL;
+// parallel to the ground: left and right on the x axis (across the span), front and back on y
+OVERHANGS_SAME = $OVERHANGS_SAME;
+OVERHANG_LEFT = OVERHANGS_SAME ? $OVERHANG_SIZE : $OVERHANG_LEFT;
+OVERHANG_RIGHT = OVERHANGS_SAME ? $OVERHANG_SIZE : $OVERHANG_RIGHT;
+OVERHANG_FRONT = OVERHANGS_SAME ? $OVERHANG_SIZE : $OVERHANG_FRONT;
+OVERHANG_BACK = OVERHANGS_SAME ? $OVERHANG_SIZE : $OVERHANG_BACK;
 
 PURLIN_SECTION_WIDTH = 100; // TODO: standard sizes
 PURLIN_SECTION_HEIGHT = 200;
@@ -91,6 +99,11 @@ TILE_LAT_SECTION_HEIGHT = 24;
 RIDGE_EXTEND = 1000; // a gable slope's rafters and build-up are made this far past the ridge, then cut where the slopes meet
 
 $PARAMS.RIDGE_PERC.visibleIf(ROOF_TYPE === 'gable');
+$PARAMS.OVERHANG_SIZE.visibleIf(OVERHANGS_SAME);
+$PARAMS.OVERHANG_FRONT.visibleIf(!OVERHANGS_SAME);
+$PARAMS.OVERHANG_BACK.visibleIf(!OVERHANGS_SAME);
+$PARAMS.OVERHANG_LEFT.visibleIf(!OVERHANGS_SAME);
+$PARAMS.OVERHANG_RIGHT.visibleIf(!OVERHANGS_SAME);
 
 
 //// CALCULATED PROPERTIES ////
@@ -282,6 +295,7 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     const purlinsBlocksFront = blocks(frontBottomRoofLineSlope)
                           .name('purlinsBlocksFront')
                           .color('brown')
+                          .forEach((s) => s.name('purlinLeftBlockFront'))
 
     const purlinsBlocksBack = purlinsBlocksFront.copy().mirrorY(DEPTH/2);
 
@@ -314,12 +328,22 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
                     .row(numRafterBeamsDepth, RAFTER_DISTANCE, [0,1,0]) // distance to 
 
     // last front rafter/facia
-    const rafterFaciaFront = rafterBeams.first().copy().moveY(-OVERHANG_FRONT+RAFTER_SECTION_WIDTH);
+    const rafterFacadeFront = rafterBeams.first();
+    const rafterFaciaFront = rafterFacadeFront.copy().moveY(-OVERHANG_FRONT+RAFTER_SECTION_WIDTH);
     rafterBeams.add(rafterFaciaFront);
 
     // last back rafter aligned with purlin
-    rafterBeams.add(rafterBeams.first().copy().mirrorY(DEPTH/2)).name('rafterBackFacade')
-    rafterBeams.add(rafterFaciaFront.copy().mirrorY(DEPTH/2)).name('rafterBackFacia')
+    const rafterFacadeBack = rafterFacadeFront.copy().mirrorY(DEPTH/2);
+    rafterBeams.add(rafterFacadeBack).name('rafterBackFacade')
+    // at the back overhang, which may differ from the front one
+    rafterBeams.add(rafterFaciaFront.copy().mirrorY(DEPTH/2).moveY(OVERHANG_BACK - OVERHANG_FRONT)).name('rafterBackFacia');
+
+    // An overhang shorter than two rafters has no room for the facia next to the rafter at the
+    // facade: the facia, at the front of the roof, is the only one there. Without an overhang the
+    // facade rafter would lie in front of the roof, where nothing cuts it at the ridge
+    [[OVERHANG_FRONT, rafterFacadeFront], [OVERHANG_BACK, rafterFacadeBack]]
+        .filter(([overhang]) => overhang < 2*RAFTER_SECTION_WIDTH)
+        .forEach(([, facade]) => { rafterBeams.remove(facade); facade.removeFromScene(); });
 
     // past the ridge the rafters' lines are construction: the diagram shows the rafter as it is
     // cut where the slopes meet (drawn there)
@@ -528,9 +552,64 @@ if(right)
     });
 }
 
+//// DOCS 
+
+// isolate rafter, blocking and purlins
+
+$pipeline('spec', function()
+{
+    const ridgeLine = line([0,layer('purlinsLeft')?.shapes().bbox().minY(),0], 
+                           [0,layer('purlinsLeft')?.shapes().bbox().maxY(),0])
+      .move(layer('raftersLeft')?.shapes().first().bbox().maxX()).dashed()
+  
+    const mainConstruction =  collection(
+      layer('context')?.shapes(),
+      layer('purlinsLeft')?.shapes(),
+      layer('purlinsRight')?.shapes(),
+      layer('raftersLeft')?.shapes(),
+      layer('raftersRight')?.shapes(),
+      ridgeLine
+    )
+    // every part of the roof once, lettered, the letters on the parts: the page has the list,
+    // and the drawings the letters of what they draw (made here: it reads the make database)
+    parts = make.parts(mainConstruction);
+    parts.list();
+
+    iso = mainConstruction.iso();
+
+    const roofLayout = mainConstruction.elevation('top')
+                          .autoDim( { x: 0.3, offset: 500 }, { y : 0.2, offset: 1000});
+  
+  return { iso, roofLayout }
+})/*.show();*/
+
+docs.create('spec')
+    .pipeline('spec')
+    .page('spec')
+    .titleblock({ title: 'Roof', designer: 'URBUILD'})
+    .view('iso')
+    .shapes('iso')
+    .width(0.5)
+    .autoScale()
+    .caption('Main construction with purlins and rafters')
+    .view('top')
+    .shapes('roofLayout')
+    .width(0.6)
+    //.height(1)
+    .pivot(1,1)
+    .position(1,1)
+    .autoScale()
+    .caption()
+    .contentAlign('right')
+    // the parts of the roof, at the bottom of the page (left of the titleblock)
+    .table('parts list', { title: 'Parts' })
+    .pivot(0,0)
+    .position(0,0)
+    .width(0.6)
+    .height(0.3)
+
+
 //// ORGANIZE
-
-
 
 //// PRODUCTS ////
 // What the parts are, as products of the make database (MAKE_DATABASE). A model using this roof
