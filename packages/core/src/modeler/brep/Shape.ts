@@ -4553,6 +4553,14 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
     flatten(axis?:MainAxis):AnyShapeOrCollection
     {
         const newShape = this._flattened(axis);
+        // named after this one, as on the mesh kernel: purlin flattens to purlinFlat. Inherited,
+        // as a copy's name is, so `x = shape.flatten()` is still named after its variable
+        const name = this._name ? (this._name.endsWith('Flat') ? this._name : `${this._name}Flat`) : undefined;
+        if (name)
+        {
+            const flats = (typeof (newShape as any)?.toArray === 'function') ? (newShape as any).toArray() : [newShape];
+            flats.forEach((s:any) => { s.setName?.(name); s._nameInherited = true; });
+        }
         this.replaceShape(newShape);
         return newShape;
     }

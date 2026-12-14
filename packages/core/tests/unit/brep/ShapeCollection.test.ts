@@ -29,3 +29,15 @@ test("fakeKeyIndices", () =>
     console.log(g2[0]);
     expect(g2[0].equals(g1[0])).toEqual(true);
 });
+
+test("exclude", () =>
+{
+    const a = new brep.Solid().makeBox(10), b = new brep.Solid().makeBox(20), c = new brep.Solid().makeBox(30);
+    const col = new brep.ShapeCollection(a, b, c);
+    const rest = col.exclude(b);
+    expect(rest.toArray().map(s => s.bbox().width())).toEqual([10, 30]);
+    expect(col.count()).toEqual(3);
+    expect(col.exclude(new brep.ShapeCollection(a, c)).toArray().map(s => s.bbox().width())).toEqual([20]);
+    expect(col.exclude([a], c).toArray().map(s => s.bbox().width())).toEqual([20]);
+    expect(col.exclude().count()).toEqual(3);
+});

@@ -43,3 +43,11 @@ test("ShapeCollection.flatten() removes Shapes that flattened onto each other", 
     expect(col.length).toEqual(2);
     expect(col.toArray().every(s => Math.abs(s.bbox().max().z) < 0.001)).toEqual(true);
 });
+
+test("a flattened Shape is named after its source, with Flat after it", () =>
+{
+    const flat = new brep.Solid().makeBox(100,50,20).setName('purlin').flatten() as any;
+    expect(flat.getName()).toEqual('purlinFlat');
+    expect(flat._nameInherited).toEqual(true);
+    expect((new brep.Solid().makeBox(10,10,10).flatten() as any).getName()).not.toEqual('Flat');
+});

@@ -1598,6 +1598,19 @@ import type { Kernel, KShape } from "./kernel"
          return new ShapeCollection(this.filter(s => !s.same(shape)))
       }
 
+      /** A new ShapeCollection without the given Shapes: every reference to them is left out
+       *  (compared as not() does, by the kernel shape). Takes Shapes, ShapeCollections and arrays
+       *  of them. This collection stays as it is: remove() takes them out of it instead.
+       *
+       *  @example
+       *  all().exclude(boards).color('grey')
+       */
+      exclude(...shapes:Array<AnyShapeOrCollection|Array<AnyShape>>):ShapeCollection
+      {
+         const out = new Set(new ShapeCollection(shapes).toArray().map(s => s._hashcode()));
+         return this.filter(s => !out.has(s._hashcode()));
+      }
+
       /** Check if ShapeCollection is empty */
       isEmpty():boolean
       {
