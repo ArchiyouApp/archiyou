@@ -141,4 +141,5 @@ Also from this session, in other records or without one: 1865c93 and 2c210db (re
 2026-12-14-plan-document-fit), 744031b and eeaf34c (script work, plain).
 | e3567ca | Help regenerated: a level's dashed option | "Yes" (push): rebased onto origin/develop, autoDim passes dashed on |
 | 0fe5098 | Record: commit hashes after the rebase onto origin/develop | "Yes" (push) |
-| (this commit) | Help: the search param example waits for a pick | "Can you fix that failure?" (an example of 8a0a586 that failed the help test) |
+| 63ca90d | Help: the search param example waits for a pick | "Can you fix that failure?" (an example of 8a0a586 that failed the help test) |
+| (this commit) | Browser: the editor's version in the corner of the sidebar | "Can add the version of the editor in xsmall text gray on the browser in the left bottom corner? ..." |

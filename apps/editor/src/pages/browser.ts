@@ -48,6 +48,7 @@ import type { BrowserAsset, BrowserAssetKind, BrowserSection, BrowserSort } from
 import { publicConfiguratorUrl } from '@archiyou/ui/editor/publish-constants.js';
 
 import { assetUrl } from '../services/api.js';
+import { APP_VERSION } from '../settings';
 import { authService } from '../services/auth-service.js';
 import { fetchPublicShared, fetchSharedWithMe, fetchSharedByAuthor } from '../services/sharing.js';
 import { fetchPublishedConfigurators } from '../services/publishing.js';
@@ -105,16 +106,20 @@ export class PageBrowser extends SignalWatcher(LitElement)
           .items=${sections.map((s): BrowserMenuItem => ({ name: s.name, icon: s.icon, route: s.route, disabled: s.disabled }))}
         ></browser-menu-section>
 
-        <!-- Operators only. Cosmetic: /admin redirects anyone else, and every admin
-             request is gated server-side by requireAdmin. -->
-        ${userState.get().isAdmin
-          ? html`
-            <browser-menu-section
-              class="admin"
-              section=${msg('Operator')}
-              .items=${[{ name: msg('Admin'), icon: 'shield-check', route: '/admin' } satisfies BrowserMenuItem]}
-            ></browser-menu-section>`
-          : nothing}
+        <div class="bottom">
+          <!-- Operators only. Cosmetic: /admin redirects anyone else, and every admin
+               request is gated server-side by requireAdmin. -->
+          ${userState.get().isAdmin
+            ? html`
+              <browser-menu-section
+                class="admin"
+                section=${msg('Operator')}
+                .items=${[{ name: msg('Admin'), icon: 'shield-check', route: '/admin' } satisfies BrowserMenuItem]}
+              ></browser-menu-section>`
+            : nothing}
+          <!-- which editor this is: what a bug report needs first -->
+          <div class="version">v${APP_VERSION}</div>
+        </div>
       </aside>
 
       <section class="content">
@@ -610,10 +615,19 @@ export class PageBrowser extends SignalWatcher(LitElement)
       border-right: 1px solid var(--color-border);
     }
 
-    /* Pinned to the bottom of the sidebar. */
-    .sidebar .admin {
+    /* Pinned to the bottom of the sidebar: the operator's menu, and the editor's version under it. */
+    .sidebar .bottom {
       margin-top: auto;
       padding-top: var(--space-lg);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-md);
+    }
+
+    .version {
+      font-size: var(--text-xs);
+      color: var(--color-text-muted);
+      font-variant-numeric: tabular-nums;
     }
 
     .content {
