@@ -65,6 +65,9 @@ export interface GeometryParamSettings
     lod?: number | string
     /** CityJSON: one shape per surface kind (roof, wall, ground), coloured */
     surfaces?: boolean
+    /** GeoJSON, CityJSON: keep only the features or city objects whose role, name, id, type or
+     *  group is in this list, e.g. ['plot', 'neighbours'] */
+    select?: Array<string>
 }
 
 /** What the script can read about a built geometry param: $PARAMS.NAME.info */
@@ -82,6 +85,8 @@ export interface GeometryParamInfo
     crs?: string
     /** GeoJSON, CityJSON: number of features per role ('plot', 'building', ...) */
     roles?: Record<string, number>
+    /** GeoJSON, CityJSON: the properties or attributes of the plot (the feature with role 'plot') */
+    plot?: Record<string, any>
     /** Unit of the model ('mm' unless the script set another) */
     units: ModelUnits
     /** One file unit in model units, fit included (GeoJSON: one metre in model units) */
@@ -506,6 +511,7 @@ export class GeometryValue
             faces:   settings.faces,
             lod:      settings.lod,
             surfaces: settings.surfaces,
+            select:   settings.select,
         };
     }
 
@@ -526,6 +532,7 @@ export class GeometryValue
         info.origin = site.origin.map(n => GeometryValue._round(n)) as [number, number, number];
         info.north = [0, 1, 0];
         info.roles = site.roles;
+        if (site.plot) info.plot = site.plot;
         const bb = layered.bbox();
         info.bbox = bb ? {
             min: AXES.map(a => GeometryValue._round(bb.min()[a])) as [number, number, number],

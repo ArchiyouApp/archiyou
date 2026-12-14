@@ -57,6 +57,9 @@ export interface GeoSiteSettings
      *  real size: a fit for looking at, made while building, since scaling curves afterwards
      *  by a tiny factor is refused by the kernel */
     targetSize?: number
+    /** Keep only these: a feature or city object whose role, name, id, type or group is in the
+     *  list. The plot still sets the origin when it is left out */
+    select?: Array<string>
 }
 
 export interface GeoSite
@@ -73,6 +76,8 @@ export interface GeoSite
     toSource: (p: Array<number>) => [number, number, number]
     /** Number of shapes per role ('plot', 'building', ... and '' for none) */
     roles: Record<string, number>
+    /** The properties (GeoJSON) or attributes (CityJSON) of the plot, when there is one */
+    plot?: Record<string, any>
     features: number
     vertices: number
     warnings: Array<string>
@@ -124,7 +129,8 @@ export class GeoJsonSite
         //// shapes ////
 
         const roles: Record<string, number> = {};
-        const shapes = features.flatMap(feature =>
+        const kept = features.filter(f => GeoJsonSite.selected(settings.select, [f.properties?.role, f.properties?.name, (f as any).id]));
+        const shapes = kept.flatMap(feature =>
         {
             const made = GeoJsonSite._shapes(feature, toModel, fitted, settings, ground, warnings);
             const role = String(feature.properties?.role ?? '');
@@ -144,6 +150,7 @@ export class GeoJsonSite
 
         return {
             shapes, crs, scale: fitted, origin, toModel, toSource, roles, warnings,
+            plot: plot?.properties ? { ...plot.properties } : undefined,
             sourceUnits: (crs.kind === 'geographic') ? 'deg' : 'm',
             features: features.length,
             vertices: positions.length,
@@ -183,6 +190,14 @@ export class GeoJsonSite
             : scale;
         const { toModel, toSource } = (fitted === scale) ? real : GeoJsonSite.mapping(crs.kind, origin, fitted);
         return { origin, scale: fitted, toModel, toSource, ground };
+    }
+
+    /** Is a feature or city object with these names (role, name, id, type, groups) kept by
+     *  `select`? Everything is, without one */
+    static selected(select: Array<string> | undefined, names: Array<unknown>): boolean
+    {
+        if (!Array.isArray(select) || select.length === 0) return true;
+        return names.some(n => (typeof n === 'string' || typeof n === 'number') && select.includes(String(n)));
     }
 
     //// CRS ////

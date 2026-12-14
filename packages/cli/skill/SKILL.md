@@ -35,7 +35,8 @@ print('seat area', seat.area());               // shows in the run summary
   around the middle of its `role: 'plot'` feature, north +Y; `extrude: true` makes footprints with
   a `height` into solids. A CityJSON (3D BAG, `.json`/`.jsonl`) gives one mesh per building with
   its roof (`lod: 2.2`, `surfaces: true` splits roof/wall/ground); `origin: 'SITE'` lines it up
-  with the GeoJSON param SITE.
+  with the GeoJSON param SITE. `select: ['plot', 'neighbours']` keeps only those roles, ids or
+  groups; `$PARAMS.NAME.info.plot` holds the plot's attributes.
 - **Name every part** with `.name()`. A shape assigned to a variable is named after it; shapes made in
   a loop or `.map()` show up as `Mesh[3]`, and the summary, the clash report and the inventory check
   refer to parts by name.

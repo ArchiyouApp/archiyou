@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 
 import { CityJsonSite } from '../../../src/importer/CityJsonSite';
 import { GeometryValue } from '../../../src/importer/GeometryValue';
-import { initAsync, ShapeCollection, Solid } from '@archiyou/meshup';
+import { Curve, initAsync, ShapeCollection, Solid } from '@archiyou/meshup';
 
 beforeAll(async () => { await initAsync(); });
 
@@ -187,5 +187,67 @@ describe('CityJsonSite: 3D BAG and a GeoJSON plot together', () =>
             expect(Math.abs(solid.bbox().max().z / 1000 + site.info.origin[2] - solid.metadata.b3_h_dak_max)).toBeLessThan(1.5);
             expect(solid.volume()).toBeGreaterThan(0);
         });
+    });
+});
+
+//// a plot from vergunningvrij.org ////
+
+/** vergunningvrij-engweg78.city.json: /api/plot/0307010000479240/cityjson of vergunningvrij.org
+ *  (CityJSON 2.0, EPSG:7415), cut down to 4 neighbour buildings and 3 neighbour parcels. Every
+ *  object is in a CityObjectGroup (permit-free, lines, existing, neighbours) except the plot */
+const PLOT = fixture('vergunningvrij-engweg78.city.json');
+
+describe('CityJsonSite: a plot with groups and lines (vergunningvrij.org)', () =>
+{
+    it('makes a shape per object, not per group, and says which groups it is in', () =>
+    {
+        const built = build(PLOT);
+        expect(built.info.errors).toEqual([]);
+        const names = built.shapes.toArray().map((s: any) => s.name());
+        expect(names).toContain('plot_0');
+        expect(names).toContain('house_0');
+        expect(names).not.toContain('group_0');
+        expect(built.info.roles).toMatchObject({ plot: 1, house: 1, 'neighbour-building': 4, 'neighbour-parcel': 3, 'permit-free-outbuilding': 1 });
+        expect(built.info.roles!.group).toBeUndefined();
+
+        const house = built.shapes.toArray().find((s: any) => s.name() === 'house_0') as any;
+        expect(house.metadata.groups).toEqual(['existing']);
+        expect(house.metadata.lod).toBe(2.2);
+    });
+
+    it('reads its lines as open curves', () =>
+    {
+        const built = build(PLOT);
+        const lines = built.shapes.toArray().filter((s: any) => ['front-side', 'front-facade', 'rear-yard-line'].includes(s.metadata.role));
+        expect(lines.length).toBe(3);
+        lines.forEach((line: any) =>
+        {
+            expect(line).toBeInstanceOf(Curve);
+            expect(line.isClosed()).toBe(false);
+        });
+        expect(built.info.warnings.filter(w => /left out/.test(w))).toEqual([]);
+    });
+
+    it('stands on the ground of the plot (groundNapM), not on the lowest point of the file', () =>
+    {
+        const built = build(PLOT);
+        expect(built.info.origin[2]).toBeCloseTo(2.637, 3);
+        const plot = built.shapes.toArray().find((s: any) => s.name() === 'plot_0') as any;
+        expect(Math.abs(plot.bbox().min().z)).toBeLessThan(1);          // within a millimetre of z = 0
+        expect(built.info.plot).toMatchObject({ address: 'Engweg 78', postcode: '3828CJ', place: 'Hoogland' });
+    });
+
+    it('keeps only what `select` names: a role, an id or a group; the plot still sets the origin', () =>
+    {
+        const all = build(PLOT);
+        const neighbours = build(PLOT, { select: ['neighbours'] });
+        expect(Object.keys(neighbours.info.roles!).sort()).toEqual(['neighbour-building', 'neighbour-parcel']);
+        expect(neighbours.info.origin).toEqual(all.info.origin);
+
+        const two = build(PLOT, { select: ['plot', 'house'] });
+        expect(two.shapes.toArray().map((s: any) => s.name()).sort()).toEqual(['house_0', 'plot_0']);
+
+        const none = build(PLOT, { select: ['nothing'] });
+        expect(none.info.errors[0]).toMatch(/nothing in the CityJSON matches select/);
     });
 });

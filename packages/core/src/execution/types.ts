@@ -222,6 +222,8 @@ export interface ScriptParamDefineOptions
     lod?: number | string
     /** 'geometry', CityJSON: one shape per surface kind (roof, wall, ground), coloured */
     surfaces?: boolean
+    /** 'geometry', GeoJSON and CityJSON: keep only what has one of these roles, ids, types or groups */
+    select?: Array<string>
     // JSON-Schema keywords (pass-through)
     minimum?: number
     maximum?: number
