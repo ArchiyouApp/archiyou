@@ -628,6 +628,18 @@
 <trans-unit id="sa5a62c2e80dd839c">
   <source>Shared Scripts</source>
 </trans-unit>
+<trans-unit id="s149babd4693529d0">
+  <source>Public Scripts</source>
+</trans-unit>
+<trans-unit id="s5c5581d25120f961">
+  <source>Nobody shared a script publicly yet.</source>
+</trans-unit>
+<trans-unit id="s2ab140679e90ebbb">
+  <source>Public · used in <x id="0" equiv-text="${names.join(', ')}"/></source>
+</trans-unit>
+<trans-unit id="sa0234ba5dcb951e7">
+  <source>Public · used in <x id="0" equiv-text="${names.length}"/> scripts</source>
+</trans-unit>
 <trans-unit id="sa04c5e0a10662aa9">
   <source>No shared scripts yet.</source>
 </trans-unit>

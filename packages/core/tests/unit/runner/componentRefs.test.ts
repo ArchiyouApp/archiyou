@@ -7,6 +7,7 @@ import {
     parseAuthoredComponentRef,
     extractTopLevelComponentCalls,
     withoutComments,
+    componentScriptsOf,
 } from '../../../src/runner/componentRefs'
 
 /**
@@ -206,3 +207,29 @@ describe('component calls in comments', () =>
         expect(out).toBe("a = '// not a comment';            b = 1            \nc = 2")
     })
 })
+
+describe('componentScriptsOf', () =>
+{
+    it('names the scripts a script uses, own and others, once each, whatever the version', () =>
+    {
+        const code = `
+            wall = $component('timberwall').preset('rc5');
+            roof = $component('./ur_roof:dev');
+            floor = $component('ur_floor:0.4');
+            screw = $component('@archiyou/foundation_screw:0.2');
+            other = $component('urbuild/ur_house_detailed');
+            again = $component("@ARCHIYOU/foundation_screw");
+            inline = $component('box(10)');
+            file = $component('./parts/beam.js');
+            // $component('commented_out')
+        `;
+        expect(componentScriptsOf(code, 'Mark')).toEqual([
+            'mark/timberwall', 'mark/ur_roof', 'mark/ur_floor', 'archiyou/foundation_screw', 'urbuild/ur_house_detailed',
+        ]);
+    });
+
+    it('cannot name a script of its own author without knowing the author', () =>
+    {
+        expect(componentScriptsOf(`$component('timberwall'); $component('@archiyou/wall')`)).toEqual(['archiyou/wall']);
+    });
+});

@@ -35,6 +35,7 @@ import { Router, type RouterLocation } from '@vaadin/router';
 
 import { Script } from '@archiyou/core/src/Script';
 import type { ScriptData } from '@archiyou/core/src/execution/types';
+import { componentScriptsOf } from '@archiyou/core/src/runner/componentRefs';
 import { projectLabel, type ProjectCounts, type ProjectStatus, type ProjectSummary } from '@archiyou/types';
 
 import '@awesome.me/webawesome/dist/components/button/button.js';
@@ -56,7 +57,10 @@ import { listProjects, createProject } from '../services/projects.js';
 import { BREAKPOINT_COMPACT } from '../styles/design-tokens.js';
 import { scripts, openScript, userState, browserSearch, browserSort, setBrowserSearch, setBrowserSort, editorScript } from '../state/workspace';
 
-type SectionId = 'all' | 'scripts' | 'shared' | 'configurators' | 'shared-configurators' | 'projects';
+type SectionId = 'all' | 'scripts' | 'shared' | 'public' | 'configurators' | 'shared-configurators' | 'projects';
+
+/** A script as a component reference names it: 'author/name', lowercased (see componentScriptsOf) */
+const componentKey = (d: ScriptData): string => `${(d.author ?? '').toLowerCase()}/${(d.name ?? '').toLowerCase()}`;
 
 /** The projects section's status filter: a status, every live project, or the archived ones. */
 type ProjectFilter = 'all' | ProjectStatus | 'archived';
@@ -217,6 +221,8 @@ export class PageBrowser extends SignalWatcher(LitElement)
         kinds: ['script'], empty: msg('You have no scripts yet.') },
       { id: 'shared', name: msg('Shared Scripts'), tab: msg('Shared Scripts'), icon: 'users', route: '/browser/shared',
         kinds: ['shared'], empty: msg('You have not shared a script, and nobody shared one with you yet.') },
+      { id: 'public', name: msg('Public Scripts'), tab: msg('Public Scripts'), icon: 'globe', route: '/browser/public',
+        kinds: ['shared'], empty: msg('Nobody shared a script publicly yet.') },
       { id: 'configurators', name: msg('My Configurators'), tab: msg('My Configurators'), icon: 'tv-minimal-play', route: '/browser/configurators',
         kinds: ['configurator'], empty: msg('You have not published a configurator yet.') },
       { id: 'shared-configurators', name: msg('Shared Configurators'), tab: msg('Shared Configurators'), icon: 'monitor-play', route: '/browser/shared-configurators',
@@ -376,21 +382,33 @@ export class PageBrowser extends SignalWatcher(LitElement)
     }
     if (section.kinds.includes('shared'))
     {
-      // Home: everything shared, but not my own files, which it lists as scripts already.
-      // The tab: what I shared (restricted shares too) and what was shared with me by name.
-      const shared = [...this._shared.values()].filter(d => section.id === 'all'
-        ? !myFileIds.has(d.fileId as string)
+      // Home: what was shared with me by name (my own files it lists as scripts already), and
+      // the public scripts that my scripts and those use as components; the other public
+      // shares have a tab of their own, so Home starts with my own work.
+      // Shared Scripts: what I shared (restricted shares too) and what was shared with me by name.
+      // Public Scripts: every script shared with everyone, mine too.
+      const used = this._usedComponents(me);
+      const isPublic = (d: ScriptData) => !(d.shared?.onlyUsers?.length);
+      const usedBy = (d: ScriptData) => isPublic(d) ? used.get(componentKey(d)) : undefined;
+      const shared = [...this._shared.values()].filter(d =>
+        section.id === 'all' ? !myFileIds.has(d.fileId as string) && (this._sharedWithMe.has(d.fileId as string) || !!usedBy(d))
+        : section.id === 'public' ? isPublic(d)
         : (!!me && d.author === me) || this._sharedWithMe.has(d.fileId as string));
-      assets.push(...shared.map(d => this._libraryAsset(d, 'shared', me)));
+      assets.push(...shared.map(d =>
+      {
+        const users = usedBy(d);
+        return this._libraryAsset(d, 'shared', me, users ? this._usedIn(users) : undefined);
+      }));
     }
     if (section.kinds.includes('configurator'))
     {
-      // Home: all of them (public ones, mine, shared with me); My Configurators: mine;
+      // Home: mine and those of the scripts shared with me by name (not the public ones); My Configurators: mine;
       // Shared Configurators: as Shared Scripts, both ways: mine whose script I shared, and
       // those of the scripts others shared with me by name. Its cards say who the share is for.
       const sharedTab = section.id === 'shared-configurators';
       const configurators = [...this._configurators.values()].filter(d => section.id === 'all'
-        || (sharedTab
+        ? (!!me && d.author === me) || this._sharedWithMe.has(d.fileId as string)
+        : (sharedTab
           ? this._sharedConfigurator(d, me)
           : !!me && d.author === me));
       assets.push(...configurators.map(d => this._libraryAsset(d, 'configurator', me,
@@ -438,6 +456,31 @@ export class PageBrowser extends SignalWatcher(LitElement)
       thumbnail: assetUrl(data.thumbnail),
       subtitle: subtitle ?? (kind === 'shared' ? this._sharedWith(data, me) : undefined),
     };
+  }
+
+  /** The public scripts used as components ($component()) by my scripts and the scripts shared
+   *  with me, one level deep: 'author/name' → the names of the scripts that use it */
+  private _usedComponents(me: string | null): Map<string, string[]>
+  {
+    const users = [
+      ...(me ? scripts.get().map(s => ({ name: s.name, author: me, code: s.code })) : []),
+      ...[...this._shared.values()].filter(d => this._sharedWithMe.has(d.fileId as string))
+        .map(d => ({ name: d.name, author: d.author ?? undefined, code: d.code })),
+    ];
+    return users.reduce((used, u) =>
+    {
+      componentScriptsOf(u.code ?? '', u.author).forEach(key =>
+        used.set(key, [...new Set([...(used.get(key) ?? []), u.name || msg('untitled')])]));
+      return used;
+    }, new Map<string, string[]>());
+  }
+
+  /** The subtitle of a public script my scripts use: which ones, or how many when many */
+  private _usedIn(names: string[]): string
+  {
+    return names.length <= 3
+      ? msg(str`Public · used in ${names.join(', ')}`)
+      : msg(str`Public · used in ${names.length} scripts`);
   }
 
   /** Who a share is for: "Public", or the users it names ("you" when it names me). */

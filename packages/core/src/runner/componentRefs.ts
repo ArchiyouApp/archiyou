@@ -242,6 +242,30 @@ export function localComponentName(ref: string, author?: string): string | null
     return null;
 }
 
+/** The script a `$component()` reference names, as its author and name (lowercased), for a
+ *  script by `author`: '@someone/name' and 'someone/name' (with or without a version) are
+ *  theirs, './name', 'name' and 'name:version' the author's own. Null for inline code, a
+ *  `.js` file and a url. The version does not matter here: it is the script that is used. */
+export function componentScriptOf(ref: string, author?: string): { author: string, name: string } | null
+{
+    const path = (ref ?? '').trim();
+    const authored = parseAuthoredComponentRef(path)
+        ?? parseAuthoredComponentRef(/^[a-z0-9_][a-z0-9_.-]*\/[^/]+$/i.test(path) && !path.includes('://') && !path.includes('.js') ? `@${path}` : '');
+    if (authored) { return { author: authored.author, name: authored.name }; }
+    const own = parseVersionedLocalComponentRef(path)?.name ?? localComponentName(path, author);
+    return (own && author) ? { author: author.toLowerCase(), name: own } : null;
+}
+
+/** The scripts the code uses as components ($component() calls), once each, as
+ *  'author/name' (see componentScriptOf()) */
+export function componentScriptsOf(code: string, author?: string): Array<string>
+{
+    return [...new Set(extractTopLevelComponentCalls(code ?? '')
+        .map(call => componentScriptOf(call.content, author))
+        .filter((s): s is { author: string, name: string } => !!s)
+        .map(s => `${s.author}/${s.name}`))];
+}
+
 /** Every workspace-local component name referenced in the code, deduplicated and
  *  lowercased. Non-local references (inline code, library paths) are ignored. */
 export function localComponentNames(code: string, author?: string): Array<string>
