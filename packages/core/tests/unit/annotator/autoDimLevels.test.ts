@@ -199,6 +199,50 @@ describe('autoDim levels (mesh kernel)', () =>
         expect(() => annotator.autoDim(col as any, { levels: [{ axis: 'y', at: 5000, minDistance: 1 }] } as any)).not.toThrow()
         expect(annotator.getAnnotations().length).toBe(0)
     })
+
+    describe('levels as the lines they cut at', () =>
+    {
+        const posts = () => modeler.collection(modeler.rect(100, 500).moveTo(50, 250, 0), modeler.rect(100, 500).moveTo(350, 250, 0))
+        const warnings = (fn: () => void): Array<string> =>
+        {
+            const warned: Array<string> = []
+            const warn = console.warn
+            console.warn = (m: any) => { warned.push(String(m)) }
+            try { fn() } finally { console.warn = warn }
+            return warned.filter(m => /deprecated/.test(m))
+        }
+
+        it('takes { y } as the line y = .., measuring along x, without a warning', () =>
+        {
+            const warned = warnings(() => annotator.autoDim(posts() as any, { y: 0.5, minDistance: 1 }))
+            expect(values()).toEqual([100, 100, 200])
+            expect(warned).toEqual([])
+        })
+
+        it('takes several levels, as arguments and in an array, and through the collection', () =>
+        {
+            const bottom = modeler.rect(400, 50).moveTo(200, 25, 0)
+            const top = modeler.rect(400, 50).moveTo(200, 475, 0)
+            modeler.collection(bottom, top).autoDim({ x: 200, minDistance: 1 }, { y: 25, minDistance: 1 })
+            const both = values()
+            annotator.reset()
+            modeler.collection(bottom, top).autoDim([{ x: 200, minDistance: 1 }, { y: 25, minDistance: 1 }])
+            expect(values()).toEqual(both)
+            expect(both).toEqual(expect.arrayContaining([50, 50, 400, 400]))
+        })
+
+        it('still takes { levels: [{ axis, at }] }, warning once that it is deprecated', () =>
+        {
+            const warned = warnings(() => annotator.autoDim(posts() as any, { levels: [{ axis: 'y', at: 0.5, minDistance: 1 }, { axis: 'y', at: 0.4, minDistance: 1 }] } as any))
+            expect(values()).toEqual([100, 100, 100, 100, 200, 200])
+            expect(warned).toHaveLength(1)
+        })
+
+        it('says what is wrong with a level of two axes', () =>
+        {
+            expect(() => annotator.autoDim(posts() as any, { x: 1, y: 2 } as any)).toThrow(/give x, y or z, not x and y/)
+        })
+    })
 })
 
 /** The same cases in the BREP kernel, which cuts each level with a real section Face

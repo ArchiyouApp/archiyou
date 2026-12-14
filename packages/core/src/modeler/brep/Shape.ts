@@ -4739,13 +4739,13 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
      *  ['DimensionOptions'] check rejected the very `{ levels: [...] }` form the levels strategy
      *  needs. ShapeCollection.autoDim() is undecorated for the same reason.
      *
-     *  @param settings DimensionOptions ('part') or DimensionLevelSettings ('levels')
-     *  @param strategy force a strategy: 'part' or 'levels'
+     *  @param levels the levels, as { x | y | z } (see ShapeCollection.autoDim()), or the
+     *                options of a part; a string forces a strategy: 'part' or 'levels'
      */
-    autoDim(settings?:DimensionOptions|DimensionLevelSettings, strategy?:AnnotationAutoDimStrategy):this
+    autoDim(...levels:Array<any>):this
     {
         hostAnnotator(this, `${this.constructor.name}::autoDim()`)
-            .autoDim(new ShapeCollection(this), settings, strategy);
+            .autoDim(new ShapeCollection(this), ...levels);
 
         return this;
     }

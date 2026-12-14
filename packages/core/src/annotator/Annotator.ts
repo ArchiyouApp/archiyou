@@ -14,7 +14,7 @@ import type { MainAxis, AnyShape, AnyShapeCollection, AnyShapeOrCollection } fro
 import type { PointLike, Point, Vector, Curve, Bbox } from '@archiyou/meshup'
 
 import type {
-    DimensionOptions,DimensionLevelSettings,DimensionLevel,
+    DimensionOptions,DimensionLevelSettings,DimensionLevel,DimensionLevelLine,
     Annotation, AnnotationData, AnnotationAutoDimStrategy, LabelOptions, CalloutOptions
 } from './types'
 
@@ -412,13 +412,19 @@ export class Annotator
     //// GENERATE DIMENSIONS ON SHAPES ////
 
     //@checkInput(['ShapeOrCollection', ['DimensionOptions', null], ['AnnotationAutoDimStrategy', null]], ['ShapeCollection', 'auto','auto'])
-    autoDim(shapes:AnyShapeCollection, options?:DimensionOptions|DimensionLevelSettings, strategy?:AnnotationAutoDimStrategy)
+    /** Dimension `shapes` automatically. Levels are given as { x | y | z }, as separate arguments
+     *  or in arrays: autoDim(shapes, { y: 219, offset: 300 }, { x: 0.25 }). A string is the
+     *  strategy ('part' or 'levels'); another object the options of a 'part'.
+     *  The older { levels: [{ axis, at }] } still works, with a warning. */
+    autoDim(shapes:AnyShapeCollection, ...args:Array<DimensionLevelLine|Array<DimensionLevelLine>|DimensionOptions|DimensionLevelSettings|AnnotationAutoDimStrategy|null|undefined>)
     {
-        // Settings that carry `levels` name their own strategy — otherwise a 3D Shape/collection
-        // handed explicit levels fell through to _getAutoDimStrategy(), which only knows how to
-        // pick for flat geometry, and silently produced nothing.
-        strategy = strategy
-                    || (Array.isArray((options as DimensionLevelSettings)?.levels) ? 'levels' : null)
+        const { levels, options, settings, strategy: given } = this._autoDimArgs(args);
+
+        // Levels name their own strategy — otherwise a 3D Shape/collection handed explicit levels
+        // fell through to _getAutoDimStrategy(), which only knows how to pick for flat geometry,
+        // and silently produced nothing.
+        const strategy = given
+                    || (levels.length ? 'levels' : null)
                     || this._getAutoDimStrategy(shapes);
 
         switch (strategy)
@@ -426,12 +432,75 @@ export class Annotator
             case 'part':
                 return this.autoDimPart(shapes, options as DimensionOptions);
             case 'levels':
-                return this.autoDimLevels(shapes, options as DimensionLevelSettings);
+                // what goes for all levels ({ dashed: true }): given beside them, or as options
+                return this.autoDimLevels(shapes, { ...(options ?? {}), ...settings, levels } as DimensionLevelSettings);
             default:
                 console.error(`Annotator::autoDim(shapes,strategy): No automatic strategy found. Please supply one (like 'part' or 'levels') as argument`);
                 return null;
         }
         
+    }
+
+    /** The arguments of autoDim() sorted out: the levels, given as { x | y | z } (or, deprecated,
+     *  as { levels: [{ axis, at }] } or { axis, at }), the options of a 'part' and the strategy */
+    _autoDimArgs(args:Array<any>):{ levels:Array<DimensionLevel>, options:DimensionOptions|undefined, settings:Record<string, any>, strategy:AnnotationAutoDimStrategy|undefined }
+    {
+        const AXES = ['x', 'y', 'z'] as Array<MainAxis>;
+        // once a call: { levels: [{ axis, at }, ...] } is one old form, not one per level
+        let warned = false;
+        const deprecated = (form:string) =>
+        {
+            if(warned){ return }
+            warned = true;
+            console.warn(`autoDim(): ${form} is deprecated. Give each level as the line it cuts at, `
+                + `like autoDim({ y: 219, offset: 300 }, { x: 0.25 }): { y: 219 } is the line y = 219, measuring along x.`);
+        };
+
+        // one level, in either form
+        const level = (l:any):DimensionLevel|null =>
+        {
+            if(!l || typeof l !== 'object'){ return null }
+            const axes = AXES.filter(a => typeof l[a] === 'number');
+            if(axes.length > 1){ throw new Error(`autoDim(): a level is one line: give x, y or z, not ${axes.join(' and ')} (${JSON.stringify(l)})`) }
+            if(axes.length === 1)
+            {
+                const { x, y, z, ...rest } = l;
+                return { ...rest, axis: axes[0]!, at: l[axes[0]!] } as DimensionLevel;
+            }
+            if(l.axis !== undefined && l.at !== undefined)
+            {
+                deprecated(`A level as { axis: '${l.axis}', at: ${l.at} }`);
+                return { ...l } as DimensionLevel;
+            }
+            return null;
+        };
+
+        const found = args.filter(a => a !== null && a !== undefined).reduce((acc, a) =>
+        {
+            if(typeof a === 'string'){ return { ...acc, strategy: a as AnnotationAutoDimStrategy } }
+            if(Array.isArray(a)){ return { ...acc, items: [...acc.items, ...a] } }
+            if(Array.isArray(a?.levels))
+            {
+                deprecated(`autoDim({ levels: [...] })`);
+                // the settings beside the levels ({ dashed: true }) go for all of them
+                const { levels, ...rest } = a;
+                return { ...acc, items: [...acc.items, ...levels], settings: { ...acc.settings, ...rest } };
+            }
+            if(typeof a === 'object' && (AXES.some(k => typeof a[k] === 'number') || (a.axis !== undefined && a.at !== undefined)))
+            {
+                return { ...acc, items: [...acc.items, a] };
+            }
+            if(typeof a === 'object'){ return { ...acc, options: { ...(acc.options ?? {}), ...a } } }
+            throw new Error(`autoDim(): cannot use ${JSON.stringify(a)}: give levels like { y: 219 }, a strategy ('part', 'levels') or options`);
+        }, { items: [] as Array<any>, options: undefined as DimensionOptions|undefined, settings: {} as Record<string, any>, strategy: undefined as AnnotationAutoDimStrategy|undefined });
+
+        const levels = found.items.map(item =>
+        {
+            const l = level(item);
+            if(!l){ throw new Error(`autoDim(): ${JSON.stringify(item)} is not a level: give the line it cuts at, like { y: 219 } or { x: 0.25 }`) }
+            return l;
+        });
+        return { levels, options: found.options, settings: found.settings, strategy: found.strategy };
     }
 
     /** Try to determine the best auto dimensioning strategy 
@@ -453,7 +522,7 @@ export class Annotator
         else {
             console.warn(`Annotator._getAutoDimStrategy(): cannot pick a strategy for these Shapes. `+
                 `'part' needs a single flat 2D Shape, 'levels' a flat collection. Supply a strategy `+
-                `(and for 'levels' its { levels: [...] } settings) yourself.`)
+                `(or levels, like autoDim({ y: 219 }, { x: 0.25 })) yourself.`)
             return null;
         }
     }

@@ -102,10 +102,32 @@ export interface DimensionLevel
     dashed?:boolean // measure to dashed lines too (grid lines, hidden lines); overrides the settings' own
 }
 
+/** @deprecated give the levels to autoDim() as { x | y | z } instead: autoDim({ y: 219 }, { x: 0.25 }) */
 export interface DimensionLevelSettings
 {
     levels: Array<DimensionLevel>
     /** Measure to dashed lines too: grid lines, lines dashed by their layer, and the hidden lines
      *  of a drawing. Default false: the dimensions run between the solid line-work only. */
     dashed?: boolean
+}
+
+/** A level of autoDim(): the cut line at x, y or z (give one), dimensioning what it crosses
+ *  along the other axis. `{ y: 219 }` is the line y = 219: it measures along x. A number from
+ *  0 to 1 is a fraction of the shapes' size on that axis, any other a coordinate. */
+export interface DimensionLevelLine
+{
+    x?:number
+    y?:number
+    z?:number
+    /** How far outside the shapes the dimension line goes */
+    offset?:number
+    /** Skip distances shorter than this */
+    minDistance?:number
+    /** Align the dimension lines to the shapes: 'min', 'max', 'auto', or false for none */
+    align?:'min'|'auto'|'max'|false|true
+    /** Draw the cut line (red), to see where it goes */
+    showLine?:boolean
+    /** Measure to dashed lines too (grid lines, hidden lines); for all levels, give
+     *  { dashed: true } as an argument of its own */
+    dashed?:boolean
 }

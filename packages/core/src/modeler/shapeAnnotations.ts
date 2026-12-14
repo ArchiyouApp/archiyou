@@ -21,7 +21,7 @@ import { buildDXF, type toDXFOptions } from '../exporters/DXFExporter'
 import type { ProductForOptions } from '../make/Make'
 // Type-only — see the dynamic import in SceneNode.toDAE() below.
 import type { toDAEOptions } from '../exporters/DAEExporter'
-import type { DimensionOptions, LabelOptions, CalloutOptions } from '../annotator/types'
+import type { DimensionOptions, DimensionLevelLine, LabelOptions, CalloutOptions } from '../annotator/types'
 import { collectAnnotations } from '../annotator/annotationLayer'
 import { renderDrawing, sceneSVG } from '../exporters/SVGExporter'
 import { layoutShapes } from './Layouter'
@@ -43,8 +43,11 @@ declare module '@archiyou/meshup' {
         /** Alias for dimension(). */
         dim(options?: DimensionOptions): any
         /** Automatic dimensioning of this shape (Annotator). `dim()` routes here by itself
-         *  for shapes a single bbox dimension cannot describe. */
-        autoDim(options?: DimensionOptions, strategy?: string): any
+         *  for shapes a single bbox dimension cannot describe. Levels go as the lines they cut
+         *  at: `{ y: 219 }` is the line y = 219, dimensioning what it crosses along x.
+         *  @param levels levels as { x | y | z } (or in an array), the options of a part, or a
+         *                strategy: 'part' or 'levels' */
+        autoDim(...levels: Array<DimensionLevelLine | Array<DimensionLevelLine> | DimensionOptions | string>): any
         /** Attach a free-text label at this shape's center (Annotator). */
         label(value: string, options?: LabelOptions): any
         /** Text outside the model with a leader to a point on this shape: the middle of a face,
@@ -103,8 +106,16 @@ declare module '@archiyou/meshup' {
         partOf(what: any): any
         /** Export the 2D shapes in this collection (+ linked dimension lines) to DXF. */
         toDXF(options?: toDXFOptions): string | null
-        /** Automatic dimensioning of the shapes in this collection (Annotator). */
-        autoDim(options?: any, strategy?: string): any
+        /** Dimension automatically. Give the levels as the lines they cut at: `{ y: 219 }` is the
+         *  line y = 219, dimensioning what it crosses along x; `{ x: 0.25 }` a line at a quarter of
+         *  the width (a number from 0 to 1 is a fraction of the size). Give as many as you want, as
+         *  arguments or in an array. Without levels a single flat part is dimensioned as a part.
+         *  @param levels levels as { x | y | z } with their options (offset, minDistance, align,
+         *                showLine), or in an array; a string forces a strategy: 'part' or 'levels'
+         *  @example
+         *  roofLayout.autoDim({ y: 219, offset: 300 }, { x: 0.25, offset: 300 })
+         */
+        autoDim(...levels: Array<DimensionLevelLine | Array<DimensionLevelLine> | DimensionOptions | string>): any
         /** Total mass (kg) of the materialized shapes in this collection. */
         weight(): number | undefined
         /** Total embodied carbon (kgCO2e) of the materialized shapes in this collection. */
@@ -160,10 +171,10 @@ ShapeProto.dim = function (this: any, options?: DimensionOptions) {
 
 /** Automatic dimensioning of this shape. `dim()` already routes here for shapes a single
  *  bbox dimension cannot describe; call it directly to force it (or to pick a strategy). */
-ShapeProto.autoDim = function (this: any, options?: DimensionOptions, strategy?: string) {
+ShapeProto.autoDim = function (this: any, ...levels: Array<any>) {
     const annotator = annotatorOf(this, 'autoDim')
     if (!annotator) return null
-    return annotator.autoDim(new meshup.ShapeCollection(this), options, strategy)
+    return annotator.autoDim(new meshup.ShapeCollection(this), ...levels)
 }
 
 /** Attach a free-text label at this shape's center. Rendered by the viewer as an overlay. */
@@ -421,7 +432,7 @@ function shapeToSVG(this: any, options?: any): string | null {
 ;(meshup.Curve.prototype as any).toSVG = shapeToSVG
 
 /** Automatic dimensioning of this collection — mirrors brep's ShapeCollection.autoDim(). */
-;(meshup.ShapeCollection.prototype as any).autoDim = function (this: any, options?: any, strategy?: string) {
+;(meshup.ShapeCollection.prototype as any).autoDim = function (this: any, ...levels: Array<any>) {
     const annotator = this._modeler?.modules?.annotator ?? this._shapes?.[0]?._ay?.annotator
     if (!annotator)
     {
@@ -429,7 +440,7 @@ function shapeToSVG(this: any, options?: any): string | null {
             + `(no shape in it carries a modeler reference), so the dimensions were skipped.`)
         return this
     }
-    annotator.autoDim(this, options, strategy)
+    annotator.autoDim(this, ...levels)
     return this
 }
 

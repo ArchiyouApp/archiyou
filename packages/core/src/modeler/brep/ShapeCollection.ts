@@ -2696,18 +2696,21 @@ import type { Kernel, KShape } from "./kernel"
         return this;
       }
 
-      /** Make (semi) automatic dimension lines through the Shapes of this collection at levels (in percentage of total size) along MainAxis within bbox
-       *    @param options:DimensionLevelSettings
-       *    {
-       *       levels: Array< Record<MainAxis,number>
-       *       minDistance: number (0-1)
-       *    }
-       * 
+      /** Dimension automatically. Give the levels as the lines they cut at: `{ y: 219 }` is the
+       *  line y = 219, dimensioning what it crosses along x; `{ x: 0.25 }` a line at a quarter of
+       *  the width (a number from 0 to 1 is a fraction of the size). Give as many as you want, as
+       *  arguments or in an array. Without levels a single flat part is dimensioned as a part.
+       *
+       *  @param levels the levels, as { x | y | z } with their options (offset, minDistance,
+       *                align, showLine); a string forces a strategy: 'part' or 'levels'
+       *
+       *  @example
+       *  roofLayout.autoDim({ y: 219, offset: 300 }, { x: 0.25, offset: 300 })
       */
-      autoDim(settings?:DimensionLevelSettings, strategy?:AnnotationAutoDimStrategy):ShapeCollection
+      autoDim(...levels:Array<any>):ShapeCollection
       {
          // TODO: How to tie annotations to ShapeCollection?
-         hostAnnotator(this, 'ShapeCollection::autoDim()').autoDim(this, settings, strategy);
+         hostAnnotator(this, 'ShapeCollection::autoDim()').autoDim(this, ...levels);
 
          return this;
       }
