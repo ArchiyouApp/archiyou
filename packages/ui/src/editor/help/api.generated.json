@@ -2049,6 +2049,7 @@
 {"id":"Pipeline.vars","name":"vars","owner":"Pipeline","kind":"method","sig":"(): Record<string, any>","returns":"Record","doc":"The variables it assigned and returned"},
 {"id":"DimensionLevelLine","name":"DimensionLevelLine","kind":"type","doc":"A level of autoDim(): the cut line at x, y or z (give one), dimensioning what it crosses\nalong the other axis. `{ y: 219 }` is the line y = 219: it measures along x. A number from\n0 to 1 is a fraction of the shapes' size on that axis, any other a coordinate."},
 {"id":"DimensionLevelLine.align","name":"align","owner":"DimensionLevelLine","kind":"property","sig":": boolean | \"auto\" | \"min\" | \"max\"","doc":"Align the dimension lines to the shapes: 'min', 'max', 'auto', or false for none"},
+{"id":"DimensionLevelLine.dashed","name":"dashed","owner":"DimensionLevelLine","kind":"property","sig":": boolean","doc":"Measure to dashed lines too (grid lines, hidden lines); for all levels, give\n{ dashed: true } as an argument of its own"},
 {"id":"DimensionLevelLine.minDistance","name":"minDistance","owner":"DimensionLevelLine","kind":"property","sig":": number","doc":"Skip distances shorter than this"},
 {"id":"DimensionLevelLine.offset","name":"offset","owner":"DimensionLevelLine","kind":"property","sig":": number","doc":"How far outside the shapes the dimension line goes"},
 {"id":"DimensionLevelLine.showLine","name":"showLine","owner":"DimensionLevelLine","kind":"property","sig":": boolean","doc":"Draw the cut line (red), to see where it goes"},
