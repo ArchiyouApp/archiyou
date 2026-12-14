@@ -52,6 +52,13 @@ describe('searchApi', () =>
     expect(searchApi(index, 'Solid.mo').map(e => e.id)).toContain('Solid.move');
   });
 
+  it('finds a $ global by its name without the $, first', () =>
+  {
+    expect(searchApi(index, 'pipeline')[0].id).toBe('$pipeline');
+    expect(searchApi(index, '$pipeline')[0].id).toBe('$pipeline');
+    expect(searchApi(index, 'pipeline').map(e => e.id)).toContain('Pipeline.show');
+  });
+
   it('returns nothing for an empty query', () =>
   {
     expect(searchApi(index, '  ')).toEqual([]);

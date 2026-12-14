@@ -122,8 +122,11 @@ function isPublic(method: MethodDeclaration | GetAccessorDeclaration): boolean
     return scope !== Scope.Private && scope !== Scope.Protected
 }
 
-function formatMethodSignature(method: MethodDeclaration | MethodSignature): string
+/** A method's signature as a script calls it: an overloaded one by its first overload, not by
+ *  its implementation, which takes `...args: any[]` and says nothing (iso(cam, options)) */
+function formatMethodSignature(declared: MethodDeclaration | MethodSignature): string
 {
+    const method = (declared as MethodDeclaration).getOverloads?.()?.[0] ?? declared
     const params = method.getParameters().map(p =>
     {
         const opt = p.isOptional() || p.isRestParameter() ? '?' : ''

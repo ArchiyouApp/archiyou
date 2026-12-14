@@ -58,13 +58,30 @@ interface PipelineRunStart
     metrics: Array<string>
 }
 
+/** A pipeline, as `$pipeline(name, fn)` gives it: a named step that runs after the model and
+ *  makes an output from it (drawings, a cutting plan), kept apart from the model.
+ *
+ *  It runs when its output is asked for: pick it in the chip next to the run button (the
+ *  viewer then shows only its output, *Model* goes back), export it with *Export to…*, give
+ *  it to a document with `doc.pipeline('name')`, or from the command line with
+ *  `archiyou run script.js --pipeline name:dxf,svg`. While writing it, `.show()` puts what it
+ *  makes in the model too.
+ *
+ *  @example
+ *  $pipeline('drawings', function()
+ *  {
+ *      return { iso: all().iso(), front: all().elevation('front') };
+ *  }).show();
+ */
 export class Pipeline
 {
+    /** Its name: what documents and outputs refer to it by */
     name: string
     _function: (mainScope?: any) => any
     /** Registered by a document (doc.pipeline(fn)) and named after it */
     _auto = false
-    /** Called when the function throws. Set by the Runner; else the error goes to the scope console */
+    /** Called when the function throws. Set by the Runner; else the error goes to the scope console
+     *  @internal */
     onError: ((e: Error) => void) | null = null
     /** Also put what it makes in the model (see show()) */
     _show = false
@@ -144,7 +161,8 @@ export class Pipeline
 
     /** Run the function once (later calls give the same run), awaiting it when it is async.
      *  @param scope the main execution scope
-     *  @param modules the Archiyou modules of that scope (modeler, annotator, docs, calc, console) */
+     *  @param modules the Archiyou modules of that scope (modeler, annotator, docs, calc, console)
+     *  @internal */
     async run(scope: Record<string, any>, modules: Record<string, any>): Promise<this>
     {
         if (this._run) { return this }
@@ -172,7 +190,8 @@ export class Pipeline
 
     /** Run the function once without awaiting, for code that needs the result right away
      *  (documents outside a Runner, component internals). An async function is not awaited:
-     *  what it returns later still reaches vars(), but its shapes are not captured. */
+     *  what it returns later still reaches vars(), but its shapes are not captured.
+     *  @internal */
     runSync(scope: Record<string, any>, modules: Record<string, any>): this
     {
         if (this._run || this._pending) { return this }

@@ -59,6 +59,8 @@ export interface ProjectionOptions
     featureAngle?:number
     samples?:number
     fallback?:boolean
+    dims?:boolean|Array<any> // the dimension lines drawn into the projection: false for none (read by shapeAnnotations)
+    labels?:boolean // the labels and callouts drawn into it: false for none
 }
 export type SketchPlaneName = Plane | Side
 export type CoordArray = [Coord,Coord,Coord]

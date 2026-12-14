@@ -148,9 +148,18 @@ export interface ScriptGlobals
     $component(name?: string, params?: Record<string, any>): RunnerComponentImporter;
     /** Add a pipeline: a named step that runs after the model, like making the drawings of it.
      *  What it returns is its output, kept apart from the model: `return { iso, front }` gives
-     *  the layers 'iso' and 'front'. Pick it in the editor next to the run button to see it,
-     *  export it (as DXF for instance), or give it to a document with `doc.pipeline('name')`.
-     *  It reads the model and your variables; the variables and shapes it makes stay with it.
+     *  the layers 'iso' and 'front'. It reads the model and your variables; the variables and
+     *  shapes it makes stay with it.
+     *
+     *  It runs when its output is asked for:
+     *  - in the editor: pick it in the chip next to the run button, and the viewer shows only
+     *    its output (*Model* goes back); *Export to…* then exports it, as DXF for instance
+     *  - while you write it: `.show()` puts what it makes in the model too
+     *  - in a document: `doc.pipeline('name')`, then `.view('iso').shapes('iso')`
+     *  - from the command line: `archiyou run script.js --pipeline name:dxf,svg`
+     *
+     *  Change a shape of the model only on a copy (`b.copy().move(100)`): the pipeline would
+     *  move the model's own shape.
      *
      *  @param name Name of the pipeline, referred to by docs and outputs ('drawings/model/dxf')
      *  @param fn The function to run. Return the shapes to output: `return { iso, front }`

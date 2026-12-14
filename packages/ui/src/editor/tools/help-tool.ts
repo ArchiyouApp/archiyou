@@ -160,7 +160,11 @@ export class EditorHelpTool extends SignalWatcher(LitElement)
     const link = (id: string | undefined) => id && index.byId.has(id)
       ? html`<button class="link" @click=${() => this._open(id)}>${id}</button>`
       : html`<code>${id ?? ''}</code>`;
-    const members = e.kind === 'class' ? (index.byOwner.get(e.id) ?? []) : [];
+    const members = (e.kind === 'class' || e.kind === 'type') ? (index.byOwner.get(e.id) ?? []) : [];
+    // the names in a type that have an entry of their own (ProjectionOptions) open it
+    const typeLinks = (type: string) => type.split(/([A-Za-z_$][\w$]*)/).map(part => index.byId.has(part) && part !== e.id
+      ? html`<button class="link" @click=${() => this._open(part)}>${part}</button>`
+      : part);
 
     return html`
       <h3 class="api-title">
@@ -179,7 +183,7 @@ export class EditorHelpTool extends SignalWatcher(LitElement)
           ${e.params.map(p => html`
             <p class="arg">
               <span class="arg-name">${p.name}</span>
-              <span class="arg-type">${p.type}</span>
+              <span class="arg-type">${typeLinks(p.type)}</span>
               ${p.doc ? html`<span class="arg-doc">${unsafeHTML(inlineMarkdown(p.doc))}</span>` : nothing}
               ${p.optional ? html`<span class="arg-optional">${p.default ? msg(str`(optional: default ${p.default})`) : msg('(optional)')}</span>` : nothing}
             </p>`)}

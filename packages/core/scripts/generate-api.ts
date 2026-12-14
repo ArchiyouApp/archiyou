@@ -50,6 +50,8 @@ const ENTRY_POINTS = [
     'src/animator/Animator.ts',
     'src/animator/Animation.ts',
     'src/docs/styler/Styler.ts',
+    'src/execution/Pipeline.ts',
+    'src/annotator/types.ts', // the options of annotations (the levels of autoDim())
     '../meshup/src/index.ts',
 ].map(p => join(ROOT, p))
 
@@ -59,7 +61,7 @@ const CLASSES = [
     'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox',
     'Docs', 'Document', 'Calc', 'Make', 'PartManager', 'Pricing', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
-    'Animator', 'Animation', 'Styler',
+    'Animator', 'Animation', 'Styler', 'Pipeline',
 ]
 
 /** Public for the engine's sake, not for scripts */
@@ -83,7 +85,7 @@ export interface ApiEntry
     name: string
     /** Class the member belongs to; absent for globals and classes */
     owner?: string
-    kind: 'function' | 'method' | 'property' | 'class' | 'module'
+    kind: 'function' | 'method' | 'property' | 'class' | 'module' | 'type'
     static?: boolean
     /** '(x: number, y?: number): this' */
     sig?: string
@@ -104,7 +106,7 @@ type Reflection = JSONOutput.DeclarationReflection
 type Signature = JSONOutput.SignatureReflection
 type SomeType = JSONOutput.SomeType
 
-const KIND = { Class: 128, Interface: 256, Property: 1024, Method: 2048, Accessor: 262144 } as const
+const KIND = { Class: 128, Interface: 256, Property: 1024, Method: 2048, Accessor: 262144, TypeAlias: 2097152 } as const
 
 //// MAIN ////
 
@@ -134,19 +136,20 @@ async function main()
     if (!modeler || !globalsIface) throw new Error('generate-api: Modeler or ScriptGlobals not found')
 
     const globalNames = new Set(MODELER_METHODS_INTO_GLOBAL)
+    const globals = [...members(modeler).filter(m => globalNames.has(m.name)), ...members(globalsIface)]
+    const classes = CLASSES.flatMap(name =>
+    {
+        const cls = byName(name, [KIND.Class, KIND.Interface])
+        if (!cls) { console.warn(`generate-api: class ${name} not found`) }
+        return cls ? [{ name, cls }] : []
+    })
     const entries: ApiEntry[] = [
         ...members(modeler).filter(m => globalNames.has(m.name)).map(m => concreteFactory(toEntry(m, undefined))),
         ...members(globalsIface).map(m => toEntry(m, undefined)),
-        ...CLASSES.flatMap(name =>
-        {
-            const cls = byName(name, [KIND.Class, KIND.Interface])
-            if (!cls)
-            {
-                console.warn(`generate-api: class ${name} not found`)
-                return []
-            }
-            return [classEntry(cls), ...members(cls).map(m => toEntry(m, name))]
-        }),
+        ...classes.flatMap(({ name, cls }) => [classEntry(cls), ...members(cls).map(m => toEntry(m, name))]),
+        // the options an argument takes ({ hiddenLines, dims } of iso()): an entry with its fields
+        ...optionTypes([...globals, ...classes.flatMap(({ cls }) => members(cls))], all, new Set(CLASSES))
+            .flatMap(t => [typeEntry(t), ...fieldsOf(t).map(f => toEntry(f, t.name))]),
     ]
 
     const unique = [...new Map(entries.map(e => [e.id, e])).values()]
@@ -180,6 +183,44 @@ function concreteFactory(entry: ApiEntry): ApiEntry
     return concrete
         ? { ...entry, returns: concrete, sig: entry.sig?.replace(/: AnyKernelShape$/, `: ${concrete}`) }
         : entry
+}
+
+/** The object types the arguments of these members are typed with, by their own name
+ *  (ProjectionOptions): interfaces and type aliases with documented fields, not the classes */
+function optionTypes(documented: Reflection[], all: Reflection[], classes: Set<string>): Reflection[]
+{
+    const byId = new Map(all.map(r => [r.id, r]))
+    const referenced = (t: SomeType | undefined): Reflection[] =>
+        !t ? []
+        : t.type === 'reference' ? [byId.get(t.target as number), ...(t.typeArguments ?? []).flatMap(referenced)].filter((r): r is Reflection => !!r)
+        : (t.type === 'union' || t.type === 'intersection') ? t.types.flatMap(referenced)
+        : t.type === 'array' ? referenced(t.elementType)
+        : []
+    const found = documented
+        .flatMap(m => (m.signatures ?? []).flatMap(s => (s.parameters ?? []).flatMap(p => referenced(p.type))))
+        .filter(r => [KIND.Interface, KIND.TypeAlias].includes(r.kind as any) && !classes.has(r.name) && fieldsOf(r).length > 0)
+    // one per name: the first, as the reference finds an entry by its name
+    return [...new Map(found.map(r => [r.name, r])).values()]
+}
+
+/** The fields of an interface, or of a type alias for an object type */
+function fieldsOf(t: Reflection): Reflection[]
+{
+    const fields = t.kind === KIND.Interface ? (t.children ?? [])
+        : (t.type?.type === 'reflection') ? (t.type.declaration.children ?? [])
+        : []
+    return fields.filter(f => f.kind === KIND.Property && !f.name.startsWith('_'))
+}
+
+function typeEntry(t: Reflection): ApiEntry
+{
+    return clean({
+        id: t.name,
+        name: t.name,
+        kind: 'type',
+        doc: commentText(t.comment),
+        examples: examples(t.comment),
+    })
 }
 
 function classEntry(cls: Reflection): ApiEntry

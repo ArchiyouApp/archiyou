@@ -34,7 +34,8 @@ export interface ApiEntry
   name: string;
   /** Class the member belongs to; absent for globals and classes */
   owner?: string;
-  kind: 'function' | 'method' | 'property' | 'class' | 'module';
+  /** 'type': the options an argument takes (ProjectionOptions), with its fields as properties */
+  kind: 'function' | 'method' | 'property' | 'class' | 'module' | 'type';
   static?: boolean;
   sig?: string;
   alt?: string[];
@@ -89,7 +90,7 @@ export function indexApi(entries: ApiEntry[]): ApiIndex
     byId: new Map(entries.map(e => [e.id, e])),
     byOwner: group(e => e.owner),
     byName: group(e => (e.owner ? e.name : undefined)),
-    globals: entries.filter(e => !e.owner && e.kind !== 'class'),
+    globals: entries.filter(e => !e.owner && e.kind !== 'class' && e.kind !== 'type'),
     classes: entries.filter(e => e.kind === 'class'),
   };
 }
@@ -104,7 +105,8 @@ export function searchApi(index: ApiIndex, query: string, limit = 60): ApiEntry[
 
   const score = (e: ApiEntry): number =>
   {
-    const name = e.name.toLowerCase();
+    // `$pipeline` is found by 'pipeline' too: the $ only marks what the runner adds
+    const name = e.name.toLowerCase().replace(/^\$(?=.)/, q.startsWith('$') ? '$' : '');
     const id = e.id.toLowerCase();
     const base = name === q || id === q ? 100
       : name.startsWith(q) || id.startsWith(q) ? 60
@@ -118,7 +120,9 @@ export function searchApi(index: ApiIndex, query: string, limit = 60): ApiEntry[
   return index.entries
     .map(e => ({ e, s: score(e) }))
     .filter(({ s }) => s > 0)
-    .sort((a, b) => b.s - a.s || a.e.name.length - b.e.name.length || a.e.id.localeCompare(b.e.id))
+    // on a tie the function you call before its class ($pipeline before Pipeline), then the shorter name
+    .sort((a, b) => b.s - a.s || Number(a.e.kind === 'class') - Number(b.e.kind === 'class')
+      || a.e.name.length - b.e.name.length || a.e.id.localeCompare(b.e.id))
     .slice(0, limit)
     .map(({ e }) => e);
 }
