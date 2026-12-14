@@ -180,4 +180,5 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-08 | [Small follow-ups before a deploy: Home after sign-in, the database in the boot log](./records/2026-12-08-followups.md) | Claude Opus 5.5 | develop | 2 + record |
 | 2026-12-11 | [Small improvements: shared configurators, tables that fit, locale numbers, viewer position, scales](./records/2026-12-11-small-improvements.md) | Claude Opus 5.5 | develop | 6 + record |
 | 2026-12-11 | [Callouts, and one layout for all annotations on paper and in the viewer](./records/2026-12-11-callouts-annotation-layout.md) | Claude Opus 5.5 | develop | 1 + record |
-| 2026-12-14 | [Docs, help, autoDim levels and the browser: a day of improvements](./records/2026-12-14-docs-help-browser.md) | Claude Opus 5.5 | develop, meshup | 9 + record |
+| 2026-12-14 | [Docs, help, autoDim levels and the browser: a day of improvements](./records/2026-12-14-docs-help-browser.md) | Claude Opus 5.5 | develop, meshup | 10 + record |
+| 2026-12-14 | [Syntax errors: the line to look at, and what is wrong](./records/2026-12-14-syntax-errors.md) | Claude Fable 5.2 | develop | 1 |

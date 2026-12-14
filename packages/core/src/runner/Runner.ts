@@ -44,6 +44,7 @@ import { ScriptParam, searchLoadUrl, toSearchValue } from '../execution/ScriptPa
 import { ScriptOutputManager } from '../execution/ScriptOutputManager'; 
 import type { ScriptOutputFormat, ScriptOutputFormatModel, ScriptStatement, ScriptStatementResult, ScriptParamData, ScriptData, ScriptMeta } from '../execution/types'; // Script output format types
 import { CodeParser } from '../execution/CodeParser'; // helper for parsing code into ScriptStatements and pipelines
+import { ScriptSyntaxError, findSyntaxError } from '../execution/syntaxError'; // where a syntax error is, and what is wrong
 import { Pipeline } from '../execution/Pipeline'; // Pipeline class
 import { ScriptOutputPath } from '../execution/ScriptOutputPath';
 import { isModuleOutputFormat } from '../execution/typeguards';
@@ -1300,10 +1301,16 @@ export class Runner
     _handleExecutionError(scope: RunnerScriptScope, request:RunnerScriptExecutionRequest,code:string, e:Error):RunnerScriptExecutionResult
     {
         // NOTE: code can be just a small part of the request.script.code
-        // Get context of error by parsing the stack trace
-        const extracted = this._extractScriptContextFromErrorStack(e, code);
-        const lineInfo = extracted ? `\n- line: ${extracted.line}, column: ${extracted.column}` : '';
-        const description = this._describeThrown(e);
+        // A syntax error has no stack to read a line from: it is found by parsing the code again.
+        // Any other error: get its context by parsing the stack trace
+        const syntax = this._syntaxErrorOf(e, code);
+        const extracted:{ line:number, lineEnd?:number, column?:number, context:string }|null = syntax
+            ? { line: syntax.line, lineEnd: syntax.lineEnd, context: this._codeContext(code, [syntax.line, syntax.lineEnd], 3, 3) }
+            : this._extractScriptContextFromErrorStack(e, code);
+        // (no column for a syntax error: the parser's is on the line where it gave up, which can be a later one)
+        const lineInfo = !extracted ? ''
+            : `\n- line: ${extracted.line}${extracted.column !== undefined ? `, column: ${extracted.column}` : ''}`;
+        const description = syntax ? syntax.message : this._describeThrown(e);
         const errorMessage = `
 **** EXECUTION ERROR ****
 - error: '${description}' ${lineInfo}
@@ -1325,7 +1332,7 @@ ${description === '***** CODE ****\nUnexpected end of input' ? code : ''}
                         message: errorMessage, 
                         code: code, 
                         lineStart: extracted?.line,
-                        lineEnd: extracted?.line, // for now the same
+                        lineEnd: extracted?.lineEnd ?? extracted?.line, // the same, but for a syntax error that starts on an earlier line
                     } as ScriptStatementResult],
             // get all messages out too, this could help debugging
             messages: scope._archiyou.console.getBufferedMessages(['user', 'exec','warn', 'error']),
@@ -1333,6 +1340,34 @@ ${description === '***** CODE ****\nUnexpected end of input' ? code : ''}
             // A module stopped the run for content it lacked: say what, so the app can fetch it and run again
             needs: contentNeedsOf(e) ?? undefined,
         } as RunnerScriptExecutionResult
+    }
+
+    /** The syntax error in the code, when that is what was thrown: by the code parser, or by
+     *  the JavaScript engine when it compiled the script. The engine says what it tripped over
+     *  but not where (and for a bracket left open it names the '}' of our own wrapper), so the
+     *  code is parsed again for it. An error with a place in its stack happened while running
+     *  (JSON.parse() in a script) and is not one of these. */
+    _syntaxErrorOf(e:any, code:string):ScriptSyntaxError|null
+    {
+        if(e instanceof ScriptSyntaxError){ return e; }
+
+        const fromCompiling = e?.name === 'SyntaxError' && !/<anonymous>:\d+:\d+/.test(e?.stack ?? '');
+        // the wrapper is a function: a script may return at its top level
+        return fromCompiling ? findSyntaxError(code, { allowReturnOutsideFunction: true }) : null;
+    }
+
+    /** The lines of the code around the marked ones (from 1), with a line-number gutter and a
+     *  '>' on each marked line. Marked lines far apart are shown as separate parts. */
+    _codeContext(code:string, marked:Array<number>, before:number, after:number):string
+    {
+        const shown = code.split('\n')
+            .map((text, i) => ({ text, n: i + 1 }))
+            .filter(l => marked.some(m => l.n >= m - before && l.n <= m + after));
+        const gutterWidth = String(shown[shown.length - 1]?.n ?? 1).length;
+
+        return shown
+            .map((l, i) => `${(i > 0 && l.n > shown[i - 1].n + 1) ? '  ...\n' : ''}${marked.includes(l.n) ? '>' : ' '} ${String(l.n).padStart(gutterWidth)} | ${l.text}`)
+            .join('\n');
     }
 
     _extractScriptContextFromErrorStack(e:Error, code:string): { line: number; column: number; context: string } | null
@@ -1376,25 +1411,13 @@ ${description === '***** CODE ****\nUnexpected end of input' ? code : ''}
                 return null;
             }
 
-            // Extract the code around the error with a line-number gutter and a
-            // marker on the error line. NOTE: the slice end is `arrayIndex + AFTER + 1`
-            // (exclusive) so that CONTEXT_LINES_AFTER full lines are shown *after* the
-            // error line — previously the off-by-one cut multi-line statements short.
-            const lines = code.split('\n');
-            const startIdx = Math.max(0, arrayIndex - CONTEXT_LINES_BEFORE);
-            const endIdx = Math.min(lines.length, arrayIndex + CONTEXT_LINES_AFTER + 1);
-            const gutterWidth = String(endIdx).length;
-
+            // The code around the error with a line-number gutter and a marker on the error
+            // line, and CONTEXT_LINES_AFTER full lines *after* it, so a multi-line statement
+            // is not cut short.
             // NOTE: no column caret — the V8 column is measured in the wrapped eval
             // source (the AsyncFunction wrapper shifts columns), so it does not line up
             // with the user's source columns. The `>` line marker is the reliable pointer.
-            const contextLines: string[] = [];
-            for (let i = startIdx; i < endIdx; i++)
-            {
-                const marker = i === arrayIndex ? '>' : ' ';
-                contextLines.push(`${marker} ${String(i + 1).padStart(gutterWidth)} | ${lines[i]}`);
-            }
-            const context = contextLines.join('\n');
+            const context = this._codeContext(code, [scriptLine], CONTEXT_LINES_BEFORE, CONTEXT_LINES_AFTER);
 
             return { line: scriptLine, column, context };
         }
@@ -1556,27 +1579,17 @@ ${description === '***** CODE ****\nUnexpected end of input' ? code : ''}
     {
         const CONTEXT_LINES_BEFORE = 3;
         const CONTEXT_LINES_AFTER = 3;
-        const lines = (request.script.code ?? '').split('\n');
         const line = stmt.lineStart ?? 1;                 // 1-indexed
-        const errIdx = Math.max(0, line - 1);             // 0-indexed anchor
-        const endIdx = Math.min(lines.length, (stmt.lineEnd ?? line));
-        const startIdx = Math.max(0, errIdx - CONTEXT_LINES_BEFORE);
-        const stopIdx = Math.min(lines.length, endIdx + CONTEXT_LINES_AFTER);
-        const gutterWidth = String(stopIdx).length;
-
-        const contextLines:string[] = [];
-        for(let i = startIdx; i < stopIdx; i++)
-        {
-            const marker = (i >= errIdx && i < (stmt.lineEnd ?? line)) ? '>' : ' ';
-            contextLines.push(`${marker} ${String(i + 1).padStart(gutterWidth)} | ${lines[i]}`);
-        }
+        const lineEnd = Math.max(line, stmt.lineEnd ?? line);
+        const statementLines = Array.from({ length: lineEnd - line + 1 }, (_, i) => line + i);
+        const context = this._codeContext(request.script.code ?? '', statementLines, CONTEXT_LINES_BEFORE, CONTEXT_LINES_AFTER);
 
         return `
 **** EXECUTION ERROR ****
 - error: '${e.message}'
 - line: ${line}
 - context:
-${contextLines.join('\n')}
+${context}
 **** END ERROR ****`;
     }
 

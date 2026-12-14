@@ -8,6 +8,7 @@ import type { ScriptStatement } from './types'
 // import { BREP_METHODS_INTO_GLOBAL } from './internal' // TODO AFTER REFACTOR
 import { Parser, Options, Node } from 'acorn'
 import findGlobals from 'acorn-globals'
+import { findSyntaxError } from './syntaxError'
 import { ScriptData, ScriptImportStatement } from './types'
 
 // import { IO } from './IO'
@@ -80,8 +81,8 @@ export class CodeParser
         }
         catch(e)
         {
-            // move Error up to GeomWorker
-            throw new Error(`${e}`);
+            // move Error up to the Runner: a syntax error with its line and what is wrong
+            throw findSyntaxError(this.code, this.ACORN_OPTIONS) ?? new Error(`${e}`);
         }
 
     }
