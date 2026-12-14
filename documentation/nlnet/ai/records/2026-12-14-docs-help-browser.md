@@ -128,14 +128,16 @@ The prompts are verbatim. Pasted code is part of the prompt it came with.
 | meshup 308e27a | ShapeCollection.exclude(): a collection without the given shapes | 12:14 |
 | meshup 259a53b | ProjectionOptions exported, with labels; iso() documents its options | 12:36 |
 | meshup 46cecd7 | flatten() names the flat shape after its source: purlin → purlinFlat | 15:24 |
-| 3937ebc | Viewer: import the annotation layout by its index file | 11:59 |
-| ecb1862 | exclude() and named flats on the brep kernel; meshup updated | 12:14, 15:24 |
-| 1c2ceb2 | Docs: title block aligned, own page, views sized to their drawing | 12:22, 15:45, 15:49, 15:52, 16:46–16:47, 17:06, 17:31 |
-| 1a5fc2b | autoDim(): levels as the lines they cut at, old form deprecated | 16:57, 17:00 |
-| ca42a5a | Help: option types and Pipeline in the reference, real signatures | 12:36, 15:38 |
-| 15b936a | Browser: Home with own work, Public Scripts, used public components | 17:36, 17:39, 17:47 |
-| be80dab | Record: docs, help, autoDim levels and the browser, closed | 17:51 (prepare commits) |
-| (this commit) | autoDim examples that run on their own; timberwall fixture guards | after the record: "ok clean the scratch and commit the remaining work" (the runner tests failed) |
+| ff787f9 | Viewer: import the annotation layout by its index file | 11:59 |
+| d4090eb | exclude() and named flats on the brep kernel; meshup updated | 12:14, 15:24 |
+| a5cf218 | Docs: title block aligned, own page, views sized to their drawing | 12:22, 15:45, 15:49, 15:52, 16:46–16:47, 17:06, 17:31 |
+| 6a77730 | autoDim(): levels as the lines they cut at, old form deprecated | 16:57, 17:00 |
+| d63c5c2 | Help: option types and Pipeline in the reference, real signatures | 12:36, 15:38 |
+| 5f1b9d3 | Browser: Home with own work, Public Scripts, used public components | 17:36, 17:39, 17:47 |
+| 4a8c03b | Record: docs, help, autoDim levels and the browser, closed | 17:51 (prepare commits) |
+| 438320d | autoDim examples that run on their own; timberwall fixture guards | after the record: "ok clean the scratch and commit the remaining work" (the runner tests failed) |
 
-Also from this session, in other records or without one: 1865c93 and 400caa8 (record
-2026-12-14-plan-document-fit), 744031b and 02db4f6 (script work, plain).
+Also from this session, in other records or without one: 1865c93 and 2c210db (record
+2026-12-14-plan-document-fit), 744031b and eeaf34c (script work, plain).
+| e3567ca | Help regenerated: a level's dashed option | "Yes" (push): rebased onto origin/develop, autoDim passes dashed on |
+| (this commit) | Record: commit hashes after the rebase onto origin/develop | "Yes" (push) |
