@@ -24,6 +24,13 @@ const FAILED_TTL_MS = 60_000;
  *  (image skipped) instead of hanging the whole export. */
 const IMAGE_FETCH_TIMEOUT_MS = 8_000;
 
+/** An image given as SVG markup itself rather than a url: '<svg …>…</svg>'. */
+const isInlineSVG = (url:string):boolean => /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(url);
+
+/** Presentation attributes of an outer <svg> that its content inherits, and that are lost
+ *  when the outer tag is replaced by the container's own. */
+const INHERITED_SVG_ATTRIBUTES = ['font-family', 'font-size', 'font-weight', 'fill', 'stroke', 'stroke-width'];
+
 export class Image extends Container
 {
     DEFAULT_FIT:ImageOptionsFit = 'contain';
@@ -40,6 +47,8 @@ export class Image extends Container
     _heightSet:boolean = false;
     /** Width/height of the image itself, known once its data is loaded. */
     _aspect:number|undefined;
+    /** The size an SVG gives itself in mm (width="120mm" height="80mm"), once loaded. */
+    _naturalMm:[number, number]|undefined;
 
     constructor(url:string, options:ImageOptions)
     {
@@ -52,6 +61,7 @@ export class Image extends Container
 
     urlToName(url:string):string
     {
+        if(isInlineSVG(url)){ return 'svg' }
         const urlElems = url.split('/');
         return urlElems[urlElems.length-1].split('.')[0]
     }
@@ -104,6 +114,8 @@ export class Image extends Container
         const autoW = this._widthAuto || (this._heightSet && !this._widthSet && !this._heightAuto);
         const autoH = this._heightAuto || (this._widthSet && !this._heightSet && !this._widthAuto);
 
+        // neither side given: an SVG that says how large it is in mm is that large
+        if(!this._widthSet && !this._heightSet && !this._widthAuto && !this._heightAuto && this._naturalMm){ return [...this._naturalMm] as [number, number]; }
         if(!autoW && !autoH){ return [w, h] }
         if(autoW && autoH)
         {
@@ -126,8 +138,15 @@ export class Image extends Container
         if(data && this._aspect === undefined)
         {
             this._aspect = imageAspectRatio(data, this.getImageFormat());
+            this._naturalMm = (this.getImageFormat() === 'svg') ? svgSizeMm(data) : undefined;
         }
         return data;
+    }
+
+    /** Ready to be measured by a page's layout: its aspect ratio (and an SVG's own size) loaded */
+    async _prepare(cache?:Record<string,any>):Promise<void>
+    {
+        await this._loadAspect(cache);
     }
 
     /** Set the url of this image (for example through a variable: set('titleblock:logoUrl', url)) */
@@ -136,6 +155,7 @@ export class Image extends Container
         if(typeof url !== 'string' || url.trim() === ''){ throw new Error(`Image::setContent(): Please supply an image url`); }
         this._url = url;
         this._aspect = undefined; // a new image, maybe with another shape
+        this._naturalMm = undefined;
         return this;
     }
 
@@ -177,6 +197,11 @@ export class Image extends Container
     /** We want to load the raw data of the image in the ContainerContent for easy access later (in HTML and PDF exporter) */
     async loadImageData(cache?:Record<string,any>|undefined):Promise<any>
     {
+        if(isInlineSVG(this._url)) // the markup is the data
+        {
+            return this._url;
+        }
+
         if(cache && cache[this._url]) // get from this render's cache
         {
             return cache[this._url];
@@ -346,7 +371,14 @@ export class Image extends Container
             const cleaned      = stripXMLDeclaration(data as string);
             const viewBoxMatch = cleaned.match(/viewBox\s*=\s*["']([^"']+)["']/);
             const viewBox      = viewBoxMatch ? viewBoxMatch[1] : '';
-            const inner        = stripOuterSVGTags(cleaned);
+            const outerTag     = cleaned.match(/<svg\b[^>]*>/i)?.[0] ?? '';
+            const inherited    = INHERITED_SVG_ATTRIBUTES
+                                    .map(name => [name, outerTag.match(new RegExp(`\\s${name}\\s*=\\s*(["'])([^"']*)\\1`, 'i'))?.[2]])
+                                    .filter(([, value]) => value !== undefined)
+                                    .map(([name, value]) => ` ${name}="${value}"`)
+                                    .join('');
+            // what the outer tag set for its content (a font-family, say) goes on a group
+            const inner        = inherited ? `<g${inherited}>${stripOuterSVGTags(cleaned)}</g>` : stripOuterSVGTags(cleaned);
             const vbAttr       = viewBox ? ` viewBox="${viewBox}"` : '';
             return `<svg x="0" y="0" width="${fmt(wMm)}" height="${fmt(hMm)}"${vbAttr} preserveAspectRatio="${par}">${inner}</svg>`;
         }
@@ -361,10 +393,26 @@ export class Image extends Container
 
     getImageFormat():'jpg'|'png'|'svg'
     {
+        if(isInlineSVG(this._url)){ return 'svg' }
+        const dataType = this._url.match(/^data:image\/([a-z+.-]+)/i)?.[1]?.toLowerCase();
+        if(dataType){ return dataType.startsWith('svg') ? 'svg' : (dataType === 'jpeg' || dataType === 'jpg') ? 'jpg' : dataType === 'png' ? 'png' : null }
         const urlElems = this._url.split('/');
         const file = urlElems[urlElems.length-1]
         const m = file.match(/(?<=\.)jpg|png|svg/)
         return (m) ? m[0] as 'jpg'|'png'|'svg': null;
     }
 
+}
+
+/** The size an SVG gives itself, in mm, when its width and height say so in mm or cm ('120mm') */
+export function svgSizeMm(data:string):[number, number]|undefined
+{
+    const tag = data.match(/<svg\b[^>]*>/i)?.[0] ?? '';
+    const length = (name:string):number|undefined =>
+    {
+        const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*["']\\s*([\\d.]+)\\s*(mm|cm)\\s*["']`, 'i'));
+        return m ? parseFloat(m[1]) * (m[2].toLowerCase() === 'cm' ? 10 : 1) : undefined;
+    };
+    const w = length('width'), h = length('height');
+    return (w && h) ? [w, h] : undefined;
 }

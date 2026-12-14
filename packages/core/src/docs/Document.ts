@@ -379,9 +379,10 @@ export class Document
         return this;
     }
 
-    /** Add an image to the active page: an http(s) url, a data: uri, or a path like
-     *  '/img/logo.png'. It fills the page until width(), height() and position() say otherwise.
-     *  @param url      Where the image is.
+    /** Add an image to the active page: an http(s) url, a data: uri, a path like
+     *  '/img/logo.png', or SVG markup itself ('<svg viewBox="0 0 80 40">…</svg>'), which stays
+     *  vector in the PDF. It fills the page until width(), height() and position() say otherwise.
+     *  @param url      Where the image is, or the SVG itself.
      *  @param options  How to show it:
      *   - fit: 'contain' (default, all of it), 'cover' (fill the box, cropped) or 'fill' (stretched)
      *   - align: where it sits in its box, like ['left', 'top'] (default)
@@ -1512,6 +1513,46 @@ export class Document
         return this;
     }
 
+    //// LAYOUT FROM THE TOP ////
+    // A page read from the top: a container goes at a distance from the top, or below what is
+    // above it, or beside the one before it. Lengths like '11mm' are measured inside the margins.
+    //
+    //     .page('advice')
+    //     .text('Energy advice', { size: 18, bold: true }).top()
+    //     .textarea(intro).width(0.58).height('38mm').below('2mm')
+    //     .view('house', house).width(0.38).height('70mm').top().right()
+    //     .table('summary').width(0.58).below()
+    //     .chart('heating', { type: 'bar' }).width(0.48).below()
+    //     .chart('hours', { type: 'bar' }).width(0.48).beside('4%')
+
+    _active(method:string):any
+    {
+        if(!this._activeContainer || !this._activePage)
+        {
+            throw new Error(`Document::${method}(): No container to place: add one first, like .text('Title').${method}()`);
+        }
+        return this._activeContainer;
+    }
+
+    /** Put the top of the active container `y` below the top of the page (inside its margins):
+     *  '11mm', or a fraction of the page's content height. Default 0: at the top. */
+    top(y?:number|string):this { this._active('top').top(y); return this; }
+
+    /** Put the left side of the active container `x` from the left margin. Default 0. */
+    left(x?:number|string):this { this._active('left').left(x); return this; }
+
+    /** Put the right side of the active container `x` from the right margin. Default 0. */
+    right(x?:number|string):this { this._active('right').right(x); return this; }
+
+    /** Put the active container below what is above it on the page, `gap` lower ('8mm', or a
+     *  percentage of the page's content height; default 5mm).
+     *  Placed when the document is made, so a table is measured with its rows. */
+    below(gap?:number|string):this { this._active('below').below(gap); return this; }
+
+    /** Put the active container to the right of the one before it, at the same height, `gap`
+     *  apart ('5mm', or a percentage of the content width like '4%'; default 5mm). */
+    beside(gap?:number|string):this { this._active('beside').beside(gap); return this; }
+
      /** Set the point of the active container that sits on its position(), relative to the
      *  container itself: (0,0) is its left bottom, (0.5,0.5) its center, (1,1) its right top.
      *  Or an alignment like 'center', 'topleft' or ('left','top'). A missing y is 0 (bottom).
@@ -1839,9 +1880,9 @@ export class Document
          }
          else if(isValueWithUnitsString(n))
          {
-             // IMPORTANT: Even absolute coordinates (10mm) are relative to page content area - not page!
-             // TODO: Do we need this to be more implicit for the user?
-             return [this._resolveValueWithUnitsStringToRel(n, page, side), 'page-content-area' as ContainerSizeRelativeTo]; // absolute units are relative to page (because padding might change and thus size of content area)
+             // a length (38mm) is a fraction of the page's side, so it is kept relative to the page:
+             // relative to the content area it came out short by the margins (38mm as 35.4mm on A4)
+             return [this._resolveValueWithUnitsStringToRel(n, page, side), 'page' as ContainerSizeRelativeTo];
          }
 
          return null;

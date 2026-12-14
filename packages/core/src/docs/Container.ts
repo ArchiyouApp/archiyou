@@ -13,7 +13,7 @@ import { isContainerHAlignment, isContainerVAlignment, isContainerAlignment,
             isContainerPositionCoordRel, isWidthHeightInput, isContainerPositionRel, isContainerPositionAbs
  } from './typeguards'
 
-import { convertTextHeightUnitsToFontPoints, pointsToMm, escapeXml, pathStyleToSVGAttrs, SVG_TEXT_FONT_FAMILY } from './utils'
+import { convertTextHeightUnitsToFontPoints, pointsToMm, escapeXml, pathStyleToSVGAttrs, SVG_TEXT_FONT_FAMILY, convertValueFromToUnit } from './utils'
 import { DOC_CONTAINER_TITLE_TEXT_HEIGHT, DOC_CONTAINER_CAPTION_TEXT_HEIGHT,
     DOC_CONTAINER_CAPTION_TEXT_PADDING_FACTOR } from '../constants'
 
@@ -51,6 +51,10 @@ export class Container
     /** width('auto') / height('auto'): size this container to its content — see _autoSizeMm(). */
     _widthAuto:boolean = false;
     _heightAuto:boolean = false;
+    /** below() / beside(): placed when the page is laid out, after the containers before it (Page._layout) */
+    _flow:{ kind:'below'|'beside', gap:{ mm:number }|{ fraction:number } }|undefined;
+    /** set while the page lays out: not placed yet, so not in the way of what comes before it */
+    _flowPending:boolean = false;
 
     _title:string; // title of container placed above container (for example: "Front elevation") 
     _caption:string; // caption of container placed below container (for example: "View from the front")
@@ -171,7 +175,7 @@ export class Container
                     c
                     : isContainerHAlignment(c) ? this._containerHAlignmentToPositionRel(c) 
                         : isContainerVAlignment(c) ? this._containerVAlignmentToPositionRel(c)
-                            : isContainerPositionCoordAbs(c) ? this._page?._resolveValueWithUnitsStringToRel(c, side) // page can not be there yet!
+                            : isContainerPositionCoordAbs(c) ? this._contentFraction(c, side) // page can not be there yet!
                                 : null
 
         if(p === null){  throw new Error(`Doc::Container::position(): Invalid position coord: "${c}" (translated to ${p} relative). Try a page alignment like top,left or coords relative ([0-1]) relative to page left bottom or absolute coordinates with units like 10mm`);}
@@ -207,6 +211,126 @@ export class Container
         }
 
         return this;
+    }
+
+    //// LAYOUT FROM THE TOP ////
+
+    /** The gap below() and beside() leave when they are not given one, mm */
+    GAP_DEFAULT_MM = 5;
+
+    /** Put the top of this container `y` below the top of the page's content area (inside its
+     *  margins): '11mm', or a fraction of the content area's height. Default 0: at the top. */
+    top(y:number|string = 0):this
+    {
+        this.checkOnPage();
+        this._flow = undefined;
+        this._pivot = [this._pivot?.[0] ?? 0, 1];
+        this._position = [this._position?.[0] ?? 0, 1 - this._fraction(y, 'height', 'top')];
+        return this;
+    }
+
+    /** Put the left side of this container `x` from the left of the content area. Default 0. */
+    left(x:number|string = 0):this
+    {
+        this.checkOnPage();
+        this._pivot = [0, this._pivot?.[1] ?? 1];
+        this._position = [this._fraction(x, 'width', 'left'), this._position?.[1] ?? 1];
+        return this;
+    }
+
+    /** Put the right side of this container `x` from the right of the content area. Default 0. */
+    right(x:number|string = 0):this
+    {
+        this.checkOnPage();
+        this._pivot = [1, this._pivot?.[1] ?? 1];
+        this._position = [1 - this._fraction(x, 'width', 'right'), this._position?.[1] ?? 1];
+        return this;
+    }
+
+    /** Put this container below what is above it on the page: under the lowest container before
+     *  it that it would overlap, `gap` lower ('8mm', or '2%' of the content area's height; default 5 mm). Its left side goes to the left
+     *  of the content area, unless left() or right() say otherwise. Placed when the page is made,
+     *  so a table is measured with its rows. */
+    below(gap?:number|string):this
+    {
+        this.checkOnPage();
+        this._flow = { kind: 'below', gap: this._gap(gap, 'below') };
+        this._pivot = [0, 1];
+        this._position = [0, this._position?.[1] ?? 1];
+        return this;
+    }
+
+    /** Put this container to the right of the one before it, at the same height, `gap` apart
+     *  ('5mm', or '4%' of the content area's width; default 5 mm). */
+    beside(gap?:number|string):this
+    {
+        this.checkOnPage();
+        this._flow = { kind: 'beside', gap: this._gap(gap, 'beside') };
+        this._pivot = [0, 1];
+        return this;
+    }
+
+    /** A length along a side of the content area as a fraction of it: a fraction stays, '40%' is
+     *  0.4, '11mm' (any unit) is measured in the content area */
+    _fraction(v:number|string, side:PageSide, method:string):number
+    {
+        const f = (typeof v === 'number') ? v
+            : (typeof v === 'string' && /%$/.test(v.trim())) ? parseFloat(v) / 100
+                : (typeof v === 'string') ? this._contentFraction(v as ValueWithUnitsString, side)
+                    : null;
+        if(f === null || f === undefined || !isFinite(f))
+        {
+            throw new Error(`Container::${method}(): Invalid input "${v}": use a length like '11mm', a percentage like '10%' or a fraction of the page's content area like 0.1`);
+        }
+        return f;
+    }
+
+    /** A length with units ('11mm') as a fraction of the content area's width or height (the
+     *  page less its margins), where positions are measured */
+    _contentFraction(v:ValueWithUnitsString, side:PageSide):number|null
+    {
+        const page:any = this._page;
+        const ofPage = page?._resolveValueWithUnitsStringToRel(v, side);
+        if(ofPage === null || ofPage === undefined){ return null; }
+        const padding = page._padding?.[(side === 'width') ? 0 : 1] ?? 0;
+        return ofPage / (1 - 2 * padding);
+    }
+
+    /** A gap: a number is mm, a length with units, or a percentage of the content area along the
+     *  way it goes (its width for beside(), its height for below()) */
+    _gap(gap:number|string|undefined, method:string):{ mm:number }|{ fraction:number }
+    {
+        if(gap === undefined || gap === null){ return { mm: this.GAP_DEFAULT_MM }; }
+        if(typeof gap === 'number' && isFinite(gap)){ return { mm: gap }; }
+        const pct = (typeof gap === 'string') ? gap.trim().match(/^(-?[\d.]+)\s*%$/) : null;
+        if(pct){ return { fraction: parseFloat(pct[1]) / 100 }; }
+        const m = (typeof gap === 'string') ? gap.trim().match(/^(-?[\d.]+)\s*(mm|cm|inch|pnt)$/) : null;
+        if(!m){ throw new Error(`Container::${method}(): Invalid gap "${gap}": use a length like '5mm', a percentage like '4%' or a number of mm`); }
+        return { mm: convertValueFromToUnit(parseFloat(m[1]), m[2] as any, 'mm') };
+    }
+
+    /** Ready to be measured: what the size needs (an image's aspect ratio). Images override this. */
+    async _prepare(_cache?:Record<string,any>):Promise<void> {}
+
+    /** Where this container goes on the page, in mm from the page's top left (y down): its box,
+     *  and the extent with its title above and caption below */
+    _placeMm(ctx:{ pageWidthMm:number, pageHeightMm:number, hPaddingMm:number, vPaddingMm:number }):{ wMm:number, hMm:number, tlX:number, tlY:number, top:number, bottom:number }
+    {
+        const contentW = ctx.pageWidthMm - 2 * ctx.hPaddingMm;
+        const contentH = ctx.pageHeightMm - 2 * ctx.vPaddingMm;
+        const wBase = this._widthRelativeTo === 'page' ? ctx.pageWidthMm : contentW;
+        const hBase = this._heightRelativeTo === 'page' ? ctx.pageHeightMm : contentH;
+        // 'auto' asks the container what its content needs; the rest keep what they were given
+        const [wMm, hMm] = this._autoSizeMm((this._width ?? 0) * wBase, (this._height ?? 0) * hBase);
+        // Doc model: position[0,1] is anchor in content-area relative [0-1], y-up.
+        // Pivot[0,1] is where the anchor sits within the container, relative [0-1], y-up.
+        const pivotAbsX = (this._position?.[0] ?? 0) * contentW + ctx.hPaddingMm;
+        const pivotAbsY = (1 - (this._position?.[1] ?? 1)) * contentH + ctx.vPaddingMm; // y-flip
+        const tlX = pivotAbsX - (this._pivot?.[0] ?? 0) * wMm;
+        const tlY = pivotAbsY - (1 - (this._pivot?.[1] ?? 1)) * hMm;
+        const titleMm = this._title ? pointsToMm(convertTextHeightUnitsToFontPoints(`${DOC_CONTAINER_TITLE_TEXT_HEIGHT}mm`)) * (1 + DOC_CONTAINER_CAPTION_TEXT_PADDING_FACTOR) : 0;
+        const captionMm = this._caption ? pointsToMm(convertTextHeightUnitsToFontPoints(`${DOC_CONTAINER_CAPTION_TEXT_HEIGHT}mm`)) * (1 + DOC_CONTAINER_CAPTION_TEXT_PADDING_FACTOR) : 0;
+        return { wMm, hMm, tlX, tlY, top: tlY - titleMm, bottom: tlY + hMm + captionMm };
     }
 
     /** Zoom in or out of whatever this container would otherwise show: 2 fills it with half
@@ -312,22 +436,8 @@ export class Container
     {
         const fmt = (n: number) => +n.toFixed(4);
 
-        // Compute container dimensions in mm
-        const contentW = ctx.pageWidthMm - 2 * ctx.hPaddingMm;
-        const contentH = ctx.pageHeightMm - 2 * ctx.vPaddingMm;
-
-        const wBase = this._widthRelativeTo === 'page' ? ctx.pageWidthMm : contentW;
-        const hBase = this._heightRelativeTo === 'page' ? ctx.pageHeightMm : contentH;
-        // 'auto' asks the container what its content needs; the rest keep what they were given
-        const [wMm, hMm] = this._autoSizeMm((this._width ?? 0) * wBase, (this._height ?? 0) * hBase);
-
-        // Compute top-left position in page-local SVG coords (mm, y-down)
-        // Doc model: position[0,1] is anchor in content-area relative [0-1], y-up.
-        // Pivot[0,1] is where the anchor sits within the container, relative [0-1], y-up.
-        const pivotAbsX = (this._position?.[0] ?? 0) * contentW + ctx.hPaddingMm;
-        const pivotAbsY = (1 - (this._position?.[1] ?? 1)) * contentH + ctx.vPaddingMm; // y-flip
-        const tlX = pivotAbsX - (this._pivot?.[0] ?? 0) * wMm;
-        const tlY = pivotAbsY - (1 - (this._pivot?.[1] ?? 1)) * hMm;
+        // its size and top-left in page-local SVG coords (mm, y-down)
+        const { wMm, hMm, tlX, tlY } = this._placeMm(ctx);
 
         const innerSVG = await this._toSVGContent(ctx, wMm, hMm);
 

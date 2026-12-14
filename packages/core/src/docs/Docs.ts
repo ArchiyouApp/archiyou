@@ -350,6 +350,11 @@ export class Docs
     height(n:WidthHeightInput):Document { return this.checkAndMakeDefaultDoc().height(n); }
     position(x:number|string|ContainerPositionLike, y?:number|string):Document { return this.checkAndMakeDefaultDoc().position(x, y); }
     pivot(x:number|ContainerPositionLike|string|Array<number|number>, y?:number):Document { return this.checkAndMakeDefaultDoc().pivot(x, y); }
+    top(y?:number|string):Document { return this.checkAndMakeDefaultDoc().top(y); }
+    left(x?:number|string):Document { return this.checkAndMakeDefaultDoc().left(x); }
+    right(x?:number|string):Document { return this.checkAndMakeDefaultDoc().right(x); }
+    below(gap?:number|string):Document { return this.checkAndMakeDefaultDoc().below(gap); }
+    beside(gap?:number|string):Document { return this.checkAndMakeDefaultDoc().beside(gap); }
     border(style?:DocPathStyle):Document { return this.checkAndMakeDefaultDoc().border(style); }
     contentAlign(align:ContainerHAlignment|ContainerVAlignment|ContainerAlignment):Document { return this.checkAndMakeDefaultDoc().contentAlign(align); }
     caption(s?:string|boolean|Record<string,any>):Document { return this.checkAndMakeDefaultDoc().caption(s); }

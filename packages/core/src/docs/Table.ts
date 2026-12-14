@@ -341,7 +341,8 @@ export class Table extends Container
             return { x0, x1: x0 + w, y0, y1: y0 + h, ay };
         };
         const me = boxOf(this);
-        const others = (page._containers ?? []).filter((c:any) => c !== this && !c._heightAuto && !c._widthAuto)
+        // (a container still to be placed below or beside another is not in the way yet: Page._layout)
+        const others = (page._containers ?? []).filter((c:any) => c !== this && !c._heightAuto && !c._widthAuto && !c._flowPending)
             .map(boxOf).filter(b => b.x1 > me.x0 + 1e-6 && b.x0 < me.x1 - 1e-6);
         const below = Math.min(contentH, ...others.filter(b => b.y0 >= me.ay - 1e-6).map(b => b.y0)) - me.ay;
         const above = me.ay - Math.max(0, ...others.filter(b => b.y1 <= me.ay + 1e-6).map(b => b.y1));

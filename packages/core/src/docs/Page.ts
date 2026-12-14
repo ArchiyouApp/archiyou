@@ -148,6 +148,59 @@ export class Page
     }
 
 
+    //// LAYOUT ////
+
+    /** The page in mm: its size and margins */
+    _mmContext(cache?:Record<string,any>):{ pageWidthMm:number, pageHeightMm:number, hPaddingMm:number, vPaddingMm:number, cache?:Record<string,any> }
+    {
+        const pageWidthMm  = convertValueFromToUnit(this._width,  this._units, 'mm');
+        const pageHeightMm = convertValueFromToUnit(this._height, this._units, 'mm');
+        return { pageWidthMm, pageHeightMm, hPaddingMm: (this._padding[0] ?? 0) * pageWidthMm, vPaddingMm: (this._padding[1] ?? 0) * pageHeightMm, cache };
+    }
+
+    /** Place the containers told to go below() or beside() another, in order: each after the
+     *  ones before it are placed and measured (a table with its rows, an image with its shape). */
+    async _layout(ctx:{ pageWidthMm:number, pageHeightMm:number, hPaddingMm:number, vPaddingMm:number, cache?:Record<string,any> }):Promise<void>
+    {
+        const all = this._containers as Array<any>;
+        if(!all.some(c => c._flow)){ return; }
+        all.forEach(c => { c._flowPending = !!c._flow; });
+        const contentW = ctx.pageWidthMm - 2 * ctx.hPaddingMm;
+        const contentH = ctx.pageHeightMm - 2 * ctx.vPaddingMm;
+        for(let i = 0; i < all.length; i++)
+        {
+            const c = all[i];
+            if(!c._flow){ continue; }
+            const before = all.slice(0, i);
+            for(const b of [...before, c]){ await b._prepare(ctx.cache); }
+            const own = c._placeMm(ctx);
+            const gap = ('mm' in c._flow.gap) ? c._flow.gap.mm : c._flow.gap.fraction * (c._flow.kind === 'beside' ? contentW : contentH);
+            let tlX = own.tlX, tlY:number;
+            if(c._flow.kind === 'below')
+            {
+                // under the lowest container before it that it would overlap, its title included
+                // (a text sized to itself has no width: it counts where it starts)
+                const overlaps = (b:any) => (b.wMm <= 1e-6)
+                    ? b.tlX >= own.tlX - 1e-6 && b.tlX < own.tlX + own.wMm - 1e-6
+                    : b.tlX + b.wMm > own.tlX + 1e-6 && b.tlX < own.tlX + own.wMm - 1e-6;
+                const over = before.map(b => b._placeMm(ctx)).filter(overlaps);
+                const bottom = over.length ? Math.max(...over.map(b => b.bottom)) : ctx.vPaddingMm - gap;
+                tlY = bottom + gap + (own.tlY - own.top);
+            }
+            else
+            {
+                const prev = before[before.length - 1];
+                if(!prev){ throw new Error(`Page "${this.name}": beside() needs a container before it on the page`); }
+                const p = prev._placeMm(ctx);
+                tlX = p.tlX + p.wMm + gap;
+                tlY = p.tlY;
+            }
+            c._pivot = [0, 1];
+            c._position = [(tlX - ctx.hPaddingMm) / contentW, 1 - (tlY - ctx.vPaddingMm) / contentH];
+            c._flowPending = false;
+        }
+    }
+
     //// OUTPUTS ////
 
     async toSVG(yOffset: number, nextClipId: () => string, cache?: Record<string, any>, shadow?: boolean): Promise<{layer: string, defs: string}>
@@ -159,6 +212,7 @@ export class Page
         const vPaddingMm   = (this._padding[1] ?? 0) * pageHeightMm;
 
         const ctx: PageSVGContext = { pageWidthMm, pageHeightMm, hPaddingMm, vPaddingMm, nextClipId, cache };
+        await this._layout(ctx);
 
         const defs:     string[] = [];
         const contents: string[] = [];
@@ -194,6 +248,7 @@ export class Page
 
     async toData(cache?:Record<string,any>|undefined):Promise<PageData>
     {
+        await this._layout(this._mmContext(cache));
         // async load (some) containers
         const containersData = [];
         for(let i = 0; i < this._containers.length; i++)
