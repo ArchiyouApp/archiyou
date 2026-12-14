@@ -43,3 +43,5 @@ marked as such. The others are verbatim.
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 1865c93 | Docs: tables fit their room, the page warns about overlap | 11:30, 11:33, 11:36 |
+| 400caa8 | Annotations: values see-through, part labels over dimension lines | 11:15 |
