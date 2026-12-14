@@ -134,7 +134,8 @@ The prompts are verbatim. Pasted code is part of the prompt it came with.
 | 1a5fc2b | autoDim(): levels as the lines they cut at, old form deprecated | 16:57, 17:00 |
 | ca42a5a | Help: option types and Pipeline in the reference, real signatures | 12:36, 15:38 |
 | 15b936a | Browser: Home with own work, Public Scripts, used public components | 17:36, 17:39, 17:47 |
-| (this commit) | Record: docs, help, autoDim levels and the browser, closed | 17:51 (prepare commits) |
+| be80dab | Record: docs, help, autoDim levels and the browser, closed | 17:51 (prepare commits) |
+| (this commit) | autoDim examples that run on their own; timberwall fixture guards | after the record: "ok clean the scratch and commit the remaining work" (the runner tests failed) |
 
 Also from this session, in other records or without one: 1865c93 and 400caa8 (record
 2026-12-14-plan-document-fit), 744031b and 02db4f6 (script work, plain).

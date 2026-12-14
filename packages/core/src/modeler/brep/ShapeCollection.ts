@@ -2705,7 +2705,9 @@ import type { Kernel, KShape } from "./kernel"
        *                align, showLine); a string forces a strategy: 'part' or 'levels'
        *
        *  @example
-       *  roofLayout.autoDim({ y: 219, offset: 300 }, { x: 0.25, offset: 300 })
+       *  // two bars in plan, 600 apart: a line x = 500 across them dimensions them along y
+       *  plan = collection(rect(2000, 100), rect(2000, 100).moveY(600));
+       *  plan.autoDim({ x: 500, offset: 300 })
       */
       autoDim(...levels:Array<any>):ShapeCollection
       {

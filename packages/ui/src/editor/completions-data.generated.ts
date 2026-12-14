@@ -1763,7 +1763,7 @@ export const shapeClasses: ShapeClassInfo[] = [
     { label: "autoDim", detail: "(...levels?: Array<DimensionLevelLine | Array<DimensionLevelLine> | DimensionOptions | string>): any",
       info: "Dimension automatically. Give the levels as the lines they cut at: `{ y: 219 }` is the line y = 219, dimensioning what it crosses along x; `{ x: 0.25 }` a line at a quarter of the width (a number from 0 to 1 is a fraction of the size). Give as many as you want, as arguments or in an array. Without levels a single flat part is dimensioned as a part.",
       params: [{"name":"levels","info":"levels as { x | y | z } with their options (offset, minDistance, align, showLine), or in an array; a string forces a strategy: 'part' or 'levels'"}],
-      example: "roofLayout.autoDim({ y: 219, offset: 300 }, { x: 0.25, offset: 300 })",
+      example: "// two bars in plan, 600 apart: a line x = 500 across them dimensions them along y\nplan = collection(rect(2000, 100), rect(2000, 100).moveY(600));\nplan.autoDim({ x: 500, offset: 300 })",
       type: 'function' },
     { label: "weight", detail: "(): number | undefined",
       info: "Total mass (kg) of the materialized shapes in this collection.",

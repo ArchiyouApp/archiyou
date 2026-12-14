@@ -320,10 +320,10 @@ parts = [
 if(wall.openingDiagrams.length)
 {
     parts = parts.concat([  
-        ['opening',  'cripple studs top', 'wood SLS', section, (wall.cripplesTop.first()) ? wall.cripplesTop.first().bbox().height() : '', wall.cripplesTop.length ],
-        ['opening',  'cripple studs bottom', 'wood SLS', section, (wall.cripplesBottom.first()) ? wall.cripplesBottom.bbox().height() : '', wall.cripplesBottom.length ],
-        ['opening',  'frame horizontals', 'wood SLS', section, (wall.openingFramesHorizontals.first()) ? wall.openingFramesHorizontals.first().bbox().width() : '', wall.openingFramesHorizontals.length ],
-        ['opening',  'frame verticals', 'wood SLS', section, (wall.openingFramesVerticals.first()) ? wall.openingFramesVerticals.first().bbox().height() : '', wall.openingFramesVerticals.length ],
+        ['opening',  'cripple studs top', 'wood SLS', section, (wall.cripplesTop.length) ? wall.cripplesTop.first().bbox().height() : '', wall.cripplesTop.length ],
+        ['opening',  'cripple studs bottom', 'wood SLS', section, (wall.cripplesBottom.length) ? wall.cripplesBottom.bbox().height() : '', wall.cripplesBottom.length ],
+        ['opening',  'frame horizontals', 'wood SLS', section, (wall.openingFramesHorizontals.length) ? wall.openingFramesHorizontals.first().bbox().width() : '', wall.openingFramesHorizontals.length ],
+        ['opening',  'frame verticals', 'wood SLS', section, (wall.openingFramesVerticals.length) ? wall.openingFramesVerticals.first().bbox().height() : '', wall.openingFramesVerticals.length ],
     ])
 }
 
