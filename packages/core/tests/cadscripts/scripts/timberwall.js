@@ -1,19 +1,24 @@
 // timberwall
 // Timber frame wall with its layers and screws: the component timber_frame_wall of MAKE_DATABASE
 
-$PARAMS.define('WIDTH', 'number', { label: "Width", group: "main", units: "mm", order: 0, default: 3000, minimum: 1000, maximum: 4000, multipleOf: 1 });
-$PARAMS.define('HEIGHT', 'number', { label: "Height", group: "main", units: "mm", order: 1, default: 2700, minimum: 1000, maximum: 3000, multipleOf: 1 });
+$PARAMS.define('WIDTH', 'number', { label: "Width", group: "main", units: "mm", order: 0, default: 3000, minimum: 1000, maximum: 12000, multipleOf: 1 });
+$PARAMS.define('HEIGHT', 'number', { label: "Height", group: "main", units: "mm", order: 1, default: 2700, minimum: 1000, maximum: 4000, multipleOf: 1 });
 $PARAMS.define('DEPTH', 'options', { label: "Depth", group: "main", order: 2, default: 235, options: [120, 140, 184, 235] });
 $PARAMS.define('INSULATION', 'options', { label: "Insulation", group: "layers", order: 3, default: "woodwool", options: ["none", "glasswool", "woodwool", "hempflax"] });
 $PARAMS.define('SHEATHING', 'options', { label: "Sheathing (outside)", group: "layers", order: 4, default: "esb15", options: ["none", "woodfiber16", "esb15", "woodfiber100"] });
 $PARAMS.define('MEMBRANE', 'options', { label: "Vapour control (inside)", group: "layers", order: 5, default: "none", options: ["none", "vapor_control"] });
 $PARAMS.define('LINING', 'options', { label: "Lining (inside)", group: "layers", order: 6, default: "plasterboard12.5", options: ["none", "plasterboard12.5"] });
 $PARAMS.define('TOP_CONNECT', 'boolean', { label: "Double Top", group: "main", order: 7, default: true });
-$PARAMS.define('OPENING', 'boolean', { label: "With opening", group: "opening", order: 8, default: false });
-$PARAMS.define('OPENING_START', 'number', { label: "Opening start", group: "opening", units: "mm", order: 9, default: 1000, minimum: 0, maximum: 4000, multipleOf: 1 });
-$PARAMS.define('OPENING_SILL', 'number', { label: "Opening sill", group: "opening", units: "mm", order: 10, default: 500, minimum: 0, maximum: 3000, multipleOf: 1 });
-$PARAMS.define('OPENING_WIDTH', 'number', { label: "Opening width", group: "opening", units: "mm", order: 11, default: 600, minimum: 300, maximum: 3000, multipleOf: 1 });
-$PARAMS.define('OPENING_HEIGHT', 'number', { label: "Opening height", group: "opening", units: "mm", order: 12, default: 1000, minimum: 300, maximum: 3000, multipleOf: 1 });
+// the openings (windows, doors): a list of them, each from the start of the wall (left) and its
+// bottom (sill). make.wall merges openings close together and snaps a low one to the bottom plate
+$PARAMS.defineObject('Opening', {
+    name:   'text',                                                              // the row label
+    left:   { type: 'number', label: 'From left', min: 0,   max: 12000, step: 1, default: 1000, units: 'mm' },
+    sill:   { type: 'number', label: 'Sill',      min: 0,   max: 3000, step: 1, default: 500,  units: 'mm' },
+    width:  { type: 'number', label: 'Width',     min: 300, max: 3000, step: 1, default: 600,  units: 'mm' },
+    height: { type: 'number', label: 'Height',    min: 300, max: 3000, step: 1, default: 1000, units: 'mm' },
+});
+$PARAMS.define('OPENINGS', 'list', { of: 'Opening', label: 'Openings', group: 'openings', order: 8, default: [] });
 $PARAMS.define('ROOF_HEIGHT', 'number', { label: "Ridge height", group: "roof", units: "mm", order: 13, default: 0, minimum: 0, maximum: 4000, multipleOf: 1 });
 $PARAMS.define('ROOF_RIDGE_CENTER', 'number', { label: "Ridge at %", group: "roof", order: 14, default: 0, minimum: 0, maximum: 100, multipleOf: 1 });
 $PARAMS.define('FASTENERS', 'boolean', { label: "Show fasteners", group: "layers", order: 15, default: false });
@@ -80,20 +85,10 @@ $PARAMS.preset('rc8', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'woodfibe
 
 //// PARAM DYNAMICS ////
 
-$PARAMS.OPENING_SILL.enableIf($OPENING);
-$PARAMS.OPENING_WIDTH.enableIf($OPENING);
-$PARAMS.OPENING_HEIGHT.enableIf($OPENING);
-$PARAMS.OPENING_START.enableIf($OPENING);
 // a wall with a gable (a roof on it) has no double top plate: it would run straight across the slope
 $PARAMS.TOP_CONNECT.enableIf($ROOF_HEIGHT == 0);
 
 ///// CALCULATED PARAMS ////
-
-openings = [{
-              left: $OPENING_START,
-              sill: $OPENING_SILL,
-              width: $OPENING_WIDTH,
-              height: $OPENING_HEIGHT }]
 
 ridge = { height: $ROOF_HEIGHT, center: $ROOF_RIDGE_CENTER/100 };
 TOP_DOUBLE = $TOP_CONNECT && !($ROOF_HEIGHT > 0);       // only on a wall that is level at the top
@@ -118,13 +113,17 @@ wall = modeler.make.wall(
                 $DEPTH,
                 STUD_THICKNESS,
                 GRID,
-                ($OPENING) ? openings : [],
+                $OPENINGS,
                 ridge
 );
 
 wall.openingDiagrams.hide();
 wall.diagram.hide();
 if($INSULATION == 'none'){ wall.insulation.hide () };
+
+// the openings as the wall made them, by their extent: merged when close together, snapped to the
+// bottom plate when low (sill under 3 stud thicknesses), fitted to the studs. The boards are cut there
+openingBoxes = wall.openingDiagrams.all().map(o => o.bbox());
 
 // make extra connecting top-plate
 topDouble = null;
@@ -153,10 +152,7 @@ function panel(thickness, at, side)
         ? [[0, at, 0], [$WIDTH, at, 0], [$WIDTH, at, FRAME_HEIGHT], [$WIDTH*$ROOF_RIDGE_CENTER/100, at, FRAME_HEIGHT + $ROOF_HEIGHT], [0, at, FRAME_HEIGHT]]
         : [[0, at, 0], [$WIDTH, at, 0], [$WIDTH, at, $HEIGHT], [0, at, $HEIGHT]];
     const p = modeler.polygon(outline).extrude(thickness, [0, side, 0]);
-    if($OPENING)
-    {
-        p.subtract(boxbetween([$OPENING_START, at - 1000, $OPENING_SILL], [$OPENING_START + $OPENING_WIDTH, at + 1000, $OPENING_SILL + $OPENING_HEIGHT]).tmp());
-    }
+    openingBoxes.forEach(b => p.subtract(boxbetween([b.minX(), at - 1000, b.minZ()], [b.maxX(), at + 1000, b.maxZ()]).tmp()));
     return p;
 }
 
@@ -191,11 +187,12 @@ function docPipeline()
         { axis :'x', at: 0.05, minDistance: 3, offset: 200, showLine: false }
     ];
 
-    if($OPENING)
+    // through each opening: up along its side, and across at half its height
+    openingBoxes.forEach(b =>
     {
-        dimLevels.push( { axis: 'x', at: $OPENING_START+STUD_THICKNESS, align: false, offset: 0, minDistance: STUD_THICKNESS+2, showLine: false })
-        dimLevels.push( { axis: 'y', at: $OPENING_START+$OPENING_HEIGHT/2, align: false, offset: 0, minDistance:STUD_THICKNESS+2, showLine: false })
-    }
+        dimLevels.push( { axis: 'x', at: b.minX()+STUD_THICKNESS, align: false, offset: 0, minDistance: STUD_THICKNESS+2, showLine: false })
+        dimLevels.push( { axis: 'y', at: (b.minZ()+b.maxZ())/2, align: false, offset: 0, minDistance:STUD_THICKNESS+2, showLine: false })
+    });
     // every part of the wall once, lettered, the letters on the parts: the plan has the list,
     // and the elevation the letters of what it draws (made here: it reads the make database)
     parts = make.parts();
@@ -219,16 +216,17 @@ spec = doc
     .titleblock(
       { title: 'Framed wall', designer: 'traditional',
           designLicense: 'public', manualLicense: 'CC-BY-NC' })
-    // at 1:25, or 1:50 (1:100) for a wall too long for the page at 1:25
-    .view('elevation', { scale: [1/10, 1/20, 1/25, 1/30, 1/40, 1/50, 1/100], caption: true })
+    .view('elevation')
+    .autoScale()
     .shapes('layout')
     .pivot('topleft')
     .position(0.0,1.0)
-    .width(0.62)
+    .width(1.0)
     .height(1.0)
     .table('parts list', { title: 'Parts' })
-    .position(0.66, 0.985)
-    .width(0.34)
+    .position(0.05, 0)
+    .pivot(0,0)
+    .width(0.4)
 
 //// PRODUCTS ////
 // What the parts are, as products of the make database (MAKE_DATABASE). A model using this wall
@@ -255,7 +253,7 @@ if(lining)
 
 // Tape: the seams of the outside boards (lying, in rows) taped in the workshop, and the edges
 // of the element sealed on site
-wallAreaM2 = ($WIDTH*$HEIGHT + $WIDTH*$ROOF_HEIGHT/2 - (($OPENING) ? $OPENING_WIDTH*$OPENING_HEIGHT : 0)) * 1e-6;
+wallAreaM2 = ($WIDTH*$HEIGHT + $WIDTH*$ROOF_HEIGHT/2 - openingBoxes.reduce((sum, b) => sum + (b.maxX() - b.minX())*(b.maxZ() - b.minZ()), 0)) * 1e-6;
 if(sheathing)
 {
     const [boardLength, boardHeight] = sheathingSpec.board;

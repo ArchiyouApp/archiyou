@@ -450,7 +450,10 @@ export class Make
      *  @param grid           Distance between the studs, center to center (default 610).
      *  @param openings       Windows and doors: [{ left, sill, width, height }], with `left`
      *                        from the start of the wall and `sill` from its bottom. Openings
-     *                        less than two studs apart are merged into one.
+     *                        less than two studs apart are merged into one. An opening with a
+     *                        sill under three stud thicknesses snaps to the bottom: it starts on
+     *                        the bottom plate, its top in place, without bottom cripples and
+     *                        frame bottom (the final openings: `wall.openingDiagrams`).
      *  @param ridge          A sloped top: { height, center }, `height` above the wall at the
      *                        ridge and `center` [0-1] where along the wall the ridge is.
      *  @returns The wall: a group with a group per kind of part.
@@ -484,6 +487,7 @@ export class Make
 
         const OPENING_SNAP_POSITION_WITHIN_DISTANCE = studThickness * 2; // kingstud + frame
         const MIN_OPENING_GAP = studThickness * 2; // minimum gap between openings for two king studs
+        const OPENING_SNAP_BOTTOM_WITHIN_DISTANCE = studThickness * 3; // a lower sill snaps to the bottom plate
 
         // check if roof ridge is defined and valid
         if (ridge)
@@ -606,13 +610,18 @@ export class Make
                 }
 
                 // Basic vertical tests
-                if (o.sill < studThickness)
+                // An opening close to the bottom snaps to it: it starts on the bottom plate, without
+                // bottom cripples (too short to make) and the bottom of its frame. Its top stays where
+                // it was, unless the sill was below the plate: then its height stays.
+                if (o.sill < OPENING_SNAP_BOTTOM_WITHIN_DISTANCE)
                 {
+                    const givenSill = o.sill;
+                    o.height = Math.max(o.sill + o.height, studThickness + o.height) - studThickness;
                     o.sill = studThickness;
-                    console.log(
-                        `Opening #${i} Snapped sill to minimum of ${studThickness}`
-                    );
                     curOpeningFlags.snapBottom = true;
+                    console.user(
+                        `wall(): Opening #${i} snapped to bottom: its sill of ${givenSill} is less than ${OPENING_SNAP_BOTTOM_WITHIN_DISTANCE} (3x stud thickness). It now starts on the bottom plate at ${o.sill} with a height of ${o.height}, without bottom cripples and frame bottom`
+                    );
                 }
                 // Vertical checks: combined height and sill - try to keep height over sill
                 if (o.sill + o.height > height - 2 * studThickness)
@@ -860,6 +869,12 @@ export class Make
 
             // Modify openingDiagrams (flat faces) in place if needed
             let checkedOpening = o as Polygon;
+            // fitting the opening replaces its diagram: the one it replaces leaves the scene
+            const replaceDiagram = (prev: any, next: any) =>
+            {
+                if (next !== prev) { prev.removeFromScene(); }
+                return next;
+            };
 
             // continue if opening is valid
             if (checkedOpening)
@@ -887,13 +902,13 @@ export class Make
                         const moveToX =
                             nearestStartGridLine.center().x + studThickness * xOffset;
                         const openingW = checkedOpening.bbox().width();
-                        checkedOpening = this.modeler.planeBetween(
+                        checkedOpening = replaceDiagram(checkedOpening, this.modeler.planeBetween(
                             checkedOpening.bbox().min().setX(moveToX),
                             checkedOpening
                                 .bbox()
                                 .max()
                                 .setX(moveToX + openingW)
-                        ) as any;
+                        )) as any;
                         console.log(
                             `Snapped Opening #${i} on a stud at centerline ${nearestStartGridLine.center().x} at distance ${d1}`
                         );
@@ -901,13 +916,13 @@ export class Make
                         if (checkedOpening.bbox().maxX() > width - studThickness)
                         {
                             // Make it smaller to have it fit and snap to end of wall
-                            checkedOpening = this.modeler.planeBetween(
+                            checkedOpening = replaceDiagram(checkedOpening, this.modeler.planeBetween(
                                 checkedOpening.bbox().min(),
                                 checkedOpening
                                     .bbox()
                                     .max()
                                     .setX(width - studThickness)
-                            );
+                            ));
                             curOpeningFlags.snapRight = true;
                             console.log(
                                 `Opening #${i} was decreased in width to ${checkedOpening.bbox().width()} to fit the end of the wall!`
@@ -963,13 +978,13 @@ export class Make
                                     `Enlarged opening #${i} by ${distanceToNextStud - studThickness} units to fit to grid studs!`
                                 );
                             }
-                            checkedOpening = this.modeler.planeBetween(
+                            checkedOpening = replaceDiagram(checkedOpening, this.modeler.planeBetween(
                                 checkedOpening.bbox().min(),
                                 checkedOpening
                                     .bbox()
                                     .max()
                                     .move(distanceToNextStud - studThickness)
-                            );
+                            ));
                         }
                         // opening is too close to next primary stud to fit jack and king stud in
                         // enlarge opening so jack studs align to grid line of next primary stud
@@ -979,10 +994,10 @@ export class Make
                             distanceToNextStud < studThickness
                         )
                         {
-                            checkedOpening = this.modeler.planeBetween(
+                            checkedOpening = replaceDiagram(checkedOpening, this.modeler.planeBetween(
                                 checkedOpening.bbox().min(),
                                 checkedOpening.bbox().max().move(distanceToNextStud)
-                            );
+                            ));
                             console.log(
                                 `Enlarged opening #${i} by ${distanceToNextStud}mm. Now end jack stud aligns to grid`
                             );
@@ -1004,10 +1019,10 @@ export class Make
                                         studThickness * 0.5 -
                                         checkedOpening.bbox().max().x
                                 );
-                                checkedOpening = this.modeler.planeBetween(
+                                checkedOpening = replaceDiagram(checkedOpening, this.modeler.planeBetween(
                                     checkedOpening.bbox().min(),
                                     checkedOpening.bbox().max().move(dx)
-                                );
+                                ));
                                 console.log(
                                     `Enlarged opening #${i} by ${dx} units. Now last cripple aligns with grid`
                                 );
@@ -1062,13 +1077,16 @@ export class Make
 
                 // make frame around opening
                 const openingBufferBbox = openingTestBuffer.bbox();
+                // snapped to the bottom, the frame reaches down to the bottom of the wall: its sides
+                // then stand on the bottom plate (subtracted below), and its bottom is left out
+                const frameExtraBottom = curOpeningFlags.snapBottom ? Math.max(0, openingBufferBbox.minZ()) : 0;
                 let openingFrame = this.frame(
                     openingBufferBbox.width(),
-                    openingBufferBbox.height(),
+                    openingBufferBbox.height() + frameExtraBottom,
                     depth,
                     studThickness,
                     'horizontal'
-                ).moveTo(openingTestBuffer.center());
+                ).moveTo(openingTestBuffer.center().moveZ(-frameExtraBottom / 2));
 
                 // Don't add frame left, top and bottom or right if opening was snapped
                 const includeFrameParts = [];
@@ -1086,6 +1104,8 @@ export class Make
                     }
                 }
 
+                // the parts left out leave the scene too, not only the frame's group
+                openingFrame.filter(s => !includeFrameParts.includes(s.name())).removeFromScene();
                 openingFrame = this.modeler
                     .collection(
                         openingFrame.filter(s => includeFrameParts.includes(s.name()))
@@ -1168,7 +1188,7 @@ export class Make
                     const openingKingStudLeft = stud
                         .copy()
                         .align(
-                            this.modeler.vertex(openingFrameBbox.minX(), 0, studThickness),
+                            this.modeler.vertex(openingFrameBbox.minX(), 0, studThickness).removeFromScene(), // a point to align to, not part of the wall
                             'bottomrightcenter',
                             'center'
                         );
@@ -1197,7 +1217,7 @@ export class Make
                     let openingKingStudRight = stud
                         .copy()
                         .align(
-                            this.modeler.vertex(openingFrameBbox.maxX(), 0, studThickness),
+                            this.modeler.vertex(openingFrameBbox.maxX(), 0, studThickness).removeFromScene(), // a point to align to, not part of the wall
                             'bottomleftcenter',
                             'center'
                         );
