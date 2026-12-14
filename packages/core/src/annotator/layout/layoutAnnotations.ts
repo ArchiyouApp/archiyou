@@ -17,15 +17,18 @@ import type { LayoutContext, LayoutPass, Placeable, Placement } from './types'
 import { calloutPass } from './callouts'
 import { dimensionRowPass, dimensionValuePass } from './dimensions'
 import { labelPass } from './labels'
-import { valuePass } from './values'
+import { insideValuePass, valuePass } from './values'
+import { withinPass } from './within'
 
 /** The passes, in order of precedence: the rows of dimension lines, then their values (in
- *  rows on paper, along their lines in the viewer), then the labels near their anchors, then
- *  the callouts around all of it.
+ *  rows on paper, along their lines in the viewer, and on paper the values of the lines inside
+ *  the drawing), then the letters on the parts, then the labels near their anchors, then the
+ *  callouts around all of it.
  *
- *  A later pass may return a placement for an id placed before: it refines it (the values pass
- *  adds a leader to a row's placement), and the last one counts. */
-export const LAYOUT_PASSES:ReadonlyArray<LayoutPass> = [dimensionRowPass, dimensionValuePass, valuePass, labelPass, calloutPass];
+ *  A later pass may return a placement for an id placed before: it refines it (the values
+ *  passes add a leader to a row's placement, or move its value along its line), and the last
+ *  one counts. What is still wrong after them all: layout/check. */
+export const LAYOUT_PASSES:ReadonlyArray<LayoutPass> = [dimensionRowPass, dimensionValuePass, valuePass, insideValuePass, withinPass, labelPass, calloutPass];
 
 /** Where every Placeable of one view goes, by id */
 export function layoutAnnotations(items:Array<Placeable>, context:LayoutContext,

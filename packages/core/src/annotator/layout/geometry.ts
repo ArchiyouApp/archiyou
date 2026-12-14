@@ -122,9 +122,42 @@ export function overlaps(a:Rect, b:Rect, pad:number = 0):boolean
     return o.x > 0 && o.y > 0;
 }
 
+/** Whether the segment from `a` to `b` runs through a box, its sides moved in by `inset`
+ *  (Liang-Barsky): a line that only touches it does not */
+export function crossesBox(a:XY, b:XY, box:Rect, inset:number = 0):boolean
+{
+    const [x0, x1] = [box.x + inset, box.x + box.width - inset];
+    const [y0, y1] = [box.y + inset, box.y + box.height - inset];
+    if(x0 >= x1 || y0 >= y1){ return false }
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    // each side as p * t <= q; the part of the segment inside all four is [t0, t1]
+    const sides:Array<[number, number]> = [[-dx, a.x - x0], [dx, x1 - a.x], [-dy, a.y - y0], [dy, y1 - a.y]];
+    const range = sides.reduce((r:[number, number]|null, [p, q]) =>
+    {
+        if(!r){ return null }
+        if(Math.abs(p) < 1e-12){ return (q < 0) ? null : r }
+        const t = q / p;
+        return (p < 0) ? [Math.max(r[0], t), r[1]] : [r[0], Math.min(r[1], t)];
+    }, [0, 1]);
+    return !!range && range[0] < range[1];
+}
+
+/** The boxes and lines that reach into an area: the only ones a text placed inside it can
+ *  cover. A pass that tries many places for one text weighs each against these only. */
+export function nearArea(area:Bounds, boxes:Array<Rect>, lines:Array<[XY, XY]>):{ boxes:Array<Rect>, lines:Array<[XY, XY]> }
+{
+    return {
+        boxes: boxes.filter(r => r.x <= area.maxX && r.x + r.width >= area.minX && r.y <= area.maxY && r.y + r.height >= area.minY),
+        lines: lines.filter(([a, b]) => Math.min(a.x, b.x) <= area.maxX && Math.max(a.x, b.x) >= area.minX
+                                     && Math.min(a.y, b.y) <= area.maxY && Math.max(a.y, b.y) >= area.minY),
+    };
+}
+
 /** How much of what is in the way a text covers, in text areas (and outside the bounds, the
- *  part of it that is): what a layout pass weighs the places it tries by */
-export function coverOf(p:Rect, inTheWay:Array<Rect>, pad:number, bounds?:Bounds):number
+ *  part of it that is): what a layout pass weighs the places it tries by. A line through it,
+ *  or less than `linePad` from it, counts as much as a point it covers. */
+export function coverOf(p:Rect, inTheWay:Array<Rect>, pad:number, bounds?:Bounds, lines:Array<[XY, XY]> = [], linePad:number = 0):number
 {
     const area = Math.max(p.width * p.height, 1e-9);
     const over = inTheWay.reduce((sum, r) =>
@@ -132,7 +165,7 @@ export function coverOf(p:Rect, inTheWay:Array<Rect>, pad:number, bounds?:Bounds
         const o = overlapOf(p, r, pad);
         // a point (an anchor) is covered or not; a box by how much
         return (o.x > 0 && o.y > 0) ? sum + Math.max(o.x * o.y / area, 0.5) : sum;
-    }, 0);
+    }, 0) + lines.reduce((sum, [a, b]) => crossesBox(a, b, p, -linePad) ? sum + 0.5 : sum, 0);
     if(!bounds){ return over }
 
     const outX = Math.max(0, bounds.minX - p.x) + Math.max(0, p.x + p.width - bounds.maxX);

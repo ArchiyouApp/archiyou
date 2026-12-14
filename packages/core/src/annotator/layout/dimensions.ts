@@ -22,6 +22,7 @@
 import type { XY, Bounds, Rect } from './geometry'
 import { boundsOf, clusterAlong, spanStart } from './geometry'
 import type { Freedom, LayoutPass, Placeable, Placement } from './types'
+import { drawnLineParts } from './check'
 
 type Side = 'left' | 'right' | 'bottom' | 'top'
 type Row = Extract<Freedom, { kind:'row' }>
@@ -230,7 +231,8 @@ export const dimensionRowPass:LayoutPass =
         return items.map(p =>
         {
             const offset = offsets.get(p);
-            return { id: p.id, ...lineBox(p, offset), leader: [], ...(offset !== undefined ? { offset } : {}) };
+            const placement:Placement = { id: p.id, ...lineBox(p, offset), leader: [], ...(offset !== undefined ? { offset } : {}) };
+            return withDrawn(p, placement);
         });
     },
 };
@@ -259,8 +261,15 @@ export const dimensionValuePass:LayoutPass =
             const m = (p.freedom as Row).value!(offsets.get(p))!;
             const at = up(v.at);
             const text = { x: at.x - m.width / 2, y: at.y - m.fontSize, width: m.width, height: 2 * m.fontSize };
-            return { ...(before.get(p.id) ?? { id: p.id, ...lineBox(p, offsets.get(p)) }),
-                     id: p.id, ...text, leader: [up(v.from), at] };
+            return withDrawn(p, { ...(before.get(p.id) ?? { id: p.id, ...lineBox(p, offsets.get(p)) }),
+                                  id: p.id, ...text, leader: [up(v.from), at] });
         });
     },
 };
+
+/** A dimension line's placement with what it draws there, when the line can say */
+function withDrawn(p:Placeable, placement:Placement):Placement
+{
+    const drawn = (p.freedom as Row).drawn?.(placement.offset, placement);
+    return drawn ? { ...placement, drawn: drawnLineParts(drawn) } : placement;
+}

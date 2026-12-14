@@ -628,6 +628,7 @@ export class Annotator
      *    {
      *       levels: Array< Record<MainAxis,number>
      *       minDistance: number (0-1)
+     *       dashed: boolean (default false): measure to dashed lines too (grid lines, hidden lines)
      *    }
      * 
      */
@@ -644,6 +645,98 @@ export class Annotator
 
         const collectionBbox = collection.bbox(false); // No annotations here!
         const autoDimLines = [];
+
+        /*  Where the Shapes cross a level: the coordinates along rangeAxis of a line through the
+            whole bbox at levelAxis = coord. The dimension lines are built from these only, and a
+            span measured at two levels is checked with them (measuredBefore below). */
+        const crossingsCache = new Map<string, Array<number>>();
+        // the line-work a level is cut through: without its dashed lines unless asked for them
+        let solid:AnyShapeCollection|null = null;
+        const linework = (dashed:boolean):AnyShapeCollection =>
+            dashed ? collection : (solid ??= this._withoutDashed(collection));
+
+        /*  With dimensions from the bbox too, section its outline along with the Shapes. Only a
+            flat bbox has an outline - a 3D collection sectioned at levels (the main use of this
+            strategy) has none. brep hands back a Face, meshup the outline Curve itself. Made
+            once, and kept out of the scene: brep's raw rect is never in it, meshup's rect()
+            puts itself there. */
+        const bboxRect:any = (ADD_BBOX_OUTLINE_TO_LEVEL_SECTION && collectionBbox.is2D())
+            ? ((collectionBbox as any)._rectRaw?.() ?? collectionBbox.rect())
+            : null;
+        bboxRect?.removeFromScene?.();
+        const bboxOutline = (typeof bboxRect?._toWire === 'function') ? bboxRect._toWire() : bboxRect;
+        const crossingsAt = (levelAxis:MainAxis, rangeAxis:MainAxis, depthAxis:MainAxis, coord:number, dashed:boolean):Array<number> =>
+        {
+            const key = `${levelAxis}${rangeAxis}${roundTo(coord, 4)}${dashed ? 'dashed' : ''}`;
+            const cut = linework(dashed) as any;
+            if(crossingsCache.has(key)){ return crossingsCache.get(key)! }
+            const start = new this.classes.Point(0,0,0)['set'+rangeAxis.toUpperCase()](collectionBbox.min()[rangeAxis] - BBOX_MARGIN);
+            const end = new this.classes.Point(0,0,0)['set'+rangeAxis.toUpperCase()](collectionBbox.max()[rangeAxis] + BBOX_MARGIN);
+            const line = this.classes.Curve.Line(start, end)['move'+levelAxis.toUpperCase()](coord);
+
+            let crossings:Array<number> = [];
+
+            if(typeof (line as any)._extruded === 'function')
+            {
+                // BREP: section with a real Face, given some depth to deal with accuracy issues
+                const sectionPlaneNormal = new this.classes.Vector(0,0,0)['set'+depthAxis.toUpperCase()](1);
+                const sectionPlane = (line as any)._extruded(SECTION_PLANE_DEPTH, sectionPlaneNormal)
+                                        ['move'+depthAxis.toUpperCase()](-SECTION_PLANE_DEPTH/2);
+
+                if(bboxOutline){ cut.add(bboxOutline); }
+                const intersections = cut['_intersections'](sectionPlane);
+                if(bboxOutline){ cut.pop(); } // remove last added bbox outline
+
+                intersections.forEach((int) => 
+                {
+                    // NOTE: we can get intersections of Shapes: points, lines, planes
+                    // We just check all their points
+                    int.vertices().forEach(v => {
+                        const coordAlongRangeAxis = v[rangeAxis];
+                        if(!crossings.includes(coordAlongRangeAxis))
+                        {
+                            crossings.push(coordAlongRangeAxis)
+                        }
+                    })
+                });
+            }
+            else {
+                // MESH kernel: it has no section-plane extrude, but sectioning here only ever
+                // serves to find where the geometry crosses the level - so read those crossings
+                // off the geometry directly (see _levelCrossingCoords).
+                crossings = this._levelCrossingCoords(
+                        [ ...cut.toArray(), bboxOutline ],
+                        levelAxis, coord, rangeAxis);
+            }
+
+            crossings.sort((a,b) => a - b); // min first
+            crossingsCache.set(key, crossings);
+            return crossings;
+        }
+
+        /*  A span an earlier level measured between the same edges is not measured again: the
+            edges at its ends run from that level to this one, as the studs of a wall run through
+            every row across it. Cut between the two levels, its ends are still crossings there.
+            Two parts at different heights that are as wide only happen to be: their edges stop
+            in between, and both are measured. */
+        /*  A level is not compared with itself: its spans lie side by side (another level at the
+            same height is, and draws nothing new). Rows drawn on the
+            two opposite sides of the drawing (align 'min' and 'max') are both asked for, and
+            both kept. Ends this close are the same: a ten-thousandth of the drawing's size, half
+            a millimetre on a wall of five metres drawn in mm, as small in a model in metres. */
+        const SAME_SPAN = 1e-4 * Math.hypot(collectionBbox.width(), collectionBbox.depth(), collectionBbox.height());
+        type Span = { levelAxis:MainAxis, rangeAxis:MainAxis, depthAxis:MainAxis, start:number, end:number, at:number, dashed:boolean, side:'min'|'max'|null, level:number };
+        const measured:Array<Span> = [];
+        const measuredBefore = (span:Span):boolean =>
+            measured.some(m => m.levelAxis === span.levelAxis && m.rangeAxis === span.rangeAxis
+                && m.level !== span.level
+                && !(m.side && span.side && m.side !== span.side)
+                && Math.abs(m.start - span.start) < SAME_SPAN && Math.abs(m.end - span.end) < SAME_SPAN
+                && [0.25, 0.5, 0.75].every(t =>
+                {
+                    const between = crossingsAt(span.levelAxis, span.rangeAxis, span.depthAxis, m.at + t * (span.at - m.at), span.dashed);
+                    return [span.start, span.end].every(c => between.some(b => Math.abs(b - c) < SAME_SPAN));
+                }));
 
         // For every level make a section shape, gather intersection points and draw dimension lines
         settings.levels.forEach((lvl,i) => 
@@ -680,51 +773,11 @@ export class Annotator
             if(lvl?.showLine){ sectionLine.color('red').addToScene() };
 
 
-            /*  If we want dimensions from the bbox too, section its outline along with the
-                Shapes. Only a flat bbox has an outline — a 3D collection sectioned at levels
-                (the main use of this strategy) has none. brep hands back a Face, meshup the
-                outline Curve itself. */
-            const bboxRect:any = (ADD_BBOX_OUTLINE_TO_LEVEL_SECTION && collectionBbox.is2D()) ? collectionBbox.rect() : null;
-            const bboxOutline = (typeof bboxRect?._toWire === 'function') ? bboxRect._toWire() : bboxRect;
-
             // Coordinates along rangeAxis where the Shapes cross this level - the only thing
             // the dimension lines below are built from.
-            let intersectionPointsAlongRangeAxis:Array<number> = [];
-
-            if(typeof (sectionLine as any)._extruded === 'function')
-            {
-                // BREP: section with a real Face, given some depth to deal with accuracy issues
-                const sectionPlaneNormal = new this.classes.Vector(0,0,0)['set'+sectionLineDepthAxis.toUpperCase()](1);
-                const sectionPlane = sectionLine._extruded(SECTION_PLANE_DEPTH, sectionPlaneNormal)
-                                        ['move'+sectionLineDepthAxis.toUpperCase()](-SECTION_PLANE_DEPTH/2);
-
-                if(bboxOutline){ collection.add(bboxOutline); }
-                const intersections = collection['_intersections'](sectionPlane);
-                if(bboxOutline){ collection.pop(); } // remove last added bbox outline
-
-                intersections.forEach((int) => 
-                {
-                    // NOTE: we can get intersections of Shapes: points, lines, planes
-                    // We just check all their points
-                    int.vertices().forEach(v => {
-                        const coordAlongRangeAxis = v[rangeAxis];
-                        if(!intersectionPointsAlongRangeAxis.includes(coordAlongRangeAxis))
-                        {
-                            intersectionPointsAlongRangeAxis.push(coordAlongRangeAxis)
-                        }
-                    })
-                });
-            }
-            else {
-                // MESH kernel: it has no section-plane extrude, but sectioning here only ever
-                // serves to find where the geometry crosses the level - so read those crossings
-                // off the geometry directly (see _levelCrossingCoords).
-                intersectionPointsAlongRangeAxis = this._levelCrossingCoords(
-                        [ ...collection.toArray(), bboxOutline ],
-                        levelAxis, sectionLineLevelCoord, rangeAxis);
-
-                bboxOutline?.removeFromScene?.(); // meshup's Bbox.rect() attaches itself to the scene
-            }
+            const dashed = lvl?.dashed ?? settings?.dashed ?? false;
+            const level = i;
+            const intersectionPointsAlongRangeAxis = crossingsAt(levelAxis, rangeAxis, sectionLineDepthAxis, sectionLineLevelCoord, dashed);
 
             if(intersectionPointsAlongRangeAxis.length === 0)
             {
@@ -745,11 +798,11 @@ export class Annotator
                         : `.`))
             }
 
-            intersectionPointsAlongRangeAxis.sort((a,b) => a - b ); // min first
             
             // Now make the dimension lines at a given coord (parallel to section line) 
             // based on align ('min','max,'auto') and offset
             let dimLinesLevelCoord = sectionLineLevelCoord;
+            let side:'min'|'max'|null = null; // the side of the drawing the row is drawn on, if any
 
             if(lvl?.align === false)
             {
@@ -760,10 +813,12 @@ export class Annotator
                 // section line on side of bbox at levelAxis that is closest to given sectionLineLevelCoord
                 const minSide = collectionBbox['min'+levelAxis.toUpperCase()]();
                 const maxSide = collectionBbox['max'+levelAxis.toUpperCase()]();
-                dimLinesLevelCoord = Math.abs(sectionLineLevelCoord - minSide) <  Math.abs(sectionLineLevelCoord - maxSide) ? minSide : maxSide;
+                side = Math.abs(sectionLineLevelCoord - minSide) <  Math.abs(sectionLineLevelCoord - maxSide) ? 'min' : 'max';
+                dimLinesLevelCoord = (side === 'min') ? minSide : maxSide;
             }
             else if(['min','max'].includes(lvl?.align as string))
             {
+                side = lvl.align as 'min'|'max';
                 dimLinesLevelCoord = collectionBbox[lvl.align+levelAxis.toUpperCase()]() 
             }
 
@@ -799,8 +854,10 @@ export class Annotator
                     const lineStartCoord = v;
                     const lineEndCoord = arr[i+1];
                     const distance = lineEndCoord - lineStartCoord;
-                    if(roundTo(distance,3) > minDistance) // TODO: Use the dimension value rounding settings to avoid zero values in dim lines
+                    const span = { levelAxis, rangeAxis, depthAxis: sectionLineDepthAxis, start: lineStartCoord, end: lineEndCoord, at: sectionLineLevelCoord, dashed, side, level };
+                    if(roundTo(distance,3) > minDistance && !measuredBefore(span)) // TODO: Use the dimension value rounding settings to avoid zero values in dim lines
                     {
+                        measured.push(span);
                         const dimLineStartPoint = new this.classes.Point(0,0,0)
                                                     ['set'+rangeAxis.toUpperCase()](lineStartCoord)
                                                     ['set'+levelAxis.toLocaleUpperCase()](dimLinesLevelCoord);
@@ -826,6 +883,27 @@ export class Annotator
         })
 
         return autoDimLines;
+    }
+
+    /** Whether a Shape is drawn dashed: a dash pattern in its style, its own or its layer's
+     *  (a Shape that sets it unbroken, continuous(), is not), or a hidden line of a drawing,
+     *  which the drawing dashes. The same test the SVG export makes (styleClasses). */
+    _isDashed(shape:any):boolean
+    {
+        const own = shape?.style?.explicitData?.() ?? {};
+        const dash = own.stroke?.dash ?? shape?.node?.()?.effectiveStyle?.()?.explicitData?.()?.stroke?.dash;
+        return (dash?.length ?? 0) > 0 || (own.classes ?? []).includes('hidden')
+            || shape?.attributes?.hidden === true; // a hidden edge of a brep projection
+    }
+
+    /** The Shapes of a collection that are not drawn dashed (_isDashed), nor in the 'hidden'
+     *  group of a meshup projection: its occluded edges, which the drawing dashes. The group
+     *  asked for only when it is there, as the SVG export does (prepareCurves). */
+    _withoutDashed(collection:AnyShapeCollection):AnyShapeCollection
+    {
+        const c = collection as any;
+        const hidden = new Set<any>(c?._groups?.has?.('hidden') ? (c.group('hidden')?.toArray?.() ?? []) : []);
+        return c.filter((s:any) => !hidden.has(s) && !this._isDashed(s));
     }
 
     /** Coordinates along `rangeAxis` where Shapes cross the plane `levelAxis = levelCoord`.

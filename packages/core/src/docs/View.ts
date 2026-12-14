@@ -5,6 +5,7 @@ import { isKernelShapeOrCollection, kernelShapeToSVG } from '../modeler/typeguar
 import type { AnyShapeOrCollection } from '../modeler/types'
 import { stripOuterSVGTags, getPreserveAspectRatio, convertValueFromToUnit } from './utils'
 import { collectAnnotations, DIMENSION_ROW_SPACING_MM } from '../annotator/annotationLayer'
+import { describeConflict, type Conflict } from '../annotator/layout'
 import { drawableLayer, renderDrawingFromLayer, drawingAnnotations, type SVGLayer } from '../exporters/SVGExporter'
 import { STYLER_DEFAULT_RULES, toStylerRuleEntries, drawnClassLists, unmatchedSelectors, unmatchedMessage, type Styler, type StylerRule, type StylerRuleEntry } from './styler/Styler'
 import { resolveScale, scaleLabel, AUTO_SCALES, type ResolvedScale, type RoomMm } from './scale'
@@ -33,6 +34,8 @@ export class View extends Container
     _rooms:Map<number, RoomMm> = new Map();
     /** Warned once already that the annotations want more room than the view has */
     _warnedRoom = false;
+    /** The warnings given about annotations on each other (see _warnConflicts) */
+    _warnedConflicts:Set<string> = new Set();
     /** In-band caption and scale bar — see setOptions(). Both opt-in: a scale on its own
      *  draws nothing, so setting one never changes what an existing drawing looks like.
      *  NOTE: distinct from Container._caption, which is drawn BELOW the container's frame. */
@@ -305,6 +308,7 @@ export class View extends Container
                         css: this._scopedCss(),
                         rules: this._rules(),
                         format: this._drawFormat(),
+                        onConflicts: (conflicts) => this._warnConflicts(conflicts),
                         // a fitted drawing is framed by everything it draws, its annotations
                         // too, which is what its scale was worked out with
                         frame: scale.fitted
@@ -315,6 +319,23 @@ export class View extends Container
 
         if(svg){ this._noteStyled(svg) }
         return svg ?? this.resolveShapesToSVG();
+    }
+
+    /** Say what the annotations of this view still draw on each other once they are placed: a
+     *  text on a text, a line through a text (annotator/layout/check). Once: a view is drawn
+     *  for every output. */
+    _warnConflicts(conflicts:Array<Conflict>):void
+    {
+        if(!conflicts.length){ return }
+        const MOST = 8;
+        const said = conflicts.slice(0, MOST).map(describeConflict);
+        const more = conflicts.length > MOST ? `, and ${conflicts.length - MOST} more` : '';
+        const message = `View "${this.name}": ${conflicts.length} annotation${conflicts.length === 1 ? '' : 's'} `
+            + `still lie on each other after the layout: ${said.join('; ')}${more}. Make the view bigger, `
+            + `or the annotations fewer`;
+        if(this._warnedConflicts.has(message)){ return }
+        this._warnedConflicts.add(message);
+        console.warn(message);
     }
 
     /** Tell the styler what this drawing has, and say which rules of this view match nothing in it */

@@ -99,9 +99,13 @@ export interface DimensionLevel
     minDistance?: number // skip when distance is less then minDistance
     offset?:number
     showLine?:boolean // show DEBUG line
+    dashed?:boolean // measure to dashed lines too (grid lines, hidden lines); overrides the settings' own
 }
 
 export interface DimensionLevelSettings
 {
     levels: Array<DimensionLevel>
+    /** Measure to dashed lines too: grid lines, lines dashed by their layer, and the hidden lines
+     *  of a drawing. Default false: the dimensions run between the solid line-work only. */
+    dashed?: boolean
 }

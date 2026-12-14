@@ -48,7 +48,8 @@ import { detectExportFrame, drawnInPlane, isPlanFrame, planeTolerance, projector
     type ExportFrame, type ExportPlane } from '../modeler/utils'
 import { annotationLayer, collectAnnotations } from '../annotator/annotationLayer'
 import type { AnnotationFormat } from '../annotator/annotationLayer'
-import type { CalloutLayout } from '../annotator/layout'
+import type { CalloutLayout, Conflict } from '../annotator/layout'
+import { segmentsOfSVG } from '../annotator/layout/drawing'
 import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
 import type { StylerRuleEntry } from '../docs/styler/Styler'
@@ -1070,6 +1071,9 @@ export interface RenderDrawingOptions
     dimSpacingMm?: number
     /** How the callouts are placed around the drawing. Default the Annotator's CALLOUT_LAYOUT ('columns'). */
     calloutLayout?: CalloutLayout
+    /** Told what the annotations still draw on each other once they are placed (a text on a
+     *  text, a line through a text; see annotator/layout/check). Asked only when given. */
+    onConflicts?: (conflicts: Array<Conflict>) => void
     /** How the classes of the drawing are drawn (see the Styler). Default STYLER_EXPORT_RULES:
      *  the styler's defaults, with the colours of the model. */
     rules?: ReadonlyArray<StylerRuleEntry>
@@ -1109,6 +1113,17 @@ function layoutAround(box: { minX: number, minY: number, maxX: number, maxY: num
     }
 }
 
+/** The lines of the drawing, read from its line-work once: a view draws its annotations
+ *  again for every page, the line-work it drew them around stays the same */
+const drawingLines = new WeakMap<SVGLayer, Array<[{ x: number, y: number }, { x: number, y: number }]>>()
+
+function withDrawing<T extends object>(layout: T | undefined, geometry: SVGLayer): (T & { drawing: Array<[{ x: number, y: number }, { x: number, y: number }]> }) | undefined
+{
+    if (!layout) return undefined
+    if (!drawingLines.has(geometry)) drawingLines.set(geometry, segmentsOfSVG(geometry.elements ?? []))
+    return { ...layout, drawing: drawingLines.get(geometry)! }
+}
+
 /** Line weight on paper, in millimeters. A normal technical drawing weight. */
 export const DRAWING_LINE_WIDTH_MM = 0.25
 
@@ -1134,7 +1149,8 @@ export function renderDrawing(o: any, options?: RenderDrawingOptions): string | 
  *  @param annotationSource the Shapes whose annotations to draw
  */
 export function drawingAnnotations(geometry: SVGLayer, annotationSource: any,
-    options?: Pick<RenderDrawingOptions, 'unitsPerMm' | 'format' | 'calloutLayout' | 'dimSpacingMm'>): SVGLayer
+    options?: Pick<RenderDrawingOptions, 'unitsPerMm' | 'format' | 'calloutLayout' | 'dimSpacingMm'> & { check?: boolean })
+    : SVGLayer & { conflicts?: Array<Conflict> }
 {
     const o = annotationSource
     const size = geometry.box
@@ -1151,8 +1167,9 @@ export function drawingAnnotations(geometry: SVGLayer, annotationSource: any,
         // with line-work it serialized once.
         projector: isPlanFrame(geometry.frame ?? null) ? undefined : projectorFor(geometry.frame!),
         format: options?.format,
-        layout: layoutAround(geometry.box, options?.calloutLayout
-                                 ?? o?._modeler?.modules?.annotator?.CALLOUT_LAYOUT, options?.dimSpacingMm ?? 0),
+        layout: withDrawing(layoutAround(geometry.box, options?.calloutLayout
+                                 ?? o?._modeler?.modules?.annotator?.CALLOUT_LAYOUT, options?.dimSpacingMm ?? 0), geometry),
+        check: options?.check,
     })
 }
 
@@ -1179,9 +1196,12 @@ export function renderDrawingFromLayer(
 
     const layers: Array<SVGLayer> = [geometry]
 
-    const annotations = (options?.annotations !== false) ? drawingAnnotations(geometry, o, options) : null
+    const annotations = (options?.annotations !== false)
+        ? drawingAnnotations(geometry, o, { ...options, check: !!options?.onConflicts })
+        : null
     const annotated = (annotations?.elements.length ?? 0) > 0
     if (annotations) { layers.push(annotations) }
+    if (annotations?.conflicts) { options?.onConflicts?.(annotations.conflicts) }
 
     /*  The annotations report everything they draw, texts included, so the frame holds them
         as they are. Blank room beyond that only when the script asks for it, in millimeters

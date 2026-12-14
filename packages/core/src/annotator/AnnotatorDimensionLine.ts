@@ -33,7 +33,7 @@ import { roundTo } from '../utils' // utils
 import { MM_PER_UNIT, toMM, formatLength } from '../units/UnitConverter'
 import type { AnnotationFormat } from './annotationLayer'
 import type { AnnotationDrawContext } from './AnnotatorBaseAnnotation'
-import type { Placeable, Placement, RowLine, ValueMetrics, Bounds, XY } from './layout'
+import type { Placeable, Placement, RowLine, ValueMetrics, Bounds, XY, DrawnLine, Drawn } from './layout'
 import { turnedBoxBounds, reachOf, unionOf } from './layout'
 import { DOC_DEFAULT_SVG_FONT_FAMILY, DOC_DIMENSION_LINES_TEXT_HEIGHT, DOC_DIMENSION_LINES_ARROW_SIZE,
     DOC_DIMENSION_LINES_LINE_WIDTH } from '../constants'
@@ -1220,8 +1220,56 @@ export class DimensionLine extends BaseAnnotation
                 unitsPerMm: perMm,
                 fontSize,
                 value: options?.projector ? null : (offset?:number) => this._valueMetrics(perMm, options?.format, offset),
+                drawn: (offset?:number, placement?:Placement) =>
+                    this._atOffset(offset, () => this._drawnLine({ ...options, placement } as DimensionSVGOptions)),
             },
         };
+    }
+
+    /** What it draws, for a layout: its line, the box of its value and where the leader to the
+     *  value starts. y down. */
+    _drawnLine(options?:DimensionSVGOptions):DrawnLine
+    {
+        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize } = this._svgPlaced(options);
+        const xy = (p:Array<number>) => ({ x: p[0]!, y: p[1]! });
+        const b = this._valueBounds(labelAt, dimText, fontSize);
+        return {
+            line: [xy(lineStartArr), xy(lineEndArr)],
+            text: { x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY },
+            from: leaderFrom ? xy(leaderFrom) : null,
+        };
+    }
+
+    /** What it draws, for the check of a drawing (layout/check): its value, its line and the
+     *  leader to its value */
+    override svgParts(options?:DimensionSVGOptions):Drawn
+    {
+        const d = this._drawnLine(options);
+        const { dimText } = this._svgPlaced(options);
+        const middle = { x: d.text.x + d.text.width / 2, y: d.text.y + d.text.height / 2 };
+        return { id: this.uuid, name: `dimension ${dimText}`, texts: [d.text], lines: [d.line],
+                 leaders: d.from ? [[d.from, middle]] : [] };
+    }
+
+    /** The same for every dimension drawn on the same spot with the same value: a drawing draws
+     *  one of them. Its line's ends, either way round, to a hundredth of its text's height. */
+    override drawnKey(options?:DimensionSVGOptions):string
+    {
+        const { lineStartArr, lineEndArr, dimText, fontSize } = this._svgPlaced(options);
+        const grain = fontSize / 100 || 1e-6;
+        const end = (p:Array<number>) => `${Math.round(p[0]! / grain)},${Math.round(p[1]! / grain)}`;
+        return [end(lineStartArr), end(lineEndArr)].sort().join(' ') + ` ${dimText}`;
+    }
+
+    /** The box its value text takes, turned along the line */
+    _valueBounds(labelAt:Array<number>, dimText:string, fontSize:number):Bounds
+    {
+        const { width, height } = svgTextLabelSize(dimText, fontSize, {
+            charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
+            paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
+            heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
+        });
+        return turnedBoxBounds({ x: labelAt[0]!, y: labelAt[1]! }, width, height, this._labelAngle());
     }
 
     /** Generate SVG for this dimension line
@@ -1248,15 +1296,10 @@ export class DimensionLine extends BaseAnnotation
     {
         const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale } = this._svgPlaced(options);
         const xy = (p:Array<number>) => ({ x: p[0]!, y: p[1]! });
-        const { width, height } = svgTextLabelSize(dimText, fontSize, {
-            charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
-            paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
-            heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
-        });
         // the arrow glyph reaches 5 of its units round its tip (svgArrow)
         const line = reachOf([lineStartArr, lineEndArr, ...(leaderFrom ? [leaderFrom] : [])].map(xy),
                              5 * arrowScale + strokeW / 2);
-        return unionOf(line, turnedBoxBounds(xy(labelAt), width, height, this._labelAngle()));
+        return unionOf(line, this._valueBounds(labelAt, dimText, fontSize));
     }
 
     /** Where its parts go in SVG space, and how big they are on the page */
@@ -1328,12 +1371,15 @@ export class DimensionLine extends BaseAnnotation
             projector only: the drawing worked that out in the model's own plane. Placed y down,
             so flipped back into that plane. */
         const leader = options?.placement?.leader;
+        const slid = options?.placement?.at;
         const placed = (leader?.length === 2 && !to)
             ? { from: { x: leader[0]!.x, y: -leader[0]!.y }, at: { x: leader[1]!.x, y: -leader[1]!.y } }
+            // moved along its own line, out of the way of something (layout/values): no leader
+            : (slid && !to) ? { from: null, at: { x: slid.x, y: -slid.y } }
             : null;
         const labelAt = placed ? flat(placed.at)
             : isSmall ? this._offsetLabelPoint(lineMidArr, lineStartArr, lineEndArr, fontSize) : lineMidArr;
-        const leaderFrom = placed ? flat(placed.from) : isSmall ? lineMidArr : null;
+        const leaderFrom = placed ? (placed.from ? flat(placed.from) : null) : isSmall ? lineMidArr : null;
 
         return { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale };
     }

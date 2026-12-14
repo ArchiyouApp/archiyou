@@ -36,6 +36,10 @@ export type Freedom =
         /** Its value, when the drawing lays out the values per row (drawings in the model's
          *  plane); null leaves them where the line puts them */
         value:((offset?:number) => ValueMetrics|null)|null
+        /** What it draws at an offset, for a placement: its line, its value's box and the leader
+         *  to it, from the drawing code itself. What later passes keep clear of, and what a value
+         *  inside the drawing slides from (layout/values). Left out: the row's box stands for it. */
+        drawn?:(offset?:number, placement?:Placement) => DrawnLine
       })
     /** Text outside the model with a leader to its anchor: a callout. The spacing is the
      *  callouts' own, so it travels with them. */
@@ -74,6 +78,25 @@ export type Freedom =
         pad:number
       }
 
+    /** A label without a leader on a part, a part letter: its text may go anywhere inside the
+     *  part, as near its middle as is clear */
+    | {
+        kind:'within'
+        /** The part as drawn: where the middle of the text may go is inside it */
+        region:Rect
+        /** Least room between its text and what is in its way */
+        pad:number
+      }
+
+/** What a dimension line draws: its line, the box of its value (turned with the line, as
+ *  axis-aligned sides) and where the leader to the value starts, if it has one */
+export interface DrawnLine
+{
+    line:[XY, XY]
+    text:Rect
+    from:XY|null
+}
+
 /** An annotation, as the layout sees it */
 export interface Placeable
 {
@@ -97,6 +120,13 @@ export interface Placement extends Rect
     leader:Array<XY>
     /** A dimension line's new offset, in its own units, when its row moved it */
     offset?:number
+    /** A dimension's value moved along its own line: where the middle of its text goes. It
+     *  needs no leader, it is still on its line */
+    at?:XY
+    /** What it draws, when that is more than its box: the boxes of its texts and the lines it
+     *  draws, which a text must not lie on (a dimension's line, a leader). The later passes keep
+     *  clear of these; without them, of the box. */
+    drawn?:{ texts:Array<Rect>, lines:Array<[XY, XY]> }
 }
 
 /** What a layout knows about the view it places annotations in */
@@ -108,6 +138,9 @@ export interface LayoutContext
     bounds?:Bounds
     /** What a layout remembers between frames, read and updated; leave out on paper */
     memory?:LayoutMemory
+    /** The lines of the drawing itself (its line-work, not its annotations), where the layout
+     *  knows them: on paper. A value inside the drawing keeps off those that cross it. */
+    drawing?:Array<[XY, XY]>
     /** Where every annotation of the view points, whatever its kind: no text should cover
      *  what another one points at. Filled in by layoutAnnotations. */
     anchors?:Array<XY & { id:string }>

@@ -34,7 +34,7 @@
 
 import { BaseAnnotation } from './AnnotatorBaseAnnotation'
 import type { AnnotationDrawContext } from './AnnotatorBaseAnnotation'
-import type { Placeable, Placement, Bounds } from './layout'
+import type { Placeable, Placement, Bounds, Drawn } from './layout'
 import { turnedBoxBounds, reachOf, unionOf } from './layout'
 import type { LabelData, LabelOptions, LabelShape, LabelTarget } from './types'
 import type { PointLike, Point } from '@archiyou/meshup'
@@ -108,6 +108,10 @@ export class Label extends BaseAnnotation
     angle:number = 90;              // leader angle in deg (0 = +x, 90 = up on screen)
     _angleAuto:boolean = true;      // no angle asked for: a drawing's layout may turn the leader
     _outward:boolean = false;       // and wants it away from the middle of the drawing (a manual's parts)
+    /** The part it is on, as drawn in the projection it was carried into: its box there, in the
+     *  projection's plane (y up). A letter without a leader may go anywhere inside it
+     *  (layout/within). Null when it is not on a part, or the projection could not say. */
+    _region:{ minX:number, minY:number, maxX:number, maxY:number }|null = null;
     circle:boolean = false;         // DEPRECATED: `target`
     param:string = null;            // name of bound parameter
     fill:string = null;             // fill of the box on paper (a filled badge); null: the background setting
@@ -209,8 +213,24 @@ export class Label extends BaseAnnotation
             fill: this.fill ?? undefined, color: this.color ?? undefined, stroke: this.stroke,
         }) as Label;
         label.linkedTo = projection as any;
+        label._region = this._regionIn(projection);
         (projection as any)?.addAnnotations?.(label);
         return label;
+    }
+
+    /** The box of the part this label is on, as a projection draws it: its eight corners where
+     *  they land. Null without a part, or a corner the projection cannot place. */
+    _regionIn(projection:AnyShapeOrCollection):Label['_region']
+    {
+        const bbox = (this.targetShape as any)?.bbox?.();
+        const [min, max] = [bbox?.min?.(), bbox?.max?.()];
+        if(!min || !max){ return null }
+        const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => (projection as any)?.toScreen?.(new this.classes.Point(
+            (i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? (max.z ?? 0) : (min.z ?? 0))));
+        if(corners.some(c => !c)){ return null }
+        const xs = corners.map(c => c.x);
+        const ys = corners.map(c => c.y);
+        return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
     }
 
     /** Recurse parents to find the main parent Shape */
@@ -229,6 +249,8 @@ export class Label extends BaseAnnotation
     translate(dx:number, dy:number=0, dz:number=0):this
     {
         this.position = new this.classes.Point(this.position.x + dx, this.position.y + dy, this.position.z + dz);
+        const r = this._region;
+        if(r){ this._region = { minX: r.minX + dx, minY: r.minY + dy, maxX: r.maxX + dx, maxY: r.maxY + dy } }
         return this;
     }
 
@@ -329,14 +351,50 @@ export class Label extends BaseAnnotation
         const { fontSize, leaderLen } = this._svgSizes(options);
         const { width, height } = svgTextLabelSize(text, fontSize, this._textStyle());
         const leads = this.line && !this._isLabelOnly();
+        const region = leads ? null : this._partRegion(options);
         return {
             id: this.uuid,
             anchor: { x: this.position.x, y: -this.position.y },
             width,
             height,
-            freedom: { kind: 'orbit', radius: leads ? leaderLen : 0,
-                       angle: (this._angleAuto && this._outward) ? 'outward' : this.angle,
-                       fixed: !this._angleAuto, pad: fontSize * 0.3 },
+            freedom: region
+                ? { kind: 'within', region: { x: region.minX, y: -region.maxY, width: region.maxX - region.minX,
+                                              height: region.maxY - region.minY }, pad: fontSize * 0.3 }
+                : { kind: 'orbit', radius: leads ? leaderLen : 0,
+                    angle: (this._angleAuto && this._outward) ? 'outward' : this.angle,
+                    fixed: !this._angleAuto, pad: fontSize * 0.3 },
+        };
+    }
+
+    /** The part this label lies on, in the drawing's plane (y up), when it may move inside it:
+     *  the part as the projection it was carried into drew it, or, in the model's own plane, the
+     *  part's box. Null in a drawing taken from another plane, where the label was not carried. */
+    _partRegion(options?:AnnotationDrawContext):Label['_region']
+    {
+        if(this._region){ return this._region }
+        if(options?.projector){ return null }
+        const bbox = (this.targetShape as any)?.bbox?.();
+        const [min, max] = [bbox?.min?.(), bbox?.max?.()];
+        return (min && max) ? { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y } : null;
+    }
+
+    /** What it draws, for the check of a drawing (layout/check): its text, and its leader */
+    override svgParts(options?:AnnotationDrawContext & { placement?:Placement }):Drawn|null
+    {
+        if(!this._initialized || !this.position){ return null }
+        const text = (this.value ?? '').toString();
+        if(!text){ return null }
+
+        const { fontSize, strokeW, anchor, textAt } = this._svgPlaced(options);
+        const { width, height } = svgTextLabelSize(text, fontSize, this._textStyle());
+        const b = turnedBoxBounds({ x: textAt[0], y: textAt[1] }, width + strokeW, height + strokeW);
+        const leads = !this._isLabelOnly() && this.line;
+        return {
+            id: this.uuid,
+            name: `${(this.class ?? '').includes('part-label') ? 'part letter' : 'label'} "${text}"`,
+            texts: [{ x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY }],
+            lines: [],
+            leaders: leads ? [[{ x: anchor[0], y: anchor[1] }, { x: textAt[0], y: textAt[1] }]] : [],
         };
     }
 

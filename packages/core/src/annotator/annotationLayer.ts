@@ -15,8 +15,8 @@ import type { SVGLayer } from '../exporters/SVGExporter'
 import type { Projector } from '../modeler/utils'
 import type { UnitSystem, ImperialNotation } from '../units/UnitConverter'
 import type { ModelUnits } from '../modeler/types'
-import { layoutAnnotations, unionOf } from './layout'
-import type { Bounds, CalloutLayout, Placement, XY } from './layout'
+import { conflictsOf, layoutAnnotations, unionOf } from './layout'
+import type { Bounds, CalloutLayout, Conflict, Drawn, Placement, XY } from './layout'
 
 /** How annotations write their values, when the drawing says so rather than the run */
 export interface AnnotationFormat
@@ -32,18 +32,19 @@ export interface AnnotationFormat
  *  it — each clear of the others. See layout/layoutAnnotations.
  *
  *  @param outline points around the line-work, in SVG space (y down)
+ *  @param drawing the lines of the line-work itself, in the same space, when known
  *  @returns per annotation its place, for its toSVG({ placement })
  */
 export function annotationPlacements(annotations:Array<any>, outline:Array<XY>,
     draw:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, calloutLayout?:CalloutLayout,
-           dimSpacingMm?:number, format?:AnnotationFormat }):Map<any, Placement>
+           dimSpacingMm?:number, format?:AnnotationFormat }, drawing?:Array<[XY, XY]>):Map<any, Placement>
 {
     const placeables = (annotations ?? [])
         .map(a => [a, a?.toPlaceable?.(draw)] as [any, any])
         .filter(([, p]) => !!p);
     if(!placeables.length){ return new Map() }
 
-    const placed = layoutAnnotations(placeables.map(([, p]) => p), { outline });
+    const placed = layoutAnnotations(placeables.map(([, p]) => p), { outline, drawing });
     return new Map(placeables
         .map(([a, p]) => [a, placed.get(p.id)] as [any, Placement|undefined])
         .filter((e):e is [any, Placement] => !!e[1]));
@@ -176,18 +177,22 @@ function atOffset<T>(a:any, offset:number|undefined, fn:() => T):T
  *  @param format how values are written, when the drawing has a unit system of its own.
  */
 export function annotationLayer(
-    annotations:Array<any>,
+    given:Array<any>,
     options?:{ unitsPerMm?:number, drawingSize?:number, projector?:Projector, format?:AnnotationFormat,
-               layout?:{ outline:Array<XY>, calloutLayout?:CalloutLayout, dimSpacingMm?:number } }):SVGLayer
+               layout?:{ outline:Array<XY>, calloutLayout?:CalloutLayout, dimSpacingMm?:number, drawing?:Array<[XY, XY]> },
+               check?:boolean }):SVGLayer & { conflicts?:Array<Conflict> }
 {
     const to = options?.projector;
+    const base = { drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm, projector: to, format: options?.format };
+    // two annotations drawn the same way on the same spot are drawn once
+    const annotations = drawnOnce(given ?? [], base);
 
     // what is placed together is placed first, around the drawing; each then draws itself there
     const placements = options?.layout
         ? annotationPlacements(annotations, options.layout.outline,
             { unitsPerMm: options.unitsPerMm, drawingSize: options.drawingSize, projector: to,
               calloutLayout: options.layout.calloutLayout, dimSpacingMm: options.layout.dimSpacingMm,
-              format: options.format })
+              format: options.format }, options.layout.drawing)
         : new Map<any, Placement>();
 
     const drawn = (annotations ?? []).map(a =>
@@ -201,15 +206,43 @@ export function annotationLayer(
                            placement, calloutLayout: options?.layout?.calloutLayout };
             const svg = a?.toSVG?.(draw);
             if(typeof svg !== 'string' || svg.length === 0){ return null }
-            return { svg, extent: (a.svgExtent?.(draw) as Bounds|null) ?? shapeExtent(a, to) };
+            return { svg, extent: (a.svgExtent?.(draw) as Bounds|null) ?? shapeExtent(a, to),
+                     parts: options?.check ? (a.svgParts?.(draw) as Drawn|null) ?? null : null };
         });
-    }).filter((d):d is { svg:string, extent:Bounds|null } => !!d);
+    }).filter((d):d is { svg:string, extent:Bounds|null, parts:Drawn|null } => !!d);
 
     return {
         elements: drawn.map(d => d.svg),
         box: drawn.reduce((box:Bounds|null, d) => unionOf(box, d.extent), null),
         cssClass: drawn.length ? 'annotations' : undefined,
+        // what still lies on something else, as drawn; touching (a fiftieth of a millimeter on
+        // the page) is not lying on
+        ...(options?.check ? { conflicts: conflictsOf(drawn.flatMap(d => d.parts ? [d.parts] : []),
+                                   checkTolerance(options.unitsPerMm, options.drawingSize)) } : {}),
     };
+}
+
+/** Annotations drawn the same way on the same spot, once: the first of them (see
+ *  BaseAnnotation.drawnKey). A script that dimensions two openings at one height draws the
+ *  same dimensions twice, one exactly over the other. */
+function drawnOnce(annotations:Array<any>, draw:any):Array<any>
+{
+    const seen = new Set<string>();
+    return annotations.filter(a =>
+    {
+        const key = a?.drawnKey?.(draw) ?? null;
+        if(key === null){ return true }
+        if(seen.has(key)){ return false }
+        seen.add(key);
+        return true;
+    });
+}
+
+/** How far two things drawn may lie into each other and still only touch: a fiftieth of a
+ *  millimeter on the page, or of the drawing's size without a page */
+function checkTolerance(unitsPerMm?:number, drawingSize?:number):number
+{
+    return unitsPerMm ? 0.02 * unitsPerMm : drawingSize ? drawingSize / 10000 : 0;
 }
 
 /** The box of an annotation that does not say what it draws: its shape's, in the drawing's

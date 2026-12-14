@@ -38,8 +38,8 @@
 import { BaseAnnotation } from './AnnotatorBaseAnnotation'
 import type { AnnotationDrawContext } from './AnnotatorBaseAnnotation'
 import type { CalloutData, CalloutOptions, CalloutTarget } from './types'
-import type { CalloutLayout, CalloutSide, Placeable, Placement, XY, Bounds } from './layout'
-import { layoutAnnotations, boundsOf, cornersOf } from './layout'
+import type { CalloutLayout, CalloutSide, Placeable, Placement, XY, Bounds, Drawn } from './layout'
+import { layoutAnnotations, boundsOf, cornersOf, segmentsOf } from './layout'
 import type { PointLike, Point } from '@archiyou/meshup'
 import type { AnyShape, AnyShapeOrCollection } from '../modeler/types'
 import type { ArchiyouModules } from '../types'
@@ -348,6 +348,20 @@ export class Callout extends BaseAnnotation
     {
         const place = this._placed(options);
         return place ? boundsOf([...cornersOf(place), ...place.leader]) : null;
+    }
+
+    /** What it draws, for the check of a drawing (layout/check): its text and its leader */
+    override svgParts(options?:AnnotationDrawContext & { placement?:Placement }):Drawn|null
+    {
+        const place = this._placed(options);
+        if(!place){ return null }
+        return {
+            id: this.uuid,
+            name: `callout "${this.lines().join(' ')}"`,
+            texts: [{ x: place.x, y: place.y, width: place.width, height: place.height }],
+            lines: [],
+            leaders: segmentsOf(place.leader),
+        };
     }
 
     /** Where its text goes: where the layout of its view put it, or alone straight out from its

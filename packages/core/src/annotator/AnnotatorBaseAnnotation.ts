@@ -4,7 +4,7 @@ import type { ArchiyouModules } from '../types'
 import type { Bbox } from '@archiyou/meshup'
 import type { AnyShape } from '../modeler/types'
 import type { AnnotationType } from './types'
-import type { Placeable, Placement, Bounds } from './layout'
+import type { Placeable, Placement, Bounds, Drawn } from './layout'
 
 /** What an annotation is told about the drawing it is drawn into */
 export interface AnnotationDrawContext
@@ -90,6 +90,21 @@ export class BaseAnnotation
      *  SVG space (y down): what the drawing's frame has to hold. Asked with the same options as
      *  toSVG(), so the two agree. Null: its shape says it all (toShape). */
     svgExtent(_options?:AnnotationDrawContext & { placement?:Placement }):Bounds|null
+    {
+        return null;
+    }
+
+    /** What this annotation draws, for the check of a drawing (layout/check): the boxes of its
+     *  texts, its lines and its leaders, in the drawing's SVG space. Asked with the same options
+     *  as toSVG(). Null: nothing a text could lie on, or nothing to say. */
+    svgParts(_options?:AnnotationDrawContext & { placement?:Placement }):Drawn|null
+    {
+        return null;
+    }
+
+    /** The same for annotations drawn on the same spot the same way, which a drawing draws once
+     *  (two openings at one height both dimensioned across). Null: never the same as another. */
+    drawnKey(_options?:AnnotationDrawContext):string|null
     {
         return null;
     }
