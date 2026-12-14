@@ -50,6 +50,7 @@ const LABEL_DEFAULTS = {
     DIMENSION_TEXT_PADDING_FACTOR: 0.5,
     DIMENSION_TEXT_HEIGHT_FACTOR: 1.2,
     DIMENSION_TEXT_BACKGROUND_COLOR: 'white' as string|null,
+    DIMENSION_TEXT_BACKGROUND_OPACITY: 0.7,
 }
 
 /** What a dimension line is drawn with: the drawing's scale or size, the plane it is drawn in,
@@ -1495,6 +1496,7 @@ export class DimensionLine extends BaseAnnotation
             angle: this._labelAngle(),
             cssClass: 'dimension-label',
             background: this._setting('DIMENSION_TEXT_BACKGROUND_COLOR'),
+            backgroundOpacity: this._setting('DIMENSION_TEXT_BACKGROUND_OPACITY'),
             charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
             paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
             heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),

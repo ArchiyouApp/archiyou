@@ -37,6 +37,9 @@ export interface SvgTextLabelStyle
     /** Fill of that box. Null/'' draws no box — except a circle, which keeps its ring, since
      *  a circled letter with no circle is just a letter. */
     background?: string | null
+    /** Opacity of that box's fill [0-1], so what runs under the text stays faintly visible.
+     *  Default 1 (opaque). */
+    backgroundOpacity?: number
     /** Outline of the box, in SVG units. 0 draws none, which is what a rectangle does unless
      *  it is asked otherwise. */
     strokeWidth?: number
@@ -52,7 +55,7 @@ export interface SvgTextLabelStyle
     fontWeight?: string
 }
 
-const DEFAULTS: Required<Omit<SvgTextLabelStyle, 'background' | 'fontFamily' | 'color' | 'fontWeight'>> = {
+const DEFAULTS: Required<Omit<SvgTextLabelStyle, 'background' | 'backgroundOpacity' | 'fontFamily' | 'color' | 'fontWeight'>> = {
     shape: 'rect',
     charWidthFactor: 0.6,
     paddingFactor: 0.5,
@@ -167,6 +170,9 @@ export function svgTextLabel(at: any, text: string, fontSize: number = 1,
     const atPoint = svgXY(at);
     const s = { ...DEFAULTS, ...(style ?? {}) };
     const background = style?.background;
+    // fill-opacity is read by the browser and by the PDF writer (svg2pdf) alike
+    const opacity = style?.backgroundOpacity;
+    const fillOpacity = (typeof opacity === 'number' && opacity < 1) ? `;fill-opacity:${+Math.max(0, opacity).toFixed(3)}` : '';
     const fontFamily = style?.fontFamily ?? DOC_DEFAULT_SVG_FONT_FAMILY;
 
     const { width: w, height: h } = textBoxSize(text, fontSize, s);
@@ -187,7 +193,7 @@ export function svgTextLabel(at: any, text: string, fontSize: number = 1,
           `<rect class="annotation text-background" `
             + `x="${+(atPoint.x - w / 2).toFixed(4)}" y="${+(atPoint.y - h / 2).toFixed(4)}" `
             + `width="${+w.toFixed(4)}" height="${+h.toFixed(4)}" `
-            + `style="fill:${background || 'none'};${stroke}" />`;
+            + `style="fill:${background || 'none'}${fillOpacity};${stroke}" />`;
 
     /*  NOTE: the rotation is applied HERE, not left on a `data-angle` for a renderer to
         pick up later. There is no later any more — this SVG is the drawing, in the editor
@@ -233,7 +239,7 @@ export function svgTextLabelSize(text: string, fontSize: number,
 /** The rectangle the glyphs need. A circle is drawn around this, so it is the one measurement
  *  both shapes are built from. */
 function textBoxSize(text: string, fontSize: number,
-    s: Required<Omit<SvgTextLabelStyle, 'background' | 'fontFamily' | 'color' | 'fontWeight'>>): { width: number, height: number }
+    s: Required<Omit<SvgTextLabelStyle, 'background' | 'backgroundOpacity' | 'fontFamily' | 'color' | 'fontWeight'>>): { width: number, height: number }
 {
     return {
         width: Math.max(1, (text ?? '').trim().length) * fontSize * s.charWidthFactor

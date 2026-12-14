@@ -186,6 +186,9 @@ export function annotationLayer(
     const base = { drawingSize: options?.drawingSize, unitsPerMm: options?.unitsPerMm, projector: to, format: options?.format };
     // two annotations drawn the same way on the same spot are drawn once
     const annotations = drawnOnce(given ?? [], base);
+    // the labels (a part's letter) last, so they are drawn over the dimension lines and their values
+    const isLabel = (a:any) => a?._type === 'label';
+    const ordered = [...annotations.filter(a => !isLabel(a)), ...annotations.filter(isLabel)];
 
     // what is placed together is placed first, around the drawing; each then draws itself there
     const placements = options?.layout
@@ -195,7 +198,7 @@ export function annotationLayer(
               format: options.format }, options.layout.drawing)
         : new Map<any, Placement>();
 
-    const drawn = (annotations ?? []).map(a =>
+    const drawn = ordered.map(a =>
     {
         // a dimension in a row is drawn at its row's offset, and keeps its own afterwards
         const placement = placements.get(a);

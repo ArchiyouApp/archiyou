@@ -57,6 +57,9 @@ export class Annotator
     /** Colour behind a dimension's value text, so it stays readable where the line, the
      *  geometry or another dimension runs under it. Null draws no box. */
     DIMENSION_TEXT_BACKGROUND_COLOR:string|null = 'white';
+    /** Opacity of that colour [0-1]: below 1 the drawing stays faintly visible under a value
+     *  that lands on it, instead of a white block cut out of it. */
+    DIMENSION_TEXT_BACKGROUND_OPACITY:number = 0.7;
     /** Blank room around a drawing's annotations on the page, beyond everything they draw
      *  (mm). A drawing is framed by what its annotations draw, their texts included, so null
      *  leaves none. */
