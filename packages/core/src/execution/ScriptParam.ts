@@ -10,7 +10,7 @@ import { Type, type TSchema } from 'typebox'
 import { Check, Errors } from 'typebox/value'
 
 import type { ModelUnits } from '../modeler/types'
-import type { ParamBehaviourTarget, ParamBehaviourFn, ScriptParamType, ScriptParamData, NumberRangesMode } from './types'
+import type { ParamBehaviourTarget, ParamBehaviourFn, ScriptParamType, ScriptParamData, NumberRangesMode, SearchSuggest, SearchValue } from './types'
 
 import { ScriptParamSchema } from './schemas'
 
@@ -100,10 +100,134 @@ export const PARAM_TYPE_SCHEMAS: Record<ScriptParamType, Record<string, unknown>
         default:   '',
         maxLength: geometryMaxLength(GEOMETRY_MAX_BYTES),
     },
+
+    /** A search box: what was picked from the suggestions of a web service, { id, label }; {}
+     *  is nothing picked. Where the suggestions come from (`suggest`) and the URL of the data
+     *  for an id (`load`) are keywords of this schema, with the 'geometry' keywords for
+     *  reading that data. See searchSuggestConfig() and searchLoadUrl() */
+    search:
+    {
+        type:       'object',
+        properties:
+        {
+            id:    { type: 'string', maxLength: 256 },
+            label: { type: 'string', maxLength: 256 },
+        },
+        default:    {},
+    },
 }
 
 /** The settings of a 'geometry' param that live in its schema */
-export const GEOMETRY_SCHEMA_KEYS = ['formats', 'dims', 'maxBytes', 'maxVertices', 'maxFeatures', 'fit', 'flipY', 'center', 'faces', 'crs', 'origin', 'extrude', 'lod', 'surfaces'] as const
+export const GEOMETRY_SCHEMA_KEYS = ['formats', 'dims', 'maxBytes', 'maxVertices', 'maxFeatures', 'fit', 'flipY', 'center', 'faces', 'crs', 'origin', 'extrude', 'lod', 'surfaces', 'select'] as const
+
+/** The settings of a 'search' param that live in its schema: where its suggestions come from,
+ *  where its data is, and how that data is read (as a geometry param reads a file) */
+export const SEARCH_SCHEMA_KEYS = ['suggest', 'load', ...GEOMETRY_SCHEMA_KEYS] as const
+
+/** A 'search' param's suggestion source with its defaults filled in; undefined without a URL */
+export function searchSuggestConfig(schema: Record<string, any> | undefined): Required<Omit<SearchSuggest, 'items' | 'detail' | 'pick'>> & Pick<SearchSuggest, 'items' | 'detail' | 'pick'> | undefined
+{
+    const given = schema?.suggest
+    const config = (typeof given === 'string') ? { url: given } : (given && typeof given === 'object') ? given as SearchSuggest : undefined
+    if (!config || typeof config.url !== 'string' || !config.url.trim()) return undefined
+    return {
+        url:      config.url.trim(),
+        items:    config.items,
+        id:       config.id ?? 'id',
+        label:    config.label ?? 'label',
+        detail:   config.detail,
+        pick:     config.pick,
+        minChars: (typeof config.minChars === 'number' && config.minChars >= 0) ? config.minChars : 2,
+    }
+}
+
+/** One suggestion of a 'search' param, read from the answer of its suggestion source */
+export interface SearchSuggestion
+{
+    id:       string
+    label:    string
+    detail?:  string
+    /** Can be picked; one that cannot fills the box with its label, to type on from */
+    pickable: boolean
+}
+
+/** The URL that asks the suggestion source for `q` */
+export function searchSuggestUrl(config: { url: string }, q: string): string
+{
+    return config.url.replace(/\{q\}/g, encodeURIComponent(q))
+}
+
+/** The suggestions in the JSON answer of a suggestion source, by the paths of its config.
+ *  Entries without an id or a label are left out */
+export function readSuggestions(answer: unknown, config: { items?: string, id?: string, label?: string, detail?: string, pick?: string }): Array<SearchSuggestion>
+{
+    const at = (o: any, path?: string): any => (path ?? '').split('.').filter(Boolean).reduce((v, key) => v?.[key], o)
+    const text = (v: unknown): string | undefined => (typeof v === 'string' || typeof v === 'number') ? String(v) : undefined
+    const list = (config.items)
+        ? at(answer, config.items)
+        : Array.isArray(answer) ? answer : Object.values((answer && typeof answer === 'object') ? answer : {}).find(Array.isArray)
+
+    return (Array.isArray(list) ? list : [])
+        .flatMap((item: any): Array<SearchSuggestion> =>
+        {
+            const id = text(at(item, config.id ?? 'id'))
+            const label = text(at(item, config.label ?? 'label'))
+            if (!id || !label) return []
+            const detail = config.detail ? text(at(item, config.detail)) : undefined
+            const pickable = config.pick ? at(item, config.pick) === true : true
+            return [(detail === undefined) ? { id, label, pickable } : { id, label, detail, pickable }]
+        })
+}
+
+/** Whether a 'search' value has something picked */
+export function isSearchPicked(value: unknown): value is Required<Pick<SearchValue, 'id'>> & SearchValue
+{
+    return !!value && typeof value === 'object' && typeof (value as SearchValue).id === 'string' && (value as SearchValue).id !== ''
+}
+
+/** The URL of the data for a 'search' value: the schema's `load` with {id} filled in (URL
+ *  encoded, so an id from a link cannot change the host or the path). Undefined when nothing
+ *  is picked or there is no `load` */
+export function searchLoadUrl(schema: Record<string, any> | undefined, value: unknown): string | undefined
+{
+    const template = schema?.load
+    if (typeof template !== 'string' || !template.includes('{id}') || !isSearchPicked(value)) return undefined
+    return template.replace(/\{id\}/g, encodeURIComponent(value.id))
+}
+
+/** A 'search' value from wherever it came: an object as it is, a string or number as a link
+ *  writes it ('id' or 'id|label', see readSearchLinkValue). Undefined for anything else */
+export function toSearchValue(value: unknown): SearchValue | undefined
+{
+    if (typeof value === 'string' || typeof value === 'number') return readSearchLinkValue(String(value))
+    return (value && typeof value === 'object' && !Array.isArray(value)) ? value as SearchValue : undefined
+}
+
+/** A 'search' value as a link carries it, readable: the id, then '|' and the label when there is one.
+ *  `?SITE=0307010000479240|Engweg 78, 3828 CJ Hoogland` */
+export function searchLinkValue(value: unknown): string
+{
+    if (!isSearchPicked(value)) return ''
+    return (value.label) ? `${value.id}|${value.label}` : value.id
+}
+
+/** A 'search' value from a link: 'id', 'id|label', or the JSON of the value */
+export function readSearchLinkValue(raw: string): SearchValue | undefined
+{
+    const text = raw.trim()
+    if (text === '') return {}
+    if (text.startsWith('{'))
+    {
+        try
+        {
+            const v = JSON.parse(text)
+            return (v && typeof v === 'object' && !Array.isArray(v)) ? { ...(v.id !== undefined ? { id: String(v.id) } : {}), ...(v.label !== undefined ? { label: String(v.label) } : {}) } : undefined
+        }
+        catch { return undefined }
+    }
+    const at = text.indexOf('|')
+    return (at < 0) ? { id: text } : { id: text.slice(0, at), ...(text.slice(at + 1) ? { label: text.slice(at + 1) } : {}) }
+}
 
 /** Longest value of a geometry param: the base64 of a file of `maxBytes`, plus room for a
  *  data: prefix. A gzipped value is shorter; it is checked again after unpacking */
@@ -380,6 +504,11 @@ export class ScriptParam
                 break;
             case 'geometry':
                 GEOMETRY_SCHEMA_KEYS
+                    .filter(key => s[key] !== undefined)
+                    .forEach(key => { opts[key] = s[key]; });
+                break;
+            case 'search':
+                SEARCH_SCHEMA_KEYS
                     .filter(key => s[key] !== undefined)
                     .forEach(key => { opts[key] = s[key]; });
                 break;
@@ -765,6 +894,7 @@ function coerceQueryValue(raw: string, param: ScriptParam): any
 {
     // base64 has no spaces: a space is a '+' of plain base64 that the query read as one
     if ((param.type as string) === 'geometry') return raw.trim().replace(/ /g, '+')
+    if ((param.type as string) === 'search') return readSearchLinkValue(raw)
     switch (param.type)
     {
         case 'number':
@@ -801,6 +931,7 @@ function coerceQueryValue(raw: string, param: ScriptParam): any
 function serializeQueryValue(value: any, param: ScriptParam): string
 {
     if ((param.type as string) === 'geometry') return geometryLinkValue(value)
+    if ((param.type as string) === 'search') return searchLinkValue(value)
     switch (param.type)
     {
         case 'number-ranges':

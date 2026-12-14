@@ -19,6 +19,7 @@ import '../params/param-item-list.js';
 import '../params/param-item-object-list.js';
 import '../params/param-item-object.js';
 import '../params/param-item-geometry.js';
+import '../params/param-item-search.js';
 
 import '../params/param-help.js';
 
@@ -189,6 +190,7 @@ export class ConfiguratorParams extends SignalWatcher(LitElement)
       case 'object':  return html`<param-item-object  .param=${p} .value=${v} .t=${translate.get()} mode="presentation"></param-item-object>`;
       case 'number-ranges': return html`<param-item-number-ranges .param=${p} .value=${v} mode="presentation" context="configurator"></param-item-number-ranges>`;
       case 'geometry': return html`<param-item-geometry .param=${p} .value=${v} mode="presentation"></param-item-geometry>`;
+      case 'search':   return html`<param-item-search .param=${p} .value=${v} mode="presentation"></param-item-search>`;
       default:        return nothing;
     }
   }

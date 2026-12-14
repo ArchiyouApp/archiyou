@@ -103,11 +103,12 @@ export class Importer
 
     /** Fetch an asset through the proxy. Never throws — failures come back on
      *  `payload.error` so the sync build path can report them cleanly. */
-    static async fetch(url: string, opts: { proxyUrl?: string } = {}): Promise<AssetPayload>
+    static async fetch(url: string, opts: { proxyUrl?: string, direct?: boolean } = {}): Promise<AssetPayload>
     {
         const warnings: string[] = [];
         const started = Date.now();
-        const proxied = Importer.proxyUrlFor(url, opts.proxyUrl ?? '');
+        // direct: no proxy (Node: the CLI has none, and needs none: no CORS outside a browser)
+        const proxied = (opts.direct) ? url : Importer.proxyUrlFor(url, opts.proxyUrl ?? '');
 
         try
         {
@@ -142,7 +143,7 @@ export class Importer
             return {
                 url, bytes: new Uint8Array(), contentType: '', warnings,
                 fetchMs: Date.now() - started,
-                error: `$import('${url}'): could not reach the asset proxy (${(e as Error)?.message ?? e}).`,
+                error: `$import('${url}'): could not reach ${opts.direct ? 'it' : 'the asset proxy'} (${(e as Error)?.message ?? e}).`,
             };
         }
     }

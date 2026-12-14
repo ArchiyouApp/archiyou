@@ -16,6 +16,7 @@ import './param-item-list';
 import './param-item-object-list';
 import './param-item-object';
 import './param-item-geometry';
+import './param-item-search';
 import { ParamItemGeometry } from './param-item-geometry';
 import './param-define-menu';
 
@@ -326,6 +327,7 @@ export class ParamMenu extends SignalWatcher(LitElement)
       case 'object':  return html`<param-item-object  .param=${p} .value=${paramValue(p)}></param-item-object>`;
       case 'number-ranges': return html`<param-item-number-ranges .param=${p} context="editor"></param-item-number-ranges>`;
       case 'geometry': return html`<param-item-geometry .param=${p} .value=${paramValue(p)}></param-item-geometry>`;
+      case 'search':   return html`<param-item-search .param=${p} .value=${paramValue(p)}></param-item-search>`;
       default:        return nothing;
     }
   }

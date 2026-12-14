@@ -65,6 +65,9 @@ export interface GeometryParamSettings
     lod?: number | string
     /** CityJSON: one shape per surface kind (roof, wall, ground), coloured */
     surfaces?: boolean
+    /** GeoJSON, CityJSON: keep only the features or city objects whose role, name, id, type or
+     *  group is in this list, e.g. ['plot', 'neighbours'] */
+    select?: Array<string>
 }
 
 /** What the script can read about a built geometry param: $PARAMS.NAME.info */
@@ -82,6 +85,8 @@ export interface GeometryParamInfo
     crs?: string
     /** GeoJSON, CityJSON: number of features per role ('plot', 'building', ...) */
     roles?: Record<string, number>
+    /** GeoJSON, CityJSON: the properties or attributes of the plot (the feature with role 'plot') */
+    plot?: Record<string, any>
     /** Unit of the model ('mm' unless the script set another) */
     units: ModelUnits
     /** One file unit in model units, fit included (GeoJSON: one metre in model units) */
@@ -189,6 +194,15 @@ export class GeometryValue
         const first = bytes.find(b => b > 0x20);
         if (first === 0x7b && CityJsonSite.detect(new TextDecoder().decode(bytes))) return 'cityjson';
         return MeshupImporter.detectFormat(bytes);
+    }
+
+    /** A value given as bytes ({ bytes, mime }), not as base64; undefined for anything else */
+    static _bytesValue(value: unknown): DecodedGeometryValue | undefined
+    {
+        const v = value as { bytes?: unknown, mime?: unknown };
+        if (!v || typeof v !== 'object' || !(v.bytes instanceof Uint8Array)) return undefined;
+        const mime = (typeof v.mime === 'string' && v.mime) ? v.mime.split(';')[0].trim().toLowerCase() : undefined;
+        return { bytes: v.bytes, mime, gzipped: false };
     }
 
     /** A param value → the file's bytes. Throws on a value that is not base64. */
@@ -344,7 +358,9 @@ export class GeometryValue
             return GeometryValue._result(new ShapeCollection(), info, [1, 1, 1], [0, 0, 0], 1);
         };
 
-        if (typeof value !== 'string' || value.trim() === '')
+        // the bytes themselves (a search param's loaded data), with their mime type
+        const given = GeometryValue._bytesValue(value);
+        if (!given && (typeof value !== 'string' || value.trim() === ''))
         {
             return GeometryValue._result(new ShapeCollection(), info, [1, 1, 1], [0, 0, 0], 1);
         }
@@ -353,8 +369,12 @@ export class GeometryValue
 
         const maxBytes = settings.maxBytes ?? GeometryValue.MAX_BYTES;
         let decoded: DecodedGeometryValue;
-        try { decoded = GeometryValue.decode(value, maxBytes); }
-        catch (e) { return refuse((e as Error).message); }
+        if (given) decoded = given;
+        else
+        {
+            try { decoded = GeometryValue.decode(value as string, maxBytes); }
+            catch (e) { return refuse((e as Error).message); }
+        }
 
         info.bytes = decoded.bytes.length;
         if (info.bytes > maxBytes)
@@ -506,6 +526,7 @@ export class GeometryValue
             faces:   settings.faces,
             lod:      settings.lod,
             surfaces: settings.surfaces,
+            select:   settings.select,
         };
     }
 
@@ -526,6 +547,7 @@ export class GeometryValue
         info.origin = site.origin.map(n => GeometryValue._round(n)) as [number, number, number];
         info.north = [0, 1, 0];
         info.roles = site.roles;
+        if (site.plot) info.plot = site.plot;
         const bb = layered.bbox();
         info.bbox = bb ? {
             min: AXES.map(a => GeometryValue._round(bb.min()[a])) as [number, number, number],

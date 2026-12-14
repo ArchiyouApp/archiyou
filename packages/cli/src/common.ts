@@ -154,7 +154,8 @@ const GEOMETRY_FILES: Record<string, string> = {
     '.json': 'application/json', '.jsonl': 'application/json',
 };
 
-/** -p NAME=value pairs, values parsed as JSON when they are JSON (numbers, booleans, lists).
+/** -p NAME=value pairs, values parsed as JSON when they are JSON (numbers, booleans, lists),
+ *  except a number JSON would change (an id like 0307010000479240 keeps its leading zero).
  *  A path to a geometry file (-p LOGO=./logo.svg) gives the file itself, as a geometry param
  *  takes it: base64 with a data: prefix */
 export function paramValues(pairs: Array<string> = []): Record<string, any>
@@ -165,7 +166,15 @@ export function paramValues(pairs: Array<string> = []): Record<string, any>
         if (at < 1) { throw new Error(`-p takes NAME=value, got "${pair}"`); }
         const raw = pair.slice(at + 1);
         const file = geometryFile(raw);
-        const value = file ?? (() => { try { return JSON.parse(raw); } catch { return raw; } })();
+        const value = file ?? (() =>
+        {
+            try
+            {
+                const parsed = JSON.parse(raw);
+                return (typeof parsed === 'number' && String(parsed) !== raw.trim()) ? raw : parsed;
+            }
+            catch { return raw; }
+        })();
         return [pair.slice(0, at), value];
     }));
 }

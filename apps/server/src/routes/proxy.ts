@@ -14,6 +14,11 @@
  *     streaming (defends against missing/lying Content-Length).
  *   - Per-request timeout (config.proxy.timeoutMs) via AbortController.
  *   - Per-IP fixed-window rate limit (config.proxy.rateLimit / rateWindowMs).
+ *   - Small answers are kept for a few minutes (config.proxy.cacheMs) and served
+ *     again without asking the source or counting against the rate limit: the
+ *     suggestions of a search param while many people type, a plot loaded by the
+ *     editor and again by a server run. The source sees one address (this
+ *     server) for all of them, so asking it less matters.
  *   - No client cookies/auth forwarded upstream.
  *
  * The upstream Content-Type is echoed verbatim — the core importer uses it as
@@ -153,9 +158,31 @@ function rateLimited(ip: string): boolean {
   return bucket.count > config.proxy.rateLimit;
 }
 
-/** Test-only: clear the per-IP rate-limit state between cases. */
+//// Kept answers (in-memory, by URL, the oldest dropped first) ////
+
+const kept = new Map<string, { body: Buffer; contentType: string; href: string; until: number }>();
+
+function keptAnswer(raw: string): { body: Buffer; contentType: string; href: string } | undefined {
+  const hit = kept.get(raw);
+  if (!hit) return undefined;
+  if (Date.now() >= hit.until) {
+    kept.delete(raw);
+    return undefined;
+  }
+  return hit;
+}
+
+function keep(raw: string, answer: { body: Buffer; contentType: string; href: string }): void {
+  if (config.proxy.cacheMs <= 0 || answer.body.byteLength > config.proxy.cacheMaxBytes) return;
+  kept.delete(raw);
+  kept.set(raw, { ...answer, until: Date.now() + config.proxy.cacheMs });
+  while (kept.size > config.proxy.cacheEntries) kept.delete(kept.keys().next().value as string);
+}
+
+/** Test-only: clear the per-IP rate-limit state and the kept answers between cases. */
 export function _resetProxyState(): void {
   rateBuckets.clear();
+  kept.clear();
 }
 
 // Opportunistically evict expired buckets so the map does not grow unbounded.
@@ -250,6 +277,19 @@ export async function registerProxyRoutes(fastify: FastifyInstance): Promise<voi
           .code(400).send({ success: false, error: "Missing 'url' query parameter." });
       }
 
+      // kept from a moment ago: no question to the source, nothing counted
+      const hit = keptAnswer(raw);
+      if (hit) {
+        return reply
+          .headers(RESPONSE_GUARD_HEADERS)
+          .header('Content-Type', hit.contentType)
+          .header('Access-Control-Allow-Origin', '*')
+          .header('Cache-Control', 'public, max-age=300')
+          .header('X-Proxied-From', hit.href)
+          .header('X-Proxy-Cache', 'hit')
+          .send(hit.body);
+      }
+
       sweepBuckets();
       if (rateLimited(request.ip)) {
         return reply.headers(RESPONSE_GUARD_HEADERS)
@@ -259,6 +299,7 @@ export async function registerProxyRoutes(fastify: FastifyInstance): Promise<voi
       try {
         const url = await assertFetchable(raw);
         const { body, contentType } = await fetchAsset(url);
+        keep(raw, { body, contentType, href: url.href });
         return reply
           .headers(RESPONSE_GUARD_HEADERS)
           .header('Content-Type', contentType)

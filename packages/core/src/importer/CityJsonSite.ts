@@ -18,16 +18,23 @@
  *
  *  What becomes of each city object (a Building with its BuildingParts, a Road, ...):
  *
- *      - one shape per top-level object, its parts' surfaces included;
+ *      - one shape per top-level object, its parts' surfaces included. A CityObjectGroup is
+ *        not a parent: its members are objects of their own, and name it in `groups`;
  *      - of the level of detail (LoD) asked (`lod`, the highest at or below it), else the
  *        highest the object has: 3D BAG gives LoD 0 (footprint), 1.2, 1.3 and 2.2 (roofs);
  *      - its surfaces (MultiSurface, CompositeSurface, Solid, MultiSolid, CompositeSolid)
  *        as one mesh Solid, holes triangulated; with `surfaces: true`, one Solid per surface
  *        kind (roof, wall, ground, ...), coloured;
- *      - its attributes (and its parts') on the shape's metadata, with id, type, lod and role.
+ *      - lines (MultiLineString) as open curves, one per line;
+ *      - its attributes (and its parts') on the shape's metadata, with id, type, lod, role and
+ *        the groups it is in.
+ *
+ *  The ground (z = 0 in the model) is the plot's: its `ground`, `b3_h_maaiveld` or
+ *  `groundNapM` attribute, else the lowest point of the plot itself, else the lowest point of
+ *  the file. `select` keeps only some objects (by role, id, type or group).
  */
 
-import { Polygon, Solid } from '@archiyou/meshup';
+import { Curve, Polygon, Solid } from '@archiyou/meshup';
 import { GeoJsonSite, type GeoCrs, type GeoSite, type GeoSiteSettings, type Position } from './GeoJsonSite';
 
 //// TYPES ////
@@ -110,7 +117,10 @@ export class CityJsonSite
 
         const items = chunks.flatMap(chunk =>
         {
-            const top = Object.entries(chunk.objects).filter(([, o]) => !(o.parents ?? []).some(p => chunk.objects[p]));
+            const isGroup = (id: string) => chunk.objects[id]?.type === 'CityObjectGroup';
+            // a group is a list of members, not their parent: its members stand on their own
+            const top = Object.entries(chunk.objects).filter(([id, o]) =>
+                !isGroup(id) && !(o.parents ?? []).some(p => chunk.objects[p] && !isGroup(p)));
             return top.map(([id, object]) =>
             {
                 const family = CityJsonSite._family(id, chunk.objects);
@@ -118,28 +128,30 @@ export class CityJsonSite
                 const lods = [...new Set(geometries.map(g => CityJsonSite._lod(g.lod)).filter(l => l !== undefined))] as Array<number>;
                 const atOrBelow = (requested === undefined) ? lods : lods.filter(l => l <= requested + 1e-9);
                 const lod = atOrBelow.length ? Math.max(...atOrBelow) : (lods.length ? Math.min(...lods) : undefined);
-                if (requested !== undefined && lod !== undefined && Math.abs(lod - requested) > 1e-9) fallbacks.push(id);
+                // a flat object (LoD 0 only: a parcel, a line) has no other LoD to miss
+                if (requested !== undefined && lod !== undefined && Math.abs(lod - requested) > 1e-9 && lods.some(l => l > 0)) fallbacks.push(id);
 
-                const surfaces = geometries
-                    .filter(g => CityJsonSite._lod(g.lod) === lod)
-                    .flatMap(g =>
-                    {
-                        if (g.type === 'GeometryInstance') { instances++; return []; }
-                        const found = CityJsonSite._surfaces(g, chunk.vertices, header.transform);
-                        if (found === undefined) { notSurfaces++; return []; }
-                        return found;
-                    });
+                const atLod = geometries.filter(g => CityJsonSite._lod(g.lod) === lod);
+                const lines = atLod.flatMap(g => CityJsonSite._lines(g, chunk.vertices, header.transform) ?? []);
+                const surfaces = atLod.flatMap(g =>
+                {
+                    if (g.type === 'GeometryInstance') { instances++; return []; }
+                    const found = CityJsonSite._surfaces(g, chunk.vertices, header.transform);
+                    if (found === undefined && CityJsonSite._lines(g, chunk.vertices, header.transform) === undefined) notSurfaces++;
+                    return found ?? [];
+                });
 
                 const attributes = Object.assign({}, ...family.slice(1).map(o => o.attributes ?? {}), object.attributes ?? {});
-                return { id, object, lod, surfaces, attributes };
+                const groups = (object.parents ?? []).filter(isGroup);
+                return { id, object, lod, surfaces, lines, attributes, groups };
             });
-        }).filter(item => item.surfaces.length > 0);
+        }).filter(item => item.surfaces.length > 0 || item.lines.length > 0);
 
         if (fallbacks.length) warnings.push(`${fallbacks.length} object(s) have no LoD ${settings.lod}: the nearest one below (or their lowest) is used`);
         if (instances) warnings.push(`${instances} geometry instance(s) (templates) left out`);
-        if (notSurfaces) warnings.push(`${notSurfaces} point or line geometry(s) left out: only surfaces make shapes`);
+        if (notSurfaces) warnings.push(`${notSurfaces} point geometry(s) left out: only surfaces and lines make shapes`);
 
-        const positions = items.flatMap(item => item.surfaces.flatMap(s => s.rings.flat()));
+        const positions = items.flatMap(item => [...item.surfaces.flatMap(s => s.rings.flat()), ...item.lines.flat()]);
         if (positions.length === 0) throw new Error('the CityJSON has no surfaces');
 
         //// what the numbers are, the origin ////
@@ -150,29 +162,48 @@ export class CityJsonSite
             : (warnings.push('the CityJSON names no reference system: coordinates read as metres'), { kind: 'projected' });
 
         const plot = items.find(item => item.attributes.role === 'plot');
+        const plotPositions = plot?.surfaces.flatMap(s => s.rings.flat());
         const { origin, scale, toModel, toSource } = GeoJsonSite.place({
             positions, crs, settings, mmPerModelUnit, warnings,
-            plot: plot?.surfaces.flatMap(s => s.rings.flat()),
-            plotGround: GeoJsonSite._number(plot?.attributes.ground ?? plot?.attributes.b3_h_maaiveld),
+            plot: plotPositions,
+            plotGround: CityJsonSite._ground(plot?.attributes, plotPositions),
         });
 
         //// shapes ////
 
         const roles: Record<string, number> = {};
         let failed = 0;
-        const shapes = items.flatMap(item =>
+        const roleOf = (item: typeof items[number]) => String(item.attributes.role ?? ROLES[item.object.type] ?? item.object.type.toLowerCase());
+        const kept = items.filter(item => GeoJsonSite.selected(settings.select, [roleOf(item), item.id, item.object.type, item.attributes.name, ...item.groups]));
+        if (kept.length === 0) throw new Error(`nothing in the CityJSON matches select: ${(settings.select ?? []).join(', ')}`);
+
+        const shapes = kept.flatMap(item =>
         {
-            const role = String(item.attributes.role ?? ROLES[item.object.type] ?? item.object.type.toLowerCase());
+            const role = roleOf(item);
             const own = item.attributes.name;
             const base = (typeof own === 'string' && own.trim()) ? own : `${role}_${roles[role] ?? 0}`;
             roles[role] = (roles[role] ?? 0) + 1;
-            const metadata = { ...item.attributes, id: item.id, type: item.object.type, lod: item.lod, role };
+            const metadata = { ...item.attributes, id: item.id, type: item.object.type, lod: item.lod, role,
+                ...(item.groups.length ? { groups: item.groups } : {}) };
+
+            const curves = item.lines.flatMap((line, i) =>
+            {
+                try
+                {
+                    const curve = Curve.Polyline(line.map(toModel) as any);
+                    curve.metadata = { ...metadata };
+                    curve.name?.(item.lines.length > 1 ? `${base}_${i}` : base);
+                    return [curve];
+                }
+                catch (e) { failed++; return []; }
+            });
+            if (!item.surfaces.length) return curves;
 
             const groups = settings.surfaces
                 ? Object.entries(CityJsonSite._groupBy(item.surfaces, s => s.kind ?? ''))
                 : [['', item.surfaces] as [string, Array<CitySurface>]];
 
-            return groups.flatMap(([kind, surfaces]) =>
+            return [...curves, ...groups.flatMap(([kind, surfaces]) =>
             {
                 try
                 {
@@ -188,14 +219,15 @@ export class CityJsonSite
                     failed++;
                     return [];
                 }
-            });
+            })];
         });
         if (failed) warnings.push(`${failed} object(s) could not be made into a mesh`);
 
         return {
             shapes, crs, scale, origin, toModel, toSource, roles, warnings,
+            plot: plot ? { ...plot.attributes } : undefined,
             sourceUnits: (crs.kind === 'geographic') ? 'deg' : 'm',
-            features: items.length,
+            features: kept.length,
             vertices: positions.length,
         };
     }
@@ -241,20 +273,47 @@ export class CityJsonSite
         const object = objects[id];
         if (!object || seen.has(id)) return [];
         seen.add(id);
-        return [object, ...(object.children ?? []).flatMap(child => CityJsonSite._family(child, objects, seen))];
+        const parts = (object.children ?? []).filter(child => objects[child]?.type !== 'CityObjectGroup');
+        return [object, ...parts.flatMap(child => CityJsonSite._family(child, objects, seen))];
     }
 
-    /** The surfaces of a geometry, in the file's CRS; undefined for points and lines */
-    static _surfaces(geometry: any, vertices: Array<Position>, transform?: { scale?: Array<number>, translate?: Array<number> }): Array<CitySurface> | undefined
+    /** The ground of the plot, in the file's heights: an attribute that says so (`ground`, 3D BAG's
+     *  `b3_h_maaiveld`, vergunningvrij's `groundNapM`), else the lowest point of the plot itself */
+    static _ground(attributes: Record<string, any> | undefined, positions: Array<Position> | undefined): number | undefined
+    {
+        const named = GeoJsonSite._number(attributes?.ground ?? attributes?.b3_h_maaiveld ?? attributes?.groundNapM);
+        if (named !== undefined) return named;
+        const heights = (positions ?? []).map(p => p[2]).filter(z => Number.isFinite(z));
+        return heights.length ? Math.min(...heights) : undefined;
+    }
+
+    /** The lines of a geometry (MultiLineString), in the file's CRS; undefined for other types */
+    static _lines(geometry: any, vertices: Array<Position>, transform?: { scale?: Array<number>, translate?: Array<number> }): Array<Array<Position>> | undefined
+    {
+        if (geometry?.type !== 'MultiLineString') return undefined;
+        const point = CityJsonSite._point(vertices, transform);
+        return (geometry.boundaries ?? [])
+            .map((line: Array<number>) => line.map(point))
+            .filter((line: Array<Position>) => line.length >= 2);
+    }
+
+    /** Vertex index → point in the file's CRS (integers × scale + translate) */
+    static _point(vertices: Array<Position>, transform?: { scale?: Array<number>, translate?: Array<number> }): (i: number) => Position
     {
         const [sx, sy, sz] = transform?.scale ?? [1, 1, 1];
         const [tx, ty, tz] = transform?.translate ?? [0, 0, 0];
-        const point = (i: number): Position =>
+        return (i: number): Position =>
         {
             const v = vertices[i];
             if (!v) throw new Error(`vertex ${i} does not exist`);
             return [v[0] * sx + tx, v[1] * sy + ty, v[2] * sz + tz];
         };
+    }
+
+    /** The surfaces of a geometry, in the file's CRS; undefined for points and lines */
+    static _surfaces(geometry: any, vertices: Array<Position>, transform?: { scale?: Array<number>, translate?: Array<number> }): Array<CitySurface> | undefined
+    {
+        const point = CityJsonSite._point(vertices, transform);
         const kinds = (geometry.semantics?.surfaces ?? []).map((s: any) => s?.type);
 
         // the depth of nesting above a surface: MultiSurface 0, Solid 1, MultiSolid 2

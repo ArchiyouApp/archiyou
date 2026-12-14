@@ -15,7 +15,7 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 
 
 import { Script } from '@archiyou/core/src/Script';
 import type { ScriptData, ScriptParamData } from '@archiyou/core/src/execution/types';
-import { geometryLinkValue, QUERY_GEOMETRY_MAX } from '@archiyou/core/src/execution/ScriptParam';
+import { geometryLinkValue, searchLinkValue, QUERY_GEOMETRY_MAX } from '@archiyou/core/src/execution/ScriptParam';
 import { uuid4 } from '@archiyou/core/src/utils';
 import {
   PROJECT_STATUSES,
@@ -134,6 +134,7 @@ export function configuratorQuery(script: ScriptData, values: Record<string, unk
     const text = param.type === 'number-ranges' && Array.isArray(value) ? value.join(',')
       : param.type === 'list' || param.type === 'object' ? JSON.stringify(value)
       : (param.type as string) === 'geometry' ? geometryLinkValue(String(value))
+      : (param.type as string) === 'search' ? searchLinkValue(value)
       : String(value);
     query.set(name, text);
   });

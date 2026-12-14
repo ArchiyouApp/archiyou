@@ -174,3 +174,15 @@ describe('GeoJsonSite: shapes', () =>
         expect(built.info.warnings.some(w => /1 point feature/.test(w))).toBe(true);
     });
 });
+
+describe('GeoJsonSite: select and the plot', () =>
+{
+    it('keeps only the roles `select` names, around the same origin, and gives the plot its properties', () =>
+    {
+        const all = build(SITE);
+        const buildings = build(SITE, { select: ['building'] });
+        expect(buildings.info.roles).toEqual({ building: 10 });
+        expect(buildings.info.origin).toEqual(all.info.origin);
+        expect(all.info.plot).toEqual({ role: 'plot', height: 0.1, ground: 0.28 });
+    });
+});

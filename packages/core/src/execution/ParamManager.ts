@@ -28,7 +28,7 @@ import { Check } from 'typebox/value'
 import type { ScriptParamData, ParamOperation, ScriptParamType, ScriptParamDefineOptions,
               ScriptObjectPropDef, ScriptObjectDefineOptions, ManagedBehavioursData,
               ManagedValuesData } from './types'
-import { ScriptParam, PARAM_TYPE_SCHEMAS, GEOMETRY_SCHEMA_KEYS, geometryMaxLength } from './ScriptParam'
+import { ScriptParam, PARAM_TYPE_SCHEMAS, GEOMETRY_SCHEMA_KEYS, SEARCH_SCHEMA_KEYS, geometryMaxLength, searchLoadUrl, toSearchValue } from './ScriptParam'
 import { ParamManagerOperator } from './ParamManagerOperator'
 import { GeometryValue, type GeometryBuild } from '../importer/GeometryValue'
 
@@ -92,6 +92,10 @@ export class ParamManager
     /** The geometry of each 'geometry' param this run, built on first read of $NAME.
      *  Per run only: a new run has a new ParamManager, so nothing is kept between runs */
     _geometry:Record<string, { value: any, build?: GeometryBuild }> = {};
+
+    /** The data URLs of 'search' params that were not loaded before this run (a param defined
+     *  in code for the first time, or a value from a link). The Runner loads them and runs once more */
+    _missedSearchUrls:Set<string> = new Set();
 
     /** Set up ParamManager with current params */
     constructor(params?:Array<ScriptParam|ScriptParamData>)
@@ -593,6 +597,16 @@ export class ParamManager
      * $PARAMS.define('SITE3D', 'geometry', { formats: ['cityjson'], origin: 'SITE', lod: 2.2, visible: false })
      *
      * @example
+     * // A search box: type an address, pick a suggestion; $SITE is the data loaded for it
+     * $PARAMS.define('SITE', 'search', {
+     *     label: 'Address',
+     *     suggest: { url: 'https://vergunningvrij.org/api/suggest?q={q}', items: 'suggestions', detail: 'context', pick: 'plot' },
+     *     load: 'https://vergunningvrij.org/api/plot/{id}/cityjson',
+     *     formats: ['cityjson'], lod: 2.2,
+     * })
+     * print($PARAMS.SITE.value.label, $PARAMS.SITE.info?.plot?.buildableM2)
+     *
+     * @example
      * // Advanced: the whole definition as one object
      * $PARAMS.define({ name: 'SIZE', type:'number', schema: { type: 'number', minimum: 0, maximum: 100, default: 50 } })
      */
@@ -642,8 +656,10 @@ export class ParamManager
         // No stored definition: a value the request carries for this name (case-insensitive)
         const requested = Object.keys(this._requestValues).find(k => k.toUpperCase() === upper);
         const prevVal = existing?.targetParam?._value ?? (requested !== undefined ? this._requestValues[requested] : undefined);
+        // A search value may come as a link writes it ('id|label'), from the CLI or a URL
         const curVal = ((param.type as string) === 'number-ranges')
             ? ScriptParam.fitRanges(param.schema as Record<string, any>, prevVal) ?? prevVal
+            : ((param.type as string) === 'search' && prevVal !== undefined) ? toSearchValue(prevVal) ?? prevVal
             : prevVal;
         const fits = curVal !== undefined && param.validateValue(curVal);
         if (fits)
@@ -719,6 +735,16 @@ export class ParamManager
                 .filter(key => o[key] !== undefined)
                 .forEach(key => { schema[key] = o[key]; });
             if (o.maxBytes !== undefined && o.maxLength === undefined) schema.maxLength = geometryMaxLength(o.maxBytes);
+        }
+
+        // 'search': where the suggestions come from, where the data is and how to read it
+        if ((type as string) === 'search')
+        {
+            SEARCH_SCHEMA_KEYS
+                .filter(key => o[key] !== undefined)
+                .forEach(key => { schema[key] = o[key]; });
+            // these are geometry settings here, not the length of the value
+            delete schema.maxLength;
         }
 
         // 'number-ranges' settings JSON Schema has no word for; fromData() derives the rest
@@ -991,7 +1017,9 @@ export class ParamManager
     _setGlobal(scope:any, param:ScriptParam, value:any):void
     {
         const key = this.PARAM_SIGNIFIER + param.name.toUpperCase();
-        if((param.type as string) !== 'geometry')
+        // a search param without `load` is just what was picked
+        const loads = (param.type as string) === 'search' && typeof (param.schema as any)?.load === 'string';
+        if((param.type as string) !== 'geometry' && !loads)
         {
             scope[key] = value;
             return;
@@ -1021,6 +1049,11 @@ export class ParamManager
         if(!entry || !param) return undefined;
 
         const archiyou = this.parent?._archiyou;
+        if((param.type as string) === 'search')
+        {
+            entry.build ??= this._searchBuild(upper, param, entry.value);
+            return entry.build;
+        }
         entry.build ??= GeometryValue.build(upper, entry.value,
             { ...(param.schema as Record<string, any>), units: param.units },
             {
@@ -1035,6 +1068,48 @@ export class ParamManager
                 },
             });
         return entry.build;
+    }
+
+    /** The geometry of a 'search' param: its data, loaded before the run for the picked id
+     *  (see Runner._prefetchSearchData), read as a geometry param reads a file */
+    _searchBuild(upper:string, param:ScriptParam, value:any):GeometryBuild
+    {
+        const archiyou = this.parent?._archiyou;
+        const con = archiyou?.console ?? this.parent?.console;
+        const schema = param.schema as Record<string, any>;
+        const url = searchLoadUrl(schema, value);
+        const payload = url ? this.parent?._searchData?.(url) : undefined;
+        const ctx = {
+            modeler: archiyou?.modeler,
+            console: con,
+            originOf: (other: string) =>
+            {
+                if (other.toUpperCase() === upper) return undefined;
+                const info = this.geometry(other)?.info;
+                return (info && !info.empty) ? { origin: info.origin, crs: info.crs } : undefined;
+            },
+        };
+
+        // nothing picked, or the data is not there (yet): empty, saying why
+        const empty = (message?:string):GeometryBuild =>
+        {
+            const built = GeometryValue.build(upper, '', schema, ctx);
+            if (message)
+            {
+                built.info.errors.push(message);
+                con?.warn?.(`$PARAMS.${upper}: ${message}`);
+            }
+            return built;
+        };
+        if (!url) return empty();
+        if (!payload)
+        {
+            this._missedSearchUrls.add(url);
+            return empty(`the data for "${value?.label ?? value?.id}" is being loaded`);
+        }
+        if (payload.error) return empty(`could not load the data for "${value?.label ?? value?.id}": ${payload.error}`);
+
+        return GeometryValue.build(upper, { bytes: payload.bytes, mime: payload.contentType }, { ...schema, units: param.units }, ctx);
     }
 
     /** Compare two params (either Param or ScriptParam) */
