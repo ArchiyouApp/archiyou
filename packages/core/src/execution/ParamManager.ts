@@ -604,7 +604,8 @@ export class ParamManager
      *     load: 'https://vergunningvrij.org/api/plot/{id}/cityjson',
      *     formats: ['cityjson'], lod: 2.2,
      * })
-     * print($PARAMS.SITE.value.label, $PARAMS.SITE.info?.plot?.buildableM2)
+     * // nothing is picked until the user picks a suggestion: no value yet
+     * if ($PARAMS.SITE.value) print($PARAMS.SITE.value.label, $PARAMS.SITE.info?.plot?.buildableM2)
      *
      * @example
      * // Advanced: the whole definition as one object
