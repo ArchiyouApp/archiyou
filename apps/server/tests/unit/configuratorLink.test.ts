@@ -48,3 +48,21 @@ describe('configurator links with geometry', () =>
     expect(links.configuratorFragment(SCRIPT, { WIDTH: 5000 })).toBe('');
   });
 });
+
+describe('configurator links with a search param', () =>
+{
+  it('writes what was picked as id|label in the query, read back as the page does', () =>
+  {
+    const script = {
+      name: 'house', code: '',
+      params: { ADDRESS: { name: 'ADDRESS', type: 'search', default: {}, schema: { type: 'object', default: {}, properties: { id: { type: 'string' }, label: { type: 'string' } } } } },
+    } as unknown as ScriptData;
+    const value = { id: '0307010000479240', label: 'Engweg 78, 3828 CJ Hoogland' };
+
+    const query = links.configuratorQuery(script, { ADDRESS: value });
+    expect(new URLSearchParams(query).get('ADDRESS')).toBe('0307010000479240|Engweg 78, 3828 CJ Hoogland');
+    const params = Object.values(script.params!).map(p => ScriptParam.fromData(p as any));
+    expect(decodeParamValues(query, params)).toEqual({ ADDRESS: value });
+    expect(links.configuratorFragment(script, { ADDRESS: value })).toBe('');
+  });
+});

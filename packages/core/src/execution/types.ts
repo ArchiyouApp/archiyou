@@ -151,6 +151,9 @@ export const ScriptParamType =
     numberRanges : 'number-ranges',
     /** A file as the value (base64): SVG, DXF, GeoJSON, STL, ... The script gets its geometry */
     geometry : 'geometry',
+    /** A search box with suggestions from a web service; the value is what was picked
+     *  ({ id, label }). With `load`, the script gets the geometry of the data for that id */
+    search : 'search',
 } as const
 export type ScriptParamType = typeof ScriptParamType[keyof typeof ScriptParamType]
 
@@ -224,6 +227,12 @@ export interface ScriptParamDefineOptions
     surfaces?: boolean
     /** 'geometry', GeoJSON and CityJSON: keep only what has one of these roles, ids, types or groups */
     select?: Array<string>
+    /** 'search': where the suggestions come from. A URL with {q} for what was typed, or an
+     *  object saying where in the answer the suggestions and their fields are, see SearchSuggest */
+    suggest?: string | SearchSuggest
+    /** 'search': the URL of the data for a picked suggestion, with {id}. Loaded before the run;
+     *  $NAME is then its geometry, read as a 'geometry' param reads a file (formats, lod, ...) */
+    load?: string
     // JSON-Schema keywords (pass-through)
     minimum?: number
     maximum?: number
@@ -256,6 +265,35 @@ export interface ScriptObjectDefineOptions
      *  silently replaces it with the script's default. */
     required?: Array<string>
     additionalProperties?: boolean
+}
+
+/** Where a 'search' param gets its suggestions: a GET to `url` with {q} replaced by what was
+ *  typed. The answer is JSON; the fields below are paths into it (dots for nesting) */
+export interface SearchSuggest
+{
+    /** With {q}, e.g. 'https://vergunningvrij.org/api/suggest?q={q}' */
+    url: string
+    /** The list of suggestions in the answer, e.g. 'suggestions' or 'response.docs'
+     *  (default: the answer itself when it is a list, else its first list) */
+    items?: string
+    /** Of a suggestion: its id, which `load` gets as {id} (default 'id') */
+    id?: string
+    /** Of a suggestion: what the user sees (default 'label') */
+    label?: string
+    /** Of a suggestion: a second, smaller line (e.g. 'context') */
+    detail?: string
+    /** Of a suggestion: a field that must be true to pick it (e.g. 'plot'). One that is not
+     *  picked fills the box with its label, to type on from (a street, a postcode) */
+    pick?: string
+    /** Fewest characters typed before asking (default 2) */
+    minChars?: number
+}
+
+/** The value of a 'search' param: what was picked. {} when nothing is */
+export interface SearchValue
+{
+    id?: string
+    label?: string
 }
 
 export type ParamOperation = 'new'|'updated'|'deleted'

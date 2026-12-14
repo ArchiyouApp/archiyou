@@ -40,7 +40,7 @@ import type { AssetPayload } from '../importer/Importer';
 
 // Execution
 import { Script } from '../Script'; // Script class for handling script data and params
-import { ScriptParam } from '../execution/ScriptParam'; 
+import { ScriptParam, searchLoadUrl, toSearchValue } from '../execution/ScriptParam'; 
 import { ScriptOutputManager } from '../execution/ScriptOutputManager'; 
 import type { ScriptOutputFormat, ScriptOutputFormatModel, ScriptStatement, ScriptStatementResult, ScriptParamData, ScriptData, ScriptMeta } from '../execution/types'; // Script output format types
 import { CodeParser } from '../execution/CodeParser'; // helper for parsing code into ScriptStatements and pipelines
@@ -292,6 +292,11 @@ export class Runner
      *  $component(..).noCache(), or wipe it with clearComponentResultCache(). */
     private _componentResults: Map<string, RunnerScriptExecutionResult> = new Map();
     private _importAssets: Record<string, AssetPayload> = {}; // prefetched $import() assets by url (raw bytes)
+    /** The data of 'search' params (what `load` gives for a picked id), by URL. Kept between
+     *  runs like _importAssets, so picking an address again or changing another param loads
+     *  nothing; insertion ordered and capped (SEARCH_DATA_MAX), the oldest dropped first */
+    private _searchData: Map<string, AssetPayload> = new Map();
+    static SEARCH_DATA_MAX = 32;
     /** Optional script modules (see src/modules/). Persistent like _interactor:
      *  it caches loaded module instances so editor re-runs don't re-fetch a
      *  bundle. Empty and inert unless the request carries a module catalog. */
@@ -721,6 +726,9 @@ export class Runner
         // Import a remote asset (SVG/GeoJSON/DXF/STL/OBJ/glTF/AMF/3MF) as a ShapeCollection.
         // The bytes were pre-fetched by _prefetchImportAssets(), so this is synchronous
         // (no await needed). Auto-centers, auto-scales and adds to the scene by default.
+        // The data of 'search' params, loaded before the run (see _prefetchSearchData). ParamManager reads it
+        state._searchData = (url:string) => this._searchData.get(url);
+
         state.$import = (url:string, opts:Record<string,any> = {}) =>
         {
             const payload = this._importAssets[url];
@@ -908,6 +916,9 @@ export class Runner
         // $import() can resolve them synchronously (no await in user scripts).
         await this._prefetchImportAssets(request);
 
+        // The same for the data of 'search' params, for the id that was picked
+        await this._prefetchSearchData(request);
+
         // Same reasoning for script modules: a gated bundle is fetched here so
         // that building the scope stays synchronous.
         await this._prepareModules(request);
@@ -953,12 +964,16 @@ export class Runner
         // Per-statement mode: split the script and execute statement-by-statement so a
         // single failure halts with a partial model instead of losing the whole run, and
         // each statement is timed. Opt-in via request.perStatement (editor on, server off).
-        if(request.perStatement)
-        {
-            return this._withoutContentBytes(await this.executeInScriptStatements(request));
-        }
+        const run = () => (request as RunnerScriptExecutionRequest).perStatement
+            ? this.executeInScriptStatements(request as RunnerScriptExecutionRequest)
+            : this._execute(request, true, true);
+        let result = await run();
 
-        return this._withoutContentBytes(await this._execute(request, true, true));
+        // A search param whose data was not loaded before the run (defined in code for the first
+        // time, so not in script.params yet): load it and run once more
+        if (await this._loadMissedSearchData(request)) result = await run();
+
+        return this._withoutContentBytes(result);
     }
 
     /** The result echoes its request, which may carry the run's content (whole workbooks).
@@ -2062,6 +2077,59 @@ ${contextLines.join('\n')}
         {
             this._importAssets[url] = await AssetImporter.fetch(url, { proxyUrl });
         }));
+    }
+
+    /** Load the data of every 'search' param with a picked value, before the run: the stored
+     *  definition says where (`load`), the request's values say for which id. Already loaded
+     *  URLs are skipped; a failed one is tried again */
+    async _prefetchSearchData(request:string|Script|RunnerScriptExecutionRequest):Promise<void>
+    {
+        if (typeof request !== 'object' || request === null || Script.isScript(request)) return;
+        const values = request.params ?? {};
+        const params = Object.values((request.script as any)?.params ?? {}) as Array<ScriptParamData>;
+        const urls = params
+            .filter(p => (p?.type as string) === 'search')
+            .map(p =>
+            {
+                const name = Object.keys(values).find(k => k.toUpperCase() === String(p.name).toUpperCase());
+                return searchLoadUrl(p.schema as Record<string, any>, toSearchValue((name !== undefined) ? values[name] : (p._value ?? p.default)));
+            })
+            .filter((url): url is string => !!url);
+        await this._fetchSearchData(urls, request);
+    }
+
+    /** After a run: the search data its params asked for and did not find. Loads it and says
+     *  whether there was any, so execute() runs once more */
+    async _loadMissedSearchData(request:string|RunnerScriptExecutionRequest):Promise<boolean>
+    {
+        const missed = [...(this.getActiveScope()?._paramManager?._missedSearchUrls ?? [])] as Array<string>;
+        const urls = missed.filter(url => !this._searchData.get(url));
+        if (urls.length === 0) return false;
+        await this._fetchSearchData(urls, request);
+        return true;
+    }
+
+    async _fetchSearchData(urls:Array<string>, request:string|Script|RunnerScriptExecutionRequest):Promise<void>
+    {
+        const todo = [...new Set(urls)].filter(url => !this._searchData.get(url) || this._searchData.get(url)?.error);
+        if (todo.length === 0) return;
+
+        const proxyUrl = (typeof request === 'object' && request !== null && 'assetProxyUrl' in request)
+                            ? (request as RunnerScriptExecutionRequest).assetProxyUrl
+                            : undefined;
+        // without a proxy and outside a browser (the CLI) the data is fetched as it is
+        const direct = !proxyUrl && typeof (globalThis as any).location === 'undefined';
+
+        await Promise.all(todo.map(async (url) =>
+        {
+            const payload = await AssetImporter.fetch(url, { proxyUrl, direct });
+            this._searchData.delete(url);
+            this._searchData.set(url, payload);
+        }));
+        while (this._searchData.size > Runner.SEARCH_DATA_MAX)
+        {
+            this._searchData.delete(this._searchData.keys().next().value as string);
+        }
     }
 
     /** Manage component script cache */

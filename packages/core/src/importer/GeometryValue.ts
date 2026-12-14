@@ -196,6 +196,15 @@ export class GeometryValue
         return MeshupImporter.detectFormat(bytes);
     }
 
+    /** A value given as bytes ({ bytes, mime }), not as base64; undefined for anything else */
+    static _bytesValue(value: unknown): DecodedGeometryValue | undefined
+    {
+        const v = value as { bytes?: unknown, mime?: unknown };
+        if (!v || typeof v !== 'object' || !(v.bytes instanceof Uint8Array)) return undefined;
+        const mime = (typeof v.mime === 'string' && v.mime) ? v.mime.split(';')[0].trim().toLowerCase() : undefined;
+        return { bytes: v.bytes, mime, gzipped: false };
+    }
+
     /** A param value → the file's bytes. Throws on a value that is not base64. */
     static decode(value: string, maxBytes: number = GeometryValue.MAX_BYTES): DecodedGeometryValue
     {
@@ -349,7 +358,9 @@ export class GeometryValue
             return GeometryValue._result(new ShapeCollection(), info, [1, 1, 1], [0, 0, 0], 1);
         };
 
-        if (typeof value !== 'string' || value.trim() === '')
+        // the bytes themselves (a search param's loaded data), with their mime type
+        const given = GeometryValue._bytesValue(value);
+        if (!given && (typeof value !== 'string' || value.trim() === ''))
         {
             return GeometryValue._result(new ShapeCollection(), info, [1, 1, 1], [0, 0, 0], 1);
         }
@@ -358,8 +369,12 @@ export class GeometryValue
 
         const maxBytes = settings.maxBytes ?? GeometryValue.MAX_BYTES;
         let decoded: DecodedGeometryValue;
-        try { decoded = GeometryValue.decode(value, maxBytes); }
-        catch (e) { return refuse((e as Error).message); }
+        if (given) decoded = given;
+        else
+        {
+            try { decoded = GeometryValue.decode(value as string, maxBytes); }
+            catch (e) { return refuse((e as Error).message); }
+        }
 
         info.bytes = decoded.bytes.length;
         if (info.bytes > maxBytes)

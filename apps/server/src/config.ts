@@ -238,6 +238,12 @@ export const config = {
     rateLimit: Number(process.env.SERVER_PROXY_RATE_LIMIT ?? 60),
     /** Rate-limit window in ms. */
     rateWindowMs: Number(process.env.SERVER_PROXY_RATE_WINDOW_MS ?? 60_000),
+    /** How long an answer is kept and served again, in ms (0: never kept). */
+    cacheMs: Number(process.env.SERVER_PROXY_CACHE_MS ?? 5 * 60_000),
+    /** Largest answer kept, in bytes (default 512 KB: suggestions, a plot's CityJSON). */
+    cacheMaxBytes: Number(process.env.SERVER_PROXY_CACHE_MAX_BYTES ?? 512 * 1024),
+    /** Most answers kept at once. */
+    cacheEntries: Number(process.env.SERVER_PROXY_CACHE_ENTRIES ?? 500),
     /** Optional comma-separated hostname allowlist (empty = allow any public host). */
     allowlist: (process.env.SERVER_PROXY_ALLOWLIST ?? '')
       .split(',')

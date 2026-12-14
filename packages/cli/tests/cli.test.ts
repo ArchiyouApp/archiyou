@@ -77,6 +77,16 @@ describe('lookups (no kernel)', () =>
     });
 });
 
+describe('-p values (no kernel)', () =>
+{
+    it('reads JSON, but keeps an id whose leading zero JSON would drop', async () =>
+    {
+        const { paramValues } = await import('../src/common');
+        expect(paramValues(['WIDTH=1200', 'SHOW=true', 'NAME=box', 'SITE=0307010000479240', 'LIST=[1,2]']))
+            .toEqual({ WIDTH: 1200, SHOW: true, NAME: 'box', SITE: '0307010000479240', LIST: [1, 2] });
+    });
+});
+
 describe('init', () =>
 {
     it('writes the skill and an AGENTS.md block, and a second run changes nothing', () =>

@@ -66,9 +66,10 @@ export class ParamManagerOperator
 
     //// GEOMETRY ////
 
-    /** A 'geometry' param: what was read from its file. Format, size, the file's unit and the
-     *  scale to model units, the file point at the model's origin, warnings and errors.
-     *  Undefined for other params.
+    /** A 'geometry' param, or a 'search' param with `load`: what was read from its file (or
+     *  the data loaded for what was picked). Format, size, the file's unit and the scale to
+     *  model units, the file point at the model's origin, warnings and errors. Undefined for
+     *  other params.
      *  @example
      *  $PARAMS.define('LOGO', 'geometry', { formats: ['svg'], fit: [200, 100] });
      *  print($PARAMS.LOGO.info.scale); // model units per SVG unit

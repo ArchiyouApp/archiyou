@@ -168,14 +168,56 @@ describe('GET /proxy — rate limiting', () =>
         config.proxy.rateWindowMs = 60_000;
         vi.stubGlobal('fetch', vi.fn(async () => fakeRes({ contentType: 'text/plain', bytes: new Uint8Array([1]) })));
 
-        const url = `/proxy?url=${encodeURIComponent(`http://${PUBLIC}/a`)}`;
+        // three different URLs: an answer kept from a moment ago is not counted (see below)
+        const url = (path: string) => `/proxy?url=${encodeURIComponent(`http://${PUBLIC}/${path}`)}`;
         const codes = [
-            (await app.inject({ method: 'GET', url })).statusCode,
-            (await app.inject({ method: 'GET', url })).statusCode,
-            (await app.inject({ method: 'GET', url })).statusCode,
+            (await app.inject({ method: 'GET', url: url('a') })).statusCode,
+            (await app.inject({ method: 'GET', url: url('b') })).statusCode,
+            (await app.inject({ method: 'GET', url: url('c') })).statusCode,
         ];
         expect(codes[0]).toBe(200);
         expect(codes[1]).toBe(200);
         expect(codes[2]).toBe(429);
+    });
+});
+
+describe('GET /proxy — kept answers', () =>
+{
+    it('serves a small answer again without asking the source or counting it', async () =>
+    {
+        config.proxy.rateLimit = 1;
+        const fetch = vi.fn(async () => fakeRes({ contentType: 'application/json', bytes: new TextEncoder().encode('{"suggestions":[]}') }));
+        vi.stubGlobal('fetch', fetch);
+
+        const url = `/proxy?url=${encodeURIComponent(`http://${PUBLIC}/suggest?q=engweg`)}`;
+        const first = await app.inject({ method: 'GET', url });
+        const again = await app.inject({ method: 'GET', url });
+        expect(first.statusCode).toBe(200);
+        expect(again.statusCode).toBe(200);
+        expect(again.headers['x-proxy-cache']).toBe('hit');
+        expect(again.headers['content-type']).toContain('application/json');
+        expect(again.headers['content-security-policy']).toContain('sandbox');
+        expect(again.rawPayload.toString()).toBe('{"suggestions":[]}');
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps no error, no large answer, and nothing when cacheMs is 0', async () =>
+    {
+        vi.stubGlobal('fetch', vi.fn(async () => fakeRes({ status: 404 })));
+        const missing = `/proxy?url=${encodeURIComponent(`http://${PUBLIC}/missing`)}`;
+        await app.inject({ method: 'GET', url: missing });
+        expect((await app.inject({ method: 'GET', url: missing })).headers['x-proxy-cache']).toBeUndefined();
+
+        config.proxy.cacheMaxBytes = 4;
+        vi.stubGlobal('fetch', vi.fn(async () => fakeRes({ contentType: 'text/plain', bytes: new Uint8Array(10) })));
+        const large = `/proxy?url=${encodeURIComponent(`http://${PUBLIC}/large`)}`;
+        await app.inject({ method: 'GET', url: large });
+        expect((await app.inject({ method: 'GET', url: large })).headers['x-proxy-cache']).toBeUndefined();
+
+        config.proxy.cacheMaxBytes = saved.cacheMaxBytes;
+        config.proxy.cacheMs = 0;
+        const off = `/proxy?url=${encodeURIComponent(`http://${PUBLIC}/off`)}`;
+        await app.inject({ method: 'GET', url: off });
+        expect((await app.inject({ method: 'GET', url: off })).headers['x-proxy-cache']).toBeUndefined();
     });
 });

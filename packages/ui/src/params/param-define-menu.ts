@@ -10,9 +10,9 @@ import type { ScriptParamData, ScriptParamType } from '@archiyou/editor/src/stat
 import { OVERLAY_MENU_WIDTH, OVERLAY_MENU_HEIGHT, PARAM_DESCRIPTION_MAX_LENGTH } from '@archiyou/editor/src/settings';
 import { GEOMETRY_MAX_BYTES, geometryMaxLength } from '@archiyou/core/src/execution/ScriptParam';
 
-type ParamType = 'number' | 'boolean' | 'text' | 'options' | 'list' | 'geometry';
+type ParamType = 'number' | 'boolean' | 'text' | 'options' | 'list' | 'geometry' | 'search';
 
-const PARAM_TYPES: ParamType[] = ['number', 'boolean', 'text', 'options', 'list', 'geometry'];
+const PARAM_TYPES: ParamType[] = ['number', 'boolean', 'text', 'options', 'list', 'geometry', 'search'];
 
 const TYPE_ICONS: Record<ParamType, string> = {
     number:   'hash',
@@ -21,7 +21,16 @@ const TYPE_ICONS: Record<ParamType, string> = {
     options:  'circle-dot',
     list:     'list',
     geometry: 'shapes',
+    search:   'search',
 };
+
+/** The fields of a search param's suggestion source the menu edits, with their placeholders */
+const SUGGEST_FIELDS: Array<{ key: 'items' | 'label' | 'detail' | 'pick', label: string, placeholder: string }> = [
+    { key: 'items',  label: 'Suggestions in',   placeholder: 'suggestions (or empty: the first list)' },
+    { key: 'label',  label: 'Label field',      placeholder: 'label' },
+    { key: 'detail', label: 'Detail field',     placeholder: 'context' },
+    { key: 'pick',   label: 'Pickable when',    placeholder: 'plot (a field that is true)' },
+];
 
 /** The file formats a geometry param can take (see GeometryValue) */
 const GEOMETRY_FORMATS = ['svg', 'dxf', 'geojson', 'cityjson', 'stl', 'obj', 'gltf', 'glb', '3mf', 'amf'];
@@ -357,6 +366,45 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                     </label>
                 `;
 
+            case 'search':
+                return html`
+                    <label class="field">
+                        <span class="field-label">
+                            Suggestions URL
+                            <span class="hint"> — {q} is what was typed; answers JSON</span>
+                        </span>
+                        <input class="text-input" type="text"
+                            .value=${this._suggestUrl}
+                            placeholder="https://vergunningvrij.org/api/suggest?q={q}"
+                            @input=${(e: InputEvent) =>
+                                (this._suggestUrl = (e.target as HTMLInputElement).value)}
+                        />
+                    </label>
+                    ${SUGGEST_FIELDS.map(f => html`
+                        <label class="field field-inline">
+                            <span class="field-label">${f.label}</span>
+                            <input class="text-input" type="text"
+                                .value=${this._suggestFields[f.key] ?? ''}
+                                placeholder=${f.placeholder}
+                                @input=${(e: InputEvent) =>
+                                    (this._suggestFields = { ...this._suggestFields, [f.key]: (e.target as HTMLInputElement).value })}
+                            />
+                        </label>
+                    `)}
+                    <label class="field">
+                        <span class="field-label">
+                            Data URL
+                            <span class="hint"> — {id} is the picked suggestion's id; empty: no data</span>
+                        </span>
+                        <input class="text-input" type="text"
+                            .value=${this._loadUrl}
+                            placeholder="https://vergunningvrij.org/api/plot/{id}/cityjson"
+                            @input=${(e: InputEvent) =>
+                                (this._loadUrl = (e.target as HTMLInputElement).value)}
+                        />
+                    </label>
+                `;
+
             default:
                 return nothing;
         }
@@ -399,6 +447,10 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
 
     @state() private _formats:        string[] = [];
     @state() private _maxKb           = '';
+    // search
+    @state() private _suggestUrl      = '';
+    @state() private _suggestFields:  Partial<Record<'items' | 'label' | 'detail' | 'pick', string>> = {};
+    @state() private _loadUrl         = '';
 
     // ── 3. Lifecycle ──
 
@@ -452,6 +504,14 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                 this._formats = [...(s.formats ?? [])];
                 this._maxKb   = String(Math.round((s.maxBytes ?? GEOMETRY_MAX_BYTES) / 1000));
                 break;
+            case 'search':
+            {
+                const suggest = (typeof s.suggest === 'string') ? { url: s.suggest } : (s.suggest ?? {});
+                this._suggestUrl    = suggest.url ?? '';
+                this._suggestFields = { items: suggest.items, label: suggest.label, detail: suggest.detail, pick: suggest.pick };
+                this._loadUrl       = s.load ?? '';
+                break;
+            }
         }
     }
 
@@ -506,6 +566,15 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                 case 'geometry':
                     this._applySchemaDefaults('geometry');
                     break;
+                case 'search':
+                {
+                    const s = p.schema as any;
+                    const suggest = (typeof s.suggest === 'string') ? { url: s.suggest } : (s.suggest ?? {});
+                    this._suggestUrl    = suggest.url ?? '';
+                    this._suggestFields = { items: suggest.items, label: suggest.label, detail: suggest.detail, pick: suggest.pick };
+                    this._loadUrl       = s.load ?? '';
+                    break;
+                }
             }
         }
         else
@@ -652,6 +721,22 @@ export class ParamDefineMenu extends SignalWatcher(LitElement)
                 s.maxLength = geometryMaxLength(maxBytes);
                 p.default   = '';
                 s.default   = '';
+                break;
+            }
+
+            case 'search':
+            {
+                // only the fields that were filled in: the rest take their defaults
+                const fields = Object.fromEntries(Object.entries(this._suggestFields)
+                    .map(([k, v]) => [k, (v ?? '').trim()])
+                    .filter(([, v]) => v !== ''));
+                const url = this._suggestUrl.trim();
+                if (url) s.suggest = { url, ...fields };
+                else delete s.suggest;
+                if (this._loadUrl.trim()) s.load = this._loadUrl.trim();
+                else delete s.load;
+                p.default = {};
+                s.default = {};
                 break;
             }
         }
