@@ -77,4 +77,93 @@ describe('Doc layout from the top', () =>
         const result = await runner.execute({ script: { code: `doc.create('d').page('p').text('x').below('a bit')` }, outputs: [] } as any)
         expect((result.errors ?? []).map((e: any) => e.message).join('\n')).toMatch(/Invalid gap "a bit"/)
     }, 120000)
+
+    it('lines the title block up: its title, rules and blocks one width, the version left of the logo', async () =>
+    {
+        const runner = await new Runner().load()
+        const result = await runner.execute({ script: { code: `
+box(100);
+doc.create('tb').page('p').titleblock({ title: 'Workbench', designer: 'Me', description: 'A bench' });
+` }, outputs: ['default/docs/*/svg'] } as any)
+        expect(result.status).toBe('success')
+        const all = boxes(String(result.outputs[0].output)).filter(b => b.w !== undefined)
+        // A4 landscape: the content area ends at 287 mm; the block is 60 mm wide, the logo 30 mm
+        const block = all.filter(b => Math.abs(b.w! - 60) < 0.01)
+        expect(block.length).toBeGreaterThan(5)
+        expect(new Set(block.map(b => b.x)).size).toBeGreaterThan(1) // the licence columns sit inside it
+        expect(Math.min(...block.map(b => b.x))).toBeCloseTo(227, 2)
+        expect(block.filter(b => Math.abs(b.x - 227) < 0.01).length).toBeGreaterThan(5)
+        // the version and the units under it end where the logo starts
+        const small = all.filter(b => Math.abs(b.w! - 30) < 0.01 && b.h! < 4)
+        expect(small.map(b => b.x + b.w!)).toEqual([257, 257])
+    }, 120000)
+
+    it('puts a view and a title block on a page of its own when the document has none', async () =>
+    {
+        const runner = await new Runner().load()
+        const result = await runner.execute({ script: { code: `
+box(100);
+$pipeline('spec', function(){ return { iso: all().iso() } });
+doc.create('spec').pipeline('spec')
+   .titleblock({ title: 'Roof', designer: 'URBUILD' })
+   .view('iso').shapes('iso');
+` }, outputs: ['default/docs/*/svg'] } as any)
+        expect(result.status).toBe('success')
+        const out = String(result.outputs[0].output)
+        expect(out).toMatch(/inkscape:label="default"/)
+        expect(out).toMatch(/>Roof</)
+    }, 120000)
+
+    it('sizes a view given one side to its drawing, with its caption right under it', async () =>
+    {
+        const run = async (view: string) =>
+        {
+            const runner = await new Runner().load()
+            const result = await runner.execute({ script: { code: `
+box(3000, 1000, 2000);
+$pipeline('spec', function(){ return { iso: all().iso() } });
+doc.create('spec').pipeline('spec').page('spec')
+   .view('iso').shapes('iso')${view}.caption();
+` }, outputs: ['default/docs/*/svg'] } as any)
+            expect(result.status).toBe('success')
+            const out = String(result.outputs[0].output)
+            const caption = Number(out.match(/<text[^>]*y="([\d.]+)"[^>]*>iso/)![1])
+            return { box: boxes(out)[0]!, caption }
+        }
+        // A4 landscape: the content area is 277 x 190 mm
+        const auto = await run(`.width(0.5).height('auto').autoScale()`)
+        const open = await run(`.width(0.5).autoScale()`)
+        const full = await run(`.width(0.5).height(1).autoScale()`)
+        expect(open.box.h).toBeCloseTo(auto.box.h!, 3)
+        expect(open.box.h).toBeLessThan(full.box.h! - 20)
+        expect(open.caption).toBeCloseTo(auto.caption, 3)
+        // the other way round: given a height, the width follows
+        const wide = await run(`.height(0.4).autoScale()`)
+        expect(wide.box.w).toBeLessThan(277 - 20)
+        // a fitted drawing (no scale) taller than wide takes no more than the page has
+        const tall = await run(`.width(1)`)
+        expect(tall.box.h).toBeLessThanOrEqual(190 + 1e-6)
+    }, 120000)
+
+    it('picks the largest scale at which a drawing with many short dimensions fits', async () =>
+    {
+        // a roof in plan: 15 rafters 38 wide, 438 apart, and three purlins between them,
+        // dimensioned along a line across them.
+        // At smaller scales their values crowd and spread out along the row: measured at two
+        // scales and drawn straight through, the room came out absurd and the view went to 1:200
+        const runner = await new Runner().load()
+        const result = await runner.execute({ script: { code: `
+const rafters = collection(
+    ...Array.from({ length: 15 }, (_, i) => rect(6000, 38).moveY(i * 438)),
+    // purlins and blocks between them: values of 100 with short gaps (82, 40) beside them
+    ...[0, 6, 13].map(i => rect(6000, 100).moveY(i * 438 + 38 + 82 + 50)));
+$pipeline('spec', function(){ return { plan: rafters.copy().autoDim({ x: 0.3, offset: 500 }) } });
+doc.create('spec').pipeline('spec').page('spec')
+   .view('plan').shapes('plan').width(0.6).autoScale().caption();
+` }, outputs: ['default/docs/*/svg'] } as any)
+        expect(result.status).toBe('success')
+        const denominator = Number(String(result.outputs[0].output).match(/plan — 1:(\d+)/)![1])
+        expect(denominator).toBeLessThanOrEqual(50)
+    }, 120000)
 })
+

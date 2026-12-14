@@ -229,15 +229,15 @@ export class Document
     {
         if(!this._activePage)
         {
-            console.warn(`Document::_getOrMakeActivePage(): No active page. Creating default page 'default'`);
+            console.info(`Document "${this._name}": no page made yet, so things go on a page 'default'. Use .page('name') to name it`);
             this.page('default');
         }
         return this._activePage;
     }
 
     /** Start a new page: what follows goes on it. It gets the document's pageSize() and
-     *  pageOrientation(). Text, tables and images start a page 'default' when there is
-     *  none yet; views and title blocks need one.
+     *  pageOrientation(). Without one, the first thing put on a page (a view, a title block,
+     *  text, a table) starts a page 'default'.
      *  @param name  A name for the page, unique in this document.
      *
      *  @example
@@ -602,11 +602,12 @@ export class Document
             input.style.fillColor = input.style?.fillColor ?? RECT_DEFAULT_FILL_COLOR;
         }
 
-        const newGraphicContainer = new Graphic('rect', input).on(this._activePage);
+        const newGraphicContainer = new Graphic('rect', input).on(this._getOrMakeActivePage());
         this._activeContainer = newGraphicContainer;
 
-        this.width(this._activePage._resolveValueWithUnitsStringToRel(this._splitInputNumberUnits(input.width).join(''), 'width'));
-        this.height(this._activePage._resolveValueWithUnitsStringToRel(this._splitInputNumberUnits(input.height).join(''), 'height'));
+        // a size in units is that size on the page (see _resolveWidthHeightInput)
+        this.width(this._splitInputNumberUnits(input.width).join('') as ValueWithUnitsString);
+        this.height(this._splitInputNumberUnits(input.height).join('') as ValueWithUnitsString);
 
         return this;
     }
@@ -640,11 +641,11 @@ export class Document
         input.style.fillColor = input.style?.fillColor ?? CIRCLE_DEFAULT_FILL_COLOR;
 
 
-        const newGraphicContainer = new Graphic('circle', input).on(this._activePage);
+        const newGraphicContainer = new Graphic('circle', input).on(this._getOrMakeActivePage());
         this._activeContainer = newGraphicContainer;
 
-        this.width(this._activePage._resolveValueWithUnitsStringToRel(this._splitInputNumberUnits(input.radius*2).join(''), 'width'));
-        this.height(this._activePage._resolveValueWithUnitsStringToRel(this._splitInputNumberUnits(input.radius*2).join(''), 'height'));
+        this.width(this._splitInputNumberUnits(input.radius*2).join('') as ValueWithUnitsString);
+        this.height(this._splitInputNumberUnits(input.radius*2).join('') as ValueWithUnitsString);
 
         return this;
     }
@@ -696,18 +697,19 @@ export class Document
         input.style.strokeColor = color || STROKE_DEFAULT_COLOR;
 
         const newGraphicContainer = new Graphic((type === 'h') ? 'hline' : 'vline', input)
-                                        .on(this._activePage);
+                                        .on(this._getOrMakeActivePage());
 
         this._activeContainer = newGraphicContainer;
 
         if(type === 'h')
         {
-            this.width(this._activePage._resolveValueWithUnitsStringToRel(input.length + input.units, 'width'));
-            this.height(this._activePage._resolveValueWithUnitsStringToRel(input.style.lineWidth + 'pnt', 'height'));
+            // a length in units is that length on the page (see _resolveWidthHeightInput)
+            this.width(`${input.length}${input.units}` as ValueWithUnitsString);
+            this.height(`${input.style.lineWidth}pnt` as ValueWithUnitsString);
         }
         else {
-            this.height(this._activePage._resolveValueWithUnitsStringToRel(input.length + input.units, 'height'));
-            this.width(this._activePage._resolveValueWithUnitsStringToRel(input.style.lineWidth + 'pnt', 'width'));
+            this.height(`${input.length}${input.units}` as ValueWithUnitsString);
+            this.width(`${input.style.lineWidth}pnt` as ValueWithUnitsString);
         }
 
         this.pivot([0,1]); // default pivot left top instead of Graphic default center ([0.5,0.5])
@@ -842,10 +844,11 @@ export class Document
      */
     titleblock(data?:TitleBlockInput):this
     {
-        const before = new Set(this._activePage?._containers ?? []);
+        const before = new Set(this._getOrMakeActivePage()._containers ?? []);
         const TITLE_BLOCK_NUM = 60;
         const TITLEBLOCK_WIDTH = `${TITLE_BLOCK_NUM}mm`;
-        const BLOCK_MARGIN = this._activePage._resolveValueWithUnitsStringToRel('1mm', 'height');
+        // in fractions of the content area, as positions and plain-number sizes are
+        const BLOCK_MARGIN = this._activePage._contentRel('1mm', 'height');
 
         const DEFAULT_SETTINGS = {
             title : 'Untitled',
@@ -869,15 +872,12 @@ export class Document
             .height('8mm')
             ._varAdd('titleblock:logoUrl')
 
-        // Version info left of the logo. Positioned relative to the page's own width —
-        // the previous `297-30` mm hardcoded A4 landscape, so on any other page size
-        // (A4 portrait, A3, …) this text sat outside the page and was never drawn.
-        const pageWidthMm = convertValueFromToUnit(this._activePage._width, this._activePage._units, 'mm') ?? 297;
+        // Version info left of the logo, which is 30mm wide at the right of the content area
         this.text(this._getVersionSummary(), { size: '2mm'})
             .width(`${TITLE_BLOCK_NUM/2}mm`)
             .height('3mm')
             .pivot(1,0)
-            .position([`${pageWidthMm-30}mm`, '6mm'] as ContainerPositionAbs)
+            .position(1 - this._activePage._contentRel('30mm', 'width'), this._activePage._contentRel('6mm', 'height'))
             ._varAdd('titleblock:version');
 
         // What the bare numbers on the drawing are in, right under the version
@@ -885,7 +885,7 @@ export class Document
             .width(`${TITLE_BLOCK_NUM/2}mm`)
             .height('3mm')
             .pivot(1,0)
-            .position([`${pageWidthMm-30}mm`, '3mm'] as ContainerPositionAbs)
+            .position(1 - this._activePage._contentRel('30mm', 'width'), this._activePage._contentRel('3mm', 'height'))
             ._varAdd('titleblock:units');
 
         // Metric labelblock
@@ -911,7 +911,7 @@ export class Document
         // Description: an optional row under the title, a thin line between it and the designer block
         if(settings.description)
         {
-            const DESCRIPTION_HEIGHT = this._activePage._resolveValueWithUnitsStringToRel('7mm', 'height'); // two lines of 3mm
+            const DESCRIPTION_HEIGHT = this._activePage._contentRel('7mm', 'height'); // two lines of 3mm
 
             this.hline({ thickness: '0.5pnt', color: 'black', length: TITLEBLOCK_WIDTH })
                 .position(1, titleRuleY)
@@ -1140,6 +1140,7 @@ export class Document
      */
     labelblock(labels:string|Array<string>, texts:string|Array<string>, options:LabelBlockOptions = {}):this
     {
+        this._getOrMakeActivePage();
         const MAX_ITEMS = 3; // max label/text pairs
         const LABELBLOCK_MARGIN_BETWEEN = '1mm'
         const LABELBLOCK_DEFAULTS = {
@@ -1166,21 +1167,22 @@ export class Document
 
         options = { ...LABELBLOCK_DEFAULTS, ...options }
 
-        // prepare all info needed to start drawing
-        const blockWidthRel = this._activePage._resolveValueWithUnitsStringToRel(options.width, 'width');
-        const blockMarginRel = this._activePage._resolveValueWithUnitsStringToRel(options.margin, 'height');
-        const blockMarginBetweenRel = this._activePage._resolveValueWithUnitsStringToRel(LABELBLOCK_MARGIN_BETWEEN, 'height');
+        // prepare all info needed to start drawing: in fractions of the content area, where
+        // positions and plain-number sizes are measured, so a millimeter is one on the page
+        const blockWidthRel = this._activePage._contentRel(options.width, 'width');
+        const blockMarginRel = this._activePage._contentRel(options.margin, 'height');
+        const blockMarginBetweenRel = this._activePage._contentRel(LABELBLOCK_MARGIN_BETWEEN, 'height');
 
         const blockTextSizePnt = this.parseInputNumberUnitsConvertTo(options.textSize, 'pnt');
         const blockSecondaryTextSizePnt = this.parseInputNumberUnitsConvertTo(options.secondaryTextSize, 'pnt');
         const blockLabelSizePnt = this.parseInputNumberUnitsConvertTo(options.labelSize, 'pnt');
-        const blockTextSizeRel = this._activePage._resolveValueWithUnitsStringToRel(blockTextSizePnt + 'pnt', 'height');
-        const blockLabelSizeRel = this._activePage._resolveValueWithUnitsStringToRel(blockLabelSizePnt + 'pnt', 'height');
+        const blockTextSizeRel = this._activePage._contentRel(blockTextSizePnt + 'pnt', 'height');
+        const blockLabelSizeRel = this._activePage._contentRel(blockLabelSizePnt + 'pnt', 'height');
 
         const blockHeightRel = blockTextSizeRel*(options?.numTextLines ?? 1) + blockLabelSizeRel + 2*blockMarginRel + blockMarginBetweenRel;
 
-        const xRel =  this._activePage._resolveValueWithUnitsStringToRel(options.x, 'width');
-        const yRel = this._activePage._resolveValueWithUnitsStringToRel(options.y, 'height');
+        const xRel =  this._activePage._contentRel(options.x, 'width');
+        const yRel = this._activePage._contentRel(options.y, 'height');
 
         // We always draw locally from left,bottom: shift positions based on pivot
         const blockXRel = xRel + (1-options.pivot[0])*blockWidthRel;
@@ -1879,9 +1881,10 @@ export class Document
     }
 
 
+    /** There is an active page: a page 'default' when none was made yet (see _getOrMakeActivePage) */
     _checkPageIsActive()
     {
-        if(!this._activePage){ throw new Error(`Document::_checkPageIsActive: Cannot set page attribute: No page added yet!`);}
+        this._getOrMakeActivePage();
         return true;
     }
 

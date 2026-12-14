@@ -22,6 +22,7 @@ import { formatNumber } from '../calc/numfmt'
 import type { UnitSystem } from '../units/UnitConverter'
 import type { ModelUnits } from '../modeler/types'
 import { DOC_UNIT_SYSTEM_DEFAULT } from '../constants'
+import { withContentNeeds } from '../modules/sdkTypes'
 
 /** The smallest text a table gets to fit its room, in mm (about 6.5 pt) */
 const TABLE_MIN_TEXT_MM = 1.6;
@@ -175,9 +176,10 @@ export class Table extends Container
         if(table && typeof table.toDataRows === 'function'){ this.fromCalcTable(table); return; }
         if(Array.isArray(table)){ this._data = table; return; }
         const failed = doc?._pipelineError;
-        throw new Error(failed
+        // a pipeline that failed for content the run was not given asks for it (see View)
+        throw withContentNeeds(new Error(failed
             ? `Table: no table '${this._ref}' for document "${doc?._name}": its pipeline failed: ${failed.name}: ${failed.message}`
-            : `Table: no table '${this._ref}' for document "${doc?._name}": not in Calc, and its pipeline does not return it. Return it, like \`return { ${this._ref}: products.orderTable() }\``);
+            : `Table: no table '${this._ref}' for document "${doc?._name}": not in Calc, and its pipeline does not return it. Return it, like \`return { ${this._ref}: products.orderTable() }\``), failed);
     }
 
     /** How high its parts are, in mm: what both drawing it and sizing it to its rows need.

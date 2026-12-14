@@ -369,6 +369,15 @@ export function contentNeedsOf(e: unknown): AyContentNeeds | null {
     return Array.isArray(content) && content.length ? { content } : null;
 }
 
+/** `error`, carrying the needs of `cause` when it has them: a failure that comes from content
+ *  the run was not given (a pipeline that needed the make database) stays one, so the run asks
+ *  for the content instead of failing. */
+export function withContentNeeds<E extends Error>(error: E, cause: unknown): E {
+    const needs = contentNeedsOf(cause);
+    if (needs) { (error as any).needs = needs; }
+    return error;
+}
+
 //// AFTER A RUN ////
 
 /** What a module tells the app about a run, once the script ran.

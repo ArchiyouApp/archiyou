@@ -8,9 +8,13 @@ import { collectAnnotations, DIMENSION_ROW_SPACING_MM } from '../annotator/annot
 import { describeConflict, type Conflict } from '../annotator/layout'
 import { drawableLayer, renderDrawingFromLayer, drawingAnnotations, type SVGLayer } from '../exporters/SVGExporter'
 import { STYLER_DEFAULT_RULES, toStylerRuleEntries, drawnClassLists, unmatchedSelectors, unmatchedMessage, type Styler, type StylerRule, type StylerRuleEntry } from './styler/Styler'
-import { resolveScale, scaleLabel, AUTO_SCALES, type ResolvedScale, type RoomMm } from './scale'
-import { buildViewFurniture, type Furniture } from './viewFurniture'
-import type { ViewOptions, CaptionOptions, BarOptions, ScaleInput } from './types'
+import { withContentNeeds } from '../modules/sdkTypes'
+import { resolveScale, scaleLabel, scaleLadder, parseScaleRatio, AUTO_SCALES, type ResolvedScale, type RoomMm } from './scale'
+import type { ViewOptions, CaptionOptions, BarOptions, ScaleInput, WidthHeightInput, ContainerHAlignment } from './types'
+import type { ModelUnits } from '../modeler/types'
+import { escapeXml, SVG_TEXT_FONT_FAMILY } from './utils'
+import { MM_PER_UNIT, formatLength } from '../units/UnitConverter'
+import type { ImperialNotation } from '../units/UnitConverter'
 
 /** The least share of a view's width, and of its height, the drawing keeps for itself when its
  *  annotations want more room beside it than the view has. Their room is squeezed into the
@@ -43,6 +47,10 @@ export class View extends Container
     _viewBar:boolean|BarOptions|null = null;
     /** What to do when a requested scale does not fit — see ViewOptions.overflow. */
     _overflow:'clip'|'fit' = 'clip';
+    /** The sides the script gave (width(), height()): a side left open follows the drawing,
+     *  like one set to 'auto' (see _autoSizeMm) */
+    _widthSet:boolean = false;
+    _heightSet:boolean = false;
     /** Line weight on the page in mm. Default DRAWING_LINE_WIDTH_MM. */
     _lineWeightMm:number|undefined = undefined;
     /** The dimension rows' spacing on the page (mm): undefined is the Annotator's, 0 none */
@@ -60,6 +68,26 @@ export class View extends Container
     {
         super(); // no name needed?
         this._type = 'view';
+    }
+
+    _setDefaults()
+    {
+        super._setDefaults();
+        // the defaults are no statement about size: see _widthSet
+        this._widthSet = false;
+        this._heightSet = false;
+    }
+
+    width(n:WidthHeightInput)
+    {
+        super.width(n);
+        this._widthSet = true;
+    }
+
+    height(n:WidthHeightInput)
+    {
+        super.height(n);
+        this._heightSet = true;
     }
 
     //// OUTPUT ////
@@ -240,6 +268,14 @@ export class View extends Container
                        unitSystem: this._page?._doc?.resolveUnitSystem() };
         if(!collectAnnotations(this._resolvedShapes).length){ return resolveScale(base) }
 
+        // A scale picked from a list (autoScale()): the room is measured at each, from the
+        // largest down, and the first that fits is taken. Two measurements are not enough to
+        // go on there: the values of short dimensions that crowd at a smaller scale are spread
+        // out along their row, so the room jumps, and drawn through two scales it came out
+        // absurd (a 6 m roof at 1:200, its values on leaders 17 m out)
+        const listed = this._scaleFromList(base, extents, wMm, hMm, input);
+        if(listed){ return listed }
+
         const u1 = resolveScale({ ...base, quiet: true }).unitsPerMm;
         const u2 = u1 * 2;
         const [r1, r2] = [this._annotationRoomMm(u1), this._annotationRoomMm(u2)];
@@ -256,6 +292,28 @@ export class View extends Container
         return resolveScale({ ...base,
             extents: { width: extents.width + left!.units + right!.units, height: extents.height + top!.units + bottom!.units },
             roomMm: room });
+    }
+
+    /** From the scales asked for (a list, or 'auto' for the ladder), the largest at which the
+     *  drawing and the room its annotations take there fit the view; null when none does (or
+     *  no scale was asked from a list), for _scaleFor() to work it out as before */
+    _scaleFromList(base:any, extents:{ width:number, height:number }, wMm:number, hMm:number, input:ScaleInput|undefined):ResolvedScale|null
+    {
+        if(!(input === 'auto' || Array.isArray(input))){ return null }
+        const ratios = (Array.isArray(input) ? input.map(c => parseScaleRatio(c as any)) : scaleLadder(base.unitSystem))
+            .filter((r):r is number => r !== null && r > 0)
+            .sort((a, b) => b - a);
+        // measured in order, and no further once one fits: each measurement lays the annotations out
+        const fitting = ratios.reduce((found:{ ratio:number, room:RoomMm }|null, ratio) =>
+        {
+            if(found){ return found }
+            const scale = resolveScale({ ...base, input: [ratio], quiet: true });
+            const room = this._annotationRoomMm(scale.unitsPerMm);
+            const fits = extents.width / scale.unitsPerMm + room.left + room.right <= wMm + 1e-6
+                      && extents.height / scale.unitsPerMm + room.top + room.bottom <= hMm + 1e-6;
+            return fits ? { ratio, room } : null;
+        }, null);
+        return fitting ? resolveScale({ ...base, input: [fitting.ratio], roomMm: fitting.room }) : null;
     }
 
     /** The annotations' room beside the drawing, squeezed where it would leave the drawing less
@@ -362,6 +420,26 @@ export class View extends Container
      */
     _autoSizeMm(wMm:number, hMm:number):[number, number]
     {
+        // A side the script left open, with the other one given, follows the drawing too: a view
+        // of width(0.5) is as high as its drawing, its caption right under it. Unlike 'auto' it
+        // never takes more than the room it had by default (a fitted drawing taller than that).
+        const openW = this._heightSet && !this._widthSet && !this._widthAuto && !this._heightAuto;
+        const openH = this._widthSet && !this._heightSet && !this._heightAuto && !this._widthAuto;
+        if(openW || openH)
+        {
+            this._widthAuto = openW;
+            this._heightAuto = openH;
+            try
+            {
+                const [w, h] = this._autoSizeMm(wMm, hMm);
+                return [Math.min(w, wMm), Math.min(h, hMm)];
+            }
+            finally
+            {
+                this._widthAuto = false;
+                this._heightAuto = false;
+            }
+        }
         if(!this._widthAuto && !this._heightAuto){ return [wMm, hMm] }
 
         const box = this._drawingBox();
@@ -371,7 +449,7 @@ export class View extends Container
         const extentH = box.maxY - box.minY;
         if(!(extentW > 0) || !(extentH > 0)){ return [wMm, hMm] }
 
-        const bandMm = this._buildFurniture(wMm, hMm).bandMm;
+        const bandMm = this._buildFooter(wMm, hMm).bandMm;
 
         // A fixed ratio is a statement about real size, so the millimeters follow from it
         // whatever room the page offered.
@@ -493,9 +571,11 @@ export class View extends Container
         {
             // Most often because the document's pipeline threw before it got to set the variable
             const pipelineError = this._page?._doc?._pipelineError;
-            throw new Error(pipelineError
+            // a pipeline that failed for content the run was not given (the make database) asks for
+            // it: without that, a component's document stopped its parent's run
+            throw withContentNeeds(new Error(pipelineError
                 ? `View::resolveShapeNameToSVG(): Variable "${shapesRef}" for view "${this.name}" is empty because the pipeline of document "${this._page?._doc?._name}" failed: ${pipelineError.name}: ${pipelineError.message}`
-                : `View::resolveShapeNameToSVG(): Variable "${shapesRef}" resolved to ${realShapes} for view "${this.name}". The pipeline function returned it but the value is empty.`);
+                : `View::resolveShapeNameToSVG(): Variable "${shapesRef}" resolved to ${realShapes} for view "${this.name}". The pipeline function returned it but the value is empty.`), pipelineError);
         }
 
         if(!isKernelShapeOrCollection(realShapes))
@@ -645,7 +725,7 @@ export class View extends Container
     {
         const fmt = (n: number) => +n.toFixed(4);
 
-        /*  Furniture (a caption, a scale bar) is drawn in a band at the BOTTOM of the view,
+        /*  The footer (a caption, a scale bar) is drawn in a band at the BOTTOM of the view,
             and the drawing gets what is left. Reserving the room before the drawing is scaled
             is the whole point: shrinking the drawing afterwards would leave it running under
             its own caption, since preserveAspectRatio still fits into the full height.
@@ -654,39 +734,39 @@ export class View extends Container
             height needs the scale (a bar is a round MODEL length, drawn at the view's scale),
             and the scale needs the height. So: resolve against the full view to size the band,
             then resolve for real against what is left. */
-        const furniture = this._buildFurniture(wMm, hMm);
-        const drawingHMm = hMm - furniture.bandMm;
+        const footer = this._buildFooter(wMm, hMm);
+        const drawingHMm = hMm - footer.bandMm;
 
         if(!(drawingHMm > 0))
         {
             console.warn(`View::_toSVGContent(): view "${this.name}" (${fmt(hMm)}mm tall) has no room left `
-                + `for the drawing after its caption and scale bar (${fmt(furniture.bandMm)}mm). Drew it without them.`);
+                + `for the drawing after its caption and scale bar (${fmt(footer.bandMm)}mm). Drew it without them.`);
             return this._drawingSVG(wMm, hMm);
         }
 
         const drawing = this._drawingSVG(wMm, drawingHMm);
         if(!drawing){ return '' }
 
-        // No furniture: emit exactly what a view has always emitted, a single <svg>.
-        if(!furniture.svg){ return drawing }
+        // No footer: emit exactly what a view has always emitted, a single <svg>.
+        if(!footer.svg){ return drawing }
 
-        /*  Re-lay the furniture now that the drawing has been framed, so it can align to
+        /*  Re-lay the footer now that the drawing has been framed, so it can align to
             where the geometry ACTUALLY sits rather than to the container. Only the x
             positions change — the band's height does not depend on them — so the box
             measured above still holds. */
-        const placed = this._buildFurniture(wMm, hMm, this._drawingExtentMm(drawing, wMm, drawingHMm));
+        const placed = this._buildFooter(wMm, hMm, this._drawingExtentMm(drawing, wMm, drawingHMm));
 
         /*  Nested: the outer <svg> is the view's own box in page millimeters — the space the
-            furniture is laid out in — and the inner one is the drawing. A nested <svg> clips
+            footer is laid out in — and the inner one is the drawing. A nested <svg> clips
             to its own bounds in browsers and in svg2pdf alike, which is also what keeps a
             drawing at a scale too large for its view inside the frame. */
         return `<svg x="0" y="0" width="${fmt(wMm)}" height="${fmt(hMm)}" viewBox="0 0 ${fmt(wMm)} ${fmt(hMm)}">`
             + drawing
-            + (placed.svg || furniture.svg)
+            + (placed.svg || footer.svg)
             + `</svg>`;
     }
 
-    /** The drawing itself, framed for a `wMm` x `hMm` box (no furniture). */
+    /** The drawing itself, framed for a `wMm` x `hMm` box (no footer). */
     _drawingSVG(wMm:number, hMm:number):string
     {
         const svgData = this._resolveShapesToSVGForPage(wMm, hMm);
@@ -707,13 +787,13 @@ export class View extends Container
     }
 
     /** This view's caption and scale bar, and the room they need. */
-    _buildFurniture(wMm:number, hMm:number, drawingXMm?:{ min:number, max:number }):Furniture
+    _buildFooter(wMm:number, hMm:number, drawingXMm?:{ min:number, max:number }):ViewFooter
     {
         if(!this._viewCaption && !this._viewBar){ return { bandMm: 0, svg: '' } }
 
         const archiyou = this._page?._docs?._archiyou as any;
 
-        return buildViewFurniture({
+        return buildViewFooter({
             wMm, hMm,
             drawingXMm,
             // Sized against the full view for now; _toSVGContent resolves the real scale
@@ -747,3 +827,280 @@ export class View extends Container
 
 
 }
+
+//// VIEW FOOTER ////
+
+/*  What a drawing carries besides its geometry, in a footer under it: a caption saying what it
+    is and at what scale, and a graduated bar saying the same thing in geometry rather than in
+    words (which is the half that survives being photocopied or rescaled).
+
+    It is drawn in PAGE MILLIMETERS — the page SVG's user unit is 1mm throughout — in a band
+    reserved at the bottom of the view. The drawing above it is given the rest, so nothing
+    ever overlaps and the view's footprint on the page is exactly what the script asked for.
+
+    Reaching the PDF costs nothing: the exporter paints the page SVG through svg2pdf, so
+    whatever is written here is drawn there too — provided every `<text>` carries BOTH
+    `dominant-baseline` (browsers) and `alignment-baseline` (svg2pdf), which is the same pair
+    Container.toSVG() uses for its own captions. */
+
+// Sizes, in millimeters on the page
+
+const CAPTION_SIZE_MM = 3
+const CAPTION_GAP_MM  = 4 // between the drawing (or the scale bar) and the caption: clearly its own line under it
+const BAR_HEIGHT_MM   = 1.5
+const BAR_LABEL_SIZE_MM = 2.5
+const BAR_GAP_MM      = 1.5
+const BAR_LINE_MM     = 0.25
+/** How much of the view's width an 'auto' bar aims to take. */
+const BAR_TARGET_FRACTION = 1/3
+
+export interface ViewFooterInput
+{
+    /** The view's box on the page. */
+    wMm:number
+    hMm:number
+    /*  Where the DRAWING actually sits across that box, in page millimeters.
+        A caption belongs under the drawing, not under the container: a view at a fixed scale
+        frames the whole box and anchors the geometry in a corner of it, so the two are only
+        the same thing when the drawing happens to fill its view. Left/center/right are read
+        against this span; without one they fall back to the box. */
+    drawingXMm?:{ min:number, max:number }
+    /** Resolved by the view — the bar's length and the caption's label both come from it. */
+    scale:ResolvedScale|null
+    /** Default caption text. */
+    name?:string
+    caption?:boolean|string|CaptionOptions
+    bar?:boolean|BarOptions
+    modelUnits?:ModelUnits
+    unitSystem?:'metric'|'imperial'
+    notation?:ImperialNotation
+    /** True when the script asked for a scale, rather than the view fitting the drawing.
+     *  A fitted drawing has no scale worth printing. */
+    hasRequestedScale?:boolean
+}
+
+export interface ViewFooter
+{
+    /** Height reserved at the bottom of the view. 0 when there is nothing to draw. */
+    bandMm:number
+    /** SVG elements, in page millimeters, positioned within the view's own box. */
+    svg:string
+}
+
+/** Lay out and draw a view's caption and scale bar. */
+export function buildViewFooter(input:ViewFooterInput):ViewFooter
+{
+    const caption = normalizeCaption(input);
+    const bar = normalizeBar(input);
+
+    if(!caption && !bar){ return { bandMm: 0, svg: '' } }
+
+    const barBlockMm = bar ? bar.heightMm + (bar.labels ? BAR_GAP_MM + BAR_LABEL_SIZE_MM : 0) : 0;
+    const captionBlockMm = caption ? caption.sizeMm : 0;
+
+    const bandMm = (bar ? BAR_GAP_MM + barBlockMm : 0)
+                 + (caption ? CAPTION_GAP_MM + captionBlockMm : 0);
+
+    // The band hangs off the bottom of the view box.
+    let y = input.hMm - bandMm;
+    const parts:Array<string> = [];
+
+    if(bar)
+    {
+        y += BAR_GAP_MM;
+        parts.push(drawBar(bar, input.wMm, y, input.drawingXMm));
+        y += barBlockMm;
+    }
+
+    if(caption)
+    {
+        y += CAPTION_GAP_MM;
+        parts.push(drawCaption(caption, input.wMm, y, input.drawingXMm));
+    }
+
+    return { bandMm, svg: `<g class="view-footer">${parts.join('')}</g>` };
+}
+
+//// CAPTION ////
+
+interface ResolvedCaption { text:string, sizeMm:number, align:ContainerHAlignment, color:string }
+
+function normalizeCaption(input:ViewFooterInput):ResolvedCaption|null
+{
+    const o = input.caption;
+    if(!o){ return null }
+
+    const options:CaptionOptions = (o === true) ? {}
+                                 : (typeof o === 'string') ? { text: o }
+                                 : o;
+
+    const name = options.text ?? input.name ?? '';
+    // A fitted drawing is at no particular scale, so saying one would be noise — unless the
+    // script asks for it outright.
+    const withScale = options.scale ?? !!input.hasRequestedScale;
+    // and not twice: a caption that already says it ('Section 1:50') gets no second one
+    const said = !!input.scale?.label && name.includes(input.scale.label) && options.scale === undefined;
+    const label = (withScale && !said) ? (input.scale?.label ?? '') : '';
+
+    const format = options.format ?? '{name} — {scale}';
+    let text = (name && label) ? format.replace('{name}', name).replace('{scale}', label)
+             : (name || label);
+    text = text.trim();
+
+    if(!text){ return null }
+
+    return {
+        text,
+        sizeMm: options.size ?? CAPTION_SIZE_MM,
+        align: options.align ?? 'center',
+        color: options.color ?? 'black',
+    };
+}
+
+function drawCaption(c:ResolvedCaption, wMm:number, yMm:number, extent?:{ min:number, max:number }):string
+{
+    const { x, anchor } = alignX(c.align, wMm, extent);
+    return `<text class="view-caption" x="${fmt(x)}" y="${fmt(yMm)}"`
+        + ` font-family="${SVG_TEXT_FONT_FAMILY}" font-size="${fmt(c.sizeMm)}" fill="${c.color}"`
+        + ` text-anchor="${anchor}" dominant-baseline="text-before-edge" alignment-baseline="text-before-edge"`
+        + `>${escapeXml(c.text)}</text>`;
+}
+
+//// SCALE BAR ////
+
+interface ResolvedBar
+{
+    /** Length on the page. */
+    lengthMm:number
+    /** The same length in model units, for the labels. */
+    lengthUnits:number
+    divisions:number
+    heightMm:number
+    align:ContainerHAlignment
+    style:'alternating'|'ticks'
+    labels:boolean
+    unitSystem?:'metric'|'imperial'
+    notation?:ImperialNotation
+    modelUnits?:ModelUnits
+}
+
+function normalizeBar(input:ViewFooterInput):ResolvedBar|null
+{
+    const o = input.bar;
+    if(!o){ return null }
+    if(!input.scale || !(input.scale.unitsPerMm > 0)){ return null }
+
+    const options:BarOptions = (o === true) ? {} : o;
+    const unitsPerMm = input.scale.unitsPerMm;
+
+    const lengthUnits = (typeof options.length === 'number' && options.length > 0)
+                            ? options.length
+                            : niceLength(input.wMm * BAR_TARGET_FRACTION * unitsPerMm);
+
+    const lengthMm = lengthUnits / unitsPerMm;
+    if(!(lengthMm > 0) || lengthMm > input.wMm){ return null } // no room for a bar
+
+    return {
+        lengthMm,
+        lengthUnits,
+        divisions: Math.max(1, Math.round(options.divisions ?? 4)),
+        heightMm: options.height ?? BAR_HEIGHT_MM,
+        align: options.align ?? 'left',
+        style: options.style ?? 'alternating',
+        labels: options.labels !== false,
+        unitSystem: input.unitSystem,
+        notation: input.notation,
+        modelUnits: options.units && options.units !== 'auto' ? options.units : input.modelUnits,
+    };
+}
+
+/** A round number to put on a scale bar: 1, 2 or 5 times a power of ten, at or below `n`.
+ *  A bar reading "1.83m" tells you nothing you can measure with. */
+function niceLength(n:number):number
+{
+    if(!(n > 0)){ return 0 }
+    const magnitude = Math.pow(10, Math.floor(Math.log10(n)));
+    for(const step of [5, 2, 1])
+    {
+        if(magnitude * step <= n){ return magnitude * step }
+    }
+    return magnitude;
+}
+
+function drawBar(b:ResolvedBar, wMm:number, yMm:number, extent?:{ min:number, max:number }):string
+{
+    const { x: originX, anchor } = alignX(b.align, wMm, extent);
+    const x0 = (anchor === 'middle') ? originX - b.lengthMm/2
+             : (anchor === 'end') ? originX - b.lengthMm
+             : originX;
+
+    const segment = b.lengthMm / b.divisions;
+    const parts:Array<string> = [];
+
+    if(b.style === 'ticks')
+    {
+        parts.push(`<line x1="${fmt(x0)}" y1="${fmt(yMm + b.heightMm)}" x2="${fmt(x0 + b.lengthMm)}" y2="${fmt(yMm + b.heightMm)}"`
+            + ` stroke="black" stroke-width="${fmt(BAR_LINE_MM)}"/>`);
+        for(let i = 0; i <= b.divisions; i++)
+        {
+            const x = x0 + i*segment;
+            parts.push(`<line x1="${fmt(x)}" y1="${fmt(yMm)}" x2="${fmt(x)}" y2="${fmt(yMm + b.heightMm)}"`
+                + ` stroke="black" stroke-width="${fmt(BAR_LINE_MM)}"/>`);
+        }
+    }
+    else
+    {
+        // Alternating filled and open segments — the checkerboard on every map legend.
+        for(let i = 0; i < b.divisions; i++)
+        {
+            parts.push(`<rect x="${fmt(x0 + i*segment)}" y="${fmt(yMm)}" width="${fmt(segment)}" height="${fmt(b.heightMm)}"`
+                + ` fill="${(i % 2 === 0) ? 'black' : 'white'}" stroke="black" stroke-width="${fmt(BAR_LINE_MM)}"/>`);
+        }
+    }
+
+    if(b.labels)
+    {
+        const labelY = yMm + b.heightMm + BAR_GAP_MM;
+        const end = formatBarLength(b.lengthUnits, b);
+        parts.push(barLabel('0', x0, labelY, 'middle'));
+        parts.push(barLabel(end, x0 + b.lengthMm, labelY, 'middle'));
+    }
+
+    return parts.join('');
+}
+
+function barLabel(text:string, xMm:number, yMm:number, anchor:string):string
+{
+    return `<text class="view-bar-label" x="${fmt(xMm)}" y="${fmt(yMm)}"`
+        + ` font-family="${SVG_TEXT_FONT_FAMILY}" font-size="${fmt(BAR_LABEL_SIZE_MM)}" fill="black"`
+        + ` text-anchor="${anchor}" dominant-baseline="text-before-edge" alignment-baseline="text-before-edge"`
+        + `>${escapeXml(text)}</text>`;
+}
+
+/** The bar's length written for a reader: "2 m", "500 mm", "6'-0"" — in the unit system the
+ *  rest of the drawing's numbers use. */
+function formatBarLength(units:number, b:ResolvedBar):string
+{
+    const mmPerUnit = MM_PER_UNIT[b.modelUnits as ModelUnits];
+    if(!(mmPerUnit > 0)){ return `${roundNice(units)}` }
+
+    return formatLength(units * mmPerUnit, b.unitSystem ?? 'metric', { withUnit: true, notation: b.notation });
+}
+
+//// SHARED ////
+
+function alignX(align:ContainerHAlignment, wMm:number, extent?:{ min:number, max:number }):{ x:number, anchor:string }
+{
+    const min = extent?.min ?? 0;
+    const max = extent?.max ?? wMm;
+
+    switch(align)
+    {
+        case 'left':   return { x: min, anchor: 'start' }
+        case 'right':  return { x: max, anchor: 'end' }
+        default:       return { x: (min + max)/2, anchor: 'middle' }
+    }
+}
+
+const fmt = (n:number) => +n.toFixed(4)
+const roundNice = (n:number) => (Math.abs(n - Math.round(n)) < 0.005) ? Math.round(n) : +n.toFixed(2)

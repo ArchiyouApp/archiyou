@@ -2,7 +2,7 @@ import { Docs } from './Docs'
 import { Document } from './Document'
 import { View } from './View'
 import type { PageSide, WidthHeightInput, PageData, DocUnits, PageSize, PageOrientation, AnyPageContainer, ValueWithUnitsString, PageSVGContext } from './types'
-import { isPageSize, isAnyPageContainer } from './typeguards'
+import { isPageSize, isAnyPageContainer, isContainerPositionCoordRel } from './typeguards'
 import { convertValueFromToUnit, escapeXml } from './utils'
 import { PAGE_SIZE_TO_WIDTH_HEIGHT_MM } from '../constants'
 
@@ -149,6 +149,18 @@ export class Page
         return this?._doc._resolveValueWithUnitsStringToRel(s,this,side);
     }
 
+
+    /** A length as a fraction of the content area's width or height (the page less its margins),
+     *  where positions and plain-number sizes are measured: '30mm' (any unit, or a number in
+     *  document units) is that length on the page; a fraction [0-1] or '40%' stays as it is. */
+    _contentRel(v:string|number, side:PageSide):number
+    {
+        if(typeof v === 'number' && isContainerPositionCoordRel(v)){ return v; }
+        if(typeof v === 'string' && /%$/.test(v.trim())){ return parseFloat(v) / 100; }
+        const ofPage = this._resolveValueWithUnitsStringToRel(v as ValueWithUnitsString, side);
+        const padding = this._padding?.[(side === 'width') ? 0 : 1] ?? 0;
+        return ofPage / (1 - 2 * padding);
+    }
 
     //// LAYOUT ////
 

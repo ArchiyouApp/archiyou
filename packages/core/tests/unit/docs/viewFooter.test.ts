@@ -37,7 +37,7 @@ async function page(modules:any, shapes:any, options?:any, name = 'elevation'):P
     return await doc.toSVG() as string
 }
 
-/** The drawing's own <svg> inside a view — the inner one when there is a furniture band. */
+/** The drawing's own <svg> inside a view — the inner one when there is a footer band. */
 function drawingBox(pageSvg:string):{ wMm:number, hMm:number }
 {
     const all = [...pageSvg.matchAll(/<svg x="0" y="0" width="([\d.]+)" height="([\d.]+)"(?:\s+viewBox="([^"]+)")?[^>]*>/g)]
@@ -46,7 +46,7 @@ function drawingBox(pageSvg:string):{ wMm:number, hMm:number }
     return { wMm: Number(drawing[1]), hMm: Number(drawing[2]) }
 }
 
-describe('view furniture', () =>
+describe('view footer', () =>
 {
     it('draws nothing at all unless asked — a scale alone is not a caption', async () =>
     {
@@ -56,7 +56,7 @@ describe('view furniture', () =>
         const withScale = await page(modules, shapes, { scale: 1/100 })
 
         expect(withScale).not.toContain('view-caption')
-        expect(withScale).not.toContain('view-furniture')
+        expect(withScale).not.toContain('view-footer')
         // and the markup is what a view has always emitted: one <svg>, no nesting
         expect((withScale.match(/<svg x="0" y="0"/g) ?? []).length).toBe(1)
     })
@@ -92,10 +92,10 @@ describe('view furniture', () =>
         const shapes = modeler.collection(modeler.rect(1000, 400)) as any
 
         const bare = drawingBox(await page(modules, shapes, { scale: 1/100 }))
-        const withFurniture = drawingBox(await page(modules, shapes, { scale: 1/100, caption: true, bar: true }))
+        const withFooter = drawingBox(await page(modules, shapes, { scale: 1/100, caption: true, bar: true }))
 
-        expect(withFurniture.wMm).toBeCloseTo(bare.wMm, 4)
-        expect(withFurniture.hMm).toBeLessThan(bare.hMm)
+        expect(withFooter.wMm).toBeCloseTo(bare.wMm, 4)
+        expect(withFooter.hMm).toBeLessThan(bare.hMm)
     })
 
     it('draws a graduated bar of a round model length, labelled in real units', async () =>
@@ -161,7 +161,7 @@ describe('view furniture', () =>
     it('nests cleanly, so svg2pdf can paint it', async () =>
     {
         /*  The band means a view emits a nested <svg>: the outer one is the view's box in page
-            millimeters (where the furniture lives), the inner one the drawing. A nested <svg>
+            millimeters (where the footer lives), the inner one the drawing. A nested <svg>
             also clips to its own bounds in browsers and in svg2pdf alike, which is what keeps
             a drawing at too large a scale inside its frame. Malformed nesting is the one thing
             that would show up only at PDF time, so check it here. */
@@ -179,11 +179,11 @@ describe('view furniture', () =>
 
         const outer = outerMatch!.index!
         const inner = svg.indexOf('<svg x="0" y="0"', outer + 1)
-        const furniture = svg.indexOf('view-furniture')
+        const footer = svg.indexOf('view-footer')
 
         expect(inner).toBeGreaterThan(outer)                          // drawing nested inside
-        expect(furniture).toBeGreaterThan(inner)                      // furniture after it
-        expect(svg.indexOf('</svg>', inner)).toBeLessThan(furniture)  // and the drawing is closed first
+        expect(footer).toBeGreaterThan(inner)                      // footer after it
+        expect(svg.indexOf('</svg>', inner)).toBeLessThan(footer)  // and the drawing is closed first
     })
 
     it('accepts options before or after the shapes', async () =>
@@ -304,12 +304,12 @@ describe('caption() on a container', () =>
     })
 })
 
-describe('furniture aligns to the drawing, not the container', () =>
+describe('footer aligns to the drawing, not the container', () =>
 {
     /** The caption's x, and where the geometry actually spans, both in page mm. */
     function measure(pageSvg:string)
     {
-        const view = pageSvg.match(/<svg x="0" y="0" width="([\d.]+)" height="([\d.]+)" viewBox="0 0 \1 \2">([\s\S]*?)<g class="view-furniture">([\s\S]*?)<\/g><\/svg>/)!
+        const view = pageSvg.match(/<svg x="0" y="0" width="([\d.]+)" height="([\d.]+)" viewBox="0 0 \1 \2">([\s\S]*?)<g class="view-footer">([\s\S]*?)<\/g><\/svg>/)!
         const wMm = Number(view[1])
         const inner = view[3].match(/<svg x="0" y="0" width="([\d.]+)" height="([\d.]+)" viewBox="([^"]+)"[^>]*preserveAspectRatio="([^"]+)"/)!
         const vb = inner[3].split(' ').map(Number)

@@ -182,4 +182,17 @@ describe('make.db() in a run', () =>
         expect(other.status).toBe('error')
         expect(JSON.stringify(other.errors)).toMatch(/was given 2026-11-24.1 instead/)
     })
+
+    it('asks for it when a pipeline of a document needed it, not failing on the view', async () =>
+    {
+        // a component's document stopped its parent's run this way ($component("./timberwall:dev"))
+        const r = await new Runner().load()
+        const res: any = await r.execute({ script: { code: `
+box(100);
+doc.create('spec').pipeline(function(){ make.db('2026-11-24.3'); return { iso: all().iso() } })
+   .page('p').view('iso').shapes('iso');
+` }, outputs: ['default/docs/*/svg'] } as any)
+        expect(res.needs?.content).toEqual([{ kind: 'make-db', id: '2026-11-24.3', reason: 'make.db' }])
+    })
 })
+

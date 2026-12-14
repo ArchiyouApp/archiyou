@@ -14,6 +14,7 @@ import type { OutputTranslator } from '../i18n/output'
 import { Container } from './Container'
 import { drawChart, chartHeight } from './chart/draw'
 import { chartFromRows, checkChartSpec, localizeChart, withOptions } from './chart/spec'
+import { withContentNeeds } from '../modules/sdkTypes'
 
 export class Chart extends Container
 {
@@ -80,9 +81,10 @@ export class Chart extends Container
         if(table && typeof table.toDataRows === 'function'){ this.fromCalcTable(table); return; }
         if(Array.isArray(table)){ this._rows = table; return; }
         const failed = doc?._pipelineError;
-        throw new Error(failed
+        // a pipeline that failed for content the run was not given asks for it (see View)
+        throw withContentNeeds(new Error(failed
             ? `Chart: no table '${this._ref}' for document "${doc?._name}": its pipeline failed: ${failed.name}: ${failed.message}`
-            : `Chart: no table '${this._ref}' for document "${doc?._name}": not in Calc, and its pipeline does not return it. Return it, like \`return { ${this._ref}: products.orderTable() }\``);
+            : `Chart: no table '${this._ref}' for document "${doc?._name}": not in Calc, and its pipeline does not return it. Return it, like \`return { ${this._ref}: products.orderTable() }\``), failed);
     }
 
     /** How it is drawn: title, caption, colours, decimals, and numbers in the user's language */
