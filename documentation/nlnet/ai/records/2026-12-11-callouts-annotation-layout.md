@@ -120,4 +120,5 @@ overlay components over a flat stand-in model.
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
-| (this commit) | Annotations: callouts, one shared layout on paper and in the viewer | 15:07 (implement callouts), 15:44 and following (generic layout, steps 1–6), 06:49 (Fix 1), 20:33 (review fixes), 09:32 (commit) |
+| 9d092b1 | Annotations: callouts, one shared layout on paper and in the viewer | 15:07 (implement callouts), 15:44 and following (generic layout, steps 1–6), 06:49 (Fix 1), 20:33 (review fixes), 09:32 (commit) |
+| (this commit) | Record: callouts and the annotation layout, closed | 09:32 (commit) |
