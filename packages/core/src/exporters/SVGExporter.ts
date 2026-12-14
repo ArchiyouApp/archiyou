@@ -46,8 +46,9 @@ import type * as meshup from '@archiyou/meshup'
 import type { ModelUnits } from '../modeler/types'
 import { detectExportFrame, drawnInPlane, isPlanFrame, planeTolerance, projectorFor, shapeBox,
     type ExportFrame, type ExportPlane } from '../modeler/utils'
-import { annotationLayer, annotationMarginMm, collectAnnotations, dimensionRows, stackedOffsets, rowLabelPlacements } from '../annotator/annotationLayer'
+import { annotationLayer, collectAnnotations } from '../annotator/annotationLayer'
 import type { AnnotationFormat } from '../annotator/annotationLayer'
+import type { CalloutLayout } from '../annotator/layout'
 import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
 import type { StylerRuleEntry } from '../docs/styler/Styler'
@@ -1065,8 +1066,10 @@ export interface RenderDrawingOptions
     /** Line weight on paper. Default DRAWING_LINE_WIDTH_MM. Only used with `unitsPerMm`. */
     lineWidthMm?: number
     /** Put the dimension lines along each side in rows this far apart on paper (mm), see
-     *  dimensionRows(). Only used with `unitsPerMm`; 0 or unset leaves them where they are. */
+     *  layout/dimensions. Only used with `unitsPerMm`; 0 or unset leaves them where they are. */
     dimSpacingMm?: number
+    /** How the callouts are placed around the drawing. Default the Annotator's CALLOUT_LAYOUT ('columns'). */
+    calloutLayout?: CalloutLayout
     /** How the classes of the drawing are drawn (see the Styler). Default STYLER_EXPORT_RULES:
      *  the styler's defaults, with the colours of the model. */
     rules?: ReadonlyArray<StylerRuleEntry>
@@ -1091,6 +1094,21 @@ export interface RenderDrawingOptions
     format?: AnnotationFormat
 }
 
+/** What the annotations placed together are placed around — the corners of the drawing's
+ *  line-work — how the view places its callouts, and how far apart its dimension rows are */
+function layoutAround(box: { minX: number, minY: number, maxX: number, maxY: number } | null | undefined,
+    calloutLayout?: CalloutLayout, dimSpacingMm: number = 0)
+    : { outline: Array<{ x: number, y: number }>, calloutLayout: CalloutLayout, dimSpacingMm: number } | undefined
+{
+    if (!box) return undefined
+    return {
+        dimSpacingMm,
+        calloutLayout: (calloutLayout === 'radial' || calloutLayout === 'columns') ? calloutLayout : 'columns',
+        outline: [{ x: box.minX, y: box.minY }, { x: box.maxX, y: box.minY },
+                  { x: box.maxX, y: box.maxY }, { x: box.minX, y: box.maxY }],
+    }
+}
+
 /** Line weight on paper, in millimeters. A normal technical drawing weight. */
 export const DRAWING_LINE_WIDTH_MM = 0.25
 
@@ -1107,6 +1125,35 @@ const IMPLIED_VIEW_WIDTH_MM = 200
 export function renderDrawing(o: any, options?: RenderDrawingOptions): string | null
 {
     return renderDrawingFromLayer(drawableLayer(o, { all: options?.all, plane: options?.plane }), o, options)
+}
+
+/** The annotations of a drawing, drawn as they go into it: placed together around its
+ *  line-work (layout/layoutAnnotations) and sized for its page. Its box is everything they
+ *  draw, which is what a view measures to leave room for them (View._annotationRoomMm).
+ *
+ *  @param annotationSource the Shapes whose annotations to draw
+ */
+export function drawingAnnotations(geometry: SVGLayer, annotationSource: any,
+    options?: Pick<RenderDrawingOptions, 'unitsPerMm' | 'format' | 'calloutLayout' | 'dimSpacingMm'>): SVGLayer
+{
+    const o = annotationSource
+    const size = geometry.box
+                    ? Math.max(geometry.box.maxX - geometry.box.minX, geometry.box.maxY - geometry.box.minY) || 1
+                    : 1
+    // the rows of dimension lines, their values, the labels and the callouts are placed together
+    // by the layer (layout/layoutAnnotations); the rows only on a page, where they have a spacing
+    return annotationLayer(collectAnnotations(o), {
+        unitsPerMm: options?.unitsPerMm,
+        drawingSize: size,
+        // A dimension has to travel to the drawing's plane with the geometry it measures,
+        // or it lands flat on the floor beside an elevation. The layer carries the frame
+        // it was drawn in so a view that re-draws its annotations per page still agrees
+        // with line-work it serialized once.
+        projector: isPlanFrame(geometry.frame ?? null) ? undefined : projectorFor(geometry.frame!),
+        format: options?.format,
+        layout: layoutAround(geometry.box, options?.calloutLayout
+                                 ?? o?._modeler?.modules?.annotator?.CALLOUT_LAYOUT, options?.dimSpacingMm ?? 0),
+    })
 }
 
 /** The same, from line-work that has already been drawn.
@@ -1132,42 +1179,16 @@ export function renderDrawingFromLayer(
 
     const layers: Array<SVGLayer> = [geometry]
 
-    let annotated = false
-    let drawn:Array<any> = []
-    if (options?.annotations !== false)
-    {
-        drawn = collectAnnotations(o)
-        const spacing = options?.dimSpacingMm ?? 0
-        const plan = isPlanFrame(geometry.frame ?? null)
-        const rows = (options?.unitsPerMm && geometry.box) ? dimensionRows(drawn, geometry.box) : null
-        const offsets = (rows && spacing > 0) ? stackedOffsets(rows, options!.unitsPerMm!, spacing) : undefined
-        // short dimensions side by side in a row keep their values apart (in the model's plane)
-        const labels = (rows && plan) ? rowLabelPlacements(rows, options!.unitsPerMm!, offsets, options?.format) : undefined
-        const annotations = annotationLayer(drawn, {
-            offsets,
-            labels,
-            unitsPerMm: options?.unitsPerMm,
-            drawingSize: size,
-            // A dimension has to travel to the drawing's plane with the geometry it measures,
-            // or it lands flat on the floor beside an elevation. The layer carries the frame
-            // it was drawn in so a view that re-draws its annotations per page still agrees
-            // with line-work it serialized once.
-            projector: plan ? undefined : projectorFor(geometry.frame!),
-            format: options?.format,
-        })
-        annotated = annotations.elements.length > 0
-        layers.push(annotations)
-    }
+    const annotations = (options?.annotations !== false) ? drawingAnnotations(geometry, o, options) : null
+    const annotated = (annotations?.elements.length ?? 0) > 0
+    if (annotations) { layers.push(annotations) }
 
-    /*  Room for what an annotation hangs outside its own extents — the value text at the
-        middle of a dimension line, the leader and text box of a label. In real page
-        millimeters when the scale is known; otherwise a fraction of the drawing, since a flat
-        number of model units cropped anything bigger than a small part. The annotations are
-        handed over so a drawing with labels gets their longer reach and one without is framed
-        exactly as before. */
-    const margin = !annotated ? 0
-                    : (options?.unitsPerMm) ? options.unitsPerMm * annotationMarginMm(o?._modeler?.modules?.annotator, drawn)
-                    : Math.max(10, size / 30)
+    /*  The annotations report everything they draw, texts included, so the frame holds them
+        as they are. Blank room beyond that only when the script asks for it, in millimeters
+        on the page (annotator.DIMENSION_MARGIN_MM). */
+    const extraMm = o?._modeler?.modules?.annotator?.DIMENSION_MARGIN_MM
+    const margin = (annotated && options?.unitsPerMm && typeof extraMm === 'number' && extraMm > 0)
+                    ? options.unitsPerMm * extraMm : 0
 
     // No scale known: as if the drawing were IMPLIED_VIEW_WIDTH_MM wide on paper, which is the
     // same thing once the drawing is fitted to a view — the fit is (view/drawing) and this is (drawing/N).
@@ -1286,17 +1307,16 @@ export function sceneSVG(root: any, plane: ExportPlane = 'auto', annotations: Ar
             ? annotationLayer(annotations, {
                 drawingSize: size,
                 projector: isPlanFrame(frame) ? undefined : projectorFor(frame),
+                layout: layoutAround({ minX, minY, maxX, maxY }),
             })
             : null
         if (dims?.box)
         {
-            // Room for the value text and arrowheads, which stick out of a dimension line's
-            // own box; the same margin a drawing without a page gets
-            const margin = Math.max(10, size / 30)
-            minX = Math.min(minX, dims.box.minX - margin)
-            minY = Math.min(minY, dims.box.minY - margin)
-            maxX = Math.max(maxX, dims.box.maxX + margin)
-            maxY = Math.max(maxY, dims.box.maxY + margin)
+            // everything the annotations draw, their texts included
+            minX = Math.min(minX, dims.box.minX)
+            minY = Math.min(minY, dims.box.minY)
+            maxX = Math.max(maxX, dims.box.maxX)
+            maxY = Math.max(maxY, dims.box.maxY)
         }
         const dimsElem = dims && dims.elements.length > 0
             ? `\n<g id="dimensions" class="annotations">${dims.elements.join('')}</g>`

@@ -44,3 +44,13 @@ export const LabelOptionsSchema = Type.Optional(
         stroke:     Type.Optional(Type.Boolean()),  // outline the box, on paper (default true)
     })
 )
+
+export const CalloutOptionsSchema = Type.Optional(
+    Type.Object({
+        at:         Type.Optional(PointLikeSchema),  // the point it points at, instead of one picked on the surface
+        target:     Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('dot'), Type.Literal('arrow'), Type.Literal('none')])), // anchor end (default 'auto': a dot on a face, an arrow on an edge)
+        side:       Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('left'), Type.Literal('right')])), // which side the text goes (default 'auto')
+        maxWidth:   Type.Optional(Type.Integer({ minimum: 4 })), // characters per line before the text wraps
+        class:      Type.Optional(Type.String()),    // extra CSS class for the viewer
+    })
+)

@@ -62,6 +62,11 @@ print('seat area', seat.area());               // shows in the run summary
   `make.foldoutView(all().onlyVisible().solids(), { cutHeight: 1500 })`: aligned views, projection
   lines and overall dimensions in one call.
   Don't move or hide model shapes inside a pipeline: copy them first.
+- **Callouts** name parts with text outside the model and a leader back to them:
+  `roof.callout('Sedum roof on CLT 120', { maxWidth: 14 })`. The anchor is the middle of a face, an
+  edge (arrowhead) or a solid's front (dot); `{ at: [x, y, z] }` picks the point yourself. The viewer
+  places them radially around the model, drawings in columns beside it (`view('iso', 'iso',
+  { callouts: 'radial' })` to change that); an anchor the model hides is drawn dashed.
 - **Animations** never move the model: they say where parts are over time and are baked into the
   GLB only when an output asks (`default/model/glb?animations=flyin`). A standard one is a line,
   `animator.preset('flyin')` (also `build`, `exploded`, `turntable`, `assembly`); your own is keys,

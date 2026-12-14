@@ -21,7 +21,7 @@ import { buildDXF, type toDXFOptions } from '../exporters/DXFExporter'
 import type { ProductForOptions } from '../make/Make'
 // Type-only — see the dynamic import in SceneNode.toDAE() below.
 import type { toDAEOptions } from '../exporters/DAEExporter'
-import type { DimensionOptions, LabelOptions } from '../annotator/types'
+import type { DimensionOptions, LabelOptions, CalloutOptions } from '../annotator/types'
 import { collectAnnotations } from '../annotator/annotationLayer'
 import { renderDrawing, sceneSVG } from '../exporters/SVGExporter'
 import { layoutShapes } from './Layouter'
@@ -47,6 +47,10 @@ declare module '@archiyou/meshup' {
         autoDim(options?: DimensionOptions, strategy?: string): any
         /** Attach a free-text label at this shape's center (Annotator). */
         label(value: string, options?: LabelOptions): any
+        /** Text outside the model with a leader to a point on this shape: the middle of a face,
+         *  an edge or a curve, the middle of a solid's front, or `{ at: point }`. Placed together
+         *  with the other callouts of a view so they clear the model and each other (Annotator). */
+        callout(text: string, options?: CalloutOptions): any
         /** Assign (setter, chainable) or read (getter → BoundMaterial) this shape's material.
          *  options.color: its colour on this shape only (the texture stays, tinted); texture: false
          *  shows the colour only. */
@@ -165,6 +169,11 @@ ShapeProto.autoDim = function (this: any, options?: DimensionOptions, strategy?:
 /** Attach a free-text label at this shape's center. Rendered by the viewer as an overlay. */
 ShapeProto.label = function (this: any, value: string, options?: LabelOptions) {
     return annotatorOf(this, 'label')?.label()?.fromShape(this, value, options) ?? null
+}
+
+/** Text outside the model with a leader to a point on this shape. See Annotator.callout(). */
+ShapeProto.callout = function (this: any, text: string, options?: CalloutOptions) {
+    return annotatorOf(this, 'callout')?.callout()?.fromShape(this, text, options) ?? null
 }
 
 /**
@@ -505,7 +514,7 @@ for (const Proto of [meshup.ShapeCollection.prototype, meshup.SceneNode.prototyp
 /** Methods that are written purely against the shared Shape contract (`_modeler`, `style`,
  *  `node()`, `_material`) and therefore work unchanged on brep Shapes. */
 const PORTABLE_SHAPE_METHODS = [
-    'dimension', 'dim', 'label', 'material', 'weight', 'carbon', 'selected', 'onClick',
+    'dimension', 'dim', 'label', 'callout', 'material', 'weight', 'carbon', 'selected', 'onClick',
     'product', 'component', 'partOf', // make: they reach it through the shape's modeler
 ] as const
 

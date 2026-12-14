@@ -900,8 +900,6 @@ export class Instruct
         const archiyou = this.archiyou
         if (!archiyou || !labels.length) { return 0 }
 
-        const centre = drawing?.bbox?.()?.center?.()
-
         return labels.reduce((drawn: number, label: StepLabelData) =>
         {
             const index = entries.findIndex(e => label.paths?.includes(e.path))
@@ -911,14 +909,14 @@ export class Instruct
             const anchor = group.bbox().center()
 
             const annotation = new Label(anchor, label.text, {
-                /*  A leader, if the label asks for one, points away from the middle of the
-                    drawing, so the labels of a step fan outwards rather than stacking on top
-                    of each other and on top of the parts they name. A script that names its
-                    own angle means it. */
-                angle: outwardAngle(anchor, centre),
                 class: PART_LABEL_CLASS,
                 ...(label.options ?? {}),
             })
+            /*  A leader, if the label asks for one, points away from the middle of the drawing,
+                clear of the other labels (the drawing's layout turns it, see layout/labels), so
+                the labels of a step fan outwards rather than stacking on top of each other and
+                on top of the parts they name. A script that names its own angle means it. */
+            annotation._outward = true
             annotation.setArchiyou(archiyou)
             drawing.addAnnotations?.(annotation)
 
@@ -1185,17 +1183,6 @@ function centreOfPoints(points: Array<[number, number, number]>): [number, numbe
     const axis = (i: number) =>
         (Math.min(...points.map(p => p[i])) + Math.max(...points.map(p => p[i]))) / 2
     return [axis(0), axis(1), axis(2)]
-}
-
-/** Which way a label should hang off its anchor: away from the middle of the drawing, in
- *  screen degrees (90 = up), which is how Label reads an angle. Straight up when the anchor
- *  IS the middle, which is what a one-part drawing looks like. */
-function outwardAngle(anchor: any, centre: any): number
-{
-    const dx = (anchor?.x ?? 0) - (centre?.x ?? 0)
-    const dy = (anchor?.y ?? 0) - (centre?.y ?? 0)
-    if (Math.hypot(dx, dy) < 1e-9) { return 90 }
-    return Math.atan2(dy, dx) * 180 / Math.PI
 }
 
 /** A step's layout, as a cache key fragment — a step drawn laid out and the same step drawn

@@ -19,9 +19,14 @@ import { applyEdgeExtensions, applyPointStyles } from './gltf-edge-extensions.js
 import { animationPointerPlugin, finishPointerTracks, pointerDataOf } from './gltf-animation-pointer.js';
 import { captureFading, updateFading, restoreFading, setActionLoop, bounceAtEnd, type FadeSnapshot } from './animation-playback.js';
 import { applyAnnotations } from './gltf-annotations.js';
-import type { HtmlLabelDef } from './gltf-annotations.js';
+import type { HtmlLabelDef, CalloutDef } from './gltf-annotations.js';
+import './viewer-callouts-overlay.js';
+import type { ViewerCalloutsOverlay, OverlayCalloutPos } from './viewer-callouts-overlay.js';
+import { layoutAnnotations, calloutLeader } from '@archiyou/core/src/annotator/layout';
+import type { Placeable, Placement } from '@archiyou/core/src/annotator/layout';
 import './viewer-labels-overlay.js';
-import type { ViewerLabelsOverlay, OverlayLabel, OverlayLabelPos, DimensionParamChangeDetail } from './viewer-labels-overlay.js';
+import { labelLeader } from './viewer-labels-overlay.js';
+import type { ViewerLabelsOverlay, OverlayLabel, OverlayLabelPos, OverlayTextPos, DimensionParamChangeDetail } from './viewer-labels-overlay.js';
 import { handleDefFromData } from './gltf-handles.js';
 import type { HandleDef } from './gltf-handles.js';
 import type { ManagedHandlesData } from '@archiyou/core/src/interaction/types';
@@ -68,6 +73,26 @@ const OCCLUDER_MIN_OPACITY = 0.5;
  *  an anchor on a face (a handle, a leader's target) is not hidden by that face, nor by the
  *  facets of a tessellated curve lying a little in front of the true surface. */
 const OCCLUSION_TOLERANCE = 0.005;
+
+/** Callouts on screen, in px: room between the model and the texts, between two texts, the
+ *  shoulder into a text in a column, how far an anchor has to pass the middle before its text
+ *  changes columns, and the edge of the canvas the texts keep clear of */
+const CALLOUT_GAP_PX = 28;
+const CALLOUT_PAD_PX = 6;
+const CALLOUT_SHOULDER_PX = 12;
+const CALLOUT_HYSTERESIS_PX = 40;
+const CALLOUT_EDGE_PX = 8;
+/** How far a text moves towards its new place each frame (0–1): a callout's to where the
+ *  layout puts it, a label's around its anchor. It eases there rather than jumping as the
+ *  model turns. */
+const TEXT_EASE = 0.3;
+/** Least room in px between a label's text and what it turns clear of */
+const LABEL_PAD_PX = 4;
+/** Frames to wait for the overlays to measure their texts: one that is hidden never does, and
+ *  must not keep the viewer rendering */
+const MEASURE_FRAMES = 60;
+/** Above this many parts the model's outline for callouts is its overall box, not each part's */
+const CALLOUT_OUTLINE_MAX_PARTS = 400;
 /** How close to a side of its object's bounding box an anchor counts as on that side (on
  *  the surface) instead of inside the object, as a share of the box's diagonal. */
 const OWN_SURFACE_TOLERANCE = 0.001;
@@ -343,6 +368,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
       <viewer-labels-overlay
         @dim-param-change=${this._onDimParamChange}
       ></viewer-labels-overlay>
+      <viewer-callouts-overlay></viewer-callouts-overlay>
       <viewer-handles-overlay
         ?hidden=${this._pendingPipeline !== 'default'}
         .activeId=${this._activeHandleIdFor(this._pendingActiveEntry)}
@@ -703,6 +729,23 @@ export class ModelViewer extends SignalWatcher(LitElement)
   private _annotationLabels: HtmlLabelDef[] = [];
   /** The current instruct step's labels, empty when playback is off. */
   private _instructLabels: HtmlLabelDef[] = [];
+  /** The model's callouts, placed together around it each frame (see _updateAnnotationOverlays) */
+  private _callouts: CalloutDef[] = [];
+  /** Points around the model in its own coords: the corners of its parts' boxes. Projected
+   *  each frame, their hull is what the callout texts keep clear of. */
+  private _calloutOutline: THREE.Vector3[] = [];
+  /** The column each callout was in last frame, so it does not flip at the middle */
+  private _calloutSides = new Map<string, 'left' | 'right'>();
+  /** Where each callout's text is now, easing towards where the layout puts it */
+  private _calloutAt = new Map<string, { x: number; y: number }>();
+  /** How far the layout turned each label last frame, so it does not swing between two angles */
+  private _labelTurns = new Map<string, number>();
+  /** The angle each label's leader is at now (radians, y down), easing towards the layout's */
+  private _labelAngles = new Map<string, number>();
+  /** Where each dimension value's text is now, from its anchor, easing towards the layout's */
+  private _valueAt = new Map<string, { dx: number; dy: number }>();
+  /** Frames left to wait for the texts to be measured (MEASURE_FRAMES) */
+  private _measureFrames = 0;
 
   // Instruct — step-by-step assembly playback. API only; the controls live in a tool.
   /** Instructables from the run's state (or a standalone GLB's extras). */
@@ -2194,6 +2237,8 @@ export class ModelViewer extends SignalWatcher(LitElement)
       length: label.options?.length,
       angle: label.options?.angle,
       circle: label.options?.circle,
+      // fanned out from the middle of the step, as on its drawing (layout/labels)
+      outward: true,
     }));
 
     this._pushLabelsToOverlay();
@@ -2856,8 +2901,9 @@ export class ModelViewer extends SignalWatcher(LitElement)
       : undefined; // a pipeline's annotations are in its GLB
     // Same scene-size scale factor as the origin gizmo (computed just above),
     // so dimension arrows stay proportionally legible across model sizes too.
-    const { htmlLabels } = await applyAnnotations(gltf, model, anns, this._gizmoScale || 1);
+    const { htmlLabels, callouts } = await applyAnnotations(gltf, model, anns, this._gizmoScale || 1);
     this._annotationLabels = htmlLabels;
+    this._setCallouts(callouts, model);
     if (this.renderRoot.querySelector('viewer-labels-overlay'))
     {
       // dimension value text background = viewer background (kept in sync,
@@ -2980,6 +3026,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     this._instructLabels = [];
     const overlay = this.renderRoot.querySelector('viewer-labels-overlay') as ViewerLabelsOverlay | null;
     if (overlay) overlay.labels = [];
+    this._setCallouts([]);
 
     // Handles are NOT cleared here — they persist across reloads and are
     // reconciled via managedHandles ops. Only the range helper (drag guide) is removed.
@@ -3285,18 +3332,19 @@ export class ModelViewer extends SignalWatcher(LitElement)
     if (this._dirty)
     {
       this._renderer.render(this._scene, this._isOrtho ? this._orthoCamera! : this._camera);
+      /*  Cleared before the overlays are updated, not after: an overlay that asks for another
+          frame (a text easing to its place, one not measured yet) does so by setting it again. */
+      this._dirty = false;
 
       // Project HTML overlay labels and interaction handles to screen, faded where the
       // model is in front of them
-      const occluders = (this._htmlLabels.length || this._htmlHandles.length) ? this._collectOccluders() : [];
-      if (this._htmlLabels.length) this._updateLabelOverlay(occluders);
+      const occluders = (this._htmlLabels.length || this._htmlHandles.length || this._callouts.length)
+        ? this._collectOccluders() : [];
+      if (this._htmlLabels.length || this._callouts.length) this._updateAnnotationOverlays(occluders);
       if (this._htmlHandles.length) this._updateHandleOverlay(occluders);
-
-      this._dirty = false;
     }
   };
 
-  /** Project each HTML label's world anchor to screen px and push to the overlay */
   /** Re-format dimension label text from cached raw data when the unit system
    *  changes, and push the new text into the overlay (positions unchanged). */
   private _refreshDimLabelText()
@@ -3347,37 +3395,199 @@ export class ModelViewer extends SignalWatcher(LitElement)
       rawValue: l.rawValue,
     }));
 
-    this._updateLabelOverlay();
+    this._labelTurns.clear();
+    this._labelAngles.clear();
+    this._valueAt.clear();
+    this._measureFrames = MEASURE_FRAMES;
     this._dirty = true;
   }
 
-  private _updateLabelOverlay(occluders = this._collectOccluders())
+  /** Take the model's callouts, and the outline they are placed around */
+  private _setCallouts(callouts: CalloutDef[], model?: THREE.Object3D)
   {
-    const overlay = this.renderRoot.querySelector('viewer-labels-overlay') as ViewerLabelsOverlay | null;
-    if (!overlay || !this._currentModel) return;
+    this._callouts = callouts;
+    this._calloutSides.clear();
+    this._calloutAt.clear();
+    this._measureFrames = MEASURE_FRAMES;
+    this._calloutOutline = (callouts.length && model) ? this._outlinePoints(model) : [];
+
+    const overlay = this.renderRoot.querySelector('viewer-callouts-overlay') as ViewerCalloutsOverlay | null;
+    if (overlay)
+    {
+      overlay.callouts = callouts.map((c) => ({ id: c.id, text: c.text, target: c.target, maxWidth: c.maxWidth, class: c.class }));
+    }
+    this._dirty = true;
+  }
+
+  /** The corners of the boxes of the model's parts, in the model's own coords. One box for
+   *  the whole model when it has very many parts. */
+  private _outlinePoints(model: THREE.Object3D): THREE.Vector3[]
+  {
+    model.updateMatrixWorld(true);
+    const toModel = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    const boxes: THREE.Box3[] = [];
+    model.traverse((o) =>
+    {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || o.userData?.isViewerHelper || (o as any).isLineSegments2) return;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const local = mesh.geometry.boundingBox!.clone()
+        .applyMatrix4(new THREE.Matrix4().multiplyMatrices(toModel, mesh.matrixWorld));
+      if (!local.isEmpty()) boxes.push(local);
+    });
+    if (!boxes.length) return [];
+
+    const list = (boxes.length > CALLOUT_OUTLINE_MAX_PARTS)
+      ? [boxes.reduce((all, b) => all.union(b), new THREE.Box3())]
+      : boxes;
+    return list.flatMap((b) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(
+      (i & 1) ? b.max.x : b.min.x, (i & 2) ? b.max.y : b.min.y, (i & 4) ? b.max.z : b.min.z)));
+  }
+
+  /** Place every text on the model as it is seen this frame, together, and push them to the
+   *  overlays: the same layout a drawing uses (layoutAnnotations), in px.
+   *
+   *  The dimension values stay where their lines are, and are in the way of the rest; the
+   *  labels turn on their leaders clear of them and of each other; the callouts go around all
+   *  of it. Texts ease to their places; while one is still on its way another frame is asked
+   *  for. */
+  private _updateAnnotationOverlays(occluders = this._collectOccluders())
+  {
+    const labelsOverlay = this.renderRoot.querySelector('viewer-labels-overlay') as ViewerLabelsOverlay | null;
+    const calloutsOverlay = this.renderRoot.querySelector('viewer-callouts-overlay') as ViewerCalloutsOverlay | null;
+    if (!this._currentModel) return;
 
     const cam = this._isOrtho ? this._orthoCamera! : this._camera;
     const w = this.clientWidth;
     const h = this.clientHeight;
     if (!w || !h) return;
 
-    const positions: Record<string, OverlayLabelPos> = {};
-    for (const l of this._htmlLabels)
+    const matrix = this._currentModel.matrixWorld;
+    const toScreen = (local: THREE.Vector3) =>
     {
-      // anchor is in modelGroup-local coords → world → NDC → screen px
-      this._occlusionWorld.copy(l.anchorLocal).applyMatrix4(this._currentModel.matrixWorld);
+      this._projV.copy(local).applyMatrix4(matrix).project(cam);
+      return { x: (this._projV.x * 0.5 + 0.5) * w, y: (-this._projV.y * 0.5 + 0.5) * h, z: this._projV.z };
+    };
+    /** Where an anchor is on screen, and whether it is on screen and behind the model */
+    const see = (local: THREE.Vector3) =>
+    {
+      this._occlusionWorld.copy(local).applyMatrix4(matrix);
       this._projV.copy(this._occlusionWorld).project(cam);
-      const visible = this._projV.z < 1 &&
-        this._projV.x >= -1 && this._projV.x <= 1 &&
-        this._projV.y >= -1 && this._projV.y <= 1;
-      positions[l.id] = {
-        x: (this._projV.x * 0.5 + 0.5) * w,
-        y: (-this._projV.y * 0.5 + 0.5) * h,
+      const visible = this._projV.z < 1 && Math.abs(this._projV.x) <= 1 && Math.abs(this._projV.y) <= 1;
+      return {
+        anchor: { x: (this._projV.x * 0.5 + 0.5) * w, y: (-this._projV.y * 0.5 + 0.5) * h },
         visible,
         occluded: visible && this._isOccluded(this._occlusionWorld, this._projV, cam, occluders),
       };
-    }
-    overlay.setPositions(positions);
+    };
+
+    // While an instruct step is shown its own labels say what matters; the callouts wait
+    const callouts = this._instructLabels.length ? [] : this._callouts;
+
+    const labelSizes = labelsOverlay?.sizes() ?? new Map();
+    const calloutSizes = calloutsOverlay?.sizes() ?? new Map();
+    const unmeasured = labelSizes.size < this._htmlLabels.length || calloutSizes.size < callouts.length;
+    if (unmeasured && this._measureFrames-- > 0) this._dirty = true; // again next frame
+
+    const labels = this._htmlLabels.map((l) => ({
+      l, leader: labelLeader(l), size: labelSizes.get(l.id), ...see(l.anchorLocal),
+      // a dimension value's line as seen, when both its ends are in front of the camera
+      line: l.lineLocal?.map(toScreen).every((e) => e.z < 1) ? l.lineLocal.map(toScreen) : null,
+    }));
+    const outs = callouts.map((c) => ({ c, size: calloutSizes.get(c.id), ...see(c.anchorLocal) }));
+
+    const layout = callouts[0]?.layout ?? 'radial';
+    const placeables = [
+      ...labels.filter((s) => s.visible && s.size).map((s): Placeable => ({
+        id: s.l.id, anchor: s.anchor, width: s.size!.width, height: s.size!.height,
+        freedom: s.line
+          ? { kind: 'along', start: s.line[0]!, end: s.line[1]!, pad: LABEL_PAD_PX }
+          : {
+              kind: 'orbit', radius: s.leader.length, pad: LABEL_PAD_PX,
+              angle: s.leader.angle ?? (s.l.outward ? 'outward' : 90),
+              fixed: s.leader.angle != null,
+            },
+      })),
+      ...outs.filter((s) => s.visible && s.size).map((s): Placeable => ({
+        id: s.c.id, anchor: s.anchor, width: s.size!.width, height: s.size!.height,
+        freedom: { kind: 'outside', layout, side: s.c.side, gap: CALLOUT_GAP_PX, pad: CALLOUT_PAD_PX, shoulder: CALLOUT_SHOULDER_PX },
+      })),
+    ];
+    const byId = layoutAnnotations(placeables, {
+      // the labels of a step fan out from the middle of what they name, not of the whole model
+      outline: callouts.length ? this._calloutOutline.map(toScreen).filter((p) => p.z < 1) : [],
+      bounds: { minX: CALLOUT_EDGE_PX, minY: CALLOUT_EDGE_PX, maxX: w - CALLOUT_EDGE_PX, maxY: h - CALLOUT_EDGE_PX },
+      memory: { sides: this._calloutSides, hysteresis: CALLOUT_HYSTERESIS_PX, turns: this._labelTurns },
+    });
+
+    labelsOverlay?.setPositions(Object.fromEntries(labels.map((s): [string, OverlayLabelPos] =>
+    {
+      const p = byId.get(s.l.id);
+      const text = (p && s.line) ? this._easeValue(s.l.id, s.anchor, p)
+        : (p && s.leader.length > 0) ? this._easeLabel(s.l.id, s.anchor, p, s.leader.length)
+        // a value back on its own spot, where the layout did not place it this frame
+        : (s.l.variant === 'dimension') ? { dx: 0, dy: 0, from: null }
+        : undefined;
+      return [s.l.id, { x: s.anchor.x, y: s.anchor.y, visible: s.visible, occluded: s.occluded, text }];
+    })));
+    // a text that went off screen starts afresh when it comes back
+    labels.filter((s) => !byId.has(s.l.id)).forEach((s) =>
+    {
+      this._labelAngles.delete(s.l.id);
+      this._valueAt.delete(s.l.id);
+    });
+
+    const positions: Record<string, OverlayCalloutPos> = {};
+    outs.forEach((s) =>
+    {
+      const p = byId.get(s.c.id);
+      if (!p) { positions[s.c.id] = { x: 0, y: 0, leader: [], side: 'right', visible: false, occluded: false }; return; }
+
+      // ease from where the text was to where it goes; a text that was not shown jumps there
+      const was = this._calloutAt.get(s.c.id);
+      const at = was ? { x: was.x + (p.x - was.x) * TEXT_EASE, y: was.y + (p.y - was.y) * TEXT_EASE } : { x: p.x, y: p.y };
+      if (Math.abs(at.x - p.x) > 0.5 || Math.abs(at.y - p.y) > 0.5) this._dirty = true;
+      else { at.x = p.x; at.y = p.y; }
+      this._calloutAt.set(s.c.id, at);
+
+      const side = p.side ?? 'right'; // the callout pass always sets one
+      positions[s.c.id] = {
+        x: at.x, y: at.y, side, visible: true, occluded: s.occluded,
+        leader: calloutLeader(layout, s.anchor, { x: at.x, y: at.y, width: p.width, height: p.height }, side, CALLOUT_SHOULDER_PX),
+      };
+    });
+    // a callout that went off screen starts afresh when it comes back
+    outs.filter((s) => !byId.has(s.c.id)).forEach((s) => this._calloutAt.delete(s.c.id));
+
+    calloutsOverlay?.setPositions(positions);
+  }
+
+  /** Where a dimension value's text is this frame, from its anchor: moving towards where the
+   *  layout put it, on its leader if it has one. A value that was not shown jumps there. */
+  private _easeValue(id: string, anchor: { x: number; y: number }, p: Placement): OverlayTextPos
+  {
+    const goal = { dx: p.x + p.width / 2 - anchor.x, dy: p.y + p.height / 2 - anchor.y };
+    const was = this._valueAt.get(id) ?? goal;
+    const at = { dx: was.dx + (goal.dx - was.dx) * TEXT_EASE, dy: was.dy + (goal.dy - was.dy) * TEXT_EASE };
+    if (Math.abs(at.dx - goal.dx) > 0.5 || Math.abs(at.dy - goal.dy) > 0.5) this._dirty = true;
+    else { at.dx = goal.dx; at.dy = goal.dy; }
+    this._valueAt.set(id, at);
+
+    const from = p.leader[0];
+    return { ...at, from: from ? { dx: from.x - anchor.x, dy: from.y - anchor.y } : null };
+  }
+
+  /** Where a label's text is this frame, from its anchor: turning on its leader towards where the
+   *  layout put it, the short way round. A label that was not shown jumps there. */
+  private _easeLabel(id: string, anchor: { x: number; y: number }, p: Placement, length: number): { dx: number; dy: number }
+  {
+    const goal = Math.atan2(p.y + p.height / 2 - anchor.y, p.x + p.width / 2 - anchor.x);
+    const was = this._labelAngles.get(id);
+    const turn = (was === undefined) ? 0 : Math.atan2(Math.sin(goal - was), Math.cos(goal - was));
+    const angle = (Math.abs(turn) > 0.01) ? was! + turn * TEXT_EASE : goal;
+    if (angle !== goal) this._dirty = true;
+    this._labelAngles.set(id, angle);
+    return { dx: Math.cos(angle) * length, dy: Math.sin(angle) * length };
   }
 
   // ── 10. Interaction handles ──
@@ -3900,6 +4110,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     }
 
     :host([recording]) viewer-labels-overlay,
+    :host([recording]) viewer-callouts-overlay,
     :host([recording]) viewer-handles-overlay,
     :host([recording]) .pipeline-note {
       visibility: hidden;

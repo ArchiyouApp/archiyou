@@ -118,13 +118,14 @@ describe('Labels', () =>
         when a circle was the only thing it could be; `circle` and the older `arrow` survive as
         INPUT aliases (Label.setOptions) and `circle` is still emitted so an older viewer keeps
         working, but `target` is what says which of the two is drawn. */
-    it('line:true gives default leader length/angle, no anchor marker', () =>
+    it('line:true gives the default leader length, no angle of its own, no anchor marker', () =>
     {
         (modeler.box(5, 5, 5) as any).label('L', { line: true })
         const d = (annotator.getAnnotationsData() as LabelData[])[0]
         expect(d.line).toBe(true)
         expect(d.offset).toBe(40)
-        expect(d.angle).toBe(90)
+        // no angle asked for: the viewer's layout turns it, straight up (90) when nothing is in the way
+        expect(d.angle).toBeUndefined()
         expect(d.target).toBe('none')
         expect(d.circle).toBe(false)
     })

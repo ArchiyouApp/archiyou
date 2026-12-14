@@ -499,6 +499,9 @@ export interface ViewOptions
      *  far from the drawing: 7 (mm, the default: annotator.DIMENSION_ROW_SPACING_MM), '8mm',
      *  or false to leave them at their offsets in the model */
     dimSpacing?:number|string|false
+    /** How the callouts of this view are placed: in a column left and right of the drawing
+     *  ('columns', default: annotator.CALLOUT_LAYOUT) or radially around it ('radial') */
+    callouts?:'columns'|'radial'
     /** What to do when a requested scale does not fit the container:
      *   - 'clip' [default] honour the scale and show what fits (with a warning)
      *   - 'fit'  fall back to fitting the drawing */

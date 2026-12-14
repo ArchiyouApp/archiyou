@@ -161,12 +161,26 @@ export interface ResolveScaleOptions
     hMm:number
     /** Room the annotations need on every side, in page millimeters. */
     marginMm?:number
+    /** Room the annotations need on each side, in page millimeters, when the sides differ:
+     *  dimensions along two sides, callouts beside it. Instead of marginMm. */
+    roomMm?:RoomMm
     modelUnits?:ModelUnits
     unitSystem?:'metric'|'imperial'
     /** 'fit' (default) | 'auto' | a ratio | a list of ratios | '1:100' | '1/4"=1\'' */
     input?:ScaleInput
     /** Only used to say which view a warning is about. */
     name?:string
+    /** Say nothing: a trial, worked out again before it counts */
+    quiet?:boolean
+}
+
+/** Room beside a drawing on each of its sides, in page millimeters */
+export interface RoomMm
+{
+    left:number
+    right:number
+    top:number
+    bottom:number
 }
 
 export interface ResolvedScale
@@ -190,9 +204,11 @@ export interface ResolvedScale
  *  falls back to fitting, with one warning saying so. */
 export function resolveScale(options:ResolveScaleOptions):ResolvedScale
 {
+    const warn = options.quiet ? () => {} : (message:string) => console.warn(message);
     const marginMm = options.marginMm ?? 0;
-    const availableW = options.wMm - 2*marginMm;
-    const availableH = options.hMm - 2*marginMm;
+    const room = options.roomMm ?? { left: marginMm, right: marginMm, top: marginMm, bottom: marginMm };
+    const availableW = options.wMm - room.left - room.right;
+    const availableH = options.hMm - room.top - room.bottom;
 
     const extW = options.extents?.width ?? 0;
     const extH = options.extents?.height ?? 0;
@@ -228,7 +244,7 @@ export function resolveScale(options:ResolveScaleOptions):ResolvedScale
     // is the one answer that needs no unit, so take it rather than inventing a millimeter.
     if(!(mmPerUnit > 0) && input !== 'fit')
     {
-        console.warn(`resolveScale(): no model units available${options.name ? ` for view "${options.name}"` : ''}, `
+        warn(`resolveScale(): no model units available${options.name ? ` for view "${options.name}"` : ''}, `
             + `so the requested scale (${JSON.stringify(input)}) cannot be converted to page millimeters. `
             + `Fitted the drawing to the view instead.`);
         return asResolved(fitRatio ?? 1, true);
@@ -247,7 +263,7 @@ export function resolveScale(options:ResolveScaleOptions):ResolvedScale
 
         if(candidates.length === 0)
         {
-            console.warn(`resolveScale(): no usable scales in ${JSON.stringify(input)}`
+            warn(`resolveScale(): no usable scales in ${JSON.stringify(input)}`
                 + `${options.name ? ` for view "${options.name}"` : ''}. Fitted the drawing to the view instead.`);
             return asResolved(fitRatio ?? 1, true);
         }
@@ -262,7 +278,7 @@ export function resolveScale(options:ResolveScaleOptions):ResolvedScale
         // Nothing fits: take the smallest offered and say so, rather than silently fitting to
         // a nonstandard ratio that the caller did not ask for.
         const smallest = Math.min(...candidates);
-        console.warn(`resolveScale(): none of the scales offered${options.name ? ` for view "${options.name}"` : ''} `
+        warn(`resolveScale(): none of the scales offered${options.name ? ` for view "${options.name}"` : ''} `
             + `fit the drawing in ${round2(options.wMm)}x${round2(options.hMm)}mm — the largest that would is `
             + `${scaleLabel(fitRatio as number, options.unitSystem)}. Used ${scaleLabel(smallest, options.unitSystem)}, `
             + `which will be clipped.`);
@@ -272,7 +288,7 @@ export function resolveScale(options:ResolveScaleOptions):ResolvedScale
     const ratio = parseScaleRatio(input as any);
     if(ratio === null)
     {
-        console.warn(`resolveScale(): "${input}" is not a scale`
+        warn(`resolveScale(): "${input}" is not a scale`
             + `${options.name ? ` (view "${options.name}")` : ''}. Use 'fit', 'auto', a ratio like 1/100, `
             + `a list of them, or a written scale like '1:100'. Fitted the drawing to the view instead.`);
         return asResolved(fitRatio ?? 1, true);
@@ -282,7 +298,7 @@ export function resolveScale(options:ResolveScaleOptions):ResolvedScale
 
     if(!resolved.fits)
     {
-        console.warn(`resolveScale(): at ${resolved.label} the drawing`
+        warn(`resolveScale(): at ${resolved.label} the drawing`
             + `${options.name ? ` in view "${options.name}"` : ''} is bigger than the `
             + `${round2(options.wMm)}x${round2(options.hMm)}mm it has to sit in, so it will be clipped. `
             + `The largest scale that fits is ${scaleLabel(fitRatio as number, options.unitSystem)}. `

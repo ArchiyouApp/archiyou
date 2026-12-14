@@ -75,7 +75,33 @@ interface LabelData
   circle?: boolean;
 }
 
-type AnnotationItem = DimensionLineData | LabelData;
+interface CalloutData
+{
+  type: 'callout';
+  position: [number, number, number];
+  value: string;
+  target?: 'dot' | 'arrow' | 'none';
+  side?: 'auto' | 'left' | 'right';
+  layout?: 'radial' | 'columns';
+  maxWidth?: number | null;
+  class?: string;
+}
+
+type AnnotationItem = DimensionLineData | LabelData | CalloutData;
+
+/** A callout for the callouts overlay (anchor in modelGroup-local coords). All callouts of the
+ *  model are placed together each frame, so they travel apart from the labels. */
+export interface CalloutDef
+{
+  id: string;
+  text: string;
+  anchorLocal: THREE.Vector3;
+  target: 'dot' | 'arrow' | 'none';
+  side: 'auto' | 'left' | 'right';
+  layout: 'radial' | 'columns';
+  maxWidth: number | null;
+  class?: string;
+}
 
 /** A label rendered by the HTML overlay (anchor in modelGroup-local coords) */
 export interface HtmlLabelDef
@@ -97,6 +123,12 @@ export interface HtmlLabelDef
   offset?: number;
   angle?: number;
   circle?: boolean;
+  /** Without an angle of its own, its leader points away from the middle of the labels
+   *  (an instruct step's part labels) rather than straight up */
+  outward?: boolean;
+  /** A dimension value's line, from end to end (modelGroup-local coords): the layout slides the
+   *  value along it, or off it on a leader, when it is in the way of another */
+  lineLocal?: [THREE.Vector3, THREE.Vector3];
   /** When set, the overlay renders this label as an inline editor that
    *  writes back to the named script parameter on commit. */
   param?: string;
@@ -116,6 +148,7 @@ export interface HtmlLabelDef
 export interface AnnotationsResult
 {
   htmlLabels: HtmlLabelDef[]; // projected to screen by the caller each frame
+  callouts: CalloutDef[]; // placed together on screen by the caller each frame
 }
 
 // Z-up: world space (kernel Z-up) == Three.js world space when camera.up=(0,0,1)
@@ -144,14 +177,30 @@ export async function applyAnnotations(
   const extras = (gltf.parser?.json?.extras ?? {}) as
     { annotations?: AnnotationItem[]; state?: { annotations?: AnnotationItem[] } };
   const anns = override ?? extras.state?.annotations ?? extras.annotations;
-  if (!Array.isArray(anns) || anns.length === 0) return { htmlLabels: [] };
+  if (!Array.isArray(anns) || anns.length === 0) return { htmlLabels: [], callouts: [] };
 
   const htmlLabels: HtmlLabelDef[] = [];
+  const callouts: CalloutDef[] = [];
   const dims: DimensionLineData[] = [];
 
   anns.forEach((an, i) =>
   {
-    if (an && (an as LabelData).type === 'label')
+    if (an && (an as CalloutData).type === 'callout')
+    {
+      const c = an as CalloutData;
+      if (!Array.isArray(c.position)) return;
+      callouts.push({
+        id: `callout-${i}`,
+        text: String(c.value ?? ''),
+        anchorLocal: _worldToViewerPoint(c.position),
+        target: c.target ?? 'dot',
+        side: c.side ?? 'auto',
+        layout: c.layout === 'columns' ? 'columns' : 'radial',
+        maxWidth: c.maxWidth ?? null,
+        class: c.class,
+      });
+    }
+    else if (an && (an as LabelData).type === 'label')
     {
       const l = an as LabelData;
       if (!Array.isArray(l.position)) return;
@@ -180,7 +229,7 @@ export async function applyAnnotations(
     }
   });
 
-  if (dims.length === 0) return { htmlLabels };
+  if (dims.length === 0) return { htmlLabels, callouts };
 
   // 3D dimension-line geometry (line + arrowhead cones). Sizes are world units,
   // scaled by `arrowScale` so arrows stay legible across very different model sizes.
@@ -231,6 +280,7 @@ export async function applyAnnotations(
       text: formatDimensionValue(d),
       variant: 'dimension',
       anchorLocal: lp,
+      lineLocal: [a, b],
       param: d.param,
       paramRemapSrc: d.paramRemapSrc,
       paramRemapVars: d.paramRemapVars ?? null,
@@ -241,7 +291,7 @@ export async function applyAnnotations(
   });
 
   modelGroup.add(group);
-  return { htmlLabels };
+  return { htmlLabels, callouts };
 }
 
 /**

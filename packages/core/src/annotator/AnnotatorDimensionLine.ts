@@ -31,7 +31,10 @@ import { Type } from 'typebox'
 
 import { roundTo } from '../utils' // utils
 import { MM_PER_UNIT, toMM, formatLength } from '../units/UnitConverter'
-import type { AnnotationFormat, DimensionLabelPlacement } from './annotationLayer'
+import type { AnnotationFormat } from './annotationLayer'
+import type { AnnotationDrawContext } from './AnnotatorBaseAnnotation'
+import type { Placeable, Placement, RowLine, ValueMetrics, Bounds, XY } from './layout'
+import { turnedBoxBounds, reachOf, unionOf } from './layout'
 import { DOC_DEFAULT_SVG_FONT_FAMILY, DOC_DIMENSION_LINES_TEXT_HEIGHT, DOC_DIMENSION_LINES_ARROW_SIZE,
     DOC_DIMENSION_LINES_LINE_WIDTH } from '../constants'
 import { svgXY, svgLine, svgLeader, svgArrow, svgTextLabel, svgTextLabelSize } from './svgPrimitives'
@@ -47,6 +50,14 @@ const LABEL_DEFAULTS = {
     DIMENSION_TEXT_PADDING_FACTOR: 0.5,
     DIMENSION_TEXT_HEIGHT_FACTOR: 1.2,
     DIMENSION_TEXT_BACKGROUND_COLOR: 'white' as string|null,
+}
+
+/** What a dimension line is drawn with: the drawing's scale or size, the plane it is drawn in,
+ *  how values are written, and where the layout of its view put its value */
+type DimensionSVGOptions = AnnotationDrawContext & {
+    projector?:{ point:(p:any) => { x:number, y:number, z:number }, normal?:{ x:number, y:number, z:number } },
+    format?:AnnotationFormat,
+    placement?:Placement,
 }
 
 export class DimensionLine extends BaseAnnotation
@@ -1141,14 +1152,116 @@ export class DimensionLine extends BaseAnnotation
         return d;
     }
 
+    //// LAYOUT ////
+
+    /** Run `fn` with this line at another offset, and put it back after. Undefined: as it is. */
+    _atOffset<T>(offset:number|undefined, fn:() => T):T
+    {
+        if(offset === undefined){ return fn() }
+        const own = this.offsetLength;
+        this.offsetLength = offset;
+        try { return fn() }
+        finally { this.offsetLength = own }
+    }
+
+    /** This line as a row of dimensions sees it: where it is at an offset, and which way it
+     *  stands off. Where the drawing draws it (see _svgPlaced): in the drawing's plane when it
+     *  has a projector, else in the model's; y flipped for the layout. */
+    _rowLine(to?:DimensionSVGOptions['projector']):RowLine
+    {
+        const c = this._resolveOffsetComponents(to?.normal); // first: it settles an offset still unset
+        const flat = (p:{ x:number, y:number, z?:number }):XY =>
+        {
+            const v = to ? to.point(p) : p;
+            return { x: v.x, y: -v.y };
+        };
+        // a direction projects as the difference of two points
+        const [o, tip] = [flat({ x: 0, y: 0, z: 0 }), flat({ x: c[0], y: c[1], z: c[2] })];
+        return {
+            line: (offset?:number) => this._atOffset(offset, () => ({
+                start: flat(this._calculatePoint('start', to?.normal)),
+                end: flat(this._calculatePoint('end', to?.normal)),
+            })),
+            direction: { x: tip.x - o.x, y: tip.y - o.y },
+            offset: this.offsetLength,
+        };
+    }
+
+    /** This line's value text on the page, at an offset of its own, for a row laying out values */
+    _valueMetrics(unitsPerMm:number, format?:AnnotationFormat, offset?:number):ValueMetrics
+    {
+        return this._atOffset(offset, () =>
+        {
+            const m = this._labelMetrics(unitsPerMm, format);
+            return { width: m.width, fontSize: m.fontSize, small: m.small,
+                     leaderFactor: this._setting('DIMENSION_LEADER_LENGTH_FACTOR') };
+        });
+    }
+
+    /** This line for the layout of its view: stacked in a row along the drawing, its value laid
+     *  out with the others in that row. Only on a page, where rows have a spacing in mm; the
+     *  values only in the model's own plane (no projector), where the rows are worked out. */
+    override toPlaceable(options?:AnnotationDrawContext):Placeable|null
+    {
+        const perMm = options?.unitsPerMm;
+        if(!perMm){ return null }
+
+        const row = this._rowLine(options?.projector as DimensionSVGOptions['projector']);
+        const { start, end } = row.line();
+        const fontSize = this._pageFontSize(perMm);
+        return {
+            id: this.uuid,
+            anchor: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+            width: Math.hypot(end.x - start.x, end.y - start.y),
+            height: fontSize,
+            freedom: {
+                kind: 'row', ...row,
+                spacingMm: options?.dimSpacingMm ?? 0,
+                unitsPerMm: perMm,
+                fontSize,
+                value: options?.projector ? null : (offset?:number) => this._valueMetrics(perMm, options?.format, offset),
+            },
+        };
+    }
+
     /** Generate SVG for this dimension line
      *     if 3D the Dimension Line is projected to XY plane
      *     NOTE: we need to transform from Archiyou coordinate system to the SVG one (flip y)
      */
-    toSVG(options?:{ drawingSize?:number, unitsPerMm?:number,
-        projector?:{ point:(p:any) => {x:number, y:number, z:number}, normal?:{x:number, y:number, z:number} },
-        format?:AnnotationFormat, label?:DimensionLabelPlacement }):string
-    {   
+    toSVG(options?:DimensionSVGOptions):string
+    {
+        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale } = this._svgPlaced(options);
+
+        return `<g class="dimensionline">
+                ${this._makeSvgLinePath(lineStartArr,lineEndArr,strokeW)}
+                ${this._makeSvgArrow(lineStartArr, false, strokeW, arrowScale)}
+                ${this._makeSvgArrow(lineEndArr, true, strokeW, arrowScale)}
+                ${leaderFrom ? this._makeSvgLabelLeader(leaderFrom, labelAt, strokeW) : ''}
+                ${this._makeSvgTextLabel(labelAt,dimText,fontSize)}
+            </g>
+        `
+    }
+
+    /** Everything it draws: the line with an arrowhead at either end, and its value, turned
+     *  along the line, on the line or at the end of a leader */
+    override svgExtent(options?:DimensionSVGOptions):Bounds|null
+    {
+        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale } = this._svgPlaced(options);
+        const xy = (p:Array<number>) => ({ x: p[0]!, y: p[1]! });
+        const { width, height } = svgTextLabelSize(dimText, fontSize, {
+            charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
+            paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
+            heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
+        });
+        // the arrow glyph reaches 5 of its units round its tip (svgArrow)
+        const line = reachOf([lineStartArr, lineEndArr, ...(leaderFrom ? [leaderFrom] : [])].map(xy),
+                             5 * arrowScale + strokeW / 2);
+        return unionOf(line, turnedBoxBounds(xy(labelAt), width, height, this._labelAngle()));
+    }
+
+    /** Where its parts go in SVG space, and how big they are on the page */
+    _svgPlaced(options?:DimensionSVGOptions)
+    {
         /*  Size the line weight, arrowheads and value text for the page.
 
             `unitsPerMm` — how many model units make one millimeter ON THE PAGE — is the exact
@@ -1210,22 +1323,19 @@ export class DimensionLine extends BaseAnnotation
         const isSmall = lineLength < fontSize * this._setting('DIMENSION_SMALL_LINE_FACTOR');
 
         /*  Where the drawing put it, when it laid out a row of short dimensions together (see
-            rowLabelPlacements): the leader then runs from where it was told, the middle of the
-            line or the end the value was moved past. Without a projector only: the drawing
-            worked that out in the model's own plane. */
-        const placed = (options?.label && !to) ? options.label : null;
+            layout/dimensions): the leader then runs from where it was told, the middle of the
+            line or the end the value was moved past, to the middle of the value. Without a
+            projector only: the drawing worked that out in the model's own plane. Placed y down,
+            so flipped back into that plane. */
+        const leader = options?.placement?.leader;
+        const placed = (leader?.length === 2 && !to)
+            ? { from: { x: leader[0]!.x, y: -leader[0]!.y }, at: { x: leader[1]!.x, y: -leader[1]!.y } }
+            : null;
         const labelAt = placed ? flat(placed.at)
             : isSmall ? this._offsetLabelPoint(lineMidArr, lineStartArr, lineEndArr, fontSize) : lineMidArr;
         const leaderFrom = placed ? flat(placed.from) : isSmall ? lineMidArr : null;
 
-        return `<g class="dimensionline">
-                ${this._makeSvgLinePath(lineStartArr,lineEndArr,strokeW)}
-                ${this._makeSvgArrow(lineStartArr, false, strokeW, arrowScale)}
-                ${this._makeSvgArrow(lineEndArr, true, strokeW, arrowScale)}
-                ${leaderFrom ? this._makeSvgLabelLeader(leaderFrom, labelAt, strokeW) : ''}
-                ${this._makeSvgTextLabel(labelAt,dimText,fontSize)}
-            </g>
-        `
+        return { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale };
     }
 
     /** The height of the value text in drawing units: its millimeters on the page when the scale

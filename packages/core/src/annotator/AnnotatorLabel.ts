@@ -21,7 +21,8 @@
  *      shape       the box the text sits in: 'circle' (default) or 'rect'
  *      target      what marks the far end: 'circle' (default), 'arrow', or 'none'
  *      length      how far the label sits from the anchor
- *      angle       which way, in degrees: 0 is +x, 90 is up
+ *      angle       which way, in degrees: 0 is +x, 90 is up. Left unset, a drawing turns
+ *                  the leader off up where something is in the way (layout/labels)
  *      labelOnly   just the label — no leader, no marker
  *
  *  `labelOnly` is the one setting whose DEFAULT differs between the two renderers, and it is
@@ -32,10 +33,14 @@
  */
 
 import { BaseAnnotation } from './AnnotatorBaseAnnotation'
+import type { AnnotationDrawContext } from './AnnotatorBaseAnnotation'
+import type { Placeable, Placement, Bounds } from './layout'
+import { turnedBoxBounds, reachOf, unionOf } from './layout'
 import type { LabelData, LabelOptions, LabelShape, LabelTarget } from './types'
 import type { PointLike, Point } from '@archiyou/meshup'
 import type { AnyShape, AnyShapeOrCollection } from '../modeler/types'
-import { svgLeader, svgArrow, svgCircleMarker, svgTextLabel } from './svgPrimitives'
+import type { ArchiyouModules } from '../types'
+import { svgLeader, svgArrow, svgCircleMarker, svgTextLabel, svgTextLabelSize } from './svgPrimitives'
 import { DOC_DEFAULT_SVG_FONT_FAMILY } from '../constants'
 
 /*  Fallbacks for a label's page sizes, used only when it cannot reach an Annotator (a label
@@ -101,15 +106,20 @@ export class Label extends BaseAnnotation
     length:number = null;           // leader length: screen px in the viewer, page mm on paper
     offset:number = 40;             // DEPRECATED: `length`, viewer-side only
     angle:number = 90;              // leader angle in deg (0 = +x, 90 = up on screen)
+    _angleAuto:boolean = true;      // no angle asked for: a drawing's layout may turn the leader
+    _outward:boolean = false;       // and wants it away from the middle of the drawing (a manual's parts)
     circle:boolean = false;         // DEPRECATED: `target`
     param:string = null;            // name of bound parameter
     fill:string = null;             // fill of the box on paper (a filled badge); null: the background setting
     color:string = null;            // colour of the text on paper; null: black
     stroke:boolean = true;          // outline the box on paper
 
-    constructor(position:PointLike=null, value?:string, options?:LabelOptions)
+    /** `modules` before the position, as a DimensionLine takes them: a position given as
+     *  [x,y,z] is made a Point with the modeler's classes */
+    constructor(position:PointLike=null, value?:string, options?:LabelOptions, modules?:ArchiyouModules)
     {
         super('label');
+        if(modules){ this.setArchiyou(modules); }
 
         if(position != null && value != null)
         {
@@ -159,6 +169,7 @@ export class Label extends BaseAnnotation
         this.length = o?.length ?? o?.offset ?? this.length;
         this.offset = o?.offset ?? o?.length ?? this.offset;
         this.angle = o?.angle ?? this.angle;
+        if(o?.angle != null){ this._angleAuto = false }
         this.fill = o?.fill ?? this.fill;
         this.color = o?.color ?? this.color;
         this.stroke = o?.stroke ?? this.stroke;
@@ -194,7 +205,7 @@ export class Label extends BaseAnnotation
         if(!at || !annotator || !this._initialized){ return null }
         const label = annotator.label(at, String(this.value), {
             class: this.class ?? undefined, shape: this.shape ?? undefined, target: this.target, labelOnly: this.labelOnly,
-            line: this.line, length: this.length ?? undefined, angle: this.angle,
+            line: this.line, length: this.length ?? undefined, angle: this._angleAuto ? undefined : this.angle,
             fill: this.fill ?? undefined, color: this.color ?? undefined, stroke: this.stroke,
         }) as Label;
         label.linkedTo = projection as any;
@@ -295,23 +306,55 @@ export class Label extends BaseAnnotation
         return [Math.cos(a) * leaderLen, -Math.sin(a) * leaderLen];
     }
 
+    /** How its text box is drawn, and so how big it is */
+    _textStyle()
+    {
+        return {
+            shape: this._shape(),
+            charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
+            paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
+            heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
+        };
+    }
+
+    /** This label as the layout of a drawing sees it: a text on a leader that may turn around
+     *  its anchor, unless the label names its angle. A label without a leader sits on its anchor
+     *  and is placed only so that what comes after keeps off it. */
+    override toPlaceable(options?:AnnotationDrawContext):Placeable|null
+    {
+        if(!this._initialized || !this.position){ return null }
+        const text = (this.value ?? '').toString();
+        if(!text){ return null }
+
+        const { fontSize, leaderLen } = this._svgSizes(options);
+        const { width, height } = svgTextLabelSize(text, fontSize, this._textStyle());
+        const leads = this.line && !this._isLabelOnly();
+        return {
+            id: this.uuid,
+            anchor: { x: this.position.x, y: -this.position.y },
+            width,
+            height,
+            freedom: { kind: 'orbit', radius: leads ? leaderLen : 0,
+                       angle: (this._angleAuto && this._outward) ? 'outward' : this.angle,
+                       fixed: !this._angleAuto, pad: fontSize * 0.3 },
+        };
+    }
+
     /** Draw this label into a drawing's SVG. See the class header for the two renderers.
+     *
+     *  At the place the layout of its view gave it, when it has one; without, its leader points
+     *  the way its angle says.
      *
      *  The text is NOT rotated with the leader: a dimension reads along the line it measures,
      *  but a callout is prose and reads horizontally however it is pointing. */
-    toSVG(options?:{ drawingSize?:number, unitsPerMm?:number }):string
+    override toSVG(options?:AnnotationDrawContext & { placement?:Placement }):string
     {
         if(!this._initialized || !this.position){ return '' }
 
         const text = (this.value ?? '').toString();
         if(!text){ return '' }
 
-        const { fontSize, strokeW, markerD, arrowScale, leaderLen } = this._svgSizes(options);
-
-        // flip y-axis for the SVG coordinate system, exactly as DimensionLine.toSVG() does
-        const anchor:[number, number] = [this.position.x, -this.position.y];
-        const [dx, dy] = this._svgTextOffset(leaderLen);
-        const textAt:[number, number] = [anchor[0] + dx, anchor[1] + dy];
+        const { fontSize, strokeW, markerD, arrowScale, anchor, textAt, dx, dy } = this._svgPlaced(options);
 
         const bare = this._isLabelOnly();
         const leader = (!bare && this.line) ? svgLeader(anchor, textAt, strokeW) : '';
@@ -321,7 +364,7 @@ export class Label extends BaseAnnotation
                 ${leader}
                 ${marker}
                 ${svgTextLabel(textAt, text, fontSize, {
-                    shape: this._shape(),
+                    ...this._textStyle(),
                     cssClass: 'label-text',
                     background: this.fill ?? this._setting('DIMENSION_TEXT_BACKGROUND_COLOR'),
                     color: this.color ?? undefined,
@@ -330,13 +373,40 @@ export class Label extends BaseAnnotation
                         not — it is a knockout behind the digits, and svgTextLabel leaves it
                         unstroked unless asked, which is why the stroke is set HERE. */
                     strokeWidth: this.stroke ? strokeW : 0,
-                    charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
-                    paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
-                    heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
                     fontFamily: DOC_DEFAULT_SVG_FONT_FAMILY,
                 })}
             </g>
         `
+    }
+
+    /** Everything it draws: its text box, and its leader and the mark at the anchor */
+    override svgExtent(options?:AnnotationDrawContext & { placement?:Placement }):Bounds|null
+    {
+        if(!this._initialized || !this.position){ return null }
+        const text = (this.value ?? '').toString();
+        if(!text){ return null }
+
+        const { fontSize, strokeW, markerD, arrowScale, anchor, textAt } = this._svgPlaced(options);
+        const { width, height } = svgTextLabelSize(text, fontSize, this._textStyle());
+        const box = turnedBoxBounds({ x: textAt[0], y: textAt[1] }, width + strokeW, height + strokeW);
+        if(this._isLabelOnly()){ return box }
+
+        // the arrow glyph reaches 5 of its units round its tip (svgArrow)
+        const mark = (this.target === 'arrow') ? 5 * arrowScale : (this.target === 'circle') ? markerD / 2 : 0;
+        return unionOf(box, reachOf([{ x: anchor[0], y: anchor[1] }], mark + strokeW / 2));
+    }
+
+    /** Where its parts go in SVG space, and how big they are: the anchor, flipped into SVG's y
+     *  down exactly as DimensionLine.toSVG() does, and the text at the end of the leader the
+     *  layout gave it, or the one its angle says */
+    _svgPlaced(options?:AnnotationDrawContext & { placement?:Placement })
+    {
+        const sizes = this._svgSizes(options);
+        const anchor:[number, number] = [this.position.x, -this.position.y];
+        const placedAt = (options?.placement?.leader.length === 2) ? options.placement.leader[1]! : null;
+        const [dx, dy] = placedAt ? [placedAt.x - anchor[0], placedAt.y - anchor[1]] : this._svgTextOffset(sizes.leaderLen);
+        const textAt:[number, number] = placedAt ? [placedAt.x, placedAt.y] : [anchor[0] + dx, anchor[1] + dy];
+        return { ...sizes, anchor, textAt, dx, dy };
     }
 
     /** The mark at the anchor end: a dot that says WHERE, or an arrowhead that also says which
@@ -365,8 +435,8 @@ export class Label extends BaseAnnotation
      *  A Vertex rather than the bare Point it used to be: callers ask a Shape for its bbox to
      *  work out how much room a drawing needs (View._drawingBox, annotationLayer), and a
      *  Point has no bbox() — so a label contributed nothing and one near the edge of a
-     *  drawing was cropped away. The leader and the text still reach further than this; that
-     *  extra room is the frame's business, and annotationMarginMm() accounts for it. */
+     *  drawing was cropped away. The leader and the text reach further than this: a drawing
+     *  frames them by svgExtent(). */
     toShape():any
     {
         if(!this.position){ return null }
@@ -388,7 +458,8 @@ export class Label extends BaseAnnotation
             line: this.line,
             length: this.length,
             offset: this.offset,
-            angle: this.angle,
+            // only an angle the script asked for: without one the viewer's layout turns it
+            angle: this._angleAuto ? undefined : this.angle,
             circle: this.circle,
             param: this.param,
         } as unknown as LabelData;

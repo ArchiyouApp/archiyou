@@ -12,7 +12,6 @@ import { describe, expect, it } from 'vitest'
 import { Modeler } from '../../../src/modeler/Modeler'
 import { Annotator } from '../../../src/annotator/Annotator'
 import { Docs } from '../../../src/docs/Docs'
-import { annotationMarginMm } from '../../../src/annotator/annotationLayer'
 import type { ArchiyouModules } from '../../../src/types'
 
 async function setup()
@@ -111,42 +110,24 @@ describe('labels on a document page', () =>
     {
         const { modeler, annotator } = await setup()
 
-        const viewBoxOf = async (withLabel: boolean) =>
-        {
-            const shapes = modeler.collection(modeler.rect(400, 320)) as any
-            if (withLabel) { shapes.first().label('reaches out', { line: true }) }
+        // a leader long enough to reach well past the top of the drawing
+        const shapes = modeler.collection(modeler.rect(400, 320)) as any
+        shapes.first().label('reaches out', { labelOnly: false, length: 80 })
 
-            const doc = makeDocs(annotator)
-            doc.create(withLabel ? 'with' : 'without').page('main')
-               .view('v').shapes(shapes).scale(1 / 10).width(0.5).height(0.5)
-            const svg = await doc.toSVG() as string
+        const doc = makeDocs(annotator)
+        const made = doc.create('with').page('main').view('v').shapes(shapes).scale(1 / 10).width(0.5).height(0.5)
+        const container = (made as any)._activeContainer
+        const svg = await doc.toSVG() as string
+        expect(svg).toContain('>reaches out<')
 
-            annotator.reset()
-            modeler.reset()
-            return svg
-        }
-
-        // A drawing with a label must reserve more room than the geometry alone needs.
-        const labelled = await viewBoxOf(true)
-        expect(labelled).toContain('>reaches out<')
-
-        // …and that room is what annotationMarginMm() reports once a label is in the list.
-        // Pinned to small value text: a large DIMENSION_TEXT_SIZE_MM already reserves more
-        // than a label reaches, which is right but hides what this checks.
-        const small = { ...annotator, DIMENSION_TEXT_SIZE_MM: 1.5 }
-        const dimensionOnly = annotationMarginMm(small)
-        const withLabel = annotationMarginMm(small, [{ _type: 'label' }])
-        expect(withLabel).toBeGreaterThan(dimensionOnly)
-    })
-
-    it('frames a dimension-only drawing exactly as before', async () =>
-    {
-        const { annotator } = await setup()
-
-        // The margin is label-aware, but ONLY when a label is actually being drawn — a
-        // drawing carrying nothing but dimensions must be framed as it always was.
-        expect(annotationMarginMm(annotator, [{ _type: 'dimensionLine' }]))
-            .toBe(annotationMarginMm(annotator))
-        expect(annotationMarginMm(annotator, [])).toBe(annotationMarginMm(annotator))
+        // the drawing's frame holds everything the label draws, its text box at the top included
+        const label = annotator.getAnnotations()[0] as any
+        const reach = label.svgExtent({ unitsPerMm: container._resolvedScale.unitsPerMm })
+        const [x, y, w, h] = svg.match(/<svg x="[^"]*" y="[^"]*" width="[^"]*" height="[^"]*" viewBox="([^"]+)"/)![1]!.split(/\s+/).map(Number)
+        expect(reach.minY).toBeLessThan(container._drawingBox().minY)     // above the drawing
+        expect(y).toBeLessThanOrEqual(reach.minY)
+        expect(x).toBeLessThanOrEqual(reach.minX)
+        expect(x! + w!).toBeGreaterThanOrEqual(reach.maxX)
+        expect(y! + h!).toBeGreaterThanOrEqual(reach.maxY)
     })
 })

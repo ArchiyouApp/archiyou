@@ -4,6 +4,24 @@ import type { ArchiyouModules } from '../types'
 import type { Bbox } from '@archiyou/meshup'
 import type { AnyShape } from '../modeler/types'
 import type { AnnotationType } from './types'
+import type { Placeable, Placement, Bounds } from './layout'
+
+/** What an annotation is told about the drawing it is drawn into */
+export interface AnnotationDrawContext
+{
+    /** The drawing's largest side, when there is no page scale */
+    drawingSize?:number
+    /** Model units per page millimeter, when the drawing has a known scale */
+    unitsPerMm?:number
+    /** Into the drawing's plane, for a drawing taken from another plane */
+    projector?:{ point:(p:{ x:number, y:number, z:number }) => { x:number, y:number } }
+    /** How the view places its callouts */
+    calloutLayout?:'radial'|'columns'
+    /** Room between rows of dimension lines on the page (mm); 0 or unset leaves them be */
+    dimSpacingMm?:number
+    /** How values are written */
+    format?:{ unitSystem?:any, notation?:any, unit?:any }
+}
 
 export class BaseAnnotation
 {
@@ -56,6 +74,24 @@ export class BaseAnnotation
     inBbox(bbox:Bbox):boolean
     {
         return bbox.contains(this.toShape())
+    }
+
+    //// LAYOUT ////
+
+    /** This annotation as the layout of its view sees it, when it takes part in one: where it
+     *  points, how big its text is and how it may move, in the drawing's units (y down). Null
+     *  for an annotation that places itself. See layout/layoutAnnotations. */
+    toPlaceable(_options?:AnnotationDrawContext):Placeable|null
+    {
+        return null;
+    }
+
+    /** Everything this annotation draws into a drawing, its text included, in the drawing's
+     *  SVG space (y down): what the drawing's frame has to hold. Asked with the same options as
+     *  toSVG(), so the two agree. Null: its shape says it all (toShape). */
+    svgExtent(_options?:AnnotationDrawContext & { placement?:Placement }):Bounds|null
+    {
+        return null;
     }
 
     //// EXPORTS ////

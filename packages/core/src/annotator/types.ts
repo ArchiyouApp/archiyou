@@ -1,17 +1,20 @@
 import type { BaseAnnotation } from './AnnotatorBaseAnnotation'
 import type { DimensionLine } from './AnnotatorDimensionLine'
 import type { Label } from './AnnotatorLabel'
+import type { Callout } from './AnnotatorCallout'
 import type { MainAxis } from '../modeler/types'
 import { type Static } from 'typebox'
-import { DimensionOptionsSchema, LabelOptionsSchema } from './schemas'
+import { DimensionOptionsSchema, LabelOptionsSchema, CalloutOptionsSchema } from './schemas'
+import type { CalloutLayout, CalloutSide } from './layout'
 
 export type DimensionOptions = Static<typeof DimensionOptionsSchema>
 export type LabelOptions = Static<typeof LabelOptionsSchema>
+export type CalloutOptions = Static<typeof CalloutOptionsSchema>
 
 /** Bring all annotations in one type */
-export type AnnotationType = 'base'|'dimensionLine' | 'label' // TODO MORE
-export type Annotation = BaseAnnotation|DimensionLine|Label
-export type AnnotationData = DimensionLineData | LabelData
+export type AnnotationType = 'base'|'dimensionLine' | 'label' | 'callout'
+export type Annotation = BaseAnnotation|DimensionLine|Label|Callout
+export type AnnotationData = DimensionLineData | LabelData | CalloutData
 export type AnnotationAutoDimStrategy = 'part' | 'levels'
 
 /** Exporting Label instances as data (HTML/CSS overlay annotation) */
@@ -41,6 +44,23 @@ export type LabelShape = 'circle' | 'rect'
 
 /** What marks the end of a label's leader, where it touches the thing being labelled. */
 export type LabelTarget = 'circle' | 'arrow' | 'none'
+
+/** What marks the anchor end of a callout's leader. 'auto' is a dot on a face and an
+ *  arrowhead on an edge, the way a drawing points at a surface or at a line. */
+export type CalloutTarget = 'auto' | 'dot' | 'arrow' | 'none'
+
+/** Exporting Callout instances as data (the viewer draws them as an HTML/SVG overlay) */
+export interface CalloutData
+{
+    type:'callout'
+    position:[number,number,number] // anchor, on the surface of what it points at, in model coords
+    value:string
+    target:'dot'|'arrow'|'none' // resolved: what the anchor end shows
+    side:CalloutSide
+    layout:CalloutLayout // how the viewer places the callouts: they all share one layout
+    maxWidth:number|null // characters per line, null for no wrapping
+    class?:string // extra CSS class for viewer styling
+}
 
 /** Exporting DimensionLine instances as data */
 export interface DimensionLineData

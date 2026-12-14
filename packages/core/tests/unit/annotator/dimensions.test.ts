@@ -5,6 +5,7 @@ import { Annotator } from '../../../src/annotator/Annotator'
 import { DimensionLine } from '../../../src/annotator/AnnotatorDimensionLine'
 import type { ArchiyouModules } from '../../../src/types'
 import type { DimensionLineData } from '../../../src/annotator/types'
+import { frameFromNormal, projectorFor } from '../../../src/modeler/utils'
 
 /**
  * Dimension lines: SmartShape.dim() → centralized Annotator.DimensionLine.fromShape().
@@ -358,6 +359,23 @@ describe('Dimensions', () =>
             // The wall's bottom edge is at z = 0; the dimension may not sit on top of it.
             expect(Math.abs(start.z)).toBeGreaterThan(0)
             expect(start.y).toBeCloseTo(0, 6)
+        })
+
+        it('lays out a dimension on an XZ elevation where the elevation draws it', () =>
+        {
+            const dl = elevation().dim() as DimensionLine
+            const projector = projectorFor(frameFromNormal({ x: 0, y: -1, z: 0 }))
+            const options = { unitsPerMm: 20, projector } as any
+
+            const drawn = (dl as any)._svgPlaced(options)
+            const { start, end } = (dl as any).toPlaceable(options).freedom.line()
+            expect(start.x).toBeCloseTo(drawn.lineStartArr[0], 6)
+            expect(start.y).toBeCloseTo(drawn.lineStartArr[1], 6)
+            expect(end.x).toBeCloseTo(drawn.lineEndArr[0], 6)
+            expect(end.y).toBeCloseTo(drawn.lineEndArr[1], 6)
+            // stands off down or up in the drawing, as it does in the wall's plane
+            const { direction } = (dl as any).toPlaceable(options).freedom
+            expect(Math.abs(direction.y)).toBeCloseTo(1, 6)
         })
 
         it('still offsets a plan dimension inside XY', () =>

@@ -4,12 +4,17 @@ import { ShapeCollection } from '@archiyou/meshup'
 import { isKernelShapeOrCollection, kernelShapeToSVG } from '../modeler/typeguards'
 import type { AnyShapeOrCollection } from '../modeler/types'
 import { stripOuterSVGTags, getPreserveAspectRatio, convertValueFromToUnit } from './utils'
-import { collectAnnotations, annotationMarginMm, dimensionRows, dimensionRowDepth, DIMENSION_ROW_SPACING_MM } from '../annotator/annotationLayer'
-import { drawableLayer, renderDrawingFromLayer, type SVGLayer } from '../exporters/SVGExporter'
+import { collectAnnotations, DIMENSION_ROW_SPACING_MM } from '../annotator/annotationLayer'
+import { drawableLayer, renderDrawingFromLayer, drawingAnnotations, type SVGLayer } from '../exporters/SVGExporter'
 import { STYLER_DEFAULT_RULES, toStylerRuleEntries, drawnClassLists, unmatchedSelectors, unmatchedMessage, type Styler, type StylerRule, type StylerRuleEntry } from './styler/Styler'
-import { resolveScale, scaleLabel, AUTO_SCALES, type ResolvedScale } from './scale'
+import { resolveScale, scaleLabel, AUTO_SCALES, type ResolvedScale, type RoomMm } from './scale'
 import { buildViewFurniture, type Furniture } from './viewFurniture'
-import type { ViewOptions, CaptionOptions, BarOptions } from './types'
+import type { ViewOptions, CaptionOptions, BarOptions, ScaleInput } from './types'
+
+/** The least share of a view's width, and of its height, the drawing keeps for itself when its
+ *  annotations want more room beside it than the view has. Their room is squeezed into the
+ *  rest, and they reach past the view's edges: better than a drawing shrunk to nothing. */
+const MIN_DRAWING_SHARE = 0.25;
 
 export class View extends Container
 {
@@ -24,6 +29,10 @@ export class View extends Container
     _resolvedLayer:SVGLayer|null = null;
     /** The scale this view was last drawn at — see _resolveScale(). */
     _resolvedScale:ResolvedScale|null = null;
+    /** The room the annotations take beside the drawing, per scale they were measured at */
+    _rooms:Map<number, RoomMm> = new Map();
+    /** Warned once already that the annotations want more room than the view has */
+    _warnedRoom = false;
     /** In-band caption and scale bar — see setOptions(). Both opt-in: a scale on its own
      *  draws nothing, so setting one never changes what an existing drawing looks like.
      *  NOTE: distinct from Container._caption, which is drawn BELOW the container's frame. */
@@ -35,6 +44,7 @@ export class View extends Container
     _lineWeightMm:number|undefined = undefined;
     /** The dimension rows' spacing on the page (mm): undefined is the Annotator's, 0 none */
     _dimSpacingMm:number|undefined = undefined;
+    _calloutLayout:'columns'|'radial'|undefined = undefined;
     /** Extra CSS rules for this view's drawing — see css(). */
     _css:Record<string,string>|null = null;
     /** How classes are drawn in this view, on top of the styler's — see style(). */
@@ -123,27 +133,47 @@ export class View extends Container
         return this._resolvedLayer;
     }
 
-    /** Everything the drawing spans, in SVG coordinates: the line-work and the dimensions
-     *  hanging off it (which sit outside the geometry by design). Null when there is nothing
-     *  to draw. */
+    /** What the drawing's line-work spans, in SVG coordinates. Null when there is nothing to
+     *  draw. Its annotations take room of their own beside it on the page: _annotationRoomMm(). */
     _drawingBox():{ minX:number, minY:number, maxX:number, maxY:number }|null
     {
         const geometry = this._drawingLayer();
-        if(!geometry?.box){ return null }
+        return geometry?.box ? { ...geometry.box } : null;
+    }
 
-        // the dimensions in rows are framed by their rows on paper (see _dimRowsMm), not by where they are in the model
-        const stacked = this._dimRows()?.stacked;
-        return collectAnnotations(this._resolvedShapes).filter((a:any) => !stacked?.has(a)).reduce((b:any, a:any) =>
-        {
-            const bb = a?.toShape?.()?.bbox?.();
-            const min = bb?.min?.(); const max = bb?.max?.();
-            if(typeof min?.x !== 'number' || typeof max?.x !== 'number'){ return b }
-            // SVG's y axis points down: model y [min,max] is svg y [-max,-min]
-            return {
-                minX: Math.min(b.minX, min.x), minY: Math.min(b.minY, -max.y),
-                maxX: Math.max(b.maxX, max.x), maxY: Math.max(b.maxY, -min.y),
-            };
-        }, { ...geometry.box });
+    /** The room this drawing's annotations take beside its line-work on each side, in
+     *  millimeters on the page, drawn at `unitsPerMm`: measured on what they draw, as they are
+     *  placed together, texts and all (SVGExporter.drawingAnnotations). Plus the blank room a
+     *  script asks for around them (annotator.DIMENSION_MARGIN_MM). */
+    _annotationRoomMm(unitsPerMm:number):RoomMm
+    {
+        const none = { left: 0, right: 0, top: 0, bottom: 0 };
+        const geometry = this._drawingLayer();
+        if(!geometry?.box || !(unitsPerMm > 0)){ return none }
+
+        const known = this._rooms.get(unitsPerMm);
+        if(known){ return known }
+
+        const drawn = drawingAnnotations(geometry, this._resolvedShapes, {
+            unitsPerMm, format: this._drawFormat(), calloutLayout: this._calloutLayout, dimSpacingMm: this._dimSpacing() });
+        const box = drawn.elements.length ? drawn.box : null;
+        const extra = (this._page?._docs?._archiyou as any)?.annotator?.DIMENSION_MARGIN_MM;
+        const blank = (typeof extra === 'number' && extra > 0) ? extra : 0;
+        const g = geometry.box;
+        const mm = (units:number) => Math.max(0, units) / unitsPerMm + blank;
+        const room = box
+            ? { left: mm(g.minX - box.minX), right: mm(box.maxX - g.maxX), top: mm(g.minY - box.minY), bottom: mm(box.maxY - g.maxY) }
+            : none;
+        this._rooms.set(unitsPerMm, room);
+        return room;
+    }
+
+    /** How this view's annotations write their values: in the document's unit system, which may
+     *  differ from the run's; metric documents write their bare numbers in mm, whatever the
+     *  model unit */
+    _drawFormat()
+    {
+        return { unitSystem: this._page?._doc?.resolveUnitSystem(), unit: 'mm' as const };
     }
 
     /** The spacing of the dimension rows on the page (mm); 0 when they stay where they are */
@@ -152,21 +182,6 @@ export class View extends Container
         if(this._dimSpacingMm !== undefined){ return this._dimSpacingMm }
         const setting = (this._page?._docs?._archiyou as any)?.annotator?.DIMENSION_ROW_SPACING_MM;
         return (typeof setting === 'number' && setting >= 0) ? setting : DIMENSION_ROW_SPACING_MM;
-    }
-
-    /** The dimension lines along the drawing's sides, in rows; null when they are not stacked */
-    _dimRows()
-    {
-        const geometry = this._drawingLayer();
-        if(!geometry?.box || !(this._dimSpacing() > 0)){ return null }
-        return dimensionRows(collectAnnotations(this._resolvedShapes), geometry.box);
-    }
-
-    /** The room the dimension rows take beyond the drawing on its deepest side (mm on the page) */
-    _dimRowsMm():number
-    {
-        const rows = this._dimRows();
-        return rows ? dimensionRowDepth(rows) * this._dimSpacing() : 0;
     }
 
     /** The scale this view is drawn at, for a `wMm` x `hMm` box on the page.
@@ -183,21 +198,7 @@ export class View extends Container
         const extents = { width: box.maxX - box.minX, height: box.maxY - box.minY };
         if(!(extents.width > 0) || !(extents.height > 0)){ return null }
 
-        const archiyou = this._page?._docs?._archiyou as any;
-        const annotations = collectAnnotations(this._resolvedShapes);
-        const hasAnnotations = annotations.length > 0;
-
-        const resolved = resolveScale({
-            extents,
-            wMm, hMm,
-            // Room for what the annotations hang outside their own extents — a dimension's
-            // value text, a label's leader and text box
-            marginMm: (hasAnnotations ? annotationMarginMm(archiyou?.annotator, annotations) : 0) + this._dimRowsMm(),
-            modelUnits: archiyou?.modeler?.units?.(),
-            unitSystem: this._page?._doc?.resolveUnitSystem(),
-            input: this._scale,
-            name: this.name,
-        });
+        const resolved = this._scaleFor(extents, wMm, hMm, this._scale);
 
         /*  A requested scale that does not fit is honoured and clipped by default — the
             script said 1:100 and a drawing set says what it says. `overflow:'fit'` opts out
@@ -206,14 +207,7 @@ export class View extends Container
         {
             console.warn(`View::_resolveScale(): view "${this.name}" asked for ${resolved.label}, which does not `
                 + `fit — falling back to fitting the drawing (overflow:'fit').`);
-            this._resolvedScale = resolveScale({
-                extents, wMm, hMm,
-                marginMm: (hasAnnotations ? annotationMarginMm(archiyou?.annotator, annotations) : 0) + this._dimRowsMm(),
-                modelUnits: archiyou?.modeler?.units?.(),
-                unitSystem: this._page?._doc?.resolveUnitSystem(),
-                input: 'fit',
-                name: this.name,
-            });
+            this._resolvedScale = this._scaleFor(extents, wMm, hMm, 'fit');
             return this._resolvedScale;
         }
 
@@ -226,6 +220,61 @@ export class View extends Container
                 fitted: false };
 
         return this._resolvedScale;
+    }
+
+    /** The scale the drawing goes at, with room beside it for its annotations.
+     *
+     *  That room depends on the scale. Part of it is millimeters on the page whatever the
+     *  scale (texts, arrowheads, the spacing of rows of dimensions) and part of it is in the
+     *  model (a dimension line where the script put it, a text beside a part that sticks out).
+     *  Measured at two scales, the two parts come apart: the part in the model is added to what
+     *  the drawing spans, and the part on the page is the room the scale is worked out with. */
+    _scaleFor(extents:{ width:number, height:number }, wMm:number, hMm:number, input:ScaleInput|undefined):ResolvedScale
+    {
+        const archiyou = this._page?._docs?._archiyou as any;
+        const base = { extents, wMm, hMm, input, name: this.name,
+                       modelUnits: archiyou?.modeler?.units?.(),
+                       unitSystem: this._page?._doc?.resolveUnitSystem() };
+        if(!collectAnnotations(this._resolvedShapes).length){ return resolveScale(base) }
+
+        const u1 = resolveScale({ ...base, quiet: true }).unitsPerMm;
+        const u2 = u1 * 2;
+        const [r1, r2] = [this._annotationRoomMm(u1), this._annotationRoomMm(u2)];
+
+        // the room on a side in model units at a scale `u` is `units + mm * u`
+        const split = (side:keyof RoomMm) =>
+        {
+            const mm = (r2[side] * u2 - r1[side] * u1) / (u2 - u1);
+            return { mm: Math.max(0, mm), units: Math.max(0, r1[side] * u1 - mm * u1) };
+        };
+        const [left, right, top, bottom] = (['left', 'right', 'top', 'bottom'] as const).map(split);
+        const room = this._roomThatFits({ left: left!.mm, right: right!.mm, top: top!.mm, bottom: bottom!.mm }, wMm, hMm);
+
+        return resolveScale({ ...base,
+            extents: { width: extents.width + left!.units + right!.units, height: extents.height + top!.units + bottom!.units },
+            roomMm: room });
+    }
+
+    /** The annotations' room beside the drawing, squeezed where it would leave the drawing less
+     *  than MIN_DRAWING_SHARE of the view across or down (warned once) */
+    _roomThatFits(room:RoomMm, wMm:number, hMm:number):RoomMm
+    {
+        const squeeze = (a:number, b:number, size:number) =>
+        {
+            const most = size * (1 - MIN_DRAWING_SHARE);
+            return (a + b > most) ? most / (a + b) : 1;
+        };
+        const across = squeeze(room.left, room.right, wMm);
+        const down = squeeze(room.top, room.bottom, hMm);
+        if((across < 1 || down < 1) && !this._warnedRoom)
+        {
+            this._warnedRoom = true;
+            console.warn(`View: the annotations of view "${this.name}" want `
+                + `${Math.round(room.left + room.right)}x${Math.round(room.top + room.bottom)}mm beside the drawing, `
+                + `more than its ${Math.round(wMm)}x${Math.round(hMm)}mm leave. They will reach past its edges: `
+                + `make the view bigger, or the annotations fewer or shorter.`);
+        }
+        return { left: room.left * across, right: room.right * across, top: room.top * down, bottom: room.bottom * down };
     }
 
     /** The drawing, drawn for a view of `wMm` x `hMm` on the page.
@@ -250,19 +299,15 @@ export class View extends Container
                         unitsPerMm: scale.unitsPerMm,
                         lineWidthMm: this._lineWeightMm,
                         dimSpacingMm: this._dimSpacing(),
+                        calloutLayout: this._calloutLayout,
                         all: this._forceAll,
                         scoped: this._svgScope(),
                         css: this._scopedCss(),
                         rules: this._rules(),
-                        // the document's unit system, which may differ from the run's; metric
-                        // documents write their bare numbers in mm, whatever the model unit
-                        format: {
-                            unitSystem: this._page?._doc?.resolveUnitSystem(),
-                            unit: 'mm',
-                        },
-                        // stacked dimensions sit at paper distances the scale was worked out
-                        // with: drawn at that scale, not stretched to the drawing's own extents
-                        frame: (scale.fitted && !((this._dimRows()?.stacked.size ?? 0) > 0))
+                        format: this._drawFormat(),
+                        // a fitted drawing is framed by everything it draws, its annotations
+                        // too, which is what its scale was worked out with
+                        frame: scale.fitted
                                 ? undefined
                                 : { mode: 'scale', unitsPerMm: scale.unitsPerMm, wMm, hMm,
                                     align: this._contentAlign ?? this.CONTENT_ALIGN_DEFAULT },
@@ -305,20 +350,19 @@ export class View extends Container
         const extentH = box.maxY - box.minY;
         if(!(extentW > 0) || !(extentH > 0)){ return [wMm, hMm] }
 
-        const archiyou = this._page?._docs?._archiyou as any;
-        const annotations = collectAnnotations(this._resolvedShapes);
-        const marginMm = annotations.length
-                            ? annotationMarginMm(archiyou?.annotator, annotations) + this._dimRowsMm() : 0;
         const bandMm = this._buildFurniture(wMm, hMm).bandMm;
 
         // A fixed ratio is a statement about real size, so the millimeters follow from it
         // whatever room the page offered.
         const scale = this._resolveScale(wMm, hMm);
+        const room = scale ? this._annotationRoomMm(scale.unitsPerMm) : { left: 0, right: 0, top: 0, bottom: 0 };
+        const acrossMm = room.left + room.right;
+        const downMm = room.top + room.bottom;
         if(scale && !scale.fitted && scale.unitsPerMm > 0)
         {
             return [
-                this._widthAuto  ? extentW / scale.unitsPerMm + 2*marginMm : wMm,
-                this._heightAuto ? extentH / scale.unitsPerMm + 2*marginMm + bandMm : hMm,
+                this._widthAuto  ? extentW / scale.unitsPerMm + acrossMm : wMm,
+                this._heightAuto ? extentH / scale.unitsPerMm + downMm + bandMm : hMm,
             ];
         }
 
@@ -331,10 +375,11 @@ export class View extends Container
             return [wMm, hMm];
         }
 
+        // the drawing keeps its share of the side that was given, however much room it wants
         const aspect = extentW / extentH;
         return this._widthAuto
-                ? [(hMm - bandMm - 2*marginMm) * aspect + 2*marginMm, hMm]
-                : [wMm, (wMm - 2*marginMm) / aspect + 2*marginMm + bandMm];
+                ? [Math.max(hMm - bandMm - downMm, (hMm - bandMm) * MIN_DRAWING_SHARE) * aspect + acrossMm, hMm]
+                : [wMm, Math.max(wMm - acrossMm, wMm * MIN_DRAWING_SHARE) / aspect + downMm + bandMm];
     }
 
     /** Where the drawing's geometry lands across the view, in page millimeters.
@@ -546,6 +591,7 @@ export class View extends Container
         {
             this._dimSpacingMm = options.dimSpacing === false ? 0 : (parseFloat(String(options.dimSpacing)) || 0);
         }
+        if(options.callouts === 'columns' || options.callouts === 'radial'){ this._calloutLayout = options.callouts }
         if(options.overflow !== undefined){ this._overflow = options.overflow }
         if(options.css !== undefined){ this.css(options.css) }
         if(options.style !== undefined){ this.style(options.style) }

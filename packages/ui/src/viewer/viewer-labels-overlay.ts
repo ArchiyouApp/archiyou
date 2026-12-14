@@ -1,4 +1,5 @@
 import { LitElement, html, css } from 'lit';
+import type { PropertyValues } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 
@@ -56,10 +57,41 @@ export interface OverlayLabelPos
   visible: boolean;
   /** The model is in front of the anchor: shown faded (`--ay-occluded-opacity`) */
   occluded?: boolean;
+  /** Where the middle of the text goes, from the anchor (px), when the layout moved it: a
+   *  label turned on its leader, a dimension value moved out of the way. Left out, the text
+   *  hangs where the label's own angle puts it. */
+  text?: OverlayTextPos;
+}
+
+/** A text the layout moved, from its anchor (px) */
+export interface OverlayTextPos
+{
+  dx: number;
+  dy: number;
+  /** Where its leader starts, from the anchor: left out, at the anchor; null, no leader (a
+   *  dimension value still on its line) */
+  from?: { dx: number; dy: number } | null;
 }
 
 const DEFAULT_LEN = 40;
 const DEFAULT_ANGLE = 90;
+
+/** The leader a label hangs on: its length in px, 0 when the text sits on its anchor (a
+ *  dimension value, a label without a line), and the angle the script gave it (degrees, 90 up),
+ *  left out when it gave none. */
+export function labelLeader(l: OverlayLabel): { length: number; angle?: number }
+{
+  const hasLeader = l.variant !== 'dimension' && l.line !== false && l.labelOnly !== true;
+  return { length: hasLeader ? (l.length ?? l.offset ?? DEFAULT_LEN) : 0, angle: l.angle };
+}
+
+/** A label's elements: the anchor that follows the model, the text and the leader in it */
+interface LabelNodes
+{
+  anchor: HTMLElement;
+  text: HTMLElement | null;
+  leader: HTMLElement | null;
+}
 
 /**
  * HTML/CSS overlay for annotations (shape labels + dimension value text),
@@ -67,8 +99,10 @@ const DEFAULT_ANGLE = 90;
  *
  * `labels` is set once per model load (Lit renders the nodes then). Per-frame
  * anchor screen positions are pushed imperatively via `setPositions()` — no
- * Lit re-render in the render loop. Leader geometry (length/angle) is
- * screen-space and static per label, computed once at render.
+ * Lit re-render in the render loop. A leader's length is the label's own, in
+ * screen px; its angle is the label's own until the viewer's layout turns it
+ * clear of other texts (`text` in the positions). `sizes()` reports how big
+ * each text came out, which is what that layout needs.
  *
  * Everything is easy to restyle via CSS:
  *   - classes: `.ay-label`, `.ay-label--label`, `.ay-label--dimension`, `.ay-leader`, `.ay-circle`,
@@ -86,7 +120,9 @@ export class ViewerLabelsOverlay extends LitElement
 {
   @property({ attribute: false }) labels: OverlayLabel[] = [];
 
-  private _nodes = new Map<string, HTMLElement>();
+  private _nodes = new Map<string, LabelNodes>();
+  /** Each text's size in px, measured once it is on screen */
+  private _sizes = new Map<string, { width: number; height: number }>();
   /** ID of the label currently in edit mode (only one at a time). */
   @property({ attribute: false }) private _editingId: string | null = null;
   /** Per-label debounce timers so typing only commits after a pause. */
@@ -97,12 +133,13 @@ export class ViewerLabelsOverlay extends LitElement
     return html`
       ${repeat(this.labels, (l) => l.id, (l) =>
       {
-        // Dimension values sit right on the anchor: never offset, never a leader
-        const hasLeader = l.variant !== 'dimension' && l.line !== false && l.labelOnly !== true;
-        const len = hasLeader ? (l.length ?? l.offset ?? DEFAULT_LEN) : 0;
+        // A dimension value sits on its line; its leader shows only once the layout moves it off
+        const leader = labelLeader(l);
+        const hasLeader = leader.length > 0;
+        const len = leader.length;
         const shape = l.shape ?? (l.variant === 'dimension' ? 'rect' : 'circle');
         const target = l.target ?? (l.circle ? 'circle' : 'none');
-        const angle = l.angle ?? DEFAULT_ANGLE;
+        const angle = leader.angle ?? DEFAULT_ANGLE;
         const rad = (angle * Math.PI) / 180;
         const dx = Math.cos(rad) * len;
         const dy = -Math.sin(rad) * len;            // screen Y is down
@@ -120,6 +157,7 @@ export class ViewerLabelsOverlay extends LitElement
                 ${target === 'circle' ? html`<span class="ay-circle" part="circle"></span>` : ''}
                 ${target === 'arrow' ? html`<span class="ay-arrow" part="arrow"></span>` : ''}
               </div>` : ''}
+            ${l.variant === 'dimension' ? html`<div class="ay-leader ay-leader--dimension" part="leader"></div>` : ''}
             ${editing ? html`
               <input
                 class="ay-label ay-label--${l.variant} ay-label--editing ${l.class ?? ''}"
@@ -218,16 +256,33 @@ export class ViewerLabelsOverlay extends LitElement
     }
   }
 
-  override updated()
+  override updated(changed: PropertyValues<this>)
   {
+    if (changed.has('labels')) this._sizes.clear();
+
     this._nodes.clear();
     this.renderRoot.querySelectorAll<HTMLElement>('.ay-anchor').forEach((el) =>
     {
       const id = el.dataset['id'];
-      if (id) this._nodes.set(id, el);
+      if (id) this._nodes.set(id, {
+        anchor: el,
+        text: el.querySelector<HTMLElement>('.ay-label'),
+        leader: el.querySelector<HTMLElement>('.ay-leader'),
+      });
     });
 
     this._syncCapCentring();
+  }
+
+  /** How big each label's text came out, by id: the ones not yet on screen are left out */
+  sizes(): Map<string, { width: number; height: number }>
+  {
+    this._nodes.forEach((n, id) =>
+    {
+      if (this._sizes.has(id) || !n.text || n.text.offsetWidth <= 0) return;
+      this._sizes.set(id, { width: n.text.offsetWidth, height: n.text.offsetHeight });
+    });
+    return this._sizes;
   }
 
   /** Put the measured cap-band shift where the stylesheet can reach it.
@@ -247,18 +302,37 @@ export class ViewerLabelsOverlay extends LitElement
   /** Imperatively position label anchors each frame (from the viewer loop). */
   setPositions(positions: Record<string, OverlayLabelPos>): void
   {
-    for (const [id, el] of this._nodes)
+    for (const [id, n] of this._nodes)
     {
       const p = positions[id];
       if (!p || !p.visible)
       {
-        el.style.display = 'none';
+        n.anchor.style.display = 'none';
         continue;
       }
-      el.style.display = '';
-      el.style.transform = `translate(${p.x}px, ${p.y}px)`;
-      el.classList.toggle('ay-occluded', !!p.occluded);
+      n.anchor.style.display = '';
+      n.anchor.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      n.anchor.classList.toggle('ay-occluded', !!p.occluded);
+      if (p.text) this._place(n, p.text);
     }
+  }
+
+  /** Move a label's text where the layout put it, and its leader with it */
+  private _place(n: LabelNodes, { dx, dy, from = { dx: 0, dy: 0 } }: OverlayTextPos): void
+  {
+    if (n.text)
+    {
+      n.text.style.left = `${dx}px`;
+      n.text.style.top = `${dy}px`;
+    }
+    if (!n.leader) return;
+
+    n.leader.style.display = from ? 'block' : 'none';
+    if (!from) return;
+    n.leader.style.left = `${from.dx}px`;
+    n.leader.style.top = `${from.dy}px`;
+    n.leader.style.width = `${Math.hypot(dx - from.dx, dy - from.dy)}px`;
+    n.leader.style.transform = `rotate(${Math.atan2(dy - from.dy, dx - from.dx) * 180 / Math.PI}deg)`;
   }
 
   static override styles = css`
@@ -297,6 +371,8 @@ export class ViewerLabelsOverlay extends LitElement
 
       /* Leader line — its own style, matches the label border color */
       --ay-leader-color: var(--ay-label-border-color);
+      /* A dimension value's, when it is moved off its line: the colour of its text */
+      --ay-dim-leader-color: var(--ay-dim-color);
       --ay-leader-width: 1px;
 
       /* A label the model is in front of: faded, like a hidden line in a drawing */
@@ -440,6 +516,12 @@ export class ViewerLabelsOverlay extends LitElement
       height: var(--ay-leader-width);
       background: var(--ay-leader-color);
       transform-origin: 0 50%;
+    }
+
+    /* A dimension value's leader: none until the layout moves the value off its line */
+    .ay-leader--dimension {
+      display: none;
+      background: var(--ay-dim-leader-color);
     }
 
     /* Arrowhead at the anchor end, pointing back down the leader at the shape. The leader is

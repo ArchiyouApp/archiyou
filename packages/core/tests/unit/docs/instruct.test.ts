@@ -13,6 +13,7 @@ import { Instruct, SUBJECT_GROUP, CONTEXT_GROUP } from '../../../src/docs/instru
 import { Step } from '../../../src/docs/instruct/Step'
 import type { ArchiyouModules } from '../../../src/types'
 import { projectMeshes } from '../../../src/exporters/SVGExporter'
+import { annotationPlacements } from '../../../src/annotator/annotationLayer'
 import { loadPack3dModule } from '../../../src/make/Make'
 
 let modeler: Modeler
@@ -569,7 +570,15 @@ describe('labels', () =>
         manual.labels('all', { labelOnly: false })
         manual.step('lay them out').shapes('A', 'B', 'C').layout('row', { spacing: 100 })
 
-        const angles = manual.projectStep(0)!.drawing.getAnnotations().map((a: any) => a.angle)
+        const labels = manual.projectStep(0)!.drawing.getAnnotations()
+        const box = manual.projectStep(0)!.drawing.bbox()
+        const outline = [{ x: box.min().x, y: -box.max().y }, { x: box.max().x, y: -box.min().y }]
+        const placed = annotationPlacements(labels, outline, { unitsPerMm: 1 })
+        const angles = labels.map((a: any) =>
+        {
+            const [from, to] = placed.get(a)!.leader
+            return Math.round(Math.atan2(from!.y - to!.y, to!.x - from!.x) * 180 / Math.PI)
+        })
         expect(new Set(angles).size).toBeGreaterThan(1)     // not all stacked straight up
     })
 

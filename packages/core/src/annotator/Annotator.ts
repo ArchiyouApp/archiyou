@@ -15,12 +15,14 @@ import type { PointLike, Point, Vector, Curve, Bbox } from '@archiyou/meshup'
 
 import type {
     DimensionOptions,DimensionLevelSettings,DimensionLevel,
-    Annotation, AnnotationData, AnnotationAutoDimStrategy, LabelOptions
+    Annotation, AnnotationData, AnnotationAutoDimStrategy, LabelOptions, CalloutOptions
 } from './types'
 
 import { BaseAnnotation } from './AnnotatorBaseAnnotation';
 import { DimensionLine } from './AnnotatorDimensionLine';
 import { Label } from './AnnotatorLabel';
+import { Callout } from './AnnotatorCallout';
+import type { CalloutLayout } from './layout';
 
 import { validate, optional } from '../decorators'
 import { PointLikeSchema } from '../modeler/schemas'
@@ -55,9 +57,9 @@ export class Annotator
     /** Colour behind a dimension's value text, so it stays readable where the line, the
      *  geometry or another dimension runs under it. Null draws no box. */
     DIMENSION_TEXT_BACKGROUND_COLOR:string|null = 'white';
-    /** Room left around a drawing for the parts of a dimension that stick out past the line
-     *  itself — the value text at its middle, the arrowheads straddling its ends (mm on the
-     *  page). Null derives it from the text size, which is what it has to clear. */
+    /** Blank room around a drawing's annotations on the page, beyond everything they draw
+     *  (mm). A drawing is framed by what its annotations draw, their texts included, so null
+     *  leaves none. */
     DIMENSION_MARGIN_MM:number|null = null;
 
     /*  Proportions of a dimension's value label, as multiples of the text height — so they
@@ -104,6 +106,30 @@ export class Annotator
      *  always does. */
     LABEL_CIRCLE_MAX_CHARS = 3;
 
+    /*  CALLOUTS: text outside the model with a leader to a point on it, placed together for
+        every callout of a view (see AnnotatorCallout and calloutLayout). Sizes in mm on the
+        page; in the viewer the overlay's CSS sizes them. */
+
+    /** Height of a callout's text (mm on the page) */
+    CALLOUT_TEXT_SIZE_MM = 2.5;
+    /** Line weight of a callout's leader (mm on the page) */
+    CALLOUT_LINE_WIDTH_MM = 0.18;
+    /** Room between the model's outline and the callout texts (mm on the page) */
+    CALLOUT_GAP_MM = 8;
+    /** Length of the horizontal shoulder into a callout text in a column (mm on the page) */
+    CALLOUT_SHOULDER_MM = 3;
+    /** Least room between two callout texts (mm on the page) */
+    CALLOUT_SPACING_MM = 1.5;
+    /** Diameter of the dot on a face (mm on the page) */
+    CALLOUT_DOT_SIZE_MM = 1.2;
+    /** Length of the arrowhead on an edge (mm on the page) */
+    CALLOUT_ARROW_SIZE_MM = 2.5;
+    /** How a drawing places its callouts: in a column left and right of the model, or
+     *  radially around it. A view can choose its own: view(..., { callouts: 'radial' }) */
+    CALLOUT_LAYOUT:CalloutLayout = 'columns';
+    /** How the 3D viewer places callouts around the model as it is turned */
+    CALLOUT_VIEWER_LAYOUT:CalloutLayout = 'radial';
+
     //// END SETTINGS ////
 
     _archiyou:ArchiyouModules;
@@ -148,7 +174,7 @@ export class Annotator
      *  Typically called with no args then chained: annotator.label().fromShape(shape, value) */
     label(position?:PointLike, value?:string, options?:LabelOptions, autoAdd:boolean=true):Label
     {
-        const newLabel = new Label(position as Point, value, options).setArchiyou(this._archiyou) as Label;
+        const newLabel = new Label(position as Point, value, options, this._archiyou);
         if(autoAdd){ this.annotations.push(newLabel); }
         return newLabel;
     }
@@ -157,6 +183,35 @@ export class Annotator
     makeLabel(position?:PointLike, value?:string, options?:LabelOptions):Label
     {
         return this.label(position, value, options, false);
+    }
+
+    /** Make a Callout: text outside the model with a leader to a point. Added to the
+     *  annotation list automatically. Typically chained: annotator.callout().fromShape(shape, text) */
+    callout(position?:PointLike, value?:string, options?:CalloutOptions, autoAdd:boolean=true):Callout
+    {
+        const newCallout = new Callout(position as Point, value, options, this._archiyou);
+        if(autoAdd){ this.annotations.push(newCallout); }
+        return newCallout;
+    }
+
+    /** Make a Callout without adding to the list yet! */
+    makeCallout(position?:PointLike, value?:string, options?:CalloutOptions):Callout
+    {
+        return this.callout(position, value, options, false);
+    }
+
+    /** How the callouts of the scene or a drawing are placed.
+     *
+     *  ```ts
+     *  annotator.callouts({ layout: 'columns' }); // in the viewer too
+     *  ```
+     */
+    callouts(options?:{ layout?:CalloutLayout, viewer?:CalloutLayout }):this
+    {
+        const valid = (l:any):l is CalloutLayout => l === 'radial' || l === 'columns';
+        if(valid(options?.layout)){ this.CALLOUT_LAYOUT = options!.layout!; this.CALLOUT_VIEWER_LAYOUT = options!.layout!; }
+        if(valid(options?.viewer)){ this.CALLOUT_VIEWER_LAYOUT = options!.viewer!; }
+        return this;
     }
 
     /** Create dimension lines for the bounding box of a Shape.
@@ -271,21 +326,22 @@ export class Annotator
                 .filter(Boolean);
     }
 
-    /** Carry the labels of the visible Shapes of `source` into its projection */
-    _projectLabels(source:AnyShapeOrCollection, projection:AnyShapeCollection):Array<Label>
+    /** Carry the labels and callouts of the visible Shapes of `source` into its projection.
+     *  A callout is told what `source` is, so it can tell whether the model hides its anchor. */
+    _projectLabels(source:AnyShapeOrCollection, projection:AnyShapeCollection):Array<Label|Callout>
     {
         const flat = (s:any):Array<any> => s?.isShapeCollection?.() ? [s, ...s.toArray().flatMap(flat)] : [s];
         const shapes = new Set(flat(source).filter((s:any) => s && s.style?.visible !== false));
         return this.annotations
-                .filter((a):a is Label => a instanceof Label && !(a as any)._projectedFrom
-                    && shapes.has((a as Label).targetShape ?? (a as Label).linkedTo))
+                .filter((a):a is Label|Callout => (a instanceof Label || a instanceof Callout) && !(a as any)._projectedFrom
+                    && shapes.has((a as Label|Callout).targetShape ?? (a as Label|Callout).linkedTo))
                 .map(a =>
                 {
-                    const projected = a.projected(projection);
+                    const projected = (a instanceof Callout) ? a.projected(projection, source) : a.projected(projection);
                     if(projected){ (projected as any)._projectedFrom = a }
                     return projected;
                 })
-                .filter(Boolean) as Array<Label>;
+                .filter(Boolean) as Array<Label|Callout>;
     }
 
     /** Dimension lines linked to a Shape or collection, or measuring inside its bounds */
