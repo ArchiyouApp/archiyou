@@ -842,6 +842,7 @@ export class Document
      */
     titleblock(data?:TitleBlockInput):this
     {
+        const before = new Set(this._activePage?._containers ?? []);
         const TITLE_BLOCK_NUM = 60;
         const TITLEBLOCK_WIDTH = `${TITLE_BLOCK_NUM}mm`;
         const BLOCK_MARGIN = this._activePage._resolveValueWithUnitsStringToRel('1mm', 'height');
@@ -938,6 +939,8 @@ export class Document
 
         // Values, not words: never translated (the run's own numbers and names, the licences)
         TITLEBLOCK_VALUES.forEach(name => [this._variables[name] ?? []].flat().forEach((c:any) => { c._untranslated = true; }));
+        // its containers are one block to the page's layout check (see Page._warnOverlaps)
+        (this._activePage?._containers ?? []).filter(c => !before.has(c)).forEach(c => { c._layoutGroup = 'titleblock'; });
 
         return this;
     }
@@ -1619,6 +1622,22 @@ export class Document
         if(!this._activeContainer){ throw new Error(`Document::border(): Cannot set border on active container! Make a container first!`)};
         (this._activeContainer as View).border(style);
 
+        return this;
+    }
+
+    /** Let the active container lie over (or under) other containers, or past the page's content
+     *  area, on purpose: like a logo on a drawing. Without it, the page warns when containers
+     *  overlap.
+     *  @param allow  false to warn again
+     *
+     *  @example
+     *  doc.page('main').view('front').shapes('all')
+     *     .image('logo.png').position(0.95, 0.95).width(0.1).allowOverlap()
+     */
+    allowOverlap(allow:boolean = true):this
+    {
+        if(!this._activeContainer){ throw new Error(`Document::allowOverlap(): No container to allow it for. Make a container first!`)};
+        this._activeContainer.allowOverlap(allow);
         return this;
     }
 

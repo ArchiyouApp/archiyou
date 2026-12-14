@@ -108,17 +108,57 @@ describe('a table on a page', () =>
         const x = (svg:string, cls:string) => +svg.match(new RegExp(`<text class="${cls}" x="([\\d.]+)"[^>]*font-weight="bold"|<text class="${cls}" x="([\\d.]+)"`))!.slice(1).find(Boolean)!
         expect(x(auto, 'cell under')).toBeGreaterThan(x(auto, 'cell'))
         const radius = (svg:string) => +svg.match(/<circle[^>]* r="([\d.]+)"/)![1]
-        // asked not to: two lines, a bigger badge
-        const two = await svgOf('list', { compact: false }, { list: list() })
-        expect(rowsY(two)[0]).toBeGreaterThan(partsY(two)[0]!)
-        expect(radius(two)).toBeGreaterThan(radius(auto))
         // few rows fit: as they were, unless asked
         const few = new CalcTable([{ label: 'A', part: 'Stud', product: 'SLS', qty: 2 }] as any)
         few.style({ columns: { label: { badge: true, label: '' }, part: { under: 'product', bold: true } } })
         const fit = await svgOf('few', {}, { few })
         expect(rowsY(fit)[0]).toBeGreaterThan(partsY(fit)[0]!)
+        // asked not to: two lines, and too high for the page that way, smaller (a smaller badge too)
+        const two = await svgOf('list', { compact: false }, { list: list() })
+        expect(rowsY(two)[0]).toBeGreaterThan(partsY(two)[0]!)
+        expect(radius(two)).toBeLessThan(radius(fit))
         const asked = await svgOf('few', { compact: true }, { few })
         expect(Math.abs(rowsY(asked)[0]! - partsY(asked)[0]!)).toBeLessThan(0.5)
+    })
+
+    it('gets smaller text when it is still too high for its room, down to a smallest that reads', async () =>
+    {
+        const sizeOf = (svg:string) => Math.min(...[...svg.matchAll(/<text class="cell"[^>]*font-size="([\d.]+)"/g)].map(m => +m[1]))
+        const rows = (n:number) => Array.from({ length: n }, (_, i) => ({ part: `Part ${i}`, qty: i }))
+        const normal = sizeOf(await svgOf(rows(5)))
+        const many = sizeOf(await svgOf(rows(60)))
+        expect(many).toBeLessThan(normal)
+        // far too many rows to fit even at the smallest text: it stays as it was, and says so
+        const warned:Array<string> = []
+        const warn = console.warn
+        console.warn = (m:any) => { warned.push(String(m)) }
+        const tooMany = sizeOf(await svgOf(rows(400))).valueOf()
+        console.warn = warn
+        expect(tooMany).toBeGreaterThanOrEqual(1.6 - 1e-6)
+        expect(tooMany).toBe(normal)
+        expect(warned.some(m => /at its smallest text/.test(m))).toBe(true)
+    })
+
+    it('makes the page warn when containers overlap, unless one allows it', async () =>
+    {
+        const warned:Array<string> = []
+        const warn = console.warn
+        console.warn = (m:any) => { warned.push(String(m)) }
+        const doc = makeDocs().create('d')
+        const page = doc.page('p')
+        page.table(ROWS).position(0, 1).width(0.6)
+        page.table(ROWS).position(0, 1).width(0.6)
+        await doc.toSVGPages()
+        const overlap = warned.filter(m => /overlap/.test(m))
+        warned.length = 0
+        const allowed = makeDocs().create('d')
+        const p2 = allowed.page('p')
+        p2.table(ROWS).position(0, 1).width(0.6)
+        p2.table(ROWS).position(0, 1).width(0.6).allowOverlap()
+        await allowed.toSVGPages()
+        console.warn = warn
+        expect(overlap).toHaveLength(1)
+        expect(warned.filter(m => /overlap/.test(m))).toHaveLength(0)
     })
 
     it('writes a column on more lines when told to wrap it, and makes its row higher', async () =>

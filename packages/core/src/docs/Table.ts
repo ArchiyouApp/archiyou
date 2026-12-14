@@ -23,6 +23,9 @@ import type { UnitSystem } from '../units/UnitConverter'
 import type { ModelUnits } from '../modeler/types'
 import { DOC_UNIT_SYSTEM_DEFAULT } from '../constants'
 
+/** The smallest text a table gets to fit its room, in mm (about 6.5 pt) */
+const TABLE_MIN_TEXT_MM = 1.6;
+
 const INK = '#1d1d1f';
 const MUTED = '#86868b';
 const HAIR = '#d2d2d7';
@@ -70,7 +73,7 @@ interface DrawnColumn
     width?: number | string;
     format?: string;
     small?: boolean;
-    wrap?: boolean;
+    wrap?: boolean | 'words';
     /** Drawn grey: the column another is written over, in its own column when compact */
     muted?: boolean;
 }
@@ -83,6 +86,8 @@ const COMPACT_ROW_HEIGHT = 1.75;
 export class Table extends Container
 {
     DEFAULT_FONT_SIZE = 7; // in points
+    /** The last warning that it does not fit its room (see _metrics) */
+    _warnedHigh:string|null = null;
     DEFAULT_FONT_COLOR = INK;
 
     DEFAULT_TABLE_PIVOT_POSITION = [0,1]; // top left is most widely used as default
@@ -177,7 +182,7 @@ export class Table extends Container
 
     /** How high its parts are, in mm: what both drawing it and sizing it to its rows need.
      *  @param compact one line a row (see TableContainerOptions.compact); default as it is drawn */
-    _metrics(compact:boolean = this._isCompact(), wMm:number = this._widthMm())
+    _metrics(compact:boolean = this._isCompact(), wMm:number = this._widthMm(), fit:boolean = true)
     {
         const rows = (this._data ?? []) as Array<Record<string, any>>;
         const o = this._options;
@@ -203,21 +208,46 @@ export class Table extends Container
         // the columns need grows with the size, except the widths given; those alone too wide, it stays.
         const given = at(1);
         const scalable = given.need - given.givenMm;
-        const cells = (given.need > wMm + 1e-6 && scalable > 0 && wMm > given.givenMm)
+        const wide = (given.need > wMm + 1e-6 && scalable > 0 && wMm > given.givenMm)
             ? at((wMm - given.givenMm) / scalable * (1 - 1e-9))
             : given;
 
-        const { sizeMm, headerMm, rowH } = cells;
-        const headH = (o.header !== false) ? Math.max(headerMm * 2.2, sizeMm * preset.header.size * 2.2) : 0;
-        // the title and the caption keep their size: they are not in the columns
-        const title = textOf(o.title ?? this._tableStyle?.title);
-        const titleMm = title ? (title.size !== undefined ? pointsToMm(title.size) : setMm * 1.3) : 0;
-        const caption = textOf(o.caption ?? this._tableStyle?.caption);
-        const captionMm = caption ? (caption.size !== undefined ? pointsToMm(caption.size) : setMm * 0.8) : 0;
-        const top0 = title ? titleMm * 1.9 : 0;
-        const end = top0 + headH + cells.rowHs.reduce((a, b) => a + b, 0) + footer.length * rowH;
-        return { preset, columns, headH, title, titleMm, caption, captionMm, footer, top0, end, compact, ...cells,
-            height: end + (caption ? captionMm * 2.4 : 0.5) };
+        // the whole of it at those cells: the header, the title and the caption around the rows
+        const whole = (cells: ReturnType<typeof at>) =>
+        {
+            const { sizeMm, headerMm, rowH } = cells;
+            const headH = (o.header !== false) ? Math.max(headerMm * 2.2, sizeMm * preset.header.size * 2.2) : 0;
+            // the title and the caption keep their size: they are not in the columns
+            const title = textOf(o.title ?? this._tableStyle?.title);
+            const titleMm = title ? (title.size !== undefined ? pointsToMm(title.size) : setMm * 1.3) : 0;
+            const caption = textOf(o.caption ?? this._tableStyle?.caption);
+            const captionMm = caption ? (caption.size !== undefined ? pointsToMm(caption.size) : setMm * 0.8) : 0;
+            const top0 = title ? titleMm * 1.9 : 0;
+            const end = top0 + headH + cells.rowHs.reduce((a, b) => a + b, 0) + footer.length * rowH;
+            return { preset, columns, headH, title, titleMm, caption, captionMm, footer, top0, end, compact, ...cells,
+                height: end + (caption ? captionMm * 2.4 : 0.5) };
+        };
+        const drawn = whole(wide);
+        if(!fit){ return drawn; }
+
+        // Too high for its room, even with a line a row: the text gets smaller still, to the
+        // smallest that reads (TABLE_MIN_TEXT_MM). Still too high: it says so.
+        const room = this._roomMm();
+        if(!(drawn.height > room + 1e-6)){ return drawn; }
+        const floor = Math.min(wide.scale, TABLE_MIN_TEXT_MM / setMm);
+        const tries = Array.from({ length: 24 }, (_v, k) => wide.scale * Math.pow(0.95, k + 1)).filter(s => s > floor).concat([floor]);
+        // tried from the biggest down, and only until one fits
+        const fits = tries.reduce((found: ReturnType<typeof whole> | null, s) => found ?? [whole(at(s))].find(t => t.height <= room + 1e-6) ?? null, null);
+        if(fits){ return fits; }
+        // even the smallest does not fit: smaller text would only be harder to read, so it stays
+        const smallest = whole(at(floor));
+        const say = `Table "${this.name}": ${Math.round(drawn.height)} mm high (${Math.round(smallest.height)} mm at its smallest text) in ${Math.round(room)} mm of room`;
+        if(this._warnedHigh !== say)
+        {
+            this._warnedHigh = say;
+            console.warn(`${say}. Give it more room, or fewer rows`);
+        }
+        return drawn;
     }
 
     /** Its width in mm, as placed on its page */
@@ -253,8 +283,25 @@ export class Table extends Container
         const textMm = (c:DrawnColumn) => c.small ? subMm : sizeMm;
         const cellText = (c: DrawnColumn, v: any) => this._cellText(c.unit, v, c.format);
         const headText = (c: DrawnColumn) => uppercase ? c.label.toUpperCase() : c.label;
-        // a wrapped column asks for no more than its widest piece between commas
-        const widest = (c: DrawnColumn, v: string) => c.wrap ? Math.max(...v.split(/,\s*/).map(t => t.length + 1)) : v.length;
+        // A wrapped column puts its pieces (between commas, or its words) on as many lines as it
+        // needs. Not with another column written under it: that cell has its two lines already
+        const wraps = (c: DrawnColumn) => !!c.wrap && !c.under;
+        const lineMm = (c: DrawnColumn) => textMm(c) * 1.3;
+        const charMm = (c: DrawnColumn) => charW * textMm(c) * (c.bold ? 1.08 : 1);
+        const piecesOf = (c: DrawnColumn, value: string) => (c.wrap === 'words') ? value.split(/\s+/) : value.split(/(?<=,)\s*/);
+        // the lines of a wrapped cell: its pieces, as many on a line as fit
+        const linesOf = (c: DrawnColumn, value: string, colW: number): Array<string> =>
+        {
+            if(!wraps(c)){ return [value]; }
+            const max = Math.max(4, Math.floor((colW - 2 * PAD) / charMm(c) + 1e-6));
+            return piecesOf(c, value).reduce((lines: Array<string>, piece) =>
+            {
+                const last = lines[lines.length - 1];
+                return (last !== undefined && (last + ' ' + piece).length <= max) ? [...lines.slice(0, -1), last + ' ' + piece] : [...lines, piece];
+            }, []);
+        };
+        // a wrapped column asks for no more than its widest piece
+        const widest = (c: DrawnColumn, v: string) => wraps(c) ? Math.max(...piecesOf(c, v).map(t => t.length)) : v.length;
 
         const natural = shown.map(c => c.badge ? sizeMm * (compact ? 2 : 2.8) : PAD * 2 + charW * Math.max(
             headText(c).length * m.headerMm,
@@ -280,29 +327,69 @@ export class Table extends Container
             return new Map([...small.map(i => [i, natural[i]!] as [number, number]), ...rest]);
         };
         const fair = flex > room ? share(free, room) : null;
+
+        // Room to spare: it goes where it makes the table lowest. Every column starts at what it
+        // needs; then, step by step, a wrapped column widens to where it puts another piece on a
+        // line of one of its cells, the one that saves the most height for its width. What is
+        // left after that goes to all by their content.
+        const wrapped = fair ? [] : free.filter(i => wraps(shown[i]!));
+        // How a cell wraps depends only on how many characters go on a line: everything below works
+        // in that whole number, its line counts kept per column and count, so trying a width is cheap
+        const charsAt = (c: DrawnColumn, w: number) => Math.max(4, Math.floor((w - 2 * PAD) / charMm(c) + 1e-6));
+        const widthAt = (c: DrawnColumn, chars: number) => PAD * 2 + charMm(c) * chars;
+        const pieceLengths = new Map(wrapped.map(i => [i, rows.map(r => piecesOf(shown[i]!, cellText(shown[i]!, r[shown[i]!.key])).map(t => t.length))] as [number, Array<Array<number>>]));
+        const counted = new Map<string, Array<number>>();
+        const linesAt = (i: number, chars: number): Array<number> =>
+        {
+            const key = `${i}|${chars}`;
+            const known = counted.get(key);
+            if(known){ return known; }
+            // as linesOf: a piece joins the line before it (with a space) while that stays within `chars`
+            const counts = pieceLengths.get(i)!.map(lengths => lengths.reduce((acc, len, k) =>
+                (k > 0 && acc.line + 1 + len <= chars) ? { n: acc.n, line: acc.line + 1 + len } : { n: acc.n + 1, line: len }, { n: 0, line: 0 }).n);
+            counted.set(key, counts);
+            return counts;
+        };
+        const rowsHeight = (chars: Map<number, number>) => rows.reduce((sum, _r, ri) => sum + Math.max(m.rowH, ...wrapped.map(i =>
+        {
+            const n = linesAt(i, chars.get(i)!)[ri]!;
+            return n > 1 ? m.rowH + (n - 1) * lineMm(shown[i]!) : 0;
+        })), 0);
+        // the counts at which a run of a cell's pieces just fits on one line
+        const stops = new Map(wrapped.map(i => [i, [...new Set(pieceLengths.get(i)!.flatMap(lengths =>
+            lengths.flatMap((_l, a) => lengths.slice(a).map((_q, k) => lengths.slice(a, a + k + 1).reduce((t, l) => t + l, 0) + k))))].sort((a, b) => a - b)] as [number, Array<number>]));
+        const STOPS_TRIED = 12;
+        const grow = (chars: Map<number, number>, left: number): Map<number, number> =>
+        {
+            const now = rowsHeight(chars);
+            const best = wrapped.flatMap(i =>
+            {
+                const c = shown[i]!, from = Math.max(natural[i]!, widthAt(c, chars.get(i)!));
+                return stops.get(i)!.filter(n => n > chars.get(i)! && widthAt(c, n) - from <= left + 1e-6).slice(0, STOPS_TRIED).map(n =>
+                {
+                    const next = new Map(chars).set(i, n);
+                    return { next, cost: widthAt(c, n) - from, gain: now - rowsHeight(next) };
+                });
+            }).filter(t => t.gain > 1e-6).sort((a, b) => b.gain / b.cost - a.gain / a.cost)[0];
+            return best ? grow(best.next, left - best.cost) : chars;
+        };
+        // a wrapped column starts at the characters its narrowest width holds, and grows by whole ones
+        const start = new Map(wrapped.map(i => [i, charsAt(shown[i]!, natural[i]!)]));
+        const ended = wrapped.length ? grow(start, room - flex) : start;
+        const grown = natural.map((n, i) => ended.has(i) ? Math.max(n!, widthAt(shown[i]!, ended.get(i)!)) : n!);
+        const grownFlex = free.reduce((s, i) => s + grown[i]!, 0);
         const colWs = shown.map((c, i) => given[i] ?? (c.badge ? natural[i]!
-            : fair ? fair.get(i)! : room * natural[i]! / (flex || 1)));
+            : fair ? fair.get(i)! : room * grown[i]! / (grownFlex || 1)));
         const colXs = colWs.map((_, i) => colWs.slice(0, i).reduce((a, b) => a + b, 0));
         const width = colWs.reduce((a, b) => a + b, 0);
 
-        // the lines of a wrapped cell: its pieces between commas, as many on a line as fit
-        const linesOf = (c: DrawnColumn, value: string, colW: number): Array<string> =>
-        {
-            if(!c.wrap){ return [value]; }
-            const max = Math.max(4, Math.floor((colW - 2 * PAD) / (charW * textMm(c) * (c.bold ? 1.08 : 1)) + 1e-6));
-            const pieces = value.split(/(?<=,)\s*/);
-            return pieces.reduce((lines: Array<string>, piece) =>
-            {
-                const last = lines[lines.length - 1];
-                return (last !== undefined && (last + ' ' + piece).length <= max) ? [...lines.slice(0, -1), last + ' ' + piece] : [...lines, piece];
-            }, []);
-        };
-        const lineMm = (c: DrawnColumn) => textMm(c) * 1.3;
         const cellLines = rows.map(r => shown.map((c, i) => linesOf(c, cellText(c, r[c.key]), colWs[i]!)));
         const rowHs = cellLines.map(cells => Math.max(m.rowH, ...cells.map((lines, i) => lines.length > 1
             ? m.rowH + (lines.length - 1) * lineMm(shown[i]!) : 0)));
-        // what the columns need: the widths given, and what the others need for their text
-        const need = fixed + flex;
+        // what the columns need, for the size of the text: the widths given, and what the others need
+        // for their text; a description (wrapped between its words) on its line, as a list may not be
+        const oneLineMm = (c: DrawnColumn) => PAD * 2 + charMm(c) * Math.max(0, ...rows.map(r => cellText(c, r[c.key]).length));
+        const need = fixed + free.reduce((s, i) => s + ((shown[i]!.wrap === 'words' && wraps(shown[i]!)) ? Math.max(natural[i]!, oneLineMm(shown[i]!)) : natural[i]!), 0);
         return { shown, colWs, colXs, width, rowHs, cellLines, subMm, PAD, charW, textMm, lineMm, need, givenMm };
     }
 
@@ -312,7 +399,7 @@ export class Table extends Container
         const c = this._options?.compact;
         if(c === true || c === false){ return c; }
         if(!(this._data ?? []).length){ return false; }
-        return this._metrics(false, this._widthMm()).height > this._roomMm() + 1e-6;
+        return this._metrics(false, this._widthMm(), false).height > this._roomMm() + 1e-6;
     }
 
     /** The height the table has, in mm: its own, or with height 'auto' what is left between where it
@@ -536,7 +623,7 @@ export class Table extends Container
                 width: c.width,
                 format: c.format,
                 small: c.small === true,
-                wrap: c.wrap === true,
+                wrap: (c.wrap === 'words') ? 'words' : c.wrap === true,
             };
         });
     }

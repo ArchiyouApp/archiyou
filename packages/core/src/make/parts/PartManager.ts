@@ -611,9 +611,11 @@ export class PartManager
         const table = this._table('list', rows, [...this._keyColumns(), 'label', 'part', 'product', 'size', 'qty']);
         return this._shown(table.style({
             columns: {
-                label: { badge: true, label: '' }, part: { under: 'product', bold: true },
+                label: { badge: true, label: '' }, part: { under: 'product', bold: true, wrap: true }, // its names on more lines when one line a row (compact)
                 // small, and a collapsed line with all its sizes on as many lines as they need
                 size: { label: 'Size', small: true, wrap: true }, qty: { label: 'Qty', align: 'right' },
+                // in a column of its own (compact), the product's description breaks between its words
+                product: { wrap: 'words' },
             },
             caption: `${parts.length} ${t.word(parts.length === 1 ? 'part' : 'parts')}, ${pieceCount} ${t.word(pieceCount === 1 ? 'piece' : 'pieces')}`,
         }));

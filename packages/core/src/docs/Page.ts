@@ -29,6 +29,8 @@ export class Page
     _orientation:PageOrientation = 'landscape';
     _padding:Array<number>; // relative to [width,height]
     _containers:Array<AnyPageContainer> = [];
+    /** The layout warnings given already (see _warnOverlaps) */
+    _warned:Set<string> = new Set();
     _variables: {[key:string]:any} = {}; // template variables
 
     constructor(doc:Docs, DocDocumentName:Document, name:string)
@@ -203,6 +205,42 @@ export class Page
 
     //// OUTPUTS ////
 
+    /** Containers that lie over each other, or past the page's content area, as they were just drawn:
+     *  a warning each, once (a page is drawn for every output). allowOverlap() on a container keeps it out. */
+    _warnOverlaps(pageWidthMm:number, pageHeightMm:number, hPaddingMm:number, vPaddingMm:number):void
+    {
+        const MIN_MM = 1; // less than this is touching, not lying over
+        type Placed = { label:string, box:{ x0:number, y0:number, x1:number, y1:number }, inContent:boolean };
+        const drawn = this._containers.filter(c => c._placedBox && !c._allowOverlap);
+        // a block (the title block) as one box: its own containers lie as they were made to
+        const groups = [...new Set(drawn.map(c => c._layoutGroup).filter(Boolean))] as Array<string>;
+        const placed:Array<Placed> = [
+            ...drawn.filter(c => !c._layoutGroup).map(c => ({ label: `${c._type} "${c.name}"`, box: c._placedBox!, inContent: true })),
+            ...groups.map(g =>
+            {
+                const boxes = drawn.filter(c => c._layoutGroup === g).map(c => c._placedBox!);
+                return { label: `the ${g}`, inContent: false, box: {
+                    x0: Math.min(...boxes.map(b => b.x0)), y0: Math.min(...boxes.map(b => b.y0)),
+                    x1: Math.max(...boxes.map(b => b.x1)), y1: Math.max(...boxes.map(b => b.y1)) } };
+            }),
+        ];
+        const overlaps = placed.flatMap((a, i) => placed.slice(i + 1).map(b =>
+        {
+            const w = Math.min(a.box.x1, b.box.x1) - Math.max(a.box.x0, b.box.x0);
+            const h = Math.min(a.box.y1, b.box.y1) - Math.max(a.box.y0, b.box.y0);
+            return (w > MIN_MM && h > MIN_MM) ? `${a.label} and ${b.label} overlap by ${Math.round(w)} x ${Math.round(h)} mm` : null;
+        })).filter(Boolean) as Array<string>;
+        const outside = placed.filter(p => p.inContent && (p.box.x0 < hPaddingMm - MIN_MM || p.box.y0 < vPaddingMm - MIN_MM
+                || p.box.x1 > pageWidthMm - hPaddingMm + MIN_MM || p.box.y1 > pageHeightMm - vPaddingMm + MIN_MM))
+            .map(p => `${p.label} runs past the page's content area`);
+
+        [...overlaps, ...outside].filter(msg => !this._warned.has(msg)).forEach(msg =>
+        {
+            this._warned.add(msg);
+            console.warn(`Page "${this.name}": ${msg}. Move or size them, or call allowOverlap() on one that is meant to`);
+        });
+    }
+
     async toSVG(yOffset: number, nextClipId: () => string, cache?: Record<string, any>, shadow?: boolean): Promise<{layer: string, defs: string}>
     {
         const fmt        = (n: number) => +n.toFixed(4);
@@ -223,6 +261,8 @@ export class Page
             if (def)  { defs.push(def); }
             if (html) { contents.push(html); }
         }
+
+        this._warnOverlaps(pageWidthMm, pageHeightMm, hPaddingMm, vPaddingMm);
 
         const defsBlock = defs.length
             ? `  <defs>\n${defs.map(d => '    ' + d).join('\n')}\n  </defs>`

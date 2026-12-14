@@ -55,6 +55,13 @@ export class Container
     _flow:{ kind:'below'|'beside', gap:{ mm:number }|{ fraction:number } }|undefined;
     /** set while the page lays out: not placed yet, so not in the way of what comes before it */
     _flowPending:boolean = false;
+    /** allowOverlap(): it lies over (or under) other containers on purpose, so the page does not warn */
+    _allowOverlap:boolean = false;
+    /** The block it is part of ('titleblock'): its containers lie as they are made to, and the page
+     *  checks the block as a whole against the others */
+    _layoutGroup:string|null = null;
+    /** Where it was last drawn on its page, in mm from the page's top left (y down); null: it drew nothing */
+    _placedBox:{ x0:number, y0:number, x1:number, y1:number } | null = null;
 
     _title:string; // title of container placed above container (for example: "Front elevation") 
     _caption:string; // caption of container placed below container (for example: "View from the front")
@@ -428,6 +435,14 @@ export class Container
         return null;
     }
 
+    /** It may lie over (or under) other containers, and past the page's content area: on purpose,
+     *  like a logo on a drawing. Without it, the page warns when containers overlap. */
+    allowOverlap(allow:boolean = true):this
+    {
+        this._allowOverlap = allow;
+        return this;
+    }
+
     /**
      * Render this container to SVG, returning the clip-path def and the container <g> element separately.
      * Called by Page.toSVG() for each container.
@@ -443,8 +458,10 @@ export class Container
 
         if (!innerSVG && !this._border && !this._title && !this._caption)
         {
+            this._placedBox = null;
             return { def: '', html: '' };
         }
+        this._placedBox = { x0: tlX, y0: tlY, x1: tlX + wMm, y1: tlY + hMm };
 
         const hasClipBounds = wMm > 0 && hMm > 0;
         const clipId = hasClipBounds ? ctx.nextClipId() : '';

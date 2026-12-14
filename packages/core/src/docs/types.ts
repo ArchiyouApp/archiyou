@@ -258,8 +258,9 @@ export interface DocTableColumn
     format?: string
     /** Its text smaller (sizes in a part list) */
     small?: boolean
-    /** On more lines where it does not fit, broken after its commas (a list of sizes) */
-    wrap?: boolean
+    /** On more lines where it does not fit: true breaks it after its commas (a list of sizes),
+     *  'words' between its words (a description) */
+    wrap?: boolean | 'words'
 }
 
 /** How a table looks on a page: `.table(name, options)`. A Calc table's own style (Table.style():
