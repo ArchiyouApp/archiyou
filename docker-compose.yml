@@ -171,6 +171,10 @@ services:
     # apps/server/tsconfig.runtime.json for why it cannot use the TypeScript source).
     # The entrypoint builds meshup before running this, and worker.ts checks for it and
     # says so plainly if it is missing.
+    #
+    # It runs node with --single-threaded-gc: results of the kernel make V8 collect garbage
+    # hundreds of times a run, and its parallel threads spend the cpu limit below on that
+    # (11 s of cpu for 4 s of work on a detailed house).
     command: pnpm worker
     environment:
       - NODE_ENV=production

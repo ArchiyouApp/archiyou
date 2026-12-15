@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
-    "worker": "tsx --tsconfig ./tsconfig.runtime.json src/execution/worker.ts",
+    "worker": "tsx --single-threaded-gc --tsconfig ./tsconfig.runtime.json src/execution/worker.ts",
     "worker:dev": "tsx watch --tsconfig ./tsconfig.runtime.json src/execution/worker.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:own": "node ../../scripts/typecheck-own.mjs apps/server",
