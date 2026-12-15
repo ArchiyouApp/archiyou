@@ -232,6 +232,21 @@ describe('Runner: component result cache bookkeeping', () =>
         expect(runner.componentResultCacheSize).toBe(1)
     })
 
+    it('keeps at most maxComponentResults, the most recently used', async () =>
+    {
+        const runner = await new Runner().load()
+        runner.maxComponentResults = 2
+        const add = (key: string) => runner.addComponentResultToCache(key, { status: 'success' } as any)
+
+        add('a')
+        add('b')
+        runner.getComponentResultFromCache('a') // used again, so 'b' is the one to go
+        add('c')
+        expect(runner.componentResultCacheSize).toBe(2)
+        expect(runner.getComponentResultFromCache('b')).toBeNull()
+        expect(runner.getComponentResultFromCache('a')).not.toBeNull()
+    })
+
     it('clearComponentResultCache() drops one entry or all of them', async () =>
     {
         const runner = await new Runner().load()

@@ -232,7 +232,8 @@ export interface ScriptGlobals
 
 /** How many component execution results the Runner memoises before evicting the
  *  least-recently-used one. Every entry pins that run's Shapes in memory, so this is a
- *  ceiling on growth over a long editor session rather than a performance knob. */
+ *  ceiling on growth over a long editor session rather than a performance knob. A process
+ *  that serves many runs keeps fewer: see Runner.maxComponentResults. */
 const MAX_COMPONENT_RESULT_CACHE = 64;
 
 /** JSON with object keys sorted at every level, so two param objects that differ only in
@@ -301,6 +302,9 @@ export class Runner
      *  the hits for every component that param does not reach. Bypass per call with
      *  $component(..).noCache(), or wipe it with clearComponentResultCache(). */
     private _componentResults: Map<string, RunnerScriptExecutionResult> = new Map();
+    /** How many of them to keep. Garbage collection goes through all that is kept, time and
+     *  again during a run, so more than a run or two needs makes every run slower. */
+    maxComponentResults:number = MAX_COMPONENT_RESULT_CACHE;
     private _importAssets: Record<string, AssetPayload> = {}; // prefetched $import() assets by url (raw bytes)
     /** The data of 'search' params (what `load` gives for a picked id), by URL. Kept between
      *  runs like _importAssets, so picking an address again or changing another param loads
@@ -2599,7 +2603,7 @@ ${context}
         this._componentResults.delete(key); // re-insert at the recent end
         this._componentResults.set(key, result);
 
-        while(this._componentResults.size > MAX_COMPONENT_RESULT_CACHE)
+        while(this._componentResults.size > this.maxComponentResults)
         {
             const oldest = this._componentResults.keys().next().value as string;
             this._componentResults.delete(oldest);

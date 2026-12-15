@@ -92,6 +92,9 @@ export class ExecutionWorker
     //// SETTINGS ////
     private HEALTH_CHECK_INTERVAL = 60000; // in ms
     private HEALTH_CHECK_TIMEOUT = 5000; // in ms
+    /** Component results kept between runs. Enough for the components of a house and the run
+     *  after it; with the Runner's own 64 a detailed house went from 2 to 7 s within ten runs. */
+    private MAX_COMPONENT_RESULTS = 16;
     //// END SETTINGS ////
 
     private worker: Worker;
@@ -128,6 +131,7 @@ export class ExecutionWorker
         {
             // Init worker execution runner
             this.runner = await new Runner().load(); 
+            this.runner.maxComponentResults = this.MAX_COMPONENT_RESULTS;
 
             // Initialize BullMQ Worker
             this.worker = new Worker(
