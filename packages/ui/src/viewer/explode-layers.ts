@@ -5,7 +5,8 @@
  * table). Most are flat, and flat things lie on each other: so every group gets a normal
  * (the direction it is thinnest in), groups with the same normal form a stack, and a stack
  * opens along that normal in the order it already has. A wall opens into its boards and its
- * frame, a gable roof into two stacks that each open outward, a table lifts its top.
+ * frame, a gable roof into two stacks that each open outward, a table lifts its top. What
+ * sits within another group (windows and floors within the walls) stays in its place there.
  *
  * Pure geometry, no scene: positions in, one offset per group out. card-picture.ts draws it.
  */
@@ -27,6 +28,9 @@ const MAX_LAYERS = 4;
 const MAX_GROUPS = 40;
 /** Normals within about 14° are the same direction. */
 const PARALLEL = 0.97;
+/** How far a group may stick out of another and still be within it, as a part of the
+ *  model's largest side: a window frame a little proud of the wall. */
+const WITHIN = 0.005;
 
 interface Layer
 {
@@ -38,11 +42,49 @@ interface Layer
 /** How far each group moves, in the order given. All zero when there is nothing to take apart. */
 export function explodeOffsets(groups: Array<ExplodeGroup>): Array<THREE.Vector3>
 {
-  const offsets = groups.map(() => new THREE.Vector3());
-  if (groups.length < 2 || groups.length > MAX_GROUPS) return offsets;
+  if (groups.length > MAX_GROUPS) return groups.map(() => new THREE.Vector3());
 
+  const holders = holdersOf(groups);
+  const outer = [...new Set(holders)];
+  const offsets = stackOffsets(outer.map(h => ({ positions: groups.filter((_, i) => holders[i] === h).flatMap(g => g.positions) })));
+  return holders.map(h => offsets[outer.indexOf(h)].clone());
+}
+
+/** For each group the index of the group it moves with: the largest one it sits within, or
+ *  itself. */
+function holdersOf(groups: Array<ExplodeGroup>): Array<number>
+{
+  const boxes = groups.map(boxOf);
+  const size = boxes.reduce((all, b) => all.union(b), new THREE.Box3()).getSize(new THREE.Vector3());
+  const tolerance = Math.max(size.x, size.y, size.z) * WITHIN;
+  const volumes = boxes.map((b) => { const s = b.getSize(new THREE.Vector3()); return s.x * s.y * s.z; });
+
+  const within = (i: number, j: number) => volumes[j] > volumes[i]
+    && boxes[j].containsPoint(boxes[i].getCenter(new THREE.Vector3())) // not a board lying against it
+    && boxes[j].clone().expandByScalar(tolerance).containsBox(boxes[i]);
+
+  // Always to a larger one, so this ends
+  const holder = (i: number): number =>
+  {
+    const around = boxes.map((_, j) => j).filter(j => within(i, j));
+    return around.length ? holder(around.reduce((a, b) => (volumes[b] > volumes[a] ? b : a))) : i;
+  };
+  return groups.map((_, i) => (boxes[i].isEmpty() ? i : holder(i)));
+}
+
+function boxOf(group: ExplodeGroup): THREE.Box3
+{
   const box = new THREE.Box3();
-  groups.forEach(g => eachVertex(g, v => box.expandByPoint(v)));
+  eachVertex(group, v => box.expandByPoint(v));
+  return box;
+}
+
+function stackOffsets(groups: Array<ExplodeGroup>): Array<THREE.Vector3>
+{
+  const offsets = groups.map(() => new THREE.Vector3());
+  if (groups.length < 2) return offsets;
+
+  const box = groups.map(boxOf).reduce((all, b) => all.union(b), new THREE.Box3());
   if (box.isEmpty()) return offsets;
   const size = box.getSize(new THREE.Vector3());
   const middle = box.getCenter(new THREE.Vector3());

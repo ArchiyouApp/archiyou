@@ -51,6 +51,20 @@ describe('explodeOffsets', () =>
     expect(board.z).toBeGreaterThan(rafters.z);
   });
 
+  it('leaves what sits within another group in its place there', () =>
+  {
+    // The walls of a house, a window just proud of the front one, a floor inside, the roof on top
+    const walls = { positions: [
+      ...block([5000, 200, 3000], [0, -2000, 0]).positions, ...block([5000, 200, 3000], [0, 2000, 0]).positions,
+    ] };
+    const [house, window, floor, roof] = explodeOffsets([
+      walls, block([1000, 220, 1200], [500, -2000, 0]), block([4800, 3800, 200], [0, 0, 0]), block([5600, 4800, 300], [0, 0, 1700]),
+    ]);
+    expect(window.toArray()).toEqual(house.toArray());
+    expect(floor.toArray()).toEqual(house.toArray());
+    expect(roof.z).toBeGreaterThan(house.z + 500);
+  });
+
   it('opens a stack of many layers into four at most', () =>
   {
     const offsets = explodeOffsets(Array.from({ length: 9 }, (_, i) => block([3000, 2000, 10 + i], [0, 0, i * 40])));
