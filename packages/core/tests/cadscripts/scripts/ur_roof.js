@@ -4,10 +4,17 @@
   We take it that wall plate has priority over the sloped front wall
   So the front wall is between the two side walls
 
-  origin of the model is outer corner of side wall and front sloped wall
+  SPAN is the space between the side walls, inside to inside: the roof is made for that, however
+  thick the walls are (WALL_DEPTH). The contours on the ground show it, with the walls around it.
 
-  A gable roof has its ridge at RIDGE_PERC of the span from the left (50: symmetric); both
-  slopes reach HEIGHT there. A shed roof has one slope, from the left wall up to HEIGHT at
+  origin of the model: the inside of the left side wall (x), the outside of the front sloped wall (y)
+  and the top of the left side wall (z). The left wall is at -WALL_DEPTH to 0, the right one at SPAN
+  to SPAN + WALL_DEPTH
+
+  A gable roof has its ridge at RIDGE_PERC of the span from the left (50: symmetric), HEIGHT
+  above the top of the left wall. With the ridge off the centre (RIDGE_SLOPES_SAME, as in
+  ur_house_sketch) either both slopes have the same angle and the right wall is lower or higher
+  than the left one ('angle'), or both walls are as high and the angles differ ('height'). A shed roof has one slope, from the left wall up to HEIGHT at
   the right wall.
 
   Each slope is built up like the timber wall: purlins and their blocking, rafters on the purlins,
@@ -30,8 +37,8 @@ PURLIN_BENT_BLOCKING_INSET = 30; // down along x axis
 
 //// PARAMS ////
 
-$PARAMS.define('SPAN', 'number', { label: 'Size', group: 'main', default: 5000, min: 3000, max: 9000, step: 1 });
-$PARAMS.define('HEIGHT', 'number', { label: 'HEIGHT', group: 'main', order: 1, default: 3000, min: 500, max: 6000, step: 1 });
+$PARAMS.define('SPAN', 'number', { label: 'Span (between the side walls)', group: 'main', units: 'mm', order: 0, default: 5000, min: 1000, max: 9000, step: 1 });
+$PARAMS.define('HEIGHT', 'number', { label: 'HEIGHT', group: 'main', order: 1, default: 3000, min: 10, max: 6000, step: 1 });
 $PARAMS.define('DEPTH', 'number', { label: 'DEPTH', group: 'main', order: 2, default: 5000, min: 2000, max: 12000, step: 1 });
 // overhangs as in ur_house_sketch: one size for all sides, or one per side
 $PARAMS.define('OVERHANGS_SAME', 'boolean', { label: 'Overhangs same', group: 'main', order: 3, default: true });
@@ -41,10 +48,13 @@ $PARAMS.define('OVERHANG_BACK', 'number', { label: 'Overhang back', group: 'main
 $PARAMS.define('OVERHANG_LEFT', 'number', { label: 'Overhang left', group: 'main', units: 'mm', order: 7, default: 500, min: 0, max: 1000, step: 1 });
 $PARAMS.define('OVERHANG_RIGHT', 'number', { label: 'Overhang right', group: 'main', units: 'mm', order: 8, default: 500, min: 0, max: 1000, step: 1 });
 $PARAMS.define('ROOF_TYPE', 'options', { label: 'Roof type', group: 'main', order: 9, default: 'gable', options: ['gable', 'shed'] });
-$PARAMS.define('RIDGE_PERC', 'number', { label: 'Ridge at %', group: 'main', order: 10, default: 50, min: 20, max: 80, step: 1 });
-$PARAMS.define('RAFTER_HEIGHT', 'options', { label: 'Rafter depth (SLS 38x..)', group: 'build-up', units: 'mm', order: 11, default: 170, options: [120, 170, 235] });
-$PARAMS.define('SHEATHING', 'options', { label: 'Sheathing (on the rafters)', group: 'build-up', order: 12, default: 'woodfiber16', options: ['woodfiber16', 'woodfiber60', 'woodfiber100'] });
-$PARAMS.define('INSULATION', 'options', { label: 'Insulation (between the rafters)', group: 'build-up', order: 13, default: 'woodwool', options: ['woodwool', 'none'] });
+$PARAMS.define('RIDGE_PERC', 'number', { label: 'Ridge at % of the span', group: 'main', order: 10, default: 50, min: 5, max: 95, step: 0.01 });
+$PARAMS.define('RIDGE_SLOPES_SAME', 'options', { label: 'Ridge slopes same', group: 'main', order: 11, default: 'angle', options: ['angle', 'height'] });
+$PARAMS.define('RAFTER_HEIGHT', 'options', { label: 'Rafter depth (SLS 38x..)', group: 'build-up', units: 'mm', order: 12, default: 170, options: [120, 170, 235] });
+$PARAMS.define('SHEATHING', 'options', { label: 'Sheathing (on the rafters)', group: 'build-up', order: 13, default: 'woodfiber16', options: ['woodfiber16', 'woodfiber60', 'woodfiber100'] });
+$PARAMS.define('INSULATION', 'options', { label: 'Insulation (between the rafters)', group: 'build-up', order: 14, default: 'woodwool', options: ['woodwool', 'none'] });
+
+$PARAMS.define('WALL_DEPTH', 'number', { label: 'Depth of the walls', group: 'main', units: 'mm', order: 15, default: 235, min: 100, max: 500, step: 0.5 });
 
 // the component it is: a roof, published per m2 of its slopes (overhangs included; its size is
 // said at the end, when the slopes are made)
@@ -59,13 +69,13 @@ $PARAMS.preset('rc3', { RAFTER_HEIGHT: 120, SHEATHING: 'woodfiber16', INSULATION
 $PARAMS.preset('rc5', { RAFTER_HEIGHT: 235, SHEATHING: 'woodfiber60', INSULATION: 'woodwool' }, { component: 'roof_rc5', label: 'Roof Rc 6.5 (SLS 235, wood fiber 60 on top)', variantOf: 'roof' });
 $PARAMS.preset('rc8', { RAFTER_HEIGHT: 235, SHEATHING: 'woodfiber100', INSULATION: 'woodwool' }, { component: 'roof_rc8', label: 'Roof Rc 8 (SLS 235, wood fiber 100 on top)', variantOf: 'roof' });
 
-SPAN = $SPAN; // span inside wall-to-wall inside
-HEIGHT = $HEIGHT; // height of ridge of front wall from topplate of side wall
+SPAN = $SPAN; // between the side walls, inside to inside
+HEIGHT = $HEIGHT; // height of ridge of front wall from topplate of the left side wall
 DEPTH = $DEPTH; // Depth from front wall to back (including wall depth)
 ROOF_TYPE = $ROOF_TYPE; // gable or shed
 RIDGE_PERC = $RIDGE_PERC; // gable: ridge from left, in % of the span
-WALL_DEPTH = 235; // of side and front wall
-// parallel to the ground: left and right on the x axis (across the span), front and back on y
+WALL_DEPTH = $WALL_DEPTH; // of side and front walls
+// parallel to the ground, from the outside of the walls: left and right on the x axis (across the span), front and back on y
 OVERHANGS_SAME = $OVERHANGS_SAME;
 OVERHANG_LEFT = OVERHANGS_SAME ? $OVERHANG_SIZE : $OVERHANG_LEFT;
 OVERHANG_RIGHT = OVERHANGS_SAME ? $OVERHANG_SIZE : $OVERHANG_RIGHT;
@@ -99,6 +109,7 @@ TILE_LAT_SECTION_HEIGHT = 24;
 RIDGE_EXTEND = 1000; // a gable slope's rafters and build-up are made this far past the ridge, then cut where the slopes meet
 
 $PARAMS.RIDGE_PERC.visibleIf(ROOF_TYPE === 'gable');
+$PARAMS.RIDGE_SLOPES_SAME.visibleIf(ROOF_TYPE === 'gable');
 $PARAMS.OVERHANG_SIZE.visibleIf(OVERHANGS_SAME);
 $PARAMS.OVERHANG_FRONT.visibleIf(!OVERHANGS_SAME);
 $PARAMS.OVERHANG_BACK.visibleIf(!OVERHANGS_SAME);
@@ -108,39 +119,54 @@ $PARAMS.OVERHANG_RIGHT.visibleIf(!OVERHANGS_SAME);
 
 //// CALCULATED PROPERTIES ////
 
+// from the inside of the left wall: the ridge, or the inside of a shed's high wall
 RIDGE_X = (ROOF_TYPE === 'shed') ? SPAN : SPAN * RIDGE_PERC/100;
+// how far the right slope of a gable rises from the top of its own wall, and how high that wall is
+// against the left one: with the same angle the longer slope rises more, from a lower wall
+HEIGHT_RIGHT = (ROOF_TYPE === 'gable' && $RIDGE_SLOPES_SAME === 'angle')
+    ? HEIGHT * (SPAN - RIDGE_X)/RIDGE_X
+    : HEIGHT;
+RIGHT_WALL_Z = HEIGHT - HEIGHT_RIGHT;
+// longer than anything in the roof: for helper lines and boxes that only have to reach far enough
+REACH = 3*(SPAN + RIDGE_EXTEND + Math.max(HEIGHT, HEIGHT_RIGHT));
 
 //// MAIN ////
 
 layer('context').color('red').dashed();
 
+// on the ground: the span between the side walls, the walls left and right outside it, and the
+// front and back wall between those
 placeContour = rectBetween([0,0,0],[SPAN,DEPTH,0])
-placeContourWallLeft = rectBetween([0,0,0],[-WALL_DEPTH, DEPTH, 0])
+placeContourWallLeft = rectBetween([-WALL_DEPTH,0,0],[0, DEPTH, 0])
+placeContourWallRight = rectBetween([SPAN,0,0],[SPAN+WALL_DEPTH, DEPTH, 0])
 placeContourWallFront = rectBetween([0,0,0],[SPAN,WALL_DEPTH, 0])
 placeContourWallBack = placeContourWallFront.copy().moveY(DEPTH-WALL_DEPTH)
+// the span with its size, from wall to wall
+line([0,0,0],[SPAN,0,0]).hide().dim({ offset: OVERHANG_FRONT + 500 }).bindParam('SPAN');
 
-// One slope, rising along x from the left wall: `run` from the outer face of that wall to the
-// ridge (gable) or to the outer face of the high wall (shed). The right slope of a gable is
-// made the same way and mirrored.
-function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, otherRun = run, pastRidge = 0)
+// One slope, rising along x from the left wall: `run` from the inner face of that wall (x = 0) to
+// the ridge (gable) or to the inner face of the high wall (shed). The right slope of a gable is
+// made the same way, from the top of its own wall, and mirrored and put on its height. `height` is
+// its rise from that wall, `otherHeight` the other slope's.
+function slope(run, height, overhangLow, overhangHigh, top, layers, sharedRidge = null, otherRun = run, otherHeight = height, pastRidge = 0)
 {
     const shed = (top === 'wall');
 
     layer(layers.diagram).color('blue');
 
     // Where to lay it on: from the inside of the low wall to the ridge, or to the inside of the high wall
-    const frontBottomRoofLineSlope = line([WALL_DEPTH,0,0],[shed ? run - WALL_DEPTH : run, 0, HEIGHT]);
-    const topLine = line([frontBottomRoofLineSlope.end().x,0,HEIGHT],[frontBottomRoofLineSlope.end().x,0,0])
+    const frontBottomRoofLineSlope = line([0,0,0],[run, 0, height]);
+    const topLine = line([frontBottomRoofLineSlope.end().x,0,height],[frontBottomRoofLineSlope.end().x,0,0])
                   .extend(1000, 'start')
                   .tmp();
     // where the rafters end: at the ridge, or past the high wall by the overhang
-    const centerline = shed ? line([run + overhangHigh,0,-HEIGHT],[run + overhangHigh,0,2*HEIGHT]).tmp() : topLine;
+    const centerline = shed ? line([run + WALL_DEPTH + overhangHigh,0,-REACH],[run + WALL_DEPTH + overhangHigh,0,REACH]).tmp() : topLine;
 
-    // First purlin on inside of wall
+    // First purlin on the wall, flush with its inside
     const purlinWallLeftSection = rectBetween(
       [0,0,0],
       [-PURLIN_SECTION_WIDTH, 0, PURLIN_SECTION_HEIGHT]
-    ).move(WALL_DEPTH)
+    )
 
     const purlinLineTop = frontBottomRoofLineSlope
       .copy()
@@ -168,8 +194,8 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     // at the ridge purlin's corner, half a purlin's width before the ridge, that is the ridge's
     // height + the purlin's depth + half its width up the slope. With the ridge off the centre the
     // slopes' lines differ: the shallower slope's sets it, the rafters of that slope run on over it
-    const slopeOf = (r) => HEIGHT/(r - WALL_DEPTH); // of the roof line, from the inside of the wall to the ridge
-    const ridgeTopZ = HEIGHT + PURLIN_SECTION_HEIGHT + PURLIN_SECTION_WIDTH/2 * Math.min(slopeOf(run), slopeOf(otherRun));
+    const slopeOf = (r, h) => h/r; // of the roof line, from the inside of the wall to the ridge
+    const ridgeTopZ = height + PURLIN_SECTION_HEIGHT + PURLIN_SECTION_WIDTH/2 * Math.min(slopeOf(run, height), slopeOf(otherRun, otherHeight));
     const ridgeSection = (top !== 'wall')
         ? purlinWallLeftSection
                 .copy()
@@ -187,15 +213,15 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
           .copy()
           .moveZ(-RAFTER_KEEP_ZOFFSET)
           .extendTo(
-            line([0,0,0],[0,0,HEIGHT]).tmp()) // extend to outer wall line
+            line([-WALL_DEPTH,0,-REACH],[-WALL_DEPTH,0,REACH]).tmp()) // extend to outer wall line
            .extendTo(
-            line([-overhangLow,0,-HEIGHT],[-overhangLow,0,HEIGHT]).tmp()
+            line([-WALL_DEPTH - overhangLow,0,-REACH],[-WALL_DEPTH - overhangLow,0,REACH]).tmp()
            )
     if(shed){ rafterBottomLineLeft.extendTo(centerline); }
     const slopeLength = rafterBottomLineLeft.length(); // overhangs included; before connect() makes it the section
 
     // A gable slope's rafters run on past the ridge and are cut where the slopes meet, once both are made
-    const rafterEnd = pastRidge ? line([run + pastRidge,0,-HEIGHT],[run + pastRidge,0,3*HEIGHT]).tmp() : centerline;
+    const rafterEnd = pastRidge ? line([run + pastRidge,0,-REACH],[run + pastRidge,0,REACH]).tmp() : centerline;
     if(pastRidge){ rafterBottomLineLeft.extendTo(rafterEnd); }
 
     const rafterTopLineLeft = rafterBottomLineLeft.copy()
@@ -251,7 +277,7 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
 
     // the right slope of a gable has no ridge purlin of its own: the left slope's, mirrored into
     // this slope's coordinates, so its blocks and rafters are cut for the real one
-    const sharedRidgeSection = (top === 'none') ? sharedRidge.copy().mirrorX(SPAN/2).tmp() : null;
+    const sharedRidgeSection = (top === 'none') ? sharedRidge.copy().mirrorX(SPAN/2).moveZ(height - otherHeight).tmp() : null;
     const sharedRidgeBeam = sharedRidgeSection
         ? purlinBeamPartsFirst.copy().align(sharedRidgeSection.center(), 'front', 'front').moveY(-OVERHANG_FRONT).tmp()
         : collection();
@@ -259,7 +285,7 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     // Blocking under the purlins: a strip as deep as a purlin on the slope, from the inside of
     // the low wall to the ridge (or to the inside of the high wall), with the purlins taken out of
     // it. So it runs on under every purlin and carries it, instead of stopping at its sides
-    const blocksTo = shed ? run - WALL_DEPTH : run;
+    const blocksTo = run;
     const ridgePurlin = shed ? null : (sharedRidgeSection ?? ridgeSection).bbox();
 
     // what the strip is cut with: every purlin in it, over its full length and a millimetre
@@ -269,11 +295,11 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     const purlinCutters = collection([
         ...[...purlinSections.toArray(), ...(sharedRidgeSection ? [sharedRidgeSection] : [])]
             .map(ps => ps.bbox())
-            .filter(b => b.maxX() > WALL_DEPTH + 1 && b.minX() < blocksTo - 1)
+            .filter(b => b.maxX() > 1 && b.minX() < blocksTo - 1)
             .map(b => rectBetween([b.minX(), -OVERHANG_FRONT, b.minZ() - 1], [b.maxX(), -OVERHANG_FRONT, b.maxZ() + 1])
                         .extrude(totalPurlinLength)),
         ...(ridgePurlin
-            ? [boxBetween([ridgePurlin.minX(), -OVERHANG_FRONT, ridgePurlin.minZ()], [blocksTo + 1, DEPTH + OVERHANG_BACK, ridgePurlin.maxZ() + 2*HEIGHT])]
+            ? [boxBetween([ridgePurlin.minX(), -OVERHANG_FRONT, ridgePurlin.minZ()], [blocksTo + 1, DEPTH + OVERHANG_BACK, ridgePurlin.maxZ() + REACH])]
             : [])
     ]).tmp();
 
@@ -286,13 +312,15 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     {
         const [b0, b1] = [bottomLine.start(), bottomLine.end()];
         const zAt = (x) => b0.z + (x - b0.x) * (b1.z - b0.z)/(b1.x - b0.x);
-        return polyline([WALL_DEPTH,0,zAt(WALL_DEPTH)], [blocksTo,0,zAt(blocksTo)], [blocksTo,0,zRafterBottom(blocksTo)], [WALL_DEPTH,0,zRafterBottom(WALL_DEPTH)])
+        return polyline([0,0,zAt(0)], [blocksTo,0,zAt(blocksTo)], [blocksTo,0,zRafterBottom(blocksTo)], [0,0,zRafterBottom(0)])
                 .close()
                 .extrude(PURLIN_SECTION_WIDTH, [0,1,0])
                 .subtract(purlinCutters);
     }
 
-    const purlinsBlocksFront = blocks(frontBottomRoofLineSlope)
+    // a short slope, without a purlin between the wall and the ridge, leaves one block: a solid, no collection
+    const frontBlocks = blocks(frontBottomRoofLineSlope);
+    const purlinsBlocksFront = (typeof frontBlocks.forEach === 'function' ? frontBlocks : collection(frontBlocks))
                           .name('purlinsBlocksFront')
                           .color('brown')
                           .forEach((s) => s.name('purlinLeftBlockFront'))
@@ -376,7 +404,7 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     {
         const [b0, b1] = [bottomLine.start(), bottomLine.end()];
         const zAt = (x) => b0.z + (x - b0.x) * (b1.z - b0.z)/(b1.x - b0.x);
-        return polyline([WALL_DEPTH,0,zAt(WALL_DEPTH) - 1], [blocksTo + 1,0,zAt(blocksTo + 1) - 1], [blocksTo + 1,0,zRafterBottom(blocksTo + 1) + 1], [WALL_DEPTH,0,zRafterBottom(WALL_DEPTH) + 1])
+        return polyline([0,0,zAt(0) - 1], [blocksTo + 1,0,zAt(blocksTo + 1) - 1], [blocksTo + 1,0,zRafterBottom(blocksTo + 1) + 1], [0,0,zRafterBottom(0) + 1])
                 .close()
                 .extrude(PURLIN_SECTION_WIDTH + 2, [0,1,0])
                 .moveY(y - 1);
@@ -388,7 +416,7 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     ];
     // (the blocking is under the rafters, so it leaves the insulation whole)
     const insulationCutters = collection(purlinBoxes(0)).tmp();
-    const boardingCutters = INNER_BOARDING ? collection([...purlinBoxes(HEIGHT), ...blockStrips]).tmp() : null;
+    const boardingCutters = INNER_BOARDING ? collection([...purlinBoxes(REACH), ...blockStrips]).tmp() : null;
 
     // Insulation between the rafters, the depth of the rafters, from the outer face of the low
     // wall to the ridge (or to the outer face of the high wall; or as far as the rafters go past
@@ -396,10 +424,11 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     // the rafters' underside is lower there
     layer(layers.insulation).color(INSULATION_COLOR);
 
-    const belowWallTop = boxBetween([-1, -OVERHANG_FRONT - 1, -2*HEIGHT], [WALL_DEPTH, DEPTH + OVERHANG_BACK + 1, 0]).tmp();
+    const belowWallTop = boxBetween([-WALL_DEPTH - 1, -OVERHANG_FRONT - 1, -REACH], [0, DEPTH + OVERHANG_BACK + 1, 0]).tmp();
 
-    const insulationTo = run + pastRidge;
-    const insulationSection = polyline([0,0,zBottom(0)], [insulationTo,0,zBottom(insulationTo)], [insulationTo,0,zTop(insulationTo)], [0,0,zTop(0)])
+    const insulationFrom = -WALL_DEPTH;
+    const insulationTo = shed ? run + WALL_DEPTH : run + pastRidge;
+    const insulationSection = polyline([insulationFrom,0,zBottom(insulationFrom)], [insulationTo,0,zBottom(insulationTo)], [insulationTo,0,zTop(insulationTo)], [insulationFrom,0,zTop(insulationFrom)])
                                 .close()
                                 .tmp();
     const rafterBboxes = rafterBeams.toArray().map(r => r.bbox()).sort((a, b) => a.minY() - b.minY());
@@ -415,8 +444,8 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
     if(INNER_BOARDING){ layer(layers.boardingInner).color('wheat'); }
 
     const boardingInner = !INNER_BOARDING ? null : polyline(
-            [WALL_DEPTH,0,zBottom(WALL_DEPTH) - BOARDING_INNER_THICKNESS/cosA], [blocksTo,0,zBottom(blocksTo) - BOARDING_INNER_THICKNESS/cosA],
-            [blocksTo,0,zBottom(blocksTo)], [WALL_DEPTH,0,zBottom(WALL_DEPTH)])
+            [0,0,zBottom(0) - BOARDING_INNER_THICKNESS/cosA], [blocksTo,0,zBottom(blocksTo) - BOARDING_INNER_THICKNESS/cosA],
+            [blocksTo,0,zBottom(blocksTo)], [0,0,zBottom(0)])
         .close()
         .extrude(DEPTH, [0,1,0])
         .subtract(boardingCutters)
@@ -424,7 +453,7 @@ function slope(run, overhangLow, overhangHigh, top, layers, sharedRidge = null, 
 
     // Sheathing and waterproofing on the rafters, over the whole slope with its overhangs; a gable
     // slope's are made past the ridge and cut at the roof's top, where the two slopes meet
-    const sheetX1 = shed ? run + overhangHigh : run + RIDGE_EXTEND;
+    const sheetX1 = shed ? run + WALL_DEPTH + overhangHigh : run + RIDGE_EXTEND;
     const sheetLength = DEPTH + OVERHANG_FRONT + OVERHANG_BACK;
 
     layer(layers.boardingOuter).color('yellow');
@@ -473,20 +502,20 @@ const LEFT_LAYERS = slopeLayers('Left');
 const RIGHT_LAYERS = slopeLayers('Right');
 
 const left = (ROOF_TYPE === 'shed')
-    ? slope(SPAN, OVERHANG_LEFT, OVERHANG_RIGHT, 'wall', LEFT_LAYERS)
-    : slope(RIDGE_X, OVERHANG_LEFT, 0, 'ridge', LEFT_LAYERS, null, SPAN - RIDGE_X, RIDGE_EXTEND);
+    ? slope(SPAN, HEIGHT, OVERHANG_LEFT, OVERHANG_RIGHT, 'wall', LEFT_LAYERS)
+    : slope(RIDGE_X, HEIGHT, OVERHANG_LEFT, 0, 'ridge', LEFT_LAYERS, null, SPAN - RIDGE_X, HEIGHT_RIGHT, RIDGE_EXTEND);
 
 // the right slope of a gable: made as a left one from the right wall to the ridge, then mirrored;
 // the ridge purlin is the left slope's
 const right = (ROOF_TYPE === 'shed') ? null
-    : slope(SPAN - RIDGE_X, OVERHANG_RIGHT, 0, 'none', RIGHT_LAYERS, left.ridgeSection, RIDGE_X, RIDGE_EXTEND);
+    : slope(SPAN - RIDGE_X, HEIGHT_RIGHT, OVERHANG_RIGHT, 0, 'none', RIGHT_LAYERS, left.ridgeSection, RIDGE_X, HEIGHT, RIDGE_EXTEND);
 if(right)
 {
-    collection(Object.values(RIGHT_LAYERS).map(l => layer(l).shapes())).mirrorX(SPAN/2);
+    collection(Object.values(RIGHT_LAYERS).map(l => layer(l).shapes())).mirrorX(SPAN/2).moveZ(RIGHT_WALL_Z);
 }
 
-// the right slope's lines, mirrored like its shapes
-const inWorld = (slopeSide, points) => points.map(([x, z]) => [slopeSide === right ? SPAN - x : x, z]);
+// the right slope's lines, mirrored and raised like its shapes
+const inWorld = (slopeSide, points) => points.map(([x, z]) => slopeSide === right ? [SPAN - x, z + RIGHT_WALL_Z] : [x, z]);
 
 // Where the slopes of a gable meet: both are made past the ridge and cut along one line, from
 // where the undersides of their rafters cross to where their tops cross. Every layer on the
@@ -508,7 +537,7 @@ if(right)
     const length = Math.hypot(tx - bx, tz - bz);
     const [ux, uz] = [(tx - bx)/length, (tz - bz)/length]; // along the cut, up
     const [nx, nz] = (uz > 0) ? [uz, -ux] : [-uz, ux];    // square to it, to the right slope
-    const far = 3*(SPAN + HEIGHT);
+    const far = REACH;
     const [y0, y1] = [-OVERHANG_FRONT - 10, DEPTH + OVERHANG_BACK + 10];
     // everything on one side of the cut: towards the right slope (side 1) or the left (-1)
     const beyond = (side) =>
@@ -589,13 +618,14 @@ docs.create('spec')
     .titleblock({ title: 'Roof', designer: 'URBUILD'})
     .view('iso')
     .shapes('iso')
-    .width(0.5)
+    .width(0.48)
+    .height(0.66)
     .autoScale()
     .caption('Main construction with purlins and rafters')
     .view('top')
     .shapes('roofLayout')
-    .width(0.6)
-    //.height(1)
+    .width(0.5)
+    .height(0.68) // the titleblock is below it
     .pivot(1,1)
     .position(1,1)
     .autoScale()
