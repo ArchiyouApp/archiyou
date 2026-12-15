@@ -44,7 +44,8 @@
     "test:watch": "vitest --project unit",
     "test:coverage": "vitest run --coverage",
     "generate:completions": "tsx scripts/generate-completions.ts",
-    "generate:api": "tsx scripts/generate-api.ts"
+    "generate:api": "tsx scripts/generate-api.ts",
+    "generate:fontwidths": "tsx scripts/generate-font-widths.ts"
   },
   "keywords": [
     "cad",
