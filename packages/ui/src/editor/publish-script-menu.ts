@@ -43,7 +43,7 @@ import type { RunnerScriptExecutionRequest } from '@archiyou/core/src/runner/typ
 import { editorScript, userState, bumpScript } from '@archiyou/editor/src/state/workspace';
 import { runScript, warmupWorker } from '@archiyou/editor/src/services/execution-service';
 import { publishScript, fetchPublishedScript, updateConfigurator } from '@archiyou/editor/src/services/publishing';
-import { uploadVersionThumbnail, renderThumbnailPng, glbOf, scenegraphOf } from '@archiyou/editor/src/services/thumbnails';
+import { uploadVersionThumbnail, uploadCardPicture, renderThumbnailPng, renderCardPng, glbOf, scenegraphOf } from '@archiyou/editor/src/services/thumbnails';
 import { fetchFileVersions } from '@archiyou/editor/src/services/scripts-sync';
 import { shareReferencedComponents, type ComponentShareResult } from '@archiyou/editor/src/services/component-sharing';
 import { OVERLAY_MENU_WIDTH } from '@archiyou/editor/src/settings';
@@ -131,6 +131,8 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
    *  surfaced in the form: the author cannot influence it, so showing it would only add
    *  noise. Null when the script draws nothing at all — publishing is never blocked by it. */
   private _thumbnailPng: ArrayBuffer | null = null;
+  /** The same model drawn for the configurator's social card. */
+  private _cardPng: ArrayBuffer | null = null;
 
   // ── Form state ──
   @state() private _view: 'form' | 'fulfillment' = 'form';
@@ -745,6 +747,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
     this._duration = null;
     this._meta = null;
     this._thumbnailPng = null;
+    this._cardPng = null;
     this._success = null;
     this._view = 'form';
     this._public = true;
@@ -789,6 +792,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       // ScriptMeta. Best-effort: a script that draws nothing gets no preview, and nothing
       // here ever blocks publishing.
       this._thumbnailPng = result?.status === 'error' ? null : await renderThumbnailPng(glbOf(result), scenegraphOf(result));
+      this._cardPng = result?.status === 'error' ? null : await renderCardPng(glbOf(result), scenegraphOf(result));
 
       // Heaviness only blocks a fresh publish — an already-published configurator
       // must stay editable.
@@ -1042,6 +1046,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       const stored = await publishScript(script);
       // The preview follows on its own — not awaited, never able to fail the publish.
       void uploadVersionThumbnail(stored.fileId ?? '', stored.id ?? '', this._thumbnailPng);
+      void uploadCardPicture(stored.fileId ?? '', stored.id ?? '', this._cardPng);
       // Reflect the stored metadata + version on the active script.
       script.published = stored.published ?? script.published;
       script.version = stored.version ?? script.version;
@@ -1101,6 +1106,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       // preview — an existing configurator gets a fresh thumbnail without a version
       // bump (the filename is content-addressed, so the URL changes with it).
       void uploadVersionThumbnail(stored.fileId ?? '', stored.id ?? '', this._thumbnailPng);
+      void uploadCardPicture(stored.fileId ?? '', stored.id ?? '', this._cardPng);
       const author = stored.author ?? editData.author ?? userState.get().id ?? 'me';
       const name   = stored.name ?? editData.name ?? 'script';
       this._success = {

@@ -64,6 +64,13 @@
       "when": 1796328661723,
       "tag": "0008_components",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797359174336,
+      "tag": "0009_card_pictures",
+      "breakpoints": true
     }
   ]
 }

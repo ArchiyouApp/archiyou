@@ -174,6 +174,8 @@ describe('socialUrls', () =>
 describe('routes', () =>
 {
   let app: FastifyInstance;
+  let fileId: string;
+  let drawnId: string;
 
   beforeAll(async () =>
   {
@@ -184,10 +186,10 @@ describe('routes', () =>
     const { registerLibraryRoutes } = await import('../../src/routes/library');
 
     // Two published versions: one with a stored thumbnail, one without.
-    const { fileId } = await scriptStore.create(AUTHOR, { name: 'house', code: 'box(1);', params: PARAMS });
+    fileId = (await scriptStore.create(AUTHOR, { name: 'house', code: 'box(1);', params: PARAMS })).fileId as string;
     const data = house();
     const v1 = await scriptStore.publish(AUTHOR, fileId as string, { ...data, version: '1.0.0' });
-    await scriptStore.publish(AUTHOR, fileId as string, { ...data, version: '1.1.0' });
+    drawnId = (await scriptStore.publish(AUTHOR, fileId as string, { ...data, version: '1.1.0' })).id as string;
     const url = await thumbnailStore.write(AUTHOR, fileId as string, v1.id as string, picture(), 'test');
     expect(url, 'stored thumbnail').toBeTruthy();
     await scriptStore.setThumbnail(AUTHOR, v1.id as string, url);
@@ -245,8 +247,9 @@ describe('routes', () =>
     const again = await app.inject({ method: 'GET', url });
     expect(again.rawPayload.equals(first.rawPayload)).toBe(true);
 
+    // The values of a link are in the page's description, not on the card
     const other = await app.inject({ method: 'GET', url: '/cards/tester/house:1.0.0.png?WIDTH=6000' });
-    expect(other.rawPayload.equals(first.rawPayload)).toBe(false);
+    expect(other.rawPayload.equals(first.rawPayload)).toBe(true);
   });
 
   it('draws a card for a version without a thumbnail', async () =>
@@ -254,6 +257,40 @@ describe('routes', () =>
     const res = await app.inject({ method: 'GET', url: '/cards/tester/house:1.1.0.png' });
     expect(res.statusCode).toBe(200);
     expect(pngSize(res.rawPayload)).toEqual({ width: 1200, height: 630 });
+  });
+
+  it('shows the card picture as soon as there is one, and drops it with the file', async () =>
+  {
+    const { cardPictures } = await import('../../src/services/CardPictures');
+    const card = async () => (await app.inject({ method: 'GET', url: '/cards/tester/house:1.1.0.png' })).rawPayload;
+    const without = await card();
+
+    expect(await cardPictures.write(AUTHOR, fileId, drawnId, Buffer.from('<svg/>'))).toBe(false);
+    expect(await cardPictures.versionsOf(AUTHOR)).toEqual([]);
+
+    expect(await cardPictures.write(AUTHOR, fileId, drawnId, picture())).toBe(true);
+    expect(await cardPictures.versionsOf(AUTHOR)).toEqual([drawnId]);
+    const withPicture = await card();
+    expect(withPicture.equals(without)).toBe(false);
+    expect((await cardPictures.read(drawnId))?.bytes.equals(picture())).toBe(true);
+
+    const other = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#ffe200"/></svg>').render().asPng();
+    expect(await cardPictures.write(AUTHOR, fileId, drawnId, other)).toBe(true); // replaced, not added
+    expect(await cardPictures.versionsOf(AUTHOR)).toEqual([drawnId]);
+    expect((await card()).equals(withPicture)).toBe(false);
+
+    await cardPictures.remove(AUTHOR, fileId);
+    expect((await card()).equals(without)).toBe(true);
+  });
+
+  it.each([
+    ['a very long title', 'An extraordinarily long configurator title that nobody should ever write but somebody will'],
+    ['one endless word', 'Donaudampfschifffahrtsgesellschaftskapitaen'],
+    ['no title at all', '   '],
+  ])('draws a card for %s', async (_case, title) =>
+  {
+    const png = await social.renderCard(house(), { title, description: '', author: AUTHOR, chips: [] });
+    expect(pngSize(png)).toEqual({ width: 1200, height: 630 });
   });
 
   it('answers 404 for a card of nothing', async () =>

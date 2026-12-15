@@ -11,6 +11,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
 
 import { eventStore } from '../services/EventStore';
+import { cardPictures } from '../services/CardPictures';
 import { scriptStore } from '../services/ScriptStore';
 import { queueComponentParts } from '../services/ComponentParts';
 import { thumbnailStore } from '../services/ThumbnailStore';
@@ -160,6 +161,7 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
     // (Un-publishing a version deliberately does NOT delete its thumbnail: the row
     // survives and may still be shared, which would leave that listing without an image.)
     await thumbnailStore.remove(request.user.sub, request.params.fileId);
+    await cardPictures.remove(request.user.sub, request.params.fileId);
     reply.code(204);
   });
 
@@ -212,6 +214,32 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
       return { success: true, thumbnail: url };
     },
   );
+
+  /**
+   * Attach (or replace) the picture on a published version's social card
+   * (services/CardPictures.ts). Sent like the thumbnail: in the background, after the
+   * publish, and by the browser page for configurators that have none.
+   */
+  fastify.put<{ Params: { user: string; fileId: string; versionId: string }; Body: Buffer }>(
+    '/scripts/:user/:fileId/versions/:versionId/card-picture',
+    authVerified,
+    async (request, reply) => {
+      const { fileId, versionId } = request.params;
+      const version = await scriptStore.getVersion(request.user.sub, fileId, versionId); // ownership gate
+      const stored = !!version.published && await cardPictures.write(request.user.sub, fileId, versionId, request.body);
+      if (!stored) {
+        reply.code(422);
+        return { success: false, error: 'Picture was not accepted' };
+      }
+      return { success: true };
+    },
+  );
+
+  // Which of the user's versions have a card picture, by version id: the browser page has the
+  // others drawn.
+  fastify.get<{ Params: { user: string } }>('/scripts/:user/card-pictures', auth, async (request) => {
+    return { versionIds: await cardPictures.versionsOf(request.user.sub) };
+  });
 
   /**
    * The WORKING copy's preview — what the browser page shows for a script that was never

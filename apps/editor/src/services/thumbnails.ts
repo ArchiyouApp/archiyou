@@ -15,6 +15,10 @@
  *             (`enqueueBackfill`): one at a time, only while nothing in the foreground is
  *             using the worker, each a run for its GLB plus the render.
  *
+ * A published version also gets a second drawing of the same model, for its social card
+ * (renderCardPng, uploadCardPicture): on publishing from the dialog's run, and from the
+ * browser page for configurators that have none (`cardPicture` on a backfill target).
+ *
  * Every failure is swallowed and logged once: a script without a picture is a perfectly
  * good script. What became of the bytes server-side is in the server's thumbnail log.
  * Scripts that draw nothing (or that the server refuses) are remembered in localStorage so
@@ -76,6 +80,22 @@ export async function renderThumbnailPng(glb: ArrayBuffer | null | undefined, sc
   }
 }
 
+/** The PNG of the model for a configurator's social card (ui card-picture.ts), or null as above. */
+export async function renderCardPng(glb: ArrayBuffer | null | undefined, scenegraph?: SceneNodeData | null): Promise<ArrayBuffer | null>
+{
+  if (!glb || glb.byteLength === 0) return null;
+  try
+  {
+    const { renderCardPicture } = await import('@archiyou/ui/viewer/card-picture.js');
+    return await renderCardPicture(glb, scenegraph);
+  }
+  catch (err)
+  {
+    console.warn('thumbnails: card render failed:', err);
+    return null;
+  }
+}
+
 /** The GLB of a run result, when it produced one. */
 export function glbOf(result: { outputs?: unknown } | null | undefined): ArrayBuffer | null
 {
@@ -133,6 +153,39 @@ export async function uploadVersionThumbnail(fileId: string, versionId: string, 
   const { url } = await send(versionPath(user, fileId, versionId), png, 'version');
   if (url) emit({ fileId, versionId, url });
   return url;
+}
+
+/** Attach the social card's picture to a published version. Whether it landed. Never rejects. */
+export async function uploadCardPicture(fileId: string, versionId: string, png: ArrayBuffer | null): Promise<boolean>
+{
+  const user = authService.getUser()?.id;
+  if (!user || !fileId || !versionId || !png) return false;
+  try
+  {
+    await api.putBinary(`/scripts/${user}/${encodeURIComponent(fileId)}/versions/${encodeURIComponent(versionId)}/card-picture`, png, 'image/png');
+    return true;
+  }
+  catch (err)
+  {
+    console.warn('thumbnails: card picture did not land:', (err as Error)?.message ?? err);
+    return false;
+  }
+}
+
+/** The user's versions that have a card picture, or null when that cannot be told. */
+export async function versionsWithCardPicture(): Promise<Set<string> | null>
+{
+  const user = authService.getUser()?.id;
+  if (!user) return null;
+  try
+  {
+    return new Set((await api.get<{ versionIds: Array<string> }>(`/scripts/${user}/card-pictures`)).versionIds);
+  }
+  catch (err)
+  {
+    console.warn('thumbnails: card pictures could not be listed:', (err as Error)?.message ?? err);
+    return null;
+  }
 }
 
 /** Attach a picture to a file's working copy (its latest row, whichever that is by now).
@@ -227,6 +280,8 @@ export interface BackfillTarget
   versionId?: string;
   /** The script to run, as stored. */
   script: ScriptData;
+  /** Draw the social card's picture of this published version, not its thumbnail. */
+  cardPicture?: boolean;
 }
 
 const queue: Array<BackfillTarget> = [];
@@ -235,7 +290,7 @@ let draining = false;
 
 function keyOf(t: BackfillTarget): string
 {
-  return `${t.fileId}:${t.versionId ?? 'working'}`;
+  return `${t.fileId}:${t.versionId ?? 'working'}${t.cardPicture ? ':card' : ''}`;
 }
 
 /**
@@ -311,8 +366,15 @@ async function backfillOne(t: BackfillTarget): Promise<void>
       componentScripts: scripts.get().filter(s => s.fileId !== t.fileId).map(s => s.toData()),
     } as RunnerScriptExecutionRequest, { background: true });
 
-    const png = result?.status === 'error' ? null : await renderThumbnailPng(glbOf(result), scenegraphOf(result));
+    const render = t.cardPicture ? renderCardPng : renderThumbnailPng;
+    const png = result?.status === 'error' ? null : await render(glbOf(result), scenegraphOf(result));
     if (!png) { markSkipped(t); return; } // drew nothing, or failed — not worth another run
+
+    if (t.cardPicture)
+    {
+      await uploadCardPicture(t.fileId, t.versionId ?? '', png);
+      return;
+    }
 
     const outcome = t.versionId
       ? await send(versionPath(me, t.fileId, t.versionId), png, 'backfill')

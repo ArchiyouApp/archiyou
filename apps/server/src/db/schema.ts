@@ -26,7 +26,7 @@
  */
 
 import { sql } from 'drizzle-orm';
-import { pgTable, text, boolean, integer, serial, timestamp, date, json, jsonb, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
+import { pgTable, text, boolean, integer, serial, timestamp, date, json, jsonb, customType, index, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core';
 
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
 import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
@@ -443,3 +443,24 @@ export const components = pgTable('components', {
 ]);
 
 export type ComponentRow = typeof components.$inferSelect;
+
+/** Bytes. node-postgres hands back a Buffer, PGlite a Uint8Array. */
+const bytea = customType<{ data: Uint8Array }>({ dataType: () => 'bytea' });
+
+/**
+ * The picture on a published version's social card (services/CardPictures.ts): the model as the
+ * author's browser drew it, about 100 KB of PNG. In the database, where thumbnails are files,
+ * because a version can be published from a machine that shares this database but not the disk
+ * of the server that answers the link. A table of its own, so no script list carries the bytes.
+ */
+export const cardPictures = pgTable('card_pictures', {
+  versionId: text('version_id').primaryKey(),
+  author: text('author').notNull(),
+  fileId: text('file_id').notNull(),
+  png: bytea('png').notNull(),
+  /** Of the bytes: what a drawn card is cached by. */
+  hash: text('hash').notNull(),
+  updated: at('updated').notNull().defaultNow(),
+}, (t) => [
+  index('card_pictures_by_file').on(t.author, t.fileId),
+]);

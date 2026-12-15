@@ -20,7 +20,12 @@ const viewer = vi.hoisted(() => ({
   renderModelThumbnail: vi.fn<(glb: ArrayBuffer) => Promise<ArrayBuffer | null>>(),
 }));
 
+const cards = vi.hoisted(() => ({
+  renderCardPicture: vi.fn<(glb: ArrayBuffer) => Promise<ArrayBuffer | null>>(),
+}));
+
 const net = vi.hoisted(() => ({
+  get: vi.fn<(path: string) => Promise<unknown>>(),
   putBinary: vi.fn<(path: string, body: unknown, type: string) => Promise<{ thumbnail?: string }>>(),
 }));
 
@@ -36,8 +41,12 @@ vi.mock('@archiyou/ui/viewer/model-viewer.js', () => ({
   renderModelThumbnail: viewer.renderModelThumbnail,
 }));
 
+vi.mock('@archiyou/ui/viewer/card-picture.js', () => ({
+  renderCardPicture: cards.renderCardPicture,
+}));
+
 vi.mock('../src/services/api.js', () => ({
-  api: { putBinary: net.putBinary },
+  api: { putBinary: net.putBinary, get: net.get },
   ApiError: class ApiError extends Error { constructor(public readonly status: number, public readonly body: unknown) { super(`API error ${status}`); } },
 }));
 
@@ -89,6 +98,8 @@ beforeEach(() => {
   worker.lastRunAt = 0;
   worker.runScript.mockReset().mockResolvedValue(withGlb());
   viewer.renderModelThumbnail.mockReset().mockResolvedValue(PNG);
+  cards.renderCardPicture.mockReset().mockResolvedValue(PNG);
+  net.get.mockReset();
   net.putBinary.mockReset().mockImplementation(async (path) => ({ thumbnail: `/thumbnails/mark/${path.split('/')[3]}/x.png` }));
   user.id = 'mark';
   state.scripts = [];
@@ -238,5 +249,32 @@ describe('enqueueBackfill — the browser page', () => {
     enqueueBackfill([{ fileId: 'n4', script: { fileId: 'n4', code: 'box(3);' } as never }]);
     await settle(10_000);
     expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('card pictures — the social card of a configurator', () =>
+{
+  it('draws the card picture of a published version, and leaves its thumbnail alone', async () =>
+  {
+    const { enqueueBackfill } = await import('../src/services/thumbnails.js');
+    enqueueBackfill([{ fileId: 'c1', versionId: 'v1', script: { fileId: 'c1', code: 'box(1);' } as never, cardPicture: true }]);
+    await settle(5000);
+
+    expect(cards.renderCardPicture).toHaveBeenCalledTimes(1);
+    expect(viewer.renderModelThumbnail).not.toHaveBeenCalled();
+    expect(net.putBinary.mock.calls).toEqual([['/scripts/mark/c1/versions/v1/card-picture', PNG, 'image/png']]);
+  });
+
+  it('never rejects, and says whether the picture landed', async () =>
+  {
+    const { uploadCardPicture, versionsWithCardPicture } = await import('../src/services/thumbnails.js');
+    expect(await uploadCardPicture('c2', 'v2', null)).toBe(false);
+    expect(await uploadCardPicture('c2', 'v2', PNG)).toBe(true);
+    net.putBinary.mockRejectedValueOnce(new Error('offline'));
+    expect(await uploadCardPicture('c2', 'v2', PNG)).toBe(false);
+
+    net.get.mockResolvedValueOnce({ versionIds: ['v1'] }).mockRejectedValueOnce(new Error('offline'));
+    expect(await versionsWithCardPicture()).toEqual(new Set(['v1']));
+    expect(await versionsWithCardPicture()).toBeNull(); // unknown is not "none": nothing is redrawn
   });
 });

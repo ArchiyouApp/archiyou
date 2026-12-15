@@ -4218,7 +4218,7 @@ export interface ModelThumbnailOptions
 /** Hide every object whose scenegraph node says `visible: false`, walking the GLB's
  *  semantic children and the graph's children side by side — the same alignment the
  *  viewer's path map uses (_buildPathMap). */
-function hideByScenegraph(root: THREE.Object3D, graph: SceneNodeData): void
+export function hideByScenegraph(root: THREE.Object3D, graph: SceneNodeData): void
 {
   const semanticChildrenOf = (obj: THREE.Object3D) =>
     obj.children.filter((c) => !c.userData.isViewerHelper && !GEO_TYPES.has(c.type));

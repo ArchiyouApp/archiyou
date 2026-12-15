@@ -9,11 +9,12 @@
  *   the page   the SPA shell with a title, a description and og:/twitter: tags written
  *              into <head> (configuratorPage). Nothing else about it changes, so the
  *              configurator loads exactly as it did from the static file.
- *   the card   a 1200×630 PNG (renderCard): the version's stored thumbnail beside its
- *              title, author, description and the values the link sets ("Width 5000 mm").
+ *   the card   a 1200×630 PNG (renderCard): the model taken apart in yellow lines on the
+ *              dark brand colour, beside the title. The values the link sets are in the
+ *              page's description, not on the card.
  *
- * The picture is the model at its DEFAULTS: the thumbnail the editor rendered when the
- * version was published. The server runs no script for a card; the chips are what make it
+ * The picture is the model at its DEFAULTS, drawn by the editor when the version was published
+ * (CardPictures.ts; a version without one shows its thumbnail). The server runs no script for a card; the chips are what make it
  * the configuration the link holds. Drawing the link's own model, for admin-validated
  * versions, is the next step (plans/SOCIAL_CARDS.md).
  *
@@ -37,6 +38,7 @@ import { makeTranslator, type TranslatorFn } from '@archiyou/core/src/i18n/resol
 import { TITLE_KEY, DESCRIPTION_KEY, paramLabelKey, paramOptionKey } from '@archiyou/core/src/i18n/keys';
 
 import { config } from '../config';
+import { cardPictures } from './CardPictures';
 import { thumbnailStore } from './ThumbnailStore';
 
 /** The size every platform agrees on for a large preview (1.91:1). */
@@ -48,7 +50,7 @@ const DESCRIPTION_MAX_CHARS = 300;
 
 //// CONTENT ////
 
-/** One value the link sets, as the card shows it: "Width" + "5000 mm". */
+/** One value the link sets, as the description says it: "Width" + "5000 mm". */
 export interface CardChip
 {
   label: string;
@@ -200,7 +202,7 @@ function escapeXml(text: string): string
 const FONT_DIR = fileURLToPath(new URL('../../assets/fonts/', import.meta.url));
 /** The brand logo, from the editor's own public assets (the api container mounts the whole
  *  checkout). A card without it is still a card. */
-const LOGO_PATH = fileURLToPath(new URL('../../../editor/public/img/archiyou_logo_header.png', import.meta.url));
+const LOGO_PATH = fileURLToPath(new URL('../../../editor/public/img/ay_logo_white.png', import.meta.url));
 
 /** resvg loads no system fonts (the container has none): only the two families the app
  *  itself uses, as static TTFs — resvg reads no WOFF. Glyphs outside them stay blank. */
@@ -215,13 +217,10 @@ const RESVG: ResvgRenderOptions = {
 /** The app's design tokens (apps/editor/src/styles/design-tokens.ts) as plain values: this
  *  is a picture, not a page, so there is nothing for a CSS variable to resolve against. */
 const COLORS = {
-  background: '#ffffff',
-  picture: '#f1f5f9', // the viewer's background, so the drawing sits as it does in the app
-  title: '#180c2d',   // colorSecondary
-  text: '#414651',    // colorText
-  muted: '#6c7285',   // colorTextGray
-  chip: '#eef1fe',    // colorPrimarySubtle
-  chipValue: '#1b35b0', // colorPrimaryDark
+  background: '#180c2d', // colorSecondary
+  grid: '#8f7bff',
+  title: '#ffffff',
+  accent: '#ffe200',     // colorAccent
 };
 
 interface TextStyle
@@ -230,25 +229,19 @@ interface TextStyle
   weight: number;
   size: number;
   color: string;
+  spacing: number;
 }
 
-const TITLE: TextStyle = { family: 'Outfit', weight: 600, size: 56, color: COLORS.title };
-const TITLE_WIDE: TextStyle = { ...TITLE, size: 64 };
-const AUTHOR: TextStyle = { family: 'Plus Jakarta Sans', weight: 400, size: 24, color: COLORS.muted };
-const BODY: TextStyle = { family: 'Plus Jakarta Sans', weight: 400, size: 26, color: COLORS.text };
-const CHIP_LABEL: TextStyle = { family: 'Plus Jakarta Sans', weight: 400, size: 21, color: COLORS.muted };
-const CHIP_VALUE: TextStyle = { ...CHIP_LABEL, weight: 600, color: COLORS.chipValue };
-const FOOTER: TextStyle = { family: 'Plus Jakarta Sans', weight: 600, size: 21, color: COLORS.muted };
-
 const MARGIN = 56;
-const PICTURE_PANEL = 580;
-const PICTURE_SIZE = 512;
-const LOGO_HEIGHT = 36;
-const CHIP_HEIGHT = 44;
-const CHIP_PADDING = 16;
-const CHIP_GAP = 10;
-const CHIP_ROWS = 2;
-const CHIP_TEXT_MAX = 40;
+const LOGO = { x: MARGIN, y: 48, width: 230, height: 46 };
+/** Where the model goes; the editor draws it at twice this size (card-picture.ts). */
+const PICTURE = { x: 528, y: 34, width: 664, height: 562 };
+/** The room for the title beside the picture. */
+const TEXT_WIDTH = 464;
+/** The title is as large as it can be in at most three lines. */
+const TITLE_SIZES = [124, 112, 100, 90, 80, 72, 64, 56, 48];
+const TITLE_LINES = 3;
+const GRID_STEP = 56;
 
 const cache = new Map<string, Buffer>();
 let logo: Promise<Buffer | null> | null = null;
@@ -256,7 +249,12 @@ let logo: Promise<Buffer | null> | null = null;
 /** The card PNG for this content, from the cache when the same card was drawn before. */
 export async function renderCard(data: ScriptData, content: CardContent): Promise<Buffer>
 {
-  const key = createHash('sha256').update(JSON.stringify([data.thumbnail ?? null, content])).digest('hex');
+  const own = await cardPictures.read(data.id);
+  const thumbnail = own ? null : await thumbnailStore.read(data.thumbnail);
+  const picture = own ? { bytes: own.bytes, type: 'image/png' } : thumbnail;
+
+  // By what is drawn, not by what the row says: a thumbnail whose file turns up later counts.
+  const key = createHash('sha256').update(JSON.stringify([own?.hash ?? (thumbnail ? data.thumbnail : null), content.title])).digest('hex');
   const hit = cache.get(key);
   if (hit)
   {
@@ -266,8 +264,7 @@ export async function renderCard(data: ScriptData, content: CardContent): Promis
   }
 
   logo ??= readFile(LOGO_PATH).catch(() => null);
-  const [picture, logoPng] = await Promise.all([thumbnailStore.read(data.thumbnail), logo]);
-  const png = new Resvg(cardSvg(content, picture, logoPng), RESVG).render().asPng();
+  const png = new Resvg(cardSvg(content, picture, await logo), RESVG).render().asPng();
 
   cache.set(key, png);
   if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value as string);
@@ -275,55 +272,75 @@ export async function renderCard(data: ScriptData, content: CardContent): Promis
 }
 
 /**
- * The card as SVG. Left the picture on the viewer's background; right, top to bottom, the
- * logo, the title block (title, author, description) centred in the space that is left, the
- * chips, and the site's host. Without a picture the text takes the whole width.
+ * The card as SVG: the logo and the title on the left, the model on the right, an isometric
+ * grid behind them. Without a picture the title takes the whole width. Nothing else: a card
+ * is seen at a few centimetres wide, and the description is in the page's tags.
  *
  * resvg lays text out but does not wrap it, so lines are broken here, measured with resvg
  * itself (textWidth).
  */
 function cardSvg(content: CardContent, picture: { bytes: Buffer; type: string } | null, logoPng: Buffer | null): string
 {
-  const x = picture ? PICTURE_PANEL + 60 : 80;
-  const width = CARD_WIDTH - x - (picture ? 60 : 80);
-  const titleStyle = picture ? TITLE : TITLE_WIDE;
+  const width = picture ? TEXT_WIDTH : CARD_WIDTH - 2 * MARGIN;
 
-  const footerBaseline = CARD_HEIGHT - MARGIN;
-  const chips = layoutChips(content.chips, x, width, footerBaseline - FOOTER.size - 28);
-  const regionTop = MARGIN + LOGO_HEIGHT + 40;
-  const regionBottom = (chips.top ?? footerBaseline - FOOTER.size) - 36;
-
-  const titleLines = wrapText(content.title, titleStyle, width, picture ? 3 : 2);
-  const titleHeight = titleLines.length * lineHeight(titleStyle);
-  const authorHeight = content.author ? 12 + lineHeight(AUTHOR) : 0;
-  const descriptionRoom = Math.floor((regionBottom - regionTop - titleHeight - authorHeight - 24) / lineHeight(BODY));
-  const descriptionLines = (content.description && descriptionRoom > 0)
-    ? wrapText(content.description, BODY, width, Math.min(3, descriptionRoom))
-    : [];
-  const descriptionHeight = descriptionLines.length ? 24 + descriptionLines.length * lineHeight(BODY) : 0;
-
-  const blockTop = regionTop + Math.max(0, (regionBottom - regionTop - titleHeight - authorHeight - descriptionHeight) / 2);
-  const authorTop = blockTop + titleHeight + 12;
-  const descriptionTop = blockTop + titleHeight + authorHeight + 24;
+  const top = LOGO.y + LOGO.height + 24;
+  const bottom = CARD_HEIGHT - MARGIN;
+  const { lines, style } = layoutTitle(displayTitle(content.title), width, bottom - top);
+  const step = lineHeight(style);
+  // In the middle of the card, unless that runs into the logo
+  const titleTop = Math.max(top, (CARD_HEIGHT - lines.length * step) / 2);
 
   const parts = [
     `<rect width="${CARD_WIDTH}" height="${CARD_HEIGHT}" fill="${COLORS.background}"/>`,
-    picture ? `<rect width="${PICTURE_PANEL}" height="${CARD_HEIGHT}" fill="${COLORS.picture}"/>` : '',
-    picture ? image(picture.bytes, picture.type, (PICTURE_PANEL - PICTURE_SIZE) / 2, (CARD_HEIGHT - PICTURE_SIZE) / 2, PICTURE_SIZE, PICTURE_SIZE) : '',
-    logoPng ? image(logoPng, 'image/png', x, MARGIN, LOGO_HEIGHT * 5, LOGO_HEIGHT) : '',
-    ...titleLines.map((line, i) => textNode([[line, titleStyle]], x, blockTop + i * lineHeight(titleStyle) + baseline(titleStyle))),
-    content.author ? textNode([[`by ${content.author}`, AUTHOR]], x, authorTop + baseline(AUTHOR)) : '',
-    ...descriptionLines.map((line, i) => textNode([[line, BODY]], x, descriptionTop + i * lineHeight(BODY) + baseline(BODY))),
-    ...chips.placed.map(chipNode),
-    textNode([[new URL(config.frontendUrl).host, FOOTER]], x, footerBaseline),
+    isometricGrid(),
+    picture ? image(picture.bytes, picture.type, PICTURE.x, PICTURE.y, PICTURE.width, PICTURE.height) : '',
+    logoPng ? image(logoPng, 'image/png', LOGO.x, LOGO.y, LOGO.width, LOGO.height) : '',
+    ...lines.map((line, i) =>
+    {
+      const color = (i > 0 && i === lines.length - 1) ? COLORS.accent : COLORS.title;
+      return textNode(line, { ...style, color }, MARGIN, titleTop + i * step + baseline(style));
+    }),
   ];
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}">${parts.join('')}</svg>`;
 }
 
+/** Lines along the two ground axes of the picture's isometry: one down for every two across. */
+function isometricGrid(): string
+{
+  const rise = CARD_WIDTH / 2;
+  const lines = Array.from({ length: Math.ceil((CARD_HEIGHT + rise) / GRID_STEP) }, (_, i) => i * GRID_STEP - rise)
+    .map(y => `M0 ${y}L${CARD_WIDTH} ${y + rise}M0 ${y + rise}L${CARD_WIDTH} ${y}`);
+  return `<path d="${lines.join('')}" stroke="${COLORS.grid}" stroke-opacity="0.13" stroke-width="1.5" fill="none"/>`;
+}
+
+/** A title the author wrote stays as it is; a bare script name ("ur_tiny_diy") is made
+ *  readable ("Ur tiny diy"). */
+function displayTitle(title: string): string
+{
+  if (!/^[a-z0-9_-]+$/.test(title)) return title;
+  const words = title.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : title;
+}
+
+/** The largest title that fits without cutting a word; the smallest, cut, when none does. */
+function layoutTitle(title: string, width: number, height: number): { lines: Array<string>; style: TextStyle }
+{
+  const styles = TITLE_SIZES.map<TextStyle>(size =>
+    ({ family: 'Outfit', weight: 600, size, color: COLORS.title, spacing: -0.025 * size }));
+  const words = title.split(/\s+/).filter(Boolean);
+  const widest = (style: TextStyle) => Math.max(0, ...words.map(word => textWidth(word, style)));
+  // One line more than allowed, so a title that needs it shows itself
+  const fits = (style: TextStyle) => widest(style) <= width
+    && wrapText(title, style, width, TITLE_LINES + 1).length <= Math.min(TITLE_LINES, Math.floor(height / lineHeight(style)));
+
+  const style = styles.find(fits) ?? styles[styles.length - 1];
+  return { lines: wrapText(title, style, width, TITLE_LINES), style };
+}
+
 function lineHeight(style: TextStyle): number
 {
-  return Math.round(style.size * 1.18);
+  return Math.round(style.size * 1.02);
 }
 
 /** From the top of a line to its baseline. */
@@ -337,20 +354,16 @@ function image(bytes: Buffer, type: string, x: number, y: number, width: number,
   return `<image href="data:${type};base64,${bytes.toString('base64')}" x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet"/>`;
 }
 
-/** One <text> of styled runs, so a chip's label and value can differ in weight and colour. */
-function textNode(runs: Array<[string, TextStyle]>, x: number, y: number): string
+function textNode(text: string, style: TextStyle, x: number, y: number): string
 {
-  const spans = runs
-    .map(([text, s]) => `<tspan font-family="${s.family}" font-weight="${s.weight}" font-size="${s.size}" fill="${s.color}">${escapeXml(text)}</tspan>`)
-    .join('');
-  return `<text x="${x}" y="${y}" xml:space="preserve">${spans}</text>`;
+  return `<text x="${x}" y="${y}" xml:space="preserve" font-family="${style.family}" font-weight="${style.weight}" font-size="${style.size}" letter-spacing="${style.spacing}" fill="${style.color}">${escapeXml(text)}</text>`;
 }
 
-/** How wide these runs are once drawn: resvg lays them out and reports the bounding box. */
-function textWidth(runs: Array<[string, TextStyle]>): number
+/** How wide a text is once drawn: resvg lays it out and reports the bounding box. */
+function textWidth(text: string, style: TextStyle): number
 {
-  if (runs.every(([text]) => text.trim() === '')) return 0;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="200">${textNode(runs, 0, 120)}</svg>`;
+  if (text.trim() === '') return 0;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="300">${textNode(text, style, 0, 200)}</svg>`;
   const box = new Resvg(svg, RESVG).getBBox();
   return box ? box.x + box.width : 0;
 }
@@ -361,7 +374,7 @@ function textWidth(runs: Array<[string, TextStyle]>): number
  */
 function wrapText(text: string, style: TextStyle, width: number, maxLines: number): Array<string>
 {
-  const fits = (line: string) => textWidth([[line, style]]) <= width;
+  const fits = (line: string) => textWidth(line, style) <= width;
   const cut = (word: string): Array<string> => fits(word)
     ? [word]
     : Array.from(word).reduce<Array<string>>((lines, char) =>
@@ -387,92 +400,4 @@ function ellipsize(line: string, fits: (line: string) => boolean): string
   const chars = Array.from(line);
   const keep = chars.map((_, i) => chars.length - i).find(n => fits(`${chars.slice(0, n).join('').trimEnd()}…`)) ?? 0;
   return `${chars.slice(0, keep).join('').trimEnd()}…`;
-}
-
-interface PlacedChip
-{
-  label: string;
-  value: string;
-  x: number;
-  y: number;
-  width: number;
-}
-
-/**
- * Chips flowed into at most CHIP_ROWS rows above `bottom`. What does not fit becomes a
- * "+N more" chip at the end. `top` is where the first row starts (undefined: no chips).
- */
-function layoutChips(chips: Array<CardChip>, x: number, width: number, bottom: number): { placed: Array<PlacedChip>; top?: number }
-{
-  const sized = chips.map(chip => sizeChip(clip(chip.label), clip(chip.value), width));
-  const rows = flow(sized, width);
-  if (rows.length === 0) return { placed: [] };
-
-  const kept = rows.slice(0, CHIP_ROWS);
-  const shown = kept.flat().length;
-  if (shown < sized.length)
-  {
-    // Make room for "+N more" in the last row, dropping chips from its end until it fits.
-    const last = kept[kept.length - 1];
-    const fitting = last.map((_, i) => last.length - i).find((n) =>
-    {
-      const more = sizeChip(`+${sized.length - shown + (last.length - n)} more`, '', width);
-      return rowWidth([...last.slice(0, n), more]) <= width;
-    }) ?? 0;
-    kept[kept.length - 1] = [...last.slice(0, fitting), sizeChip(`+${sized.length - shown + (last.length - fitting)} more`, '', width)];
-  }
-
-  const top = bottom - kept.length * CHIP_HEIGHT - (kept.length - 1) * CHIP_GAP;
-  const placed = kept.flatMap((row, r) => row.reduce<Array<PlacedChip>>((acc, chip) =>
-  {
-    const previous = acc[acc.length - 1];
-    const left = previous ? previous.x + previous.width + CHIP_GAP : x;
-    return [...acc, { ...chip, x: left, y: top + r * (CHIP_HEIGHT + CHIP_GAP) }];
-  }, []));
-
-  return { placed, top };
-}
-
-function clip(text: string): string
-{
-  const chars = Array.from(text);
-  return (chars.length > CHIP_TEXT_MAX) ? `${chars.slice(0, CHIP_TEXT_MAX - 1).join('').trimEnd()}…` : text;
-}
-
-/** A chip's width: its label and value as drawn, plus padding, never wider than a row. */
-function sizeChip(label: string, value: string, maxWidth: number): { label: string; value: string; width: number }
-{
-  const width = Math.ceil(textWidth(chipRuns(label, value))) + 2 * CHIP_PADDING;
-  if (width <= maxWidth) return { label, value, width };
-  // Too wide for a whole row: keep the label, shorten the value (or the label, if alone).
-  const room = (line: string) => textWidth(value ? chipRuns(label, line) : chipRuns(line, '')) + 2 * CHIP_PADDING <= maxWidth;
-  return value
-    ? { label, value: ellipsize(value, room), width: maxWidth }
-    : { label: ellipsize(label, room), value, width: maxWidth };
-}
-
-function chipRuns(label: string, value: string): Array<[string, TextStyle]>
-{
-  return value ? [[`${label} `, CHIP_LABEL], [value, CHIP_VALUE]] : [[label, CHIP_LABEL]];
-}
-
-function flow<T extends { width: number }>(chips: Array<T>, width: number): Array<Array<T>>
-{
-  return chips.reduce<Array<Array<T>>>((rows, chip) =>
-  {
-    const last = rows[rows.length - 1];
-    return (last && rowWidth([...last, chip]) <= width) ? [...rows.slice(0, -1), [...last, chip]] : [...rows, [chip]];
-  }, []);
-}
-
-function rowWidth(chips: Array<{ width: number }>): number
-{
-  return chips.reduce((sum, chip) => sum + chip.width, 0) + Math.max(0, chips.length - 1) * CHIP_GAP;
-}
-
-function chipNode(chip: PlacedChip): string
-{
-  const textY = chip.y + Math.round(CHIP_HEIGHT / 2 + CHIP_LABEL.size * 0.36);
-  return `<rect x="${chip.x}" y="${chip.y}" width="${chip.width}" height="${CHIP_HEIGHT}" rx="10" fill="${COLORS.chip}"/>`
-    + textNode(chipRuns(chip.label, chip.value), chip.x + CHIP_PADDING, textY);
 }

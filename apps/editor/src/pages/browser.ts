@@ -52,7 +52,7 @@ import { APP_VERSION } from '../settings';
 import { authService } from '../services/auth-service.js';
 import { fetchPublicShared, fetchSharedWithMe, fetchSharedByAuthor } from '../services/sharing.js';
 import { fetchPublishedConfigurators } from '../services/publishing.js';
-import { enqueueBackfill, THUMBNAIL_STORED_EVENT, type BackfillTarget, type ThumbnailStoredDetail } from '../services/thumbnails.js';
+import { enqueueBackfill, versionsWithCardPicture, THUMBNAIL_STORED_EVENT, type BackfillTarget, type ThumbnailStoredDetail } from '../services/thumbnails.js';
 import { editorPathFor } from '../services/script-links.js';
 import { listProjects, createProject } from '../services/projects.js';
 import { BREAKPOINT_COMPACT } from '../styles/design-tokens.js';
@@ -275,6 +275,7 @@ export class PageBrowser extends SignalWatcher(LitElement)
       this._loading = false;
     }
     this._backfillThumbnails();
+    void this._backfillCardPictures();
   }
 
   /** The status filter in the URL. */
@@ -345,6 +346,18 @@ export class PageBrowser extends SignalWatcher(LitElement)
       targets.push({ fileId: data.fileId, versionId: data.id, script: data });
     }
     enqueueBackfill(targets);
+  }
+
+  /** The same for the social cards of the user's own configurators: those published before
+   *  there was a card picture get one here. */
+  private async _backfillCardPictures()
+  {
+    const me = authService.getUser()?.id;
+    const drawn = me ? await versionsWithCardPicture() : null;
+    if (!drawn) return;
+    enqueueBackfill([...this._configurators.values()]
+      .filter(d => d.author === me && d.fileId && d.id && !drawn.has(d.id))
+      .map(d => ({ fileId: d.fileId as string, versionId: d.id, script: d, cardPicture: true })));
   }
 
   /** A picture landed (backfill, or the editor's own run): show it without a re-fetch.
