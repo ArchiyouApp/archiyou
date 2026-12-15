@@ -98,7 +98,8 @@ declare module '@archiyou/meshup' {
 declare module '@archiyou/meshup' {
     interface ShapeCollection {
         /** Give every solid in it a product of the make database by name: each the product its
-         *  size fits. Chainable. Without a name: what each shape is. */
+         *  size fits; with `{ asOne: true }` they are one product together (the shaft and head of
+         *  a pile). Chainable. Without a name: what each shape is. */
         product(name?: string | Array<string>, options?: ProductForOptions): any
         /** Make every shape in it stand for a component script ($component('timberwall')). Chainable. */
         component(component?: any): any
@@ -293,7 +294,8 @@ CollectionProto.partOf = function (this: any, what: any) {
     return this
 }
 
-/** Every solid in the collection its product, each by its size; without a name: what each shape is. */
+/** Every solid in the collection its product, each by its size, or all of them one ({ asOne: true });
+ *  without a name: what each shape is. */
 CollectionProto.product = function (this: any, name?: string, options?: any) {
     const shapes = this.toArray()
     const make = makeOf(this, 'product')

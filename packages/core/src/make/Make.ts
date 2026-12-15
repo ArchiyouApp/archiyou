@@ -18,7 +18,7 @@ import type * as brepTypes from '../modeler/brep/index';
 import { Table } from '../calc/Table';
 import { roundTo } from '../utils';
 
-import { collectParts, partSource } from '../modeler/parts';
+import { collectParts, measureAsOne, partSource } from '../modeler/parts';
 import { MakeDb } from './db';
 import { english, englishQuantities, renamedNote, RENAMED_SINCE } from './db/english';
 import { Catalog, type Resolution } from './catalog';
@@ -2887,7 +2887,8 @@ export class Make
     /**
      *  Give shapes a product of the make database by name (shape.product()): each solid the
      *  product its size fits among those the name can mean. The shape takes the product's
-     *  material. See Catalog for how a name is found.
+     *  material. See Catalog for how a name is found. With `asOne` the solids are one product
+     *  together: the largest carries it, with the size of the whole, the others are part of it.
      *  @returns the resolutions, one per part (shapes of the same size are one part)
      */
     productFor(shapes: any, name: string | Array<string>, options: ProductForOptions = {}): Array<Resolution>
@@ -2896,7 +2897,9 @@ export class Make
         // (['SLS', 'SLS-FINGERJOINTED']: finger-jointed only where longer than SLS comes)
         const names = (Array.isArray(name) ? name : [name]).map(String);
         const said = Array.isArray(name) ? `[${names.map(n => `'${n}'`).join(', ')}]` : `'${name}'`;
-        const parts = collectParts(partSource(shapes), { labels: false, order: 'scene', includeHidden: true });
+        const one = options.asOne ? measureAsOne(asArray(shapes)) : null;
+        const parts = one ? [{ measure: one.measure, shapes: [one.main] }]
+            : collectParts(partSource(shapes), { labels: false, order: 'scene', includeHidden: true });
         let catalog: Catalog;
         try { catalog = this.catalog(options.db); }
         catch (e)
@@ -2904,9 +2907,10 @@ export class Make
             // Without the make database (a run not signed in, a test) the shapes keep the name and
             // their size, and make.parts() finds the product: a component needs nothing to run
             if (!(e instanceof ContentNeededError)) { throw e; }
-            const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, block: options.component ?? this.component() ?? undefined, waste: options.waste, per: options.per, db: options.db ?? null };
+            const pending = { kind: 'make', pending: names, said, tolerance: options.tolerance, fit: options.fit, recipe: options.recipe, label: options.label, asOne: !!one, block: options.component ?? this.component() ?? undefined, waste: options.waste, per: options.per, db: options.db ?? null };
             if (!parts.length) { asArray(shapes).forEach(shape => this._carry(shape, { ...pending, measure: null })); }
             parts.forEach(part => part.shapes.forEach(shape => this._carry(shape, { ...pending, measure: part.measure })));
+            if (one) { this.partOfFor(one.rest, one.main); }
             return [];
         }
         this._materialsFrom(catalog.db);
@@ -2924,6 +2928,11 @@ export class Make
         {
             const { n, r } = resolve(part.measure);
             this._mark(part.shapes, n, said, r, options);
+            if (one && r.product)
+            {
+                this.partOfFor(one.rest, one.main);
+                this._giveMaterial(one.rest, r.product);
+            }
             return r;
         });
     }
@@ -3082,12 +3091,19 @@ export class Make
         r.issues.forEach(i => this._issue({ level: i.level, where, name, message: i.message }));
         if (!r.product) { return; }
         const db = this.catalog(options.db).db.version;
-        const material = String(r.product.row['material'] ?? '').trim();
         shapes.forEach(shape =>
         {
-            this._carry(shape, { kind: 'make', product: r.product!.id, name, how: r.how, measure: r.measure, recipe: options.recipe, label: options.label, block: options.component, waste: options.waste, per: options.per, db });
-            if (material && !shape._material && typeof shape.material === 'function') { shape.material(material); }
+            this._carry(shape, { kind: 'make', product: r.product!.id, name, how: r.how, measure: r.measure, recipe: options.recipe, label: options.label, asOne: options.asOne === true, block: options.component, waste: options.waste, per: options.per, db });
         });
+        this._giveMaterial(shapes, r.product);
+    }
+
+    /** The shapes take the material of their product, unless they have one */
+    private _giveMaterial(shapes: Array<any>, product: NonNullable<Resolution['product']>): void
+    {
+        const material = String(product.row['material'] ?? '').trim();
+        if (!material) { return; }
+        shapes.filter(shape => !shape._material && typeof shape.material === 'function').forEach(shape => shape.material(material));
     }
 
     /** The run's materials from the make database, once: a product's material has its properties */
@@ -3251,6 +3267,11 @@ export interface ProductForOptions
     recipe?: string;
     /** Describes the shapes in lists: 'stijlen en regels' */
     label?: string;
+    /** The solids are one product together, not each one: the shaft and the head plate of a pile,
+     *  `collection(head, shaft).product('ground-screw', { asOne: true, label: 'ground screw' })`.
+     *  Its size is that of the whole; part lists call it by its label. A copy of all its solids
+     *  is another one. Default false: every solid in a collection is a product. */
+    asOne?: boolean;
     /** false: take the product whatever the shape's size, for a part drawn otherwise than it is
      *  sold (a rafter cut at an angle, whose box is wider than its section; a pile drawn
      *  schematically). Its quantities still come from the shape. Default true: a misfit is said. */

@@ -681,3 +681,54 @@ describe('parts given as rows', () =>
         expect(scope.CHECK.some((m: string) => m.includes("'nothing-like-it' is no product or operation"))).toBe(true)
     })
 })
+
+describe('several solids as one product (product(..., { asOne: true }))', () =>
+{
+    // the shaft (140 x 38 x 2400) and a head plate on it
+    const PILE = `
+        head = box(200, 200, 8).move(0, 0, 1204);
+        shaft = box(140, 38, 2400);
+        collection(head, shaft).product('SLS', { asOne: true, fit: false, label: 'ground screw' });
+    `
+    const listed = (table: any) => rowsOf(table).map((row: any) => [row.part, row.size, row.qty])
+
+    it('is one part with the size of the whole, called by its label', async () =>
+    {
+        const { result, scope } = await run(`${PILE} model = make.parts(); list = model.list();`)
+        expect(result.status).toBe('success')
+        expect(scope.model.rows().length).toBe(1)
+        expect(scope.model.rows()[0].quantities.pcs).toBe(1)
+        expect(scope.model.loose()).toEqual([])
+        expect(listed(scope.list)).toEqual([['Ground screw', '200 × 200 × 2408', 1]])
+        // what it is made of, not the box around it
+        expect(close(scope.model.volume(), 6)).toBe(close((200 * 200 * 8 + 140 * 38 * 2400) / 1e9, 6))
+    })
+
+    it('a copy of the whole is another one, also from a component', async () =>
+    {
+        const { scope } = await run(`
+            a = $component('pile').model();
+            b = a.copy().move(1000);
+            c = b.copy().rotateZ(30);
+            model = make.parts(); list = model.list();`, { pile: PILE })
+        expect(scope.model.loose()).toEqual([])
+        expect(listed(scope.list)).toEqual([['Ground screw', '200 × 200 × 2408', 3]])
+    })
+
+    it('keeps its size when it leans', async () =>
+    {
+        const { scope } = await run(`
+            both = collection(box(200, 200, 8).move(0, 0, 1204), box(140, 38, 2400)).rotateX(30);
+            both.product('SLS', { asOne: true, fit: false, label: 'ground screw' });
+            list = make.parts().list();`)
+        expect(listed(scope.list)).toEqual([['Ground screw', '200 × 200 × 2408', 1]])
+    })
+
+    it('without asOne every solid is a product', async () =>
+    {
+        const { scope } = await run(`
+            collection(box(38, 140, 2400), box(38, 140, 2400).move(600)).product('SLS');
+            model = make.parts();`)
+        expect(scope.model.rows().length).toBe(2)
+    })
+})

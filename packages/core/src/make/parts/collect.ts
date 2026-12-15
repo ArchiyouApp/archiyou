@@ -173,7 +173,8 @@ export function collectRows(sources: Array<any>, ctx: CollectContext, entries: A
             return;
         }
         const base = {
-            name: where, group: path, layer: layers.join('/'), component: made.block ? english(made.block, ['component'], where) : '',
+            // solids that are one product together are called what they are, not after one of them
+            name: (made.asOne && text(made.label)) || where, group: path, layer: layers.join('/'), component: made.block ? english(made.block, ['component'], where) : '',
             kind: 'part' as const, operation: '', per: per(made.per, `${where}.product()`, issue), waste: made.waste ?? null,
             recipe: made.recipe ? english(made.recipe, ['product'], where) : '', label, tags: {}, shape,
         };

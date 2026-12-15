@@ -112,22 +112,59 @@ export function measurePart(shape: any): PartMeasure | null
     const obb = shape.obbox()
     if (!obb || obb.is3D?.() === false) { return null }
 
-    const [thickness, width, length] = [obb.width(), obb.height(), obb.depth()]
-        .sort((a: number, b: number) => a - b)
-    if (thickness <= 0) { return null }
+    const dims = [obb.width(), obb.height(), obb.depth()]
+    if (Math.min(...dims) <= 0) { return null }
 
-    const isBeam = length / width >= BEAM_RATIO
-    const isPlate = width / thickness >= PLATE_RATIO
+    return measureOf(dims)
+}
+
+/** Classify by dimensions, in any order; the volume is the box's unless given */
+function measureOf(dims: Array<number>, volume?: number): PartMeasure
+{
+    const [thickness, width, length] = [...dims].sort((a, b) => a - b) as [number, number, number]
 
     /*  Beam is tested first, and the order matters on the boundary: a 1200x600x18 panel is
         "long" (1200/600 = 2) and "thin" (600/18 = 33) at the same time, and comes out a beam.
         Kept as it was — a cut list that started reclassifying parts on a refactor would be
         worse than one with a debatable edge case. */
     return {
-        kind: isBeam ? 'beam' : isPlate ? 'plate' : 'block',
+        kind: length / width >= BEAM_RATIO ? 'beam' : width / thickness >= PLATE_RATIO ? 'plate' : 'block',
         thickness, width, length,
-        volume: thickness * width * length,
+        volume: volume ?? thickness * width * length,
     }
+}
+
+/** Several solids measured as one part: the shaft and the head plate of a pile.
+ *
+ *  The size is of the box around all of them, the smaller of two: along the world axes and along
+ *  the axes of the largest solid, so a leaning pile keeps its length. The volume is what the solids
+ *  take together, each as measurePart() measures it, not of the box around them.
+ *
+ *  Null when none is a usable solid. `main` is the largest: the one to carry what the part is. */
+export function measureAsOne(shapes: Array<any>): { measure: PartMeasure, main: any, rest: Array<any> } | null
+{
+    const solids = shapes.map(shape => ({ shape, measure: measurePart(shape) }))
+        .filter((s): s is { shape: any, measure: PartMeasure } => s.measure !== null)
+    if (!solids.length) { return null }
+
+    const main = solids.reduce((a, b) => (b.measure.volume > a.measure.volume ? b : a))
+    const rest = solids.filter(s => s !== main).map(s => s.shape)
+    if (!rest.length) { return { measure: main.measure, main: main.shape, rest } }
+
+    type XYZ = { x: number, y: number, z: number }
+    const extent = (values: Array<number>) => values.reduce((m, v) => Math.max(m, v), -Infinity) - values.reduce((m, v) => Math.min(m, v), Infinity)
+    const along = (points: Array<XYZ>, axes: Array<XYZ>) => axes.map(a => extent(points.map(p => p.x * a.x + p.y * a.y + p.z * a.z)))
+
+    const boxes = solids.flatMap(({ shape }) => { const b = shape.bbox(); return [b.min(), b.max()] })
+    // a mesh by its own points; the corners of its box say too much of something round
+    const points = solids.flatMap(({ shape }) => (typeof shape.positions === 'function' ? shape.positions() : shape.obbox().corners()))
+    const world = [{ x: 1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 1 }]
+
+    const sizes = [along(boxes, world), along(points, main.shape.obbox().axes())]
+    const volumeOf = (dims: Array<number>) => dims.reduce((v, d) => v * d, 1)
+    const dims = volumeOf(sizes[1]!) < volumeOf(sizes[0]!) - 1e-6 ? sizes[1]! : sizes[0]!
+
+    return { measure: measureOf(dims, solids.reduce((v, s) => v + s.measure.volume, 0)), main: main.shape, rest }
 }
 
 /** How a cut list writes a section: the two smaller dimensions, larger first. */
