@@ -92,9 +92,10 @@ export class ExecutionWorker
     //// SETTINGS ////
     private HEALTH_CHECK_INTERVAL = 60000; // in ms
     private HEALTH_CHECK_TIMEOUT = 5000; // in ms
-    /** Component results kept between runs. Enough for the components of a house and the run
-     *  after it; with the Runner's own 64 a detailed house went from 2 to 7 s within ten runs. */
-    private MAX_COMPONENT_RESULTS = 16;
+    /** Component results kept between runs. A detailed house with its drawings has 22, so its
+     *  next download need not make them again; with the Runner's own 64 every next size of it
+     *  took longer, from 2 to 7 s within ten runs. */
+    private MAX_COMPONENT_RESULTS = 24;
     //// END SETTINGS ////
 
     private worker: Worker;
