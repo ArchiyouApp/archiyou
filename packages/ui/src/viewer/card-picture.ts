@@ -1,11 +1,10 @@
 /**
  * card-picture.ts — the model as a configurator's social card shows it.
  *
- * The card (apps/server SocialCard.ts) is dark, and the model stands on it taken apart:
- * yellow lines, purple faces in three flat tones, and what is behind them drawn faintly.
- * One recipe for every model, with nothing to set per script: a fixed isometric camera, the
- * model fitted to the frame, thinner lines the more parts there are, and layers that open by
- * themselves (explode-layers.ts).
+ * The card (apps/server SocialCard.ts) is dark, and the model stands on it in yellow lines,
+ * with purple faces in three flat tones and what is behind them drawn faintly. One recipe for
+ * every model, with nothing to set per script: a fixed isometric camera, the model fitted to
+ * the frame, and thinner lines the more parts there are.
  *
  * Like renderModelThumbnail() it is drawn off screen from a run's GLB, with a renderer of its
  * own, and resolves to null when there is nothing to show: no solids, or no WebGL.
@@ -20,7 +19,6 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
 import type { SceneNodeData } from '@archiyou/core/src/modeler/types';
 
-import { explodeOffsets } from './explode-layers.js';
 import { hideByScenegraph } from './model-viewer.js';
 
 /** Twice the room the card has for it (SocialCard.ts PICTURE), for a clean edge. */
@@ -43,13 +41,6 @@ const SPECK = 0.025;
 /** Past this the drawing takes seconds on the main thread, and would be solid yellow. */
 const MAX_TRIANGLES = 400_000;
 
-/** One mesh of the model, in world coordinates, without an index. */
-interface Part
-{
-  geometry: THREE.BufferGeometry;
-  group: number;
-}
-
 export async function renderCardPicture(glb: ArrayBuffer, scenegraph?: SceneNodeData | null): Promise<ArrayBuffer | null>
 {
   const disposables: Array<{ dispose(): void }> = [];
@@ -57,10 +48,9 @@ export async function renderCardPicture(glb: ArrayBuffer, scenegraph?: SceneNode
   {
     const model = await loadModel(glb, scenegraph, disposables);
     const parts = partsOf(model);
-    disposables.push(...parts.map(p => p.geometry));
+    disposables.push(...parts);
     if (parts.length === 0 || triangles(parts) > MAX_TRIANGLES) return null;
 
-    takeApart(parts);
     const { shown, camera, unitsPerPixel } = frame(parts);
     if (shown.length === 0) return null;
 
@@ -106,55 +96,35 @@ function meshesOf(node: THREE.Object3D): Array<THREE.Mesh>
   return [...(mesh.isMesh && mesh.geometry?.attributes?.position ? [mesh] : []), ...node.children.flatMap(meshesOf)];
 }
 
-/** Every visible mesh, with the group it moves in: the children of the first node that has
- *  more than one with something to show. */
-function partsOf(model: THREE.Object3D): Array<Part>
+/** Every visible mesh in world coordinates, without an index. */
+function partsOf(model: THREE.Object3D): Array<THREE.BufferGeometry>
 {
-  const filled = (node: THREE.Object3D) => node.children.filter(c => meshesOf(c).length > 0);
-  const split = (node: THREE.Object3D): Array<THREE.Object3D> =>
-  {
-    const children = node.visible ? filled(node) : [];
-    return children.length === 0 ? [node] : children.length === 1 ? split(children[0]) : children;
-  };
-
-  return split(model).flatMap((node, group) => meshesOf(node).map((mesh) =>
+  return meshesOf(model).map((mesh) =>
   {
     const source = new THREE.BufferGeometry().setAttribute('position', mesh.geometry.attributes.position);
     source.setIndex(mesh.geometry.index);
     const geometry = (source.index ? source.toNonIndexed() : source.clone()).applyMatrix4(mesh.matrixWorld);
     geometry.computeVertexNormals(); // without an index: one normal per face
     geometry.computeBoundingBox();
-    return { geometry, group };
-  }));
-}
-
-function triangles(parts: Array<Part>): number
-{
-  return parts.reduce((sum, p) => sum + p.geometry.attributes.position.count / 3, 0);
-}
-
-function takeApart(parts: Array<Part>): void
-{
-  const groups = Array.from({ length: Math.max(...parts.map(p => p.group)) + 1 }, (_, i) =>
-    ({ positions: parts.filter(p => p.group === i).map(p => p.geometry.attributes.position.array) }));
-  const offsets = explodeOffsets(groups);
-  parts.forEach(({ geometry, group }) =>
-  {
-    const { x, y, z } = offsets[group];
-    geometry.translate(x, y, z); // moves the bounding box along
+    return geometry;
   });
+}
+
+function triangles(parts: Array<THREE.BufferGeometry>): number
+{
+  return parts.reduce((sum, p) => sum + p.attributes.position.count / 3, 0);
 }
 
 //// PICTURE ////
 
 /** The camera that fits the parts worth drawing in the frame, as they project. */
-function frame(parts: Array<Part>): { shown: Array<Part>; camera: THREE.OrthographicCamera; unitsPerPixel: number }
+function frame(parts: Array<THREE.BufferGeometry>): { shown: Array<THREE.BufferGeometry>; camera: THREE.OrthographicCamera; unitsPerPixel: number }
 {
-  const box = parts.reduce((b, p) => b.union(p.geometry.boundingBox!), new THREE.Box3());
+  const box = parts.reduce((b, p) => b.union(p.boundingBox!), new THREE.Box3());
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 1e-6);
   const size = new THREE.Vector3();
-  const shown = parts.filter(p => p.geometry.boundingBox!.getSize(size).length() > radius * SPECK);
+  const shown = parts.filter(p => p.boundingBox!.getSize(size).length() > radius * SPECK);
 
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, radius * 0.01, radius * 12);
   camera.up.set(0, 0, 1);
@@ -165,7 +135,7 @@ function frame(parts: Array<Part>): { shown: Array<Part>; camera: THREE.Orthogra
   const toView = camera.matrixWorld.clone().invert();
   const v = new THREE.Vector3();
   const seen = new THREE.Box3();
-  shown.forEach(({ geometry }) =>
+  shown.forEach((geometry) =>
   {
     const position = geometry.attributes.position;
     for (let i = 0; i < position.count; i++) seen.expandByPoint(v.fromBufferAttribute(position, i).applyMatrix4(toView));
@@ -183,15 +153,15 @@ function frame(parts: Array<Part>): { shown: Array<Part>; camera: THREE.Orthogra
 
 /** Everything in a few draws, whatever the number of parts: the faces, the lines behind them,
  *  the lines in front, and an outline around what is round. */
-function drawing(parts: Array<Part>, camera: THREE.Camera, width: number, unitsPerPixel: number, disposables: Array<{ dispose(): void }>): Array<THREE.Object3D>
+function drawing(parts: Array<THREE.BufferGeometry>, camera: THREE.Camera, width: number, unitsPerPixel: number, disposables: Array<{ dispose(): void }>): Array<THREE.Object3D>
 {
-  const edges = parts.map(({ geometry }) => edgesOf(geometry, EDGE_ANGLE));
+  const edges = parts.map(geometry => edgesOf(geometry, EDGE_ANGLE));
   // More edges at a finer angle: a curved surface, which has no line where it turns away.
-  const round = parts.filter(({ geometry }, i) => edgesOf(geometry, 1).length > edges[i].length);
+  const round = parts.filter((geometry, i) => edgesOf(geometry, 1).length > edges[i].length);
 
   const faces = new THREE.BufferGeometry();
-  faces.setAttribute('position', new THREE.BufferAttribute(concat(parts.map(p => p.geometry.attributes.position.array)), 3));
-  faces.setAttribute('color', new THREE.BufferAttribute(tones(concat(parts.map(p => p.geometry.attributes.normal.array)), camera), 3));
+  faces.setAttribute('position', new THREE.BufferAttribute(concat(parts.map(p => p.attributes.position.array)), 3));
+  faces.setAttribute('color', new THREE.BufferAttribute(tones(concat(parts.map(p => p.attributes.normal.array)), camera), 3));
   const fill = new THREE.MeshBasicMaterial({
     vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 1.5,
   });
@@ -221,11 +191,11 @@ function drawing(parts: Array<Part>, camera: THREE.Camera, width: number, unitsP
 
 /** The inverted hull: back faces pushed out along their normals, peeking out around the
  *  front ones exactly where the surface turns away. */
-function outline(parts: Array<Part>, distance: number, disposables: Array<{ dispose(): void }>): THREE.Mesh
+function outline(parts: Array<THREE.BufferGeometry>, distance: number, disposables: Array<{ dispose(): void }>): THREE.Mesh
 {
   const geometry = new THREE.BufferGeometry();
-  const normals = concat(parts.map(p => p.geometry.attributes.normal.array));
-  const positions = concat(parts.map(p => p.geometry.attributes.position.array)).map((x, i) => x + normals[i] * distance);
+  const normals = concat(parts.map(p => p.attributes.normal.array));
+  const positions = concat(parts.map(p => p.attributes.position.array)).map((x, i) => x + normals[i] * distance);
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const material = new THREE.MeshBasicMaterial({ color: asIs(COLORS.line), side: THREE.BackSide });
   disposables.push(geometry, material);

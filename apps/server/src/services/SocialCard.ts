@@ -9,17 +9,17 @@
  *   the page   the SPA shell with a title, a description and og:/twitter: tags written
  *              into <head> (configuratorPage). Nothing else about it changes, so the
  *              configurator loads exactly as it did from the static file.
- *   the card   a 1200×630 PNG (renderCard): the model taken apart in yellow lines on the
+ *   the card   a 1200×630 PNG (renderCard): the model in yellow lines on the
  *              dark brand colour, beside the title. The values the link sets are in the
  *              page's description, not on the card.
  *
- * The picture is the model at its DEFAULTS, drawn by the editor when the version was published
- * (CardPictures.ts; a version without one shows its thumbnail). The server runs no script for a card; the chips are what make it
- * the configuration the link holds. Drawing the link's own model, for admin-validated
- * versions, is the next step (plans/SOCIAL_CARDS.md).
+ * The picture is the model at its DEFAULTS, drawn by the editor when the version was
+ * published (CardPictures.ts; a version without one shows its thumbnail). The server runs no
+ * script for a card. Drawing the link's own model, for admin-validated versions, is the next
+ * step (plans/SOCIAL_CARDS.md).
  *
  * The link is read with core's decodeParamValues, the function the page itself uses, so a
- * card never shows a value the configurator would ignore.
+ * description never names a value the configurator would ignore.
  *
  * Cards are cached in memory by content. Crawlers fetch an image once and keep their own
  * copy, so a small LRU is plenty, and no supply of param combinations can fill a disk.
