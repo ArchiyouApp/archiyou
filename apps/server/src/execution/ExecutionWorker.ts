@@ -139,6 +139,9 @@ export class ExecutionWorker
                 {
                     connection: this.redis,
                     concurrency: 1, // Process one job at a time per worker - more does not make sense for our heavy script execution tasks
+                    // Longer than a run may take: a script keeps the event loop busy, so the lock
+                    // is not renewed meanwhile, and a job whose lock ran out is run again
+                    lockDuration: config.execution.timeoutMs + 30_000,
                     stalledInterval: 30000, // Check for stalled jobs every 30 seconds
                     maxStalledCount: 1, // Max number of times a job can be stalled before failing
                 }

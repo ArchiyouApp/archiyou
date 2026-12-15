@@ -408,6 +408,9 @@ export interface RunScriptOptions
    *  out takes the worker down with it, as stopExecution() does: a script running
    *  synchronously cannot be interrupted any other way. Unset: no limit (the editor). */
   timeoutMs?: number;
+  /** The same for a run on the server, when it may take longer there: the kernel is not the
+   *  visitor's, and the page stays responsive. Unset: `timeoutMs`. */
+  serverTimeoutMs?: number;
 }
 
 /** A run that took longer than RunScriptOptions.timeoutMs */
@@ -449,7 +452,7 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
       try
       {
         const started = performance.now();
-        const result = await withTimeout(runOnServer(target, request), options.timeoutMs);
+        const result = await withTimeout(runOnServer(target, request), options.serverTimeoutMs ?? options.timeoutMs);
         if (!options.background)
         {
           lastServerRun.set({ at: Date.now(), totalMs: performance.now() - started, computeMs: result.duration ?? 0 });

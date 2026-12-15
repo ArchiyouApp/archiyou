@@ -34,10 +34,12 @@ import './configurator-metric-bar.js';
 import './configurator-attribution.js';
 import './configurator-viewer-actions.js';
 
-/** How long a visitor waits for a model before being told it failed (both on the server
- *  and in the browser; see RunScriptOptions.timeoutMs). The server's own limit
- *  (SERVER_EXECUTION_TIMEOUT_MS) is longer and stays the backstop. */
+/** How long a visitor waits for a model made in their browser before being told it failed
+ *  (see RunScriptOptions.timeoutMs): the run holds up the worker it is made in. */
 const RUN_TIMEOUT_MS = 10_000;
+/** And for one made on the server, where a detailed model takes its time: as long as the
+ *  server itself gives it (SERVER_EXECUTION_TIMEOUT_MS). */
+const SERVER_RUN_TIMEOUT_MS = 60_000;
 
 @localized()
 @customElement('page-configurator')
@@ -111,7 +113,7 @@ export class PageConfigurator extends SignalWatcher(LitElement)
 
   @state() private _executing = false;
   /** Why the last run gave no model, shown over the viewer until a run succeeds. */
-  @state() private _error: { timedOut: boolean, detail: string } | null = null;
+  @state() private _error: { timedOutMs: number | null, detail: string } | null = null;
   private _runAgain = false;
   private _resizeObserver: ResizeObserver | null = null;
   private _paramExecTimeout: number | null = null;
@@ -314,7 +316,7 @@ export class PageConfigurator extends SignalWatcher(LitElement)
 
     try
     {
-      const result = await runScript(this._buildRequest(), { timeoutMs: RUN_TIMEOUT_MS });
+      const result = await runScript(this._buildRequest(), { timeoutMs: RUN_TIMEOUT_MS, serverTimeoutMs: SERVER_RUN_TIMEOUT_MS });
       if (result)
       {
         this._error = result.status === 'success' ? null : this._errorOf(result);
@@ -338,10 +340,12 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     }
   }
 
-  private _errorOf(result: RunnerScriptExecutionResult): { timedOut: boolean, detail: string }
+  /** What went wrong, and when it took too long: which limit that was. */
+  private _errorOf(result: RunnerScriptExecutionResult): { timedOutMs: number | null, detail: string }
   {
     const detail = result.errors?.[0]?.message ?? '';
-    return { timedOut: detail === new RunTimedOut(RUN_TIMEOUT_MS).message, detail };
+    const timedOutMs = [RUN_TIMEOUT_MS, SERVER_RUN_TIMEOUT_MS].find(ms => detail === new RunTimedOut(ms).message) ?? null;
+    return { timedOutMs, detail };
   }
 
   /** The default bottom menu stands upright on the right instead: in the middle of the
@@ -359,15 +363,15 @@ export class PageConfigurator extends SignalWatcher(LitElement)
   private _renderError()
   {
     if (!this._error || this._executing) return nothing;
-    const { timedOut, detail } = this._error;
+    const { timedOutMs, detail } = this._error;
     return html`
       <wa-callout class="run-error" variant="danger" size="small">
-        <wa-icon slot="icon" library="lucide" name=${timedOut ? 'timer-off' : 'triangle-alert'}></wa-icon>
+        <wa-icon slot="icon" library="lucide" name=${timedOutMs ? 'timer-off' : 'triangle-alert'}></wa-icon>
         <div class="run-error-text">
-          <strong>${timedOut
-            ? msg(str`The model took longer than ${RUN_TIMEOUT_MS / 1000} seconds to make.`)
+          <strong>${timedOutMs
+            ? msg(str`The model took longer than ${timedOutMs / 1000} seconds to make.`)
             : msg('The model could not be made.')}</strong>
-          ${!timedOut && detail ? html`<span class="run-error-detail">${detail}</span>` : nothing}
+          ${!timedOutMs && detail ? html`<span class="run-error-detail">${detail}</span>` : nothing}
         </div>
         <wa-button size="small" appearance="outlined" variant="danger" @click=${() => this._execute()}>
           <wa-icon slot="start" library="lucide" name="rotate-ccw"></wa-icon>

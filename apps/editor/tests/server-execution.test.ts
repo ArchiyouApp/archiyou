@@ -79,4 +79,25 @@ describe('a run on the server (validated configurator)', () =>
     const [, body] = net.post.mock.calls[0]!;
     expect(body.locale).toBeUndefined();
   });
+
+  it('waits for the server as long as serverTimeoutMs, not the shorter limit of the browser', async () =>
+  {
+    vi.useFakeTimers();
+    try
+    {
+      net.post.mockReturnValue(new Promise(() => undefined)); // never answers
+      let result: Awaited<ReturnType<typeof runScript>>;
+      void runScript(REQUEST, { timeoutMs: 10_000, serverTimeoutMs: 60_000 }).then((r) => { result = r; });
+
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(result?.status).toBe('error');
+      expect(result?.errors?.[0]?.message).toContain('60 s');
+    }
+    finally
+    {
+      vi.useRealTimers();
+    }
+  });
 });

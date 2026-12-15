@@ -12,7 +12,9 @@ import { connectToRedis } from './utils';
 export class ExecutionBroker 
 {
     //// SETTINGS ////
-    private readonly TIMEOUT_MS = 60000; // 60 seconds
+    /** Waiting in the queue and the run itself: longer than one run may take
+     *  (SERVER_EXECUTION_TIMEOUT_MS), since the worker does one at a time. */
+    private readonly TIMEOUT_MS = 90_000;
     
     //// END SETTINGS ////
 
