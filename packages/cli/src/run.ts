@@ -299,7 +299,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         content,
         outputs: o.outDir
             ? ['default/model/glb', 'default/metrics/*/json', ...o.pipelines.flatMap(p => p.formats.map(f => pipelinePath(p.name, f))), ...tables,
-                ...(o.docs ? ['default/docs/*/pdf'] : [])]
+                ...(o.docs ? ['default/docs/*/pdf', 'default/docs/*/svg'] : [])]
             : ['default/metrics/*/json', ...tables],
         messages: ['user', 'warn'],
     }));
@@ -395,13 +395,14 @@ async function runOnce(o: RunOptions): Promise<RunResult>
             writeFileSync(file, typeof output === 'string' ? output : Buffer.from(output));
             result.files[`${name}.${format}`] = file;
         });
-        // --docs: each document as <name>.pdf
-        outputs.filter(op => op.path?.category === 'docs' && op.path?.format === 'pdf' && op.output).forEach(op =>
+        // --docs: each document as <name>.pdf and <name>.svg
+        outputs.filter(op => op.path?.category === 'docs' && ['pdf', 'svg'].includes(op.path?.format) && op.output).forEach(op =>
         {
             const doc = String(op.path.entityName ?? 'document');
-            const file = join(o.outDir as string, `${doc.replace(/[^\w.-]+/g, '-')}.pdf`);
-            writeFileSync(file, Buffer.from(op.output));
-            result.files[`${doc}.pdf`] = file;
+            const format = op.path.format as string;
+            const file = join(o.outDir as string, `${doc.replace(/[^\w.-]+/g, '-')}.${format}`);
+            writeFileSync(file, typeof op.output === 'string' ? op.output : Buffer.from(op.output));
+            result.files[`${doc}.${format}`] = file;
         });
         if (o.docs && !outputs.some(op => op.path?.category === 'docs'))
         {

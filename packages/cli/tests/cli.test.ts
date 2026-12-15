@@ -188,7 +188,7 @@ $pipeline('drawings', function(){ return { front: all().elevation('front') } });
         expect(readFileSync(join(outDir, 'drawings.svg'), 'utf8')).toContain('<svg');
     });
 
-    it('--docs writes each document as a PDF; without a document it says so', () =>
+    it('--docs writes each document as a PDF and an SVG; without a document it says so', () =>
     {
         const script = join(tmp, 'report.js');
         writeFileSync(script, `${readFileSync(join(FIXTURES, 'plate.js'), 'utf8')}
@@ -199,6 +199,7 @@ docs.create('report').pageOrientation('portrait').page('one')
         const r = cli(['run', script, '--views', 'none', '--docs', '--out', outDir]);
         expect(r.status).toBe(0);
         expect(readFileSync(join(outDir, 'report.pdf')).subarray(0, 5).toString()).toBe('%PDF-');
+        expect(readFileSync(join(outDir, 'report.svg'), 'utf8')).toContain('<svg');
 
         const none = cli(['run', join(FIXTURES, 'plate.js'), '--views', 'none', '--docs', '--out', join(tmp, 'none')]);
         expect(none.stdout).toContain('--docs: the script makes no document');
