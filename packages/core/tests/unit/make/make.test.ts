@@ -342,4 +342,90 @@ describe('Make', async () =>
 
         await save(`${TEST_OUTPUT_DIR}/pack.glb`, await modeler.collection(col, result).toGLB())
     }, 15_000)
+
+    describe('wall() with a sloped top', () =>
+    {
+        const DEPTH = 120
+        const T = 38
+
+        /** Every member and batt under the line of the top, nothing through anything else */
+        const underTop = (wall: any, topAt: (x: number) => number) =>
+        {
+            const solids = [wall.studs, wall.plates, wall.cripplesTop, wall.openingKingStuds, wall.openingJackStuds,
+                wall.openingFramesHorizontals, wall.openingFramesVerticals, wall.insulation].flatMap((c: any) => c.toArray())
+            solids.forEach((s: any) =>
+            {
+                s.vertices().toArray().forEach((v: any) =>
+                {
+                    expect(v.z, `${s.name()} at x ${v.x}`).toBeLessThanOrEqual(topAt(v.x) + 0.01)
+                })
+            })
+            return solids
+        }
+
+        const highAt = (shape: any, x: number) => Math.max(...shape.vertices().toArray().filter((v: any) => Math.abs(v.x - x) < 0.01).map((v: any) => v.z))
+
+        const build = async () =>
+        {
+            (console as any).user ??= () => {} // the Runner's console has it
+            const m = new Modeler()
+            await m.load()
+            return m
+        }
+
+        it('is as high at its end as endHeight says, with the ridge between', async () =>
+        {
+            const m = await build()
+            const wall = m.make.wall(4000, 2400, DEPTH, T, 600, [], { height: 1000, center: 0.4, endHeight: 1500 }) as any
+            const topAt = (x: number) => x < 1600 ? 2400 + 1000*x/1600 : 3400 - 1900*(x - 1600)/2400
+            underTop(wall, topAt)
+            const [left, right] = wall.plates.toArray().slice(-2)
+            expect(highAt(left, 0)).toBeCloseTo(2400, 3)
+            expect(highAt(left, 1600)).toBeCloseTo(3400, 3)
+            expect(highAt(right, 1600)).toBeCloseTo(3400, 3)
+            expect(highAt(right, 4000)).toBeCloseTo(1500, 3)
+            expect(wall.diagram.first().area()).toBeCloseTo(1600*2900 + 2400*2450, 0)
+        })
+
+        it('keeps equal eaves without endHeight', async () =>
+        {
+            const ridge = { height: 1000, center: 0.4 }
+            const a = (await build()).make.wall(4000, 2400, DEPTH, T, 600, [], { ...ridge }) as any
+            const b = (await build()).make.wall(4000, 2400, DEPTH, T, 600, [], { ...ridge, endHeight: 2400 }) as any
+            const volumes = (w: any) => [w.studs, w.plates, w.insulation].flatMap((c: any) => c.toArray().map((s: any) => Math.round(s.volume())))
+            expect(volumes(a)).toEqual(volumes(b))
+        })
+
+        it.each([[2000, 3000], [3000, 2000]])('makes one slope from %i to %i with only an endHeight', async (start, end) =>
+        {
+            const wall = (await build()).make.wall(3000, start, DEPTH, T, 600, [], { endHeight: end }) as any
+            underTop(wall, x => start + (end - start)*x/3000)
+            const plate = wall.plates.toArray().at(-1)
+            expect(highAt(plate, 0)).toBeCloseTo(start, 3)
+            expect(highAt(plate, 3000)).toBeCloseTo(end, 3)
+        })
+
+        it('takes an opening higher than the eaves where the slope leaves room', async () =>
+        {
+            const wall = (await build()).make.wall(4000, 1500, DEPTH, T, 600, [{ left: 1400, sill: 0, width: 1000, height: 2150 }],
+                { height: 2000, center: 0.5, endHeight: 1200 }) as any
+            underTop(wall, x => x < 2000 ? 1500 + x : 3500 - 2300*(x - 2000)/2000)
+            expect(wall.openingDiagrams.first().bbox().maxZ()).toBeCloseTo(2188, 0)
+        })
+
+        it('lowers an opening that does not fit under the slope', async () =>
+        {
+            const wall = (await build()).make.wall(4000, 3000, DEPTH, T, 600, [{ left: 2900, sill: 900, width: 700, height: 1500 }], { endHeight: 1500 }) as any
+            underTop(wall, x => 3000 - 1500*x/4000)
+            const opening = wall.openingDiagrams.first().bbox()
+            expect(opening.maxZ()).toBeLessThan(3000 - 1500*3600/4000)
+            expect(opening.maxZ() - opening.minZ()).toBeGreaterThan(1400)
+        })
+
+        it('is one slope when the end is above the ridge', async () =>
+        {
+            const wall = (await build()).make.wall(3000, 2000, DEPTH, T, 600, [], { height: 500, center: 0.5, endHeight: 3000 }) as any
+            expect(wall.diagram.first().area()).toBeCloseTo(3000*2500, 0)
+        })
+    })
 })

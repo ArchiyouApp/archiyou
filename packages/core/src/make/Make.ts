@@ -136,6 +136,17 @@ export interface WallOpening
     height: number
 }
 
+/** The sloped top of a wall, see Make.wall(). Heights of the ridge are above the start of the wall */
+export interface WallRidge
+{
+    /** Height of the ridge above the start of the wall; 0 or none with only an `endHeight` */
+    height?: number
+    /** Where along the wall the ridge is [0-1] */
+    center?: number
+    /** Height of the wall at its end, from its bottom, when it differs from that at its start */
+    endHeight?: number
+}
+
 /** Corner a 2D layout starts filling from */
 export type Alignment2D = 'topleft' | 'topright' | 'bottomleft' | 'bottomright'
 
@@ -434,6 +445,66 @@ export class Make
         return modeler.group(bottomMem, topMem, leftMem, rightMem).name('Frame');
     }
 
+    /** The top of a wall with a sloped one, as points [x, z] from its start to its end: two for one
+     *  slope, three with a ridge between them. Null when the wall is level */
+    private _wallTop(width: number, height: number, ridge?: WallRidge): Array<[number, number]> | null
+    {
+        const RIDGE_CENTER_MIN = 0.15; // closer to an end than this the ridge is at that end
+
+        if (!ridge) { return null; }
+
+        const isGiven = (v: any) => v !== undefined && v !== null;
+        if ([ridge.height, ridge.center, ridge.endHeight].some(v => isGiven(v) && (typeof v !== 'number' || !Number.isFinite(v)))
+            || (isGiven(ridge.endHeight) && ridge.endHeight <= 0))
+        {
+            console.warn(`Invalid ridge definition: ${JSON.stringify(ridge)}. Ignored.`);
+            return null;
+        }
+
+        const endHeight = ridge.endHeight ?? height;
+        if (!isGiven(ridge.height) || ridge.height <= 0)
+        {
+            if (endHeight !== height) { return [[0, height], [width, endHeight]]; }
+            console.warn(`Invalid ridge height: ${ridge.height}. No ridge.`);
+            return null;
+        }
+        if (!isGiven(ridge.center))
+        {
+            console.warn(`Invalid ridge definition: ${JSON.stringify(ridge)}. Ignored.`);
+            return null;
+        }
+
+        const ridgeHeight = height + ridge.height;
+        if (ridge.center < RIDGE_CENTER_MIN)
+        {
+            if (ridge.center !== 0) { console.user(`wall(): ridge.center snapped to 0`); }
+            return [[0, ridgeHeight], [width, endHeight]];
+        }
+        if (ridge.center > 1 - RIDGE_CENTER_MIN)
+        {
+            if (ridge.center !== 1) { console.user(`wall(): ridge.center snapped to 1`); }
+            return [[0, height], [width, ridgeHeight]]; // the end is the ridge
+        }
+        if (endHeight >= ridgeHeight)
+        {
+            console.user(`wall(): the end of the wall (${endHeight}) is as high as its ridge (${ridgeHeight}) or higher: one slope from start to end`);
+            return [[0, height], [width, endHeight]];
+        }
+        return [[0, height], [width * ridge.center, ridgeHeight], [width, endHeight]];
+    }
+
+    /** How high the underside of the sloped top plate of a wall is at `x` (see _wallTop) */
+    private _wallTopPlateUnderside(top: Array<[number, number]>, x: number, plateThickness: number): number
+    {
+        // the top is concave: at every x the lowest of its slopes' lines
+        return Math.min(...top.slice(1).map(([x1, z1], i) =>
+        {
+            const [x0, z0] = top[i];
+            const slope = (z1 - z0) / (x1 - x0);
+            return z0 + (x - x0) * slope - plateThickness * Math.hypot(1, slope);
+        }));
+    }
+
     /** A timber stud wall: plates, studs on a grid, framed openings for windows and doors,
      *  insulation between the studs and, optionally, a sloped top. It starts at the origin
      *  with its centerline along x and stands up z. Notes on the build go to the console.
@@ -454,8 +525,12 @@ export class Make
      *                        sill under three stud thicknesses snaps to the bottom: it starts on
      *                        the bottom plate, its top in place, without bottom cripples and
      *                        frame bottom (the final openings: `wall.openingDiagrams`).
-     *  @param ridge          A sloped top: { height, center }, `height` above the wall at the
-     *                        ridge and `center` [0-1] where along the wall the ridge is.
+     *  @param ridge          A sloped top: { height, center, endHeight }, `height` above the wall
+     *                        at the ridge and `center` [0-1] where along the wall the ridge is.
+     *                        The wall is as high at its end as at its start, unless `endHeight`
+     *                        gives the height there (from its bottom). Only an `endHeight` makes
+     *                        one slope from start to end. Under a slope an opening that does not
+     *                        fit is lowered, and made less high if needed.
      *  @returns The wall: a group with a group per kind of part.
      *
      *  @example
@@ -464,8 +539,12 @@ export class Make
      *      { left: 800, sill: 900, width: 1200, height: 1000 },
      *  ])
      *  wall.insulation.hide()
+     *
+     *  @example
+     *  // The end wall of a roof with its ridge off the middle: 2.4 m high at the start, 1.8 m at the end
+     *  gable = make.wall(4000, 2400, 140, 38, 610, [], { height: 1000, center: 0.4, endHeight: 1800 })
      */
-    public wall(width: number, height: number, depth?: number, studThickness?: number, grid?: number, openings: Array<WallOpening> = [], ridge?: { height: number; center: number }): ShapeCollection
+    public wall(width: number, height: number, depth?: number, studThickness?: number, grid?: number, openings: Array<WallOpening> = [], ridge?: WallRidge): ShapeCollection
     {
         // SETTINGS
         const DEFAULT_GRID_DISTANCE = 610;
@@ -473,8 +552,6 @@ export class Make
         const ENDING_STUDS_INSIDE = true;
         const OPENING_WIDTH_MIN = 100;
         const OPENING_HEIGHT_MIN = 100;
-        const RIDGE_CENTER_MIN = 0.15; // max = 1 - RIDGE_CENTER_MIN
-        // if ridge.center is outside will default to 0 or 1
 
         grid = grid || DEFAULT_GRID_DISTANCE;
         studThickness = studThickness || DEFAULT_STUD_THICKNESS;
@@ -489,40 +566,18 @@ export class Make
         const MIN_OPENING_GAP = studThickness * 2; // minimum gap between openings for two king studs
         const OPENING_SNAP_BOTTOM_WITHIN_DISTANCE = studThickness * 3; // a lower sill snaps to the bottom plate
 
-        // check if roof ridge is defined and valid
-        if (ridge)
-        {
-            if(ridge.height <= 0)
-            {
-                console.warn(`Invalid ridge height: ${ridge.height}. No ridge.`);
-                ridge = undefined;
-            }
-            else if (typeof ridge.height !== 'number' || typeof ridge.center !== 'number')
-            {
-                console.warn(`Invalid ridge definition: ${JSON.stringify(ridge)}. Ignored.`);
-                ridge = undefined;
-            }
-            else if (ridge.center < RIDGE_CENTER_MIN)
-            {
-                console.user(`wall(): ridge.center snapped to 0`);
-                ridge.center = 0;
-            }
-            else if (ridge.center > (1 - RIDGE_CENTER_MIN))
-            {
-                console.user(`wall(): ridge.center snapped to 1`);
-                ridge.center = 1;
-            }
-        }
+        // the top of the wall as given: from its height at the start, over the ridge (if any), to its height at the end
+        const top = this._wallTop(width, height, ridge);
+        const sloped = top !== null;
+        const topMax = sloped ? Math.max(...top.map(([, z]) => z)) : height;
 
         // Make diagram of wall, basically a plane or one with a triangle
         const wallDiagram = (
-            (ridge)
+            (sloped)
                 ? this.modeler.polygon([
                         [0, 0, 0], // counterclockwise
-                        [width, 0, 0], 
-                        [width, 0, height],
-                        [width * (ridge.center), 0, height + ridge.height],
-                        [0, 0, height]
+                        [width, 0, 0],
+                        ...[...top].reverse().map(([x, z]) => [x, 0, z] as [number, number, number])
                     ])
                 : this.modeler.planeBetween([0, 0, 0], [width, 0, height])
         ).name('wallDiagram');
@@ -551,6 +606,14 @@ export class Make
             }
         }
         openings = mergedOpenings;
+
+        // Under a slope: how high an opening can reach. It stays rectangular and keeps the top of its
+        // frame, which has to stay under the top plate over both its upper corners
+        const maxOpeningTop = (left: number, right: number) => !sloped ? Infinity
+            : Math.min(
+                this._wallTopPlateUnderside(top, left - studThickness, studThickness),
+                this._wallTopPlateUnderside(top, right + studThickness, studThickness)
+            ) - studThickness;
 
         const openingDiagrams = this.modeler.collection().name('openingDiagrams');
         const openingFlags = []; // flags per opening - register a snap of opening to wall frame (leaving out the window frame)
@@ -624,7 +687,34 @@ export class Make
                     );
                 }
                 // Vertical checks: combined height and sill - try to keep height over sill
-                if (o.sill + o.height > height - 2 * studThickness)
+                if (sloped)
+                {
+                    const maxTop = maxOpeningTop(o.left, o.left + o.width);
+                    if (o.sill + o.height > maxTop)
+                    {
+                        const given = `${Math.round(o.sill)} to ${Math.round(o.sill + o.height)}`;
+                        const minSill = studThickness; // on the bottom plate
+                        o.sill = Math.max(minSill, maxTop - o.height);
+                        o.height = maxTop - o.sill;
+                        // too low for bottom cripples: on the bottom plate, its top in place
+                        if (o.sill < OPENING_SNAP_BOTTOM_WITHIN_DISTANCE)
+                        {
+                            o.height += o.sill - minSill;
+                            o.sill = minSill;
+                            curOpeningFlags.snapBottom = true;
+                        }
+                        console.user(
+                            `wall(): Opening #${i} (${given}) does not fit under the slope of the wall: it now is from ${Math.round(o.sill)} to ${Math.round(o.sill + o.height)}`
+                        );
+                        if (o.height < OPENING_HEIGHT_MIN)
+                        {
+                            console.user(`wall(): Opening #${i} has no room under the slope of the wall. Skipped.`);
+                            openingFlags.pop();
+                            return;
+                        }
+                    }
+                }
+                else if (o.sill + o.height > height - 2 * studThickness)
                 {
                     let newSill = height - studThickness - o.height; // first lower sill if possible
                     curOpeningFlags.snapTop = true;
@@ -649,7 +739,7 @@ export class Make
                     );
                 }
 
-                // Now make diagram Shape for opening - this includes a roof part (if ridge is set)
+                // Now make diagram Shape for opening
                 openingDiagrams.add(
                     this.modeler.planeBetween(
                         [o.left, 0, o.sill],
@@ -674,18 +764,14 @@ export class Make
         new Array(numGridLines).fill(null).map((e, i) =>
             gridLines.add(
                 this.modeler
-                    .line([0, 0, 0], [0, 0, height + (ridge?.height || 0)])
+                    .line([0, 0, 0], [0, 0, topMax])
                     .move(grid * i)
                     .name(`gridline${i}`)
             )
         );
 
         // total maximum stud height (this includes ridge)
-        let studHeight = height - studThickness * 2; 
-        if (ridge)
-        {
-            studHeight += ridge.height; // TODO: correction for angle
-        }
+        const studHeight = topMax - studThickness * 2; // TODO: correction for angle
 
         // top and bottom-plates
         const bottomPlate = this.modeler
@@ -693,13 +779,13 @@ export class Make
             .moveY(-depth / 2)
             .name('bottomplate');
 
-        // Top plates are more complex if ridge is defined
+        // Top plates are more complex under a slope
         const topPlates = this.modeler.collection();
         let roofLine; 
-        let roofLineInside; // used to cut of studs and insulation if ridge
+        let roofLineInside; // used to cut of studs and insulation under a slope
 
         // normal straight wall
-        if (!ridge)
+        if (!sloped)
         {
             topPlates.add(
                 bottomPlate
@@ -710,13 +796,13 @@ export class Make
         }
         else
         {
-            if(ridge.center === 0 || ridge.center === 1)
+            const topPoints = top.map(([x, z]) => [x, 0, z] as [number, number, number]);
+            // one slope, from start to end
+            if(topPoints.length === 2)
             {
-                roofLine = (ridge.center === 0) 
-                  ? this.modeler.line([0, 0, height + ridge.height],[width, 0, height ]) // ridge is left
-                  : this.modeler.line( [0, 0, height],[width, 0, height+ridge.height]); // ridge is right
+                roofLine = this.modeler.line(topPoints[0], topPoints[1]);
 
-                const roofAngleRad = Math.atan(ridge.height / width);
+                const roofAngleRad = Math.atan((top[1][1] - top[0][1]) / width);
                 const ridgeThicknessHeight = studThickness / Math.cos(roofAngleRad);
 
                 const topPlate = roofLine.copy()
@@ -730,17 +816,13 @@ export class Make
             }
             // two rooflines
             else {
-                roofLine = this.modeler.polyline(
-                  [0, 0, height],
-                  [width * ridge.center, 0, height + ridge.height],
-                  [width, 0, height]
-                ); /*.removeFromScene();*/
+                roofLine = this.modeler.polyline(topPoints[0], topPoints[1], topPoints[2]);
 
                 roofLineInside = roofLine
                           .copy()
                           .offset(-studThickness)
-                          .extendTo(this.modeler.line([0,0,0],[0,0,height+ridge.height]).tmp())
-                          .extendTo(this.modeler.line([width,0,0],[width,0,height+ridge.height]).tmp())
+                          .extendTo(this.modeler.line([0,0,0],[0,0,topMax]).tmp())
+                          .extendTo(this.modeler.line([width,0,0],[width,0,topMax]).tmp())
                           .name('roofLineInside')
                           .tmp(); // no in scene
                           
@@ -822,10 +904,10 @@ export class Make
             }
         });
 
-        // If ridge, cut studs and insulation
-        let wallRidgeContour; // keep for later to check if openings are within
+        // Under a slope, cut studs and insulation
+        let wallRidgeContour;
         let wallRidgeContourSolid;
-        if(ridge)
+        if(sloped)
         {
             // make intersection volume
             wallRidgeContour = roofLineInside.copy().connect(
@@ -854,12 +936,6 @@ export class Make
         let openingFramesVerticals = this.modeler.collection(); // add resulting frames here
         const openingKingStuds = this.modeler.collection();
         const openingJackStuds = this.modeler.collection();
-
-        // First check if openings are within ridge contour (if ridge is defined)
-        if(ridge)
-        {
-          // TODO
-        }
 
         openingDiagrams.forEach((o, i) =>
         {
@@ -1031,6 +1107,16 @@ export class Make
                     }
                 }
 
+                // moved or widened to the studs, it can come too high under a slope: a little less high
+                const fitted = checkedOpening.bbox();
+                const fittedTop = maxOpeningTop(fitted.minX(), fitted.maxX());
+                if (fitted.maxZ() > fittedTop)
+                {
+                    checkedOpening = replaceDiagram(checkedOpening, this.modeler.planeBetween(
+                        [fitted.minX(), 0, fitted.minZ()], [fitted.maxX(), 0, fittedTop]
+                    ));
+                }
+
                 checkedOpenings.add(checkedOpening.name('opening' + i)); // keep track of final openings
 
                 // make opening surrounding frame
@@ -1067,7 +1153,7 @@ export class Make
                         if (frameBox.maxZ() < studBox.maxZ() - 1e-6)
                         {
                             const crippleTop = cripple(frameBox.maxZ(), studBox.maxZ()).name('crippleTop');
-                            if (ridge) crippleTop.intersect(wallRidgeContourSolid);
+                            if (sloped) crippleTop.intersect(wallRidgeContourSolid);
                             crippleStudsTop.add(crippleTop);
                         }
                         // the primary stud itself makes way for the opening
@@ -1163,7 +1249,7 @@ export class Make
                             [
                                 openingFrameBbox.min().x + studThickness,
                                 depth / 2,
-                                (ridge) ? studHeight : height - studThickness
+                                (sloped) ? studHeight : height - studThickness
                             ]
                         )
                         .moveX(leftSnapOffset)
@@ -1263,7 +1349,7 @@ export class Make
                                 [
                                     openingFrameBbox.minX() + studThickness,
                                     (-depth / 2) * 1.1,
-                                    height
+                                    topMax
                                 ]
                             )
                             .moveX(leftSnapOffsetInsulation)
@@ -1277,7 +1363,7 @@ export class Make
                                 [
                                     openingFrameBbox.maxX() + studThickness,
                                     (-depth / 2) * 1.1,
-                                    height
+                                    topMax
                                 ]
                             )
                             .moveX(rightSnapOffsetInsulation)
@@ -1287,7 +1373,7 @@ export class Make
         });
 
         // cut off studs around openings and clean insulation
-        if(ridge)
+        if(sloped)
         {
             openingKingStuds.add(
                 openingKingStuds.forEach((s) => s.intersect(wallRidgeContourSolid)));
