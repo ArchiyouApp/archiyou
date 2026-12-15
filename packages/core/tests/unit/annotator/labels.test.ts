@@ -5,6 +5,7 @@ import { Annotator } from '../../../src/annotator/Annotator'
 import { Label } from '../../../src/annotator/AnnotatorLabel'
 import type { ArchiyouModules } from '../../../src/types'
 import type { LabelData } from '../../../src/annotator/types'
+import { frameFromNormal, projectorFor } from '../../../src/modeler/utils'
 
 /**
  * Label annotation: SmartShape.label(value, options) → centralized
@@ -250,6 +251,23 @@ describe('Labels', () =>
         {
             expect(label('hello').toSVG()).toContain('>hello<')
             expect(label('').toSVG()).toBe('')
+        })
+
+        // A label in a front view, or in 2D drawn on XZ, used to keep its x and lose its z,
+        // so every label of such a drawing came out on the drawing's base line
+        it('is drawn where its anchor lands in the drawing\'s plane', () =>
+        {
+            const l = annotator.label([500, 0, 400], 'up here') as Label
+            const projector = projectorFor(frameFromNormal({ x: 0, y: -1, z: 0 }))
+            const at = projector.point({ x: 500, y: 0, z: 400 })
+            const options = { unitsPerMm: 1, projector } as any
+
+            expect(l.toPlaceable(options)!.anchor).toEqual({ x: at.x, y: -at.y })
+            expect(Math.abs(at.y)).toBeCloseTo(400, 6)
+            const { anchor } = (l as any)._svgPlaced(options)
+            expect(anchor).toEqual([at.x, -at.y])
+            // in the model's own plane it stays as it was
+            expect(l.toPlaceable({ unitsPerMm: 1 } as any)!.anchor).toEqual({ x: 500, y: -0 })
         })
 
         it('sizes the text in page millimeters when the scale is known', () =>

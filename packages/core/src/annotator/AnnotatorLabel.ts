@@ -354,7 +354,7 @@ export class Label extends BaseAnnotation
         const region = leads ? null : this._partRegion(options);
         return {
             id: this.uuid,
-            anchor: { x: this.position.x, y: -this.position.y },
+            anchor: this._svgAnchor(options),
             width,
             height,
             freedom: region
@@ -454,13 +454,24 @@ export class Label extends BaseAnnotation
         return unionOf(box, reachOf([{ x: anchor[0], y: anchor[1] }], mark + strokeW / 2));
     }
 
+    /** The anchor in SVG space: projected into the drawing's plane when it has one (an
+     *  elevation, or 2D drawn on XZ), as Callout.svgAnchor() does, then y flipped. Without the
+     *  projection a label in a front view landed on the view's base line: its x kept, its z lost */
+    _svgAnchor(options?:AnnotationDrawContext):{ x:number, y:number }
+    {
+        const p = this.position;
+        const at = options?.projector ? options.projector.point({ x: p.x, y: p.y, z: p.z ?? 0 }) : p;
+        return { x: at.x, y: -at.y };
+    }
+
     /** Where its parts go in SVG space, and how big they are: the anchor, flipped into SVG's y
      *  down exactly as DimensionLine.toSVG() does, and the text at the end of the leader the
      *  layout gave it, or the one its angle says */
     _svgPlaced(options?:AnnotationDrawContext & { placement?:Placement })
     {
         const sizes = this._svgSizes(options);
-        const anchor:[number, number] = [this.position.x, -this.position.y];
+        const { x, y } = this._svgAnchor(options);
+        const anchor:[number, number] = [x, y];
         const placedAt = (options?.placement?.leader.length === 2) ? options.placement.leader[1]! : null;
         const [dx, dy] = placedAt ? [placedAt.x - anchor[0], placedAt.y - anchor[1]] : this._svgTextOffset(sizes.leaderLen);
         const textAt:[number, number] = placedAt ? [placedAt.x, placedAt.y] : [anchor[0] + dx, anchor[1] + dy];
