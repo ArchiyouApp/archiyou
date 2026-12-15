@@ -21,16 +21,21 @@ $PARAMS.defineObject('Opening', {
 $PARAMS.define('OPENINGS', 'list', { of: 'Opening', label: 'Openings', group: 'openings', order: 8, default: [] });
 $PARAMS.define('ROOF_HEIGHT', 'number', { label: "Ridge height", group: "roof", units: "mm", order: 13, default: 0, minimum: 0, maximum: 4000, multipleOf: 1 });
 $PARAMS.define('ROOF_RIDGE_CENTER', 'number', { label: "Ridge at %", group: "roof", order: 14, default: 0, minimum: 0, maximum: 100, multipleOf: 1 });
-$PARAMS.define('FASTENERS', 'boolean', { label: "Show fasteners", group: "layers", order: 15, default: false });
+// the eaves: as high at the end of the wall as at its start (HEIGHT), or with a height of their own
+$PARAMS.define('EAVES_SAME', 'boolean', { label: "Same eaves height at both ends", group: "roof", order: 15, default: true });
+$PARAMS.define('EAVES_END_HEIGHT', 'number', { label: "Eaves height at the end", group: "roof", units: "mm", order: 16, default: 2700, minimum: 1000, maximum: 4000, multipleOf: 1 });
+$PARAMS.define('FASTENERS', 'boolean', { label: "Show fasteners", group: "layers", order: 17, default: false });
 
 //// SETTINGS ////
 
 STUD_THICKNESS = 38;
+EAVES_END = $EAVES_SAME ? $HEIGHT : $EAVES_END_HEIGHT; // height at the end of the wall; HEIGHT is at its start
 GRID = 600;                      // studs center to center
 // the component this wall is, when it runs none of its presets (below): it draws and adds all of
 // it (its work below, WORK), and publishes its parts per preset when a version is published or
-// shared. Counted in m2, as long and high as its params say (its end studs stand half outside it)
-make.component('timber_frame_wall', { unit: 'm2', size: { length: $WIDTH, height: $HEIGHT } });
+// shared. Counted in m2, as long and high as its params say (with two eaves heights: their average;
+// its end studs stand half outside it)
+make.component('timber_frame_wall', { unit: 'm2', size: { length: $WIDTH, height: ($HEIGHT + EAVES_END)/2 } });
 
 // The layers, by the product of the core sheet they are. Everything else about them (thickness,
 // λ, density, CO2, price) comes from the sheet through the product's material.
@@ -85,13 +90,18 @@ $PARAMS.preset('rc8', { DEPTH: 235, INSULATION: 'woodwool', SHEATHING: 'woodfibe
 
 //// PARAM DYNAMICS ////
 
-// a wall with a gable (a roof on it) has no double top plate: it would run straight across the slope
-$PARAMS.TOP_CONNECT.enableIf($ROOF_HEIGHT == 0);
+// a wall with a sloped top (a gable, or eaves of two heights) has no double top plate: it would run
+// straight across the slope
+SLOPED = $ROOF_HEIGHT > 0 || EAVES_END !== $HEIGHT;
+$PARAMS.TOP_CONNECT.enableIf(!SLOPED);
+$PARAMS.EAVES_END_HEIGHT.visibleIf(!$EAVES_SAME);
 
 ///// CALCULATED PARAMS ////
 
-ridge = { height: $ROOF_HEIGHT, center: $ROOF_RIDGE_CENTER/100 };
-TOP_DOUBLE = $TOP_CONNECT && !($ROOF_HEIGHT > 0);       // only on a wall that is level at the top
+// with a ridge: from the eaves at the start, over the ridge, to the eaves at the end; without one a
+// single slope between two eaves heights
+ridge = { height: $ROOF_HEIGHT, center: $ROOF_RIDGE_CENTER/100, ...(SLOPED ? { endHeight: EAVES_END } : {}) };
+TOP_DOUBLE = $TOP_CONNECT && !SLOPED;                   // only on a wall that is level at the top
 FRAME_HEIGHT = $HEIGHT - TOP_DOUBLE*STUD_THICKNESS;     // make.wall's height; the double top plate goes on top
 
 //// WALL FRAME ////
@@ -102,10 +112,18 @@ line([0,0,0],[$WIDTH,0,0])
     .dim( { offset: 600 })
         .bindParam('WIDTH');
 
-line([$WIDTH,0,0],[$WIDTH,0,$HEIGHT])
+line([$WIDTH,0,0],[$WIDTH,0,EAVES_END])
     .hide()
     .dim( { offset: 600 })
-    .bindParam('HEIGHT');
+    .bindParam($EAVES_SAME ? 'HEIGHT' : 'EAVES_END_HEIGHT');
+
+if(!$EAVES_SAME)
+{
+    line([0,0,0],[0,0,$HEIGHT])
+        .hide()
+        .dim( { offset: -600 })
+        .bindParam('HEIGHT');
+}
 
 wall = modeler.make.wall(
                 $WIDTH,
@@ -142,14 +160,15 @@ verticals = collection(wall.studs, wall.cripplesTop, wall.cripplesBottom, wall.o
 frame = collection(horizontals, verticals);
 
 //// LAYERS ////
-// Panels over the whole wall, the shape of its elevation (with the gable when there is a ridge),
+// Panels over the whole wall, the shape of its elevation (with its gable or slope, if any),
 // without the opening. Outside is -y, inside +y.
 
 /** A panel of the wall's elevation, `thickness` thick, from y = `at` towards `side` (-1 out, 1 in) */
 function panel(thickness, at, side)
 {
-    const outline = ($ROOF_HEIGHT > 0)
-        ? [[0, at, 0], [$WIDTH, at, 0], [$WIDTH, at, FRAME_HEIGHT], [$WIDTH*$ROOF_RIDGE_CENTER/100, at, FRAME_HEIGHT + $ROOF_HEIGHT], [0, at, FRAME_HEIGHT]]
+    // sloped: the outline make.wall made
+    const outline = SLOPED
+        ? wall.diagram.first().vertices().toArray().map(v => [v.x, at, v.z])
         : [[0, at, 0], [$WIDTH, at, 0], [$WIDTH, at, $HEIGHT], [0, at, $HEIGHT]];
     const p = modeler.polygon(outline).extrude(thickness, [0, side, 0]);
     openingBoxes.forEach(b => p.subtract(boxbetween([b.minX(), at - 1000, b.minZ()], [b.maxX(), at + 1000, b.maxZ()]).tmp()));
@@ -194,21 +213,31 @@ function docPipeline()
         dimLevels.push( { axis: 'y', at: (b.minZ()+b.maxZ())/2, align: false, offset: 0, minDistance:STUD_THICKNESS+2, showLine: false })
     });
     // every part of the wall once, lettered, the letters on the parts: the plan has the list,
-    // and the elevation the letters of what it draws (made here: it reads the make database)
+    // and the elevation the letters of what it draws (made here: it reads the make database).
+    // A part in more than one size (the studs and cripples under a slope) is one line, with its
+    // sizes, and so are the left and right studs of the openings
+    wall.openingKingStuds.forEach(s => s.name('openingKingStud'));
+    wall.openingJackStuds.forEach(s => s.name('openingJackStud'));
+    wall.plates.filter(s => /^topPlate(Left|Right)$/.test(s.name() ?? '')).forEach(s => s.name('topPlate'));
     parts = make.parts();
-    parts.list();
+    parts.list({ collapse: 1 });
 
     // the frame with its double top plate, which is not one of the wall's own shapes
     layout = collection(...[wall, topDouble].filter(Boolean)).elevation('front')
             .moveTo(0,0,0) // center on origin
             .move($WIDTH/2, $HEIGHT/2) // align at x-axis
             .autoDim({ levels: dimLevels, });
+
+    wall.insulation.hide();
+    iso = wall.iso([1,-1,1], { dims: false, labels: false });
+
+    return { layout, iso }
 }
 
 //// SPEC DOC ////
 
 spec = doc
-    .create('plan')
+    .create('spec')
     .pipeline(docPipeline)
     .page('main')
     .size('A4')
@@ -221,12 +250,20 @@ spec = doc
     .shapes('layout')
     .pivot('topleft')
     .position(0.0,1.0)
-    .width(1.0)
-    .height(1.0)
+    .width(0.7) // the isometry is to its right, above the titleblock
+    .height(0.62)
     .table('parts list', { title: 'Parts' })
     .position(0.05, 0)
     .pivot(0,0)
-    .width(0.4)
+    .width(0.7)
+    .height(0.36)
+    .view('iso')
+    .shapes('iso')
+    .width(0.25)
+    .height(0.3)
+    .pivot(1,0)
+    .position(1,0.3)
+    
 
 //// PRODUCTS ////
 // What the parts are, as products of the make database (MAKE_DATABASE). A model using this wall
@@ -236,7 +273,8 @@ spec = doc
 
 // finger-jointed only where longer than SLS comes. A wall of another size has a stud every GRID
 // (as many as it is long) and two or three plates (as many as it has elements): `per`
-verticals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'length' });
+// (short pieces cut at an angle under a slope measure a little thicker than they are)
+verticals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'length', ...(SLOPED ? { tolerance: 8 } : {}) });
 horizontals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'element' });
 if(INSULATION_PRODUCTS[$INSULATION])
 {
@@ -253,13 +291,13 @@ if(lining)
 
 // Tape: the seams of the outside boards (lying, in rows) taped in the workshop, and the edges
 // of the element sealed on site
-wallAreaM2 = ($WIDTH*$HEIGHT + $WIDTH*$ROOF_HEIGHT/2 - openingBoxes.reduce((sum, b) => sum + (b.maxX() - b.minX())*(b.maxZ() - b.minZ()), 0)) * 1e-6;
+wallAreaM2 = ((SLOPED ? wall.diagram.first().area() : $WIDTH*$HEIGHT) - openingBoxes.reduce((sum, b) => sum + (b.maxX() - b.minX())*(b.maxZ() - b.minZ()), 0)) * 1e-6;
 if(sheathing)
 {
     const [boardLength, boardHeight] = sheathingSpec.board;
-    const rows = Math.ceil($HEIGHT / boardHeight);
+    const rows = Math.ceil(Math.max($HEIGHT, EAVES_END) / boardHeight);
     const seams = sheathingSpec.taped === false ? 0 : (rows - 1) * $WIDTH + rows * (Math.ceil($WIDTH / boardLength) - 1) * boardHeight;
-    const edges = 2 * ($WIDTH + $HEIGHT);
+    const edges = 2 * $WIDTH + $HEIGHT + EAVES_END;
     make.add(TAPE, { length: (seams + edges) / 1000 }, { label: seams ? 'board seams and element edges' : 'element edges' });
     if(seams) { make.add('tape', { length: seams / 1000 }, { label: 'board seams' }); }
     make.add('seal_joints', { length: edges / 1000 }, { label: 'element edges' });
