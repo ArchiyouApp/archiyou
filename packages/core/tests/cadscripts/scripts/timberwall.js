@@ -57,6 +57,7 @@ INSULATION_PRODUCTS = { woodwool: WOODWOOL_MATS[$DEPTH] ?? 'WOODFIBER-FLEX', hem
 // The screws: what goes where, as the block of timber_frame_wall describes it
 SCREWS = {
     frame: { product: 'screw-stainless-6x100', pattern: 'end', count: 2, label: 'plates on the studs', per: 'length' }, // 2 through a plate into each stud end: as many as studs
+    header: { product: 'screw-stainless-6x100', pitch: 300, label: 'flat plate on the header' },                     // the plate on top of a header, down into it
     double: { product: 'screw-stainless-5x60', pitch: 400, label: 'double top plate', per: 'length' },               // the double top plate: 60 mm, so it stays in the plate below
     sheathing: { product: 'screw-stainless-4.5x50', pitch: 150, label: 'sheathing on the frame' },                   // the outside board on studs and plates
     lining: { product: 'screw-galvanized-4x40', pitch: 200, label: 'lining on the frame' },                   // gypsum: about 12 a m2
@@ -156,8 +157,9 @@ if(TOP_DOUBLE)
 
 // every member of the frame, and the ones lying flat and standing up
 horizontals = collection(wall.plates, wall.openingFramesHorizontals);
+headers = collection(wall.openingHeaders);  // over the openings: timber on edge, flush with the outside (a double one with both sides)
 verticals = collection(wall.studs, wall.cripplesTop, wall.cripplesBottom, wall.openingFramesVerticals, wall.openingKingStuds, wall.openingJackStuds);
-frame = collection(horizontals, verticals);
+frame = collection(horizontals, headers, verticals);
 
 //// LAYERS ////
 // Panels over the whole wall, the shape of its elevation (with its gable or slope, if any),
@@ -189,11 +191,16 @@ lining = liningSpec ? panel(liningSpec.thickness, $DEPTH/2 + (membraneSpec?.thic
 
 screws = [
     make.fasten(horizontals, verticals, { ...SCREWS.frame, show: $FASTENERS }),
+    // a header: through the king studs into its ends, and the flat plate on it down into it
+    ...(headers.length ? [
+        make.fasten(headers, collection(wall.openingKingStuds, wall.studs), { ...SCREWS.frame, label: 'header between the king studs', show: $FASTENERS }),
+        make.fasten(wall.openingFramesHorizontals, headers, { ...SCREWS.header, show: $FASTENERS }),
+    ] : []),
     topDouble ? make.fasten(topDouble, wall.plates.filter(p => p !== topDouble), { ...SCREWS.double, show: $FASTENERS }) : null,
     // the boards on the studs (as many as the wall is large) and on the plates (as long as it is)
     ...[[sheathing, { ...SCREWS.sheathing, ...(sheathingSpec?.screw ?? {}) }], [lining, SCREWS.lining]].filter(([board]) => board).flatMap(([board, spec]) => [
         make.fasten(board, verticals, { ...spec, show: $FASTENERS }),
-        make.fasten(board, horizontals, { ...spec, per: 'length', show: $FASTENERS }),
+        make.fasten(board, collection(horizontals, headers), { ...spec, per: 'length', show: $FASTENERS }),
     ]),
 ].filter(Boolean);
 
@@ -276,6 +283,7 @@ spec = doc
 // (short pieces cut at an angle under a slope measure a little thicker than they are)
 verticals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'length', ...(SLOPED ? { tolerance: 8 } : {}) });
 horizontals.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'studs and plates', per: 'element' });
+if(headers.length) { headers.product(['SLS', 'SLS-FINGERJOINTED'], { label: 'headers', per: 'element' }); }
 if(INSULATION_PRODUCTS[$INSULATION])
 {
     // by a group, a mat of 240 fills a cavity of 235

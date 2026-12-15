@@ -343,6 +343,126 @@ describe('Make', async () =>
         await save(`${TEST_OUTPUT_DIR}/pack.glb`, await modeler.collection(col, result).toGLB())
     }, 15_000)
 
+    describe('wall() headers', () =>
+    {
+        const T = 38
+        const DEPTH = 140
+        const GROUPS = ['studs', 'plates', 'cripplesTop', 'cripplesBottom', 'openingFramesHorizontals', 'openingFramesVerticals',
+            'openingHeaders', 'openingKingStuds', 'openingJackStuds', 'insulation']
+
+        const build = async (height: number, openings: Array<any>, ridge?: any, depth = DEPTH) =>
+        {
+            const m = new Modeler()
+            await m.load()
+            const notes: Array<string> = []
+            const user = (console as any).user
+            ;(console as any).user = (note: string) => notes.push(note)
+            const wall = m.make.wall(4000, height, depth, T, 600, openings, ridge) as any
+            ;(console as any).user = user
+            return { wall, notes: notes.filter(n => n.includes('header')) }
+        }
+
+        const boxes = (shapes: any) => shapes.toArray().map((s: any) => s.bbox())
+
+        /** Parts of a level wall (all boxes, but for the insulation around an opening) that share room */
+        const clashes = (wall: any) =>
+        {
+            const parts = GROUPS.filter(g => g !== 'insulation').flatMap(g => boxes(wall[g]).map((b: any) => ({ g, b })))
+            const shared = (a: any, b: any) => ['X', 'Y', 'Z'].every(x => Math.min(a['max' + x](), b['max' + x]()) - Math.max(a['min' + x](), b['min' + x]()) > 0.5)
+            return parts.flatMap((p, i) => parts.slice(i + 1).filter(q => shared(p.b, q.b)).map(q => `${p.g} x ${q.g}`))
+        }
+
+        it('puts one on edge over an opening, on its jack studs, with a flat plate on it', async () =>
+        {
+            const { wall, notes } = await build(2600, [{ left: 900, sill: 900, width: 800, height: 1000 }])
+            const [header, ...more] = boxes(wall.openingHeaders)
+            expect(more).toHaveLength(0)
+            expect(header.maxZ() - header.minZ()).toBeCloseTo(DEPTH, 3)   // high
+            expect(header.maxY() - header.minY()).toBeCloseTo(T, 3)       // and thin
+            expect(header.minY()).toBeCloseTo(-DEPTH / 2, 3)              // flush with the front
+
+            // right on the jack studs: from the bottom plate in one piece, under both its ends
+            const jacks = boxes(wall.openingJackStuds).filter((b: any) => Math.abs(b.maxZ() - header.minZ()) < 0.01)
+            expect(jacks).toHaveLength(2)
+            jacks.forEach((b: any) => expect(b.minZ()).toBeCloseTo(T, 3))
+            expect(Math.min(...jacks.map((b: any) => b.minX()))).toBeCloseTo(header.minX(), 3)
+            expect(Math.max(...jacks.map((b: any) => b.maxX()))).toBeCloseTo(header.maxX(), 3)
+            // the top and bottom of the frame between them
+            boxes(wall.openingFramesHorizontals).filter((b: any) => b.maxZ() < header.minZ() + 0.01).forEach((b: any) =>
+            {
+                expect(b.minX()).toBeCloseTo(header.minX() + T, 3)
+                expect(b.maxX()).toBeCloseTo(header.maxX() - T, 3)
+            })
+
+            // it ends between the king studs
+            const [left, right] = boxes(wall.openingKingStuds)
+            expect(header.minX()).toBeCloseTo(left.maxX(), 3)
+            expect(header.maxX()).toBeCloseTo(right.minX(), 3)
+            const plate = boxes(wall.openingFramesHorizontals).find((b: any) => Math.abs(b.minZ() - header.maxZ()) < 0.01)
+            expect(plate.maxY() - plate.minY()).toBeCloseTo(DEPTH, 3)
+            boxes(wall.cripplesTop).forEach((b: any) => expect(b.minZ()).toBeCloseTo(plate.maxZ(), 3))
+            expect(clashes(wall)).toEqual([])
+            expect(notes).toEqual([])
+        })
+
+        it.each([[980, 1], [1000, 2]])('over an opening of %i: %i (from 7 times its height it is doubled)', async (width, count) =>
+        {
+            const { wall } = await build(2600, [{ left: 876, sill: 900, width, height: 1000 }])
+            const headers = boxes(wall.openingHeaders)
+            expect(headers).toHaveLength(count)
+            expect(Math.max(...headers.map((b: any) => b.maxY()))).toBeCloseTo(count === 2 ? DEPTH / 2 : T - DEPTH / 2, 3)
+            expect(clashes(wall)).toEqual([])
+        })
+
+        it('fills the wall beside it with insulation', async () =>
+        {
+            const { wall } = await build(2600, [{ left: 900, sill: 900, width: 1400, height: 1000 }])
+            const [front, back] = boxes(wall.openingHeaders)
+            const fill = wall.insulation.toArray().find((s: any) => s.name() === 'insulationHeader0').bbox()
+            expect([fill.minX(), fill.minY(), fill.minZ()]).toEqual([front.minX(), front.maxY(), front.minZ()].map(v => expect.closeTo(v, 3)))
+            expect([fill.maxX(), fill.maxY(), fill.maxZ()]).toEqual([back.maxX(), back.minY(), back.maxZ()].map(v => expect.closeTo(v, 3)))
+        })
+
+        it('makes it less high under a low top plate, without cripples', async () =>
+        {
+            const { wall } = await build(2300, [{ left: 600, sill: 0, width: 1200, height: 2120 }])
+            boxes(wall.openingHeaders).forEach((b: any) =>
+            {
+                expect(b.maxZ()).toBeCloseTo(2300 - T, 3)
+                expect(b.maxZ() - b.minZ()).toBeLessThan(DEPTH)
+            })
+            expect(wall.cripplesTop.length).toBe(0)
+            expect(clashes(wall)).toEqual([])
+            wall.insulation.toArray().forEach((s: any) => expect(s.volume(), s.name()).toBeGreaterThan(1)) // none left empty
+        })
+
+        it('says so when there is no room for one, or when it is too light', async () =>
+        {
+            const none = await build(2300, [{ left: 900, sill: 900, width: 800, height: 1300 }])
+            expect(none.wall.openingHeaders.length).toBe(0)
+            expect(none.notes.join()).toContain('has no header')
+
+            const floor = await build(2600, [{ left: 900, sill: 900, width: 1800, height: 1000 }])
+            expect(floor.notes.join()).toContain('too light if the wall carries a floor')
+            const roof = await build(2600, [{ left: 900, sill: 900, width: 2400, height: 1000 }])
+            expect(roof.notes.join()).toContain('too light to carry a roof')
+        })
+
+        it.each([[0], [3200]])('ends against the end stud of the wall (opening from %i)', async (left) =>
+        {
+            const { wall } = await build(2600, [{ left, sill: 900, width: 800, height: 1000 }])
+            const [header] = boxes(wall.openingHeaders)
+            expect(left === 0 ? header.minX() : 4000 - header.maxX()).toBeCloseTo(T, 3)
+        })
+
+        it('stays under a slope', async () =>
+        {
+            const { wall } = await build(3000, [{ left: 2600, sill: 900, width: 900, height: 780 }], { endHeight: 1800 })
+            const [header] = boxes(wall.openingHeaders)
+            expect(header.maxZ()).toBeLessThan(3000 - 1200 * header.maxX() / 4000 - T)
+        })
+    })
+
     describe('wall() with a sloped top', () =>
     {
         const DEPTH = 120
@@ -352,7 +472,7 @@ describe('Make', async () =>
         const underTop = (wall: any, topAt: (x: number) => number) =>
         {
             const solids = [wall.studs, wall.plates, wall.cripplesTop, wall.openingKingStuds, wall.openingJackStuds,
-                wall.openingFramesHorizontals, wall.openingFramesVerticals, wall.insulation].flatMap((c: any) => c.toArray())
+                wall.openingFramesHorizontals, wall.openingFramesVerticals, wall.openingHeaders, wall.insulation].flatMap((c: any) => c.toArray())
             solids.forEach((s: any) =>
             {
                 s.vertices().toArray().forEach((v: any) =>

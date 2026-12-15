@@ -505,14 +505,85 @@ export class Make
         }));
     }
 
+    /** The header over an opening of a wall: timber on edge, so that its height carries the load over
+     *  the opening to the jack studs. As high as the wall is deep (the timber of the studs, turned),
+     *  or as the room under the top plate allows. One ply, flush with the front of the wall (-y); over
+     *  a wide opening a second one, flush with its back. A flat plate on top spreads the load of the
+     *  cripples over it; right under the top plate it needs none.
+     *
+     *  The limits are spans in header heights, to Eurocode 5 for C24 plies of 38 and 3 m of roof and one
+     *  floor on the wall: one ply carries 7 times its height, two carry 10 (under a roof only: 11 and
+     *  14). One jack stud at each end then bears up to some 1500.
+     *
+     *  @param x0    Start of the header, over the jack stud at the start of the opening
+     *  @param x1    End of the header
+     *  @param z     Underside of the header: the top of the opening's frame
+     *  @param zMax  Underside of the top plate, at its lowest over the header
+     *  @param span  Width of the opening
+     *  @returns The parts, `top`: where the cripples start, and `tooLight`: for a roof, or only with a
+     *           floor on the wall too. Null when there is no room for a header */
+    private _wallHeader(x0: number, x1: number, z: number, zMax: number, span: number, depth: number, thickness: number)
+        : { plies: Array<Mesh>, plates: Array<Mesh>, insulation: Mesh | null, height: number, top: number, tooLight: 'floor' | 'roof' | null } | null
+    {
+        const HEIGHT_MIN = thickness * 1.5; // less is hardly higher than it is thick
+        const GAP_MIN = 2;                  // a smaller gap under the top plate is left as it is
+        const SPAN_SINGLE = 7;              // x the height of the header
+        const SPAN_DOUBLE = 10;
+        const SPAN_SINGLE_ROOF = 11;        // with no floor on the wall
+        const SPAN_DOUBLE_ROOF = 14;
+        const SPAN_ONE_JACK = 1500;
+
+        const height = Math.min(depth, zMax - z);
+        if (height < HEIGHT_MIN) { return null; }
+
+        const isDouble = span > SPAN_SINGLE * height && depth >= thickness * 2;
+        const ply = Math.min(thickness, depth);
+        const box = (y0: number, y1: number, z0: number, z1: number) =>
+            this.modeler.box(x1 - x0, y1 - y0, z1 - z0, [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]) as Mesh;
+
+        const plies = [-depth / 2, ...(isDouble ? [depth / 2 - ply] : [])]
+            .map(y => box(y, y + ply, z, z + height).name('openingHeader') as Mesh);
+
+        // on top: a flat plate, and a thinner one where the cripples on it would be shorter than it is thick
+        const room = zMax - z - height;
+        const plate = room > GAP_MIN ? Math.min(thickness, room) : 0;
+        const rest = room - plate;
+        const filler = plate > 0 && rest > GAP_MIN && rest < thickness ? rest : 0;
+        const plates = [plate, filler].filter(t => t > 0).map((t, i) =>
+        {
+            const bottom = z + height + (i === 0 ? 0 : plate);
+            return box(-depth / 2, depth / 2, bottom, bottom + t);
+        });
+
+        // what is left of the depth of the wall, beside one ply or between two
+        const yBack = isDouble ? depth / 2 - ply : depth / 2;
+        const insulation = yBack - (-depth / 2 + ply) > GAP_MIN
+            ? box(-depth / 2 + ply, yBack, z, z + height) : null;
+
+        return {
+            plies, plates, insulation, height,
+            top: z + height + plate + filler,
+            tooLight: span > height * (isDouble ? SPAN_DOUBLE_ROOF : SPAN_SINGLE_ROOF) ? 'roof'
+                : span > (isDouble ? Math.min(SPAN_DOUBLE * height, SPAN_ONE_JACK) : SPAN_SINGLE * height) ? 'floor'
+                : null,
+        };
+    }
+
     /** A timber stud wall: plates, studs on a grid, framed openings for windows and doors,
      *  insulation between the studs and, optionally, a sloped top. It starts at the origin
      *  with its centerline along x and stands up z. Notes on the build go to the console.
      *
      *  Each kind of part is a group of the wall, to reach or style on its own (`wall.studs`):
      *  studs, plates, cripplesTop, cripplesBottom, openingFramesHorizontals,
-     *  openingFramesVerticals, openingKingStuds, openingJackStuds, insulation, gridlines,
-     *  and the hidden diagram and openingDiagrams.
+     *  openingFramesVerticals, openingHeaders, openingKingStuds, openingJackStuds, insulation,
+     *  gridlines, and the hidden diagram and openingDiagrams.
+     *
+     *  Every opening has a header: a timber on edge, as high as the wall is deep, right on the jack
+     *  studs, which run up to it from the bottom plate in one piece (the sides of the opening). A
+     *  flat plate is on it, and one under it (both openingFramesHorizontals). It is doubled, one at each face of
+     *  the wall, over an opening wider than 7 times the height of the header. With less room under
+     *  the top plate it is less high; without room for one there is a note in the console. These
+     *  are rules of thumb for a house (a roof and one floor on the wall), not a calculation.
      *
      *  @param width          Length of the wall, along x.
      *  @param height         Height of the wall, plates included, along z.
@@ -936,6 +1007,8 @@ export class Make
         let openingFramesVerticals = this.modeler.collection(); // add resulting frames here
         const openingKingStuds = this.modeler.collection();
         const openingJackStuds = this.modeler.collection();
+        const openingHeaders = this.modeler.collection();
+        const headerInsulation = this.modeler.collection(); // beside the headers
 
         openingDiagrams.forEach((o, i) =>
         {
@@ -1127,6 +1200,39 @@ export class Make
                     .moveY(depth)
                     .removeFromScene(); // not part of scene
 
+                // the header on the frame, between the king studs (or the end stud of the wall)
+                const aroundOpening = openingTestBuffer.bbox();
+                const openingWidth = checkedOpening.bbox().width();
+                const headerStart = curOpeningFlags.snapLeft ? primaryStuds.first().bbox().maxX() : aroundOpening.minX();
+                const headerEnd = curOpeningFlags.snapRight ? primaryStuds.last().bbox().minX() : aroundOpening.maxX();
+                const undersideAt = (x: number) => sloped
+                    ? this._wallTopPlateUnderside(top, x, studThickness)
+                    : height - studThickness;
+                const header = curOpeningFlags.snapTop ? null : this._wallHeader(
+                    headerStart, headerEnd, aroundOpening.maxZ(),
+                    Math.min(undersideAt(headerStart), undersideAt(headerEnd)),
+                    openingWidth, depth, studThickness);
+                const aboveOpening = header?.top ?? aroundOpening.maxZ(); // where the cripples and jack studs on top start
+                // on a header: no cripple or jack stud where it leaves (almost) no room under the top plate
+                const hasRoomAbove = (x0: number, x1: number) => !header
+                    || Math.max(undersideAt(x0), undersideAt(x1)) - aboveOpening > studThickness / 2;
+
+                if (!header)
+                {
+                    console.user(`wall(): Opening #${i} has no header: there is no room for one between the opening and the top plate. Lower the opening or make the wall higher`);
+                }
+                else
+                {
+                    openingHeaders.add(...header.plies);
+                    openingFramesHorizontals.add(...header.plates);
+                    if (header.insulation) { headerInsulation.add(header.insulation.name('insulationHeader' + i)); }
+                    if (header.tooLight)
+                    {
+                        const what = `${header.plies.length}x ${studThickness}x${Math.round(header.height)}`;
+                        console.user(`wall(): Opening #${i} is ${Math.round(openingWidth)} wide: its header (${what}) is too light ${header.tooLight === 'roof' ? 'to carry a roof' : 'if the wall carries a floor and a roof'}. Have it calculated`);
+                    }
+                }
+
                 primaryStuds.forEach((stud, studIndex) =>
                 {
                     // evaluate overlapping studs to make cripples top and bottom
@@ -1150,9 +1256,9 @@ export class Make
                         {
                             crippleStudsBottom.add(cripple(studBox.minZ(), frameBox.minZ()).name('crippleBottom'));
                         }
-                        if (frameBox.maxZ() < studBox.maxZ() - 1e-6)
+                        if (aboveOpening < studBox.maxZ() - 1e-6 && hasRoomAbove(studBox.minX(), studBox.maxX()))
                         {
-                            const crippleTop = cripple(frameBox.maxZ(), studBox.maxZ()).name('crippleTop');
+                            const crippleTop = cripple(aboveOpening, studBox.maxZ()).name('crippleTop');
                             if (sloped) crippleTop.intersect(wallRidgeContourSolid);
                             crippleStudsTop.add(crippleTop);
                         }
@@ -1198,74 +1304,65 @@ export class Make
                     )
                     .removeFromScene();
 
-                openingFramesHorizontals.add(
-                    openingFrame.filter(
-                        s => s.name() === 'frameTop' || s.name() === 'frameBottom'
-                    )
+                const frameHorizontals = openingFrame.filter(
+                    s => s.name() === 'frameTop' || s.name() === 'frameBottom'
                 );
-                // subtract plates only from this opening's vertical frames before accumulating
-                // (doing it on the whole collection would re-subtract for frames from previous openings)
-                const curVerticals = openingFrame.filter(
-                    s => s.name() === 'frameLeft' || s.name() === 'frameRight'
-                );
-                openingFramesVerticals.add(curVerticals.subtract(plates));
+                if (header)
+                {
+                    // under a header the sides of the frame are its jack studs (below), in one piece
+                    // up to it: the top and bottom of the frame go between them
+                    const start = curOpeningFlags.snapLeft ? headerStart : headerStart + studThickness;
+                    const end = curOpeningFlags.snapRight ? headerEnd : headerEnd - studThickness;
+                    frameHorizontals.forEach(s =>
+                    {
+                        const b = s.bbox();
+                        openingFramesHorizontals.add(this.modeler.box(
+                            end - start, depth, b.maxZ() - b.minZ(),
+                            [(start + end) / 2, 0, (b.minZ() + b.maxZ()) / 2]));
+                    });
+                }
+                else
+                {
+                    openingFramesHorizontals.add(frameHorizontals);
+                    // subtract plates only from this opening's vertical frames before accumulating
+                    // (doing it on the whole collection would re-subtract for frames from previous openings)
+                    const curVerticals = openingFrame.filter(
+                        s => s.name() === 'frameLeft' || s.name() === 'frameRight'
+                    );
+                    openingFramesVerticals.add(curVerticals.subtract(plates));
+                }
 
                 // make king and jack studs for current opening
                 const openingFrameBbox = openingFrame.bbox(); // avoid recalculating
                 const leftSnapOffset = curOpeningFlags.snapLeft ? studThickness : 0;
                 const rightSnapOffset = curOpeningFlags.snapRight ? studThickness : 0;
 
-                // bottom left and right jack studs
-                if (!curOpeningFlags.snapBottom)
-                {
-                    const openingJackLeftBottom = this.modeler
-                        .boxBetween(openingFrameBbox.min(), [
-                            openingFrameBbox.min().x + studThickness,
-                            depth / 2,
-                            studThickness
-                        ])
-                        .moveX(leftSnapOffset)
-                        .name('openingJackLeftBottom');
+                // left and right jack studs: from the bottom plate up to the header. Without a header they
+                // stop under the frame, and so they do against the end stud of the wall, which takes
+                // the end of the header there itself
+                const jackSides = [
+                    { x: openingFrameBbox.minX() + leftSnapOffset, name: 'openingJackLeft', carries: header && !curOpeningFlags.snapLeft },
+                    { x: openingFrameBbox.minX() + openingBufferBbox.width() - studThickness - rightSnapOffset, name: 'openingJackRight', carries: header && !curOpeningFlags.snapRight },
+                ];
+                jackSides.filter(side => side.carries || !curOpeningFlags.snapBottom).forEach(({ x, name, carries }) =>
+                    openingJackStuds.add(this.modeler
+                        .boxBetween(
+                            [x, -depth / 2, studThickness],
+                            [x + studThickness, depth / 2, carries ? aroundOpening.maxZ() : openingFrameBbox.minZ()])
+                        .name(carries ? name : name + 'Bottom')));
 
-                    const openingJackRightBottom = openingJackLeftBottom
-                        .copy()
-                        .move(
-                            openingBufferBbox.width() -
-                                studThickness -
-                                leftSnapOffset -
-                                rightSnapOffset
-                        )
-                        .name('openingJackRightBottom');
-
-                    openingJackStuds.add(openingJackLeftBottom, openingJackRightBottom);
-                }
-
-                // top left and right jack studs
+                // top left and right jack studs, on the header
                 if (!curOpeningFlags.snapTop)
                 {
-                    const openingJackLeftTop = this.modeler
+                    const jackTop = (x: number, name: string) => this.modeler
                         .boxBetween(
-                            openingFrameBbox.min().moveZ(openingFrameBbox.height()),
-                            [
-                                openingFrameBbox.min().x + studThickness,
-                                depth / 2,
-                                (sloped) ? studHeight : height - studThickness
-                            ]
+                            [x, -depth / 2, aboveOpening],
+                            [x + studThickness, depth / 2, (sloped) ? studHeight : height - studThickness]
                         )
-                        .moveX(leftSnapOffset)
-                        .name('openingJackLeftTop');
-
-                    const openingJackRightTop = openingJackLeftTop
-                        .copy()
-                        .move(
-                            openingBufferBbox.width() -
-                                studThickness -
-                                leftSnapOffset -
-                                rightSnapOffset
-                        )
-                        .name('openingJackRightTop');
-
-                    openingJackStuds.add(openingJackLeftTop, openingJackRightTop);
+                        .name(name);
+                    jackSides
+                        .filter(({ x }) => hasRoomAbove(x, x + studThickness))
+                        .forEach(({ x, name }) => openingJackStuds.add(jackTop(x, name + 'Top')));
                 }
 
                 // King stud left
@@ -1331,6 +1428,23 @@ export class Make
 
                 // Clean insulation around frame
                 insulation = insulation.subtract(openingTestBuffer);
+                if (header)
+                {
+                    // the header and its plates: what goes beside them is one piece (headerInsulation).
+                    // A piece that is all within them goes as a whole: cut away to nothing, it would
+                    // stay as it is on the brep kernel
+                    const zBottom = aroundOpening.maxZ();
+                    const inHeader = insulation.filter(s =>
+                    {
+                        const b = s.bbox();
+                        return b.minX() > headerStart - 1 && b.maxX() < headerEnd + 1 && b.minZ() > zBottom - 1 && b.maxZ() < aboveOpening + 1;
+                    });
+                    if (inHeader.length) { inHeader.removeFromScene(); }
+                    insulation.remove(inHeader);
+                    insulation = insulation.subtract(this.modeler
+                        .boxBetween([headerStart, -depth, zBottom], [headerEnd, depth, aboveOpening])
+                        .removeFromScene());
+                }
                 const leftSnapOffsetInsulation = curOpeningFlags.snapLeft
                     ? studThickness
                     : 0;
@@ -1388,6 +1502,12 @@ export class Make
            insulation.subtract(openingKingStuds).subtract(openingJackStuds);
         }
 
+        // a piece with nothing left of it (over a door, with a header right under the top plate) is no part
+        const emptied = insulation.filter(s => (s as Mesh).volume() < 1);
+        if (emptied.length) { emptied.removeFromScene(); }
+        insulation.remove(emptied);
+        insulation.add(headerInsulation);
+
         // organize and output
         removedStuds.removeFromScene();
         primaryStuds.remove(removedStuds);
@@ -1405,6 +1525,7 @@ export class Make
                 openingFramesHorizontals.color('red').addClass('timber', 'opening-frame')
             )
             .addGroup('openingFramesVerticals', openingFramesVerticals.color('red').addClass('timber', 'opening-frame'))
+            .addGroup('openingHeaders', openingHeaders.color('orange').addClass('timber', 'header'))
             .addGroup('openingKingStuds', openingKingStuds.color('brown').addClass('timber', 'king-stud'))
             .addGroup('openingJackStuds', openingJackStuds.color('brown').addClass('timber', 'jack-stud'))
             .addGroup('openingDiagrams', checkedOpenings.color('grey').hide())
