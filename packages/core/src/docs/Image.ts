@@ -380,7 +380,12 @@ export class Image extends Container
             // what the outer tag set for its content (a font-family, say) goes on a group
             const inner        = inherited ? `<g${inherited}>${stripOuterSVGTags(cleaned)}</g>` : stripOuterSVGTags(cleaned);
             const vbAttr       = viewBox ? ` viewBox="${viewBox}"` : '';
-            return `<svg x="0" y="0" width="${fmt(wMm)}" height="${fmt(hMm)}"${vbAttr} preserveAspectRatio="${par}">${inner}</svg>`;
+            // its prefixes (xlink:href, inkscape:label, ...) stay declared: without them the page
+            // is no XML, and the PDF export leaves the whole page empty
+            const namespaces   = [...outerTag.matchAll(/\sxmlns:([\w.-]+)\s*=\s*(["'])([^"']*)\2/gi)]
+                                    .map(m => ` xmlns:${m[1]}="${m[3]}"`)
+                                    .join('');
+            return `<svg x="0" y="0" width="${fmt(wMm)}" height="${fmt(hMm)}"${vbAttr} preserveAspectRatio="${par}"${namespaces}>${inner}</svg>`;
         }
 
         // Raster image (jpg/png) — data should be a base64 data-URI

@@ -47,7 +47,7 @@ import { Pipeline } from '../execution/Pipeline'
 import type { DataRows } from '../calc/types'
 
 import type { DocUnits, PageSize, PageOrientation, DocData,
-    PageSide, ContainerSide, ContainerSizeRelativeTo, ScaleInput, ImageOptions, TextOptions,
+    PageSide, ContainerSide, ContainerSizeRelativeTo, ScaleInput, ImageOptions, TextOptions, LocaleTexts,
     AnyPageContainer, TableContainerOptions as TableOptions, DocPathStyle,
     ContainerAlignment, ContainerHAlignment, ContainerVAlignment,
     ContainerPositionLike, ContainerPositionAbs, DocUnitsWithPerc, PercentageString,
@@ -255,6 +255,32 @@ export class Document
         return this;
     }
 
+    /** Move a page: before another page, or to the end. Pages come in the order they are
+     *  made, and merge() adds the pages of other documents at the end: in a pipeline, after
+     *  merging, a closing page goes back to the end with movePage('closing').
+     *  @param name    The page to move.
+     *  @param before  The page it goes before. Leave out to move it to the end.
+     *
+     *  @example
+     *  box(100)
+     *  docs.create('plan')
+     *      .page('cover').text('My design')
+     *      .page('notes').text('Notes')
+     *      .page('parts').text('Parts')
+     *      .movePage('notes')
+     */
+    movePage(name:string, before?:string):this
+    {
+        const page = this._pages.find(p => p.name === name);
+        if(!page){ throw new Error(`Document::movePage(): No page "${name}". Pages: ${this._pages.map(p => p.name).join(', ')}`); }
+        if(before !== undefined && !this.pageExists(before)){ throw new Error(`Document::movePage(): No page "${before}" to move "${name}" before. Pages: ${this._pages.map(p => p.name).join(', ')}`); }
+        if(before === name){ return this; }
+        const rest = this._pages.filter(p => p !== page);
+        const at = (before === undefined) ? rest.length : rest.findIndex(p => p.name === before);
+        this._pages = [...rest.slice(0, at), page, ...rest.slice(at)];
+        return this;
+    }
+
     /** The pipeline that makes what this document shows: the name of a `$pipeline`, or a
      *  function, which becomes a pipeline named after the document. Its views name what it
      *  returns: `.pipeline(fn)` with `return { iso }` and `.view('iso').shapes('iso')`.
@@ -408,7 +434,9 @@ export class Document
 
     /** Add a line of text to the active page, at its top left until position() says
      *  otherwise. See textarea() for text that wraps.
-     *  @param text     The text, or a number.
+     *  @param text     The text, or a number. Or the text in your own words per language, like
+     *                  { en: 'Foundations', nl: 'Funderingen' }: a reader sees theirs, and the
+     *                  first is translated on publish into the languages it does not have.
      *  @param options  How it looks:
      *   - size: in points, or with units like '5mm' (default '7mm')
      *   - color: like 'red' or '#336699' (default black)
@@ -422,29 +450,50 @@ export class Document
      *      .text('Workbench', { size: '12mm', bold: true })
      *      .position('center').pivot('center')
      */
-    text(text:string|number, options?:TextOptions):this
+    text(text:string|number|LocaleTexts, options?:TextOptions):this
     {
-        if( (typeof text !== 'string') && (typeof text !== 'number') ){ throw new Error('Document::text(): Please supply a string or number for a Text Container!') }
-        text = (typeof text !== 'string') ? (text?.toString() || '') : text;
-
-        const newTextContainer = new Text(text, options).on(this._getOrMakeActivePage());
+        const [source, byLocale] = this._textAndLocales(text, 'text');
+        const newTextContainer = new Text(source, options).on(this._getOrMakeActivePage());
+        (newTextContainer as any)._textByLocale = byLocale;
         this._activeContainer = newTextContainer;
         return this;
     }
 
     /** Add text that wraps within its box: 100mm wide and 60% of the page high, until
-     *  width() and height() say otherwise.
-     *  @param text     The text, or a number.
-     *  @param options  As text(): size (default '7mm'), color, bold.
+     *  width() and height() say otherwise. A new line ('\n') starts a new line.
+     *  @param text     The text, or a number, or the text per language as in text().
+     *  @param options  As text(): size (default '7mm'), color, bold; and lineHeight, the
+     *                  distance between lines times the size (default 1.4).
+     *
+     *  @example
+     *  box(100)
+     *  docs.create('manual')
+     *      .page('foundations')
+     *      .textarea({ en: 'Two basic options.', nl: 'Twee basisopties.' }, { size: '3mm' })
+     *      .width(0.4).height('20mm')
      */
-    textarea(text:string|number, options?:TextOptions):this
+    textarea(text:string|number|LocaleTexts, options?:TextOptions):this
     {
-        if( (typeof text !== 'string') && (typeof text !== 'number') ){ throw new Error('Document::textarea(): Please supply a string or number for a Text Container!') }
-        text = (typeof text !== 'string') ? (text?.toString() || '') : text;
-
-        const newTextAreaContainer = new TextArea(text, options).on(this._getOrMakeActivePage());
+        const [source, byLocale] = this._textAndLocales(text, 'textarea');
+        const newTextAreaContainer = new TextArea(source, options).on(this._getOrMakeActivePage());
+        (newTextAreaContainer as any)._textByLocale = byLocale;
         this._activeContainer = newTextAreaContainer;
         return this;
+    }
+
+    /** The text a container shows without a locale (the source, which is published and
+     *  translated), and the author's own words per language when given as { en: …, nl: … } */
+    _textAndLocales(text:string|number|LocaleTexts, method:string):[string, LocaleTexts|undefined]
+    {
+        if(typeof text === 'number'){ return [text.toString(), undefined]; }
+        if(typeof text === 'string'){ return [text, undefined]; }
+        const entries = (text && typeof text === 'object' && !Array.isArray(text)) ? Object.entries(text) : [];
+        if(entries.length === 0 || entries.some(([lang, t]) => typeof t !== 'string' || !/^[a-z]{2,3}$/i.test(lang)))
+        {
+            throw new Error(`Document::${method}(): Please supply a string, a number, or the text per language like { en: 'Foundations', nl: 'Funderingen' }`);
+        }
+        const byLocale = Object.fromEntries(entries.map(([lang, t]) => [lang.toLowerCase(), t])) as LocaleTexts;
+        return [entries[0][1] as string, byLocale];
     }
 
     /** Add a table to the active page: a Calc table by name (like the list of make.parts(...).list()),
@@ -2174,10 +2223,14 @@ export class Document
             if(c._untranslated){ return; } // a value, like the title block's parameters
             if(c._word){ c._text = translator.word(c._text); return; } // the documents' own word, from the make database
             const key = (field:DocTextField) => docTextKey(this._name, page.name, c.name, field);
-            if(typeof c._text === 'string'){ c._text = translator.doc(key('text'), c._text); }
+            const own = c._textByLocale?.[translator.language() as string];
+            if(typeof own === 'string'){ c._text = own; } // the author's own words for this language
+            else if(typeof c._text === 'string'){ c._text = translator.doc(key('text'), c._text); }
             if(typeof c._title === 'string'){ c._title = translator.doc(key('title'), c._title); }
             if(typeof c._caption === 'string'){ c._caption = translator.doc(key('caption'), c._caption); }
-            if(c._type === 'table' || c._type === 'chart'){ c._translator = translator; } // its rows come when it is drawn (Table._resolve, Chart._resolve)
+            // its rows, title and caption come when it is drawn (Table._resolve, Chart._resolve), and a
+            // view's caption gets its scale then (View._translatedCaption)
+            if(c._type === 'table' || c._type === 'chart' || c._type === 'view'){ c._translator = translator; }
         }));
         return this;
     }

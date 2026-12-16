@@ -8,7 +8,8 @@
  * the other copy (extract.ts), and a run with a locale shows them translated (i18n/output.ts).
  *
  *   doc.<document>.<page>.<container>.text|title|caption   a container's text, by where it is
- *   text.<the text>                                        a table's text cell or header, by what it says
+ *   text.<the text>                                        a table's text cell, header, title or caption,
+ *                                                          or a view's caption, by what it says
  *
  * Numbers become placeholders ({0} {1} ...), so 'URHOUSE 5080x6050 - costs per group' is one
  * text for every size. A value without a letter ('—', '0,00') has nothing to translate.
@@ -54,6 +55,11 @@ export function documentTexts(docs: DocsInput): Record<string, string>
         tableTexts.add(pattern)
         texts[`text.${pattern}`] = pattern
     }
+    // a title or caption names what it is over: never left out for the many cells of a long list
+    const putSaid = (value: unknown) =>
+    {
+        if (hasLetter(value)) { const { pattern } = textPattern(value); texts[`text.${pattern}`] = pattern }
+    }
 
     documentsOf(docs).forEach(doc => (doc?.pages ?? []).forEach(page =>
         (page?.containers ?? []).forEach((c: any) =>
@@ -70,7 +76,13 @@ export function documentTexts(docs: DocsInput): Record<string, string>
                 Object.keys(rows[0] ?? {}).forEach(column => putCell(columns[column]?.label ?? column))
                 rows.forEach(row => Object.values(row ?? {}).forEach(putCell))
                 ;(c.content?.footer ?? []).forEach((f: any) => Object.values(f?.values ?? {}).forEach(putCell))
+                // its title and caption ({ title: 'Parts' }, or those of the table it shows), by what they say
+                const settings = c.content?.settings ?? {}
+                const said = (t: unknown) => (typeof t === 'string') ? t : (t as { text?: unknown } | null)?.text
+                ;[settings.title ?? settings.tableStyle?.title, settings.caption ?? settings.tableStyle?.caption].map(said).forEach(putSaid)
             }
+            // a view's own caption ('Top view'), without the scale the view adds to it
+            if (c.type === 'view') { putSaid(c.viewCaption) }
             if (c.type === 'chart')
             {
                 const settings = c.content?.settings ?? {}

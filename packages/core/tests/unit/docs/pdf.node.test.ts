@@ -2,6 +2,7 @@
  *  there while a PDF is rendered, so afterwards the process still knows it is not a browser.
  */
 import { describe, expect, it } from 'vitest'
+import { inflateSync } from 'node:zlib'
 
 import { Modeler } from '../../../src/modeler/Modeler'
 import { Annotator } from '../../../src/annotator/Annotator'
@@ -34,6 +35,18 @@ function mediaBoxes(pdf:ArrayBuffer):Array<[number, number]>
         .map(m => [Number(m[1]), Number(m[2])])
 }
 
+/** The PDF as text, its streams inflated: the export deflates the page streams */
+function pdfText(pdf:ArrayBuffer):string
+{
+    const bytes = Buffer.from(pdf)
+    const text = bytes.toString('latin1')
+    return text.replace(/stream\r?\n([\s\S]*?)endstream/g, (all, body:string) =>
+    {
+        try { return `stream\n${inflateSync(Buffer.from(body, 'latin1')).toString('latin1')}endstream` }
+        catch { return all }
+    })
+}
+
 describe('PDF export in Node', () =>
 {
     it('renders a scaled view with a caption to an A3 page', async () =>
@@ -62,7 +75,7 @@ describe('PDF export in Node', () =>
         const front = (modeler.box(1000, 200, 500) as any).color('red').elevation('front')
         doc.create('plan').page('main').view('front', { scale: '1:20' }).shapes(front)
 
-        const pdf = Buffer.from(await doc.toPDF('plan') as ArrayBuffer).toString('latin1')
+        const pdf = pdfText(await doc.toPDF('plan') as ArrayBuffer)
 
         const strokes = [...pdf.matchAll(/([\d.]+) ([\d.]+) ([\d.]+) RG\n/g)].map(m => m.slice(1, 4).map(Number))
         expect(strokes.filter(([r, g, b]) => r > 0.5 && g < 0.5 && b < 0.5)).toEqual([])

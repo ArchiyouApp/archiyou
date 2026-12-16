@@ -187,6 +187,12 @@ export class Table extends Container
         this._footerRows = this._footerRows.map(f => ({ ...f, values: Object.fromEntries(Object.entries(f.values ?? {}).map(([k, v]) => [k, cell(v)])) }));
     }
 
+    /** Its title or caption in the user's language, by what it says, as its cells */
+    _localizeText(t:DocTableText|null):DocTableText|null
+    {
+        return (t && this._translator) ? { ...t, text: this._translator.text(t.text) } : t;
+    }
+
     _resolveRows():void
     {
         if(this._data || !this._ref){ return; }
@@ -244,9 +250,9 @@ export class Table extends Container
         const givenMm = given.reduce<number>((s, w) => s + (w ?? 0), 0);
 
         // the title and the caption keep their size: they are not in the columns
-        const title = textOf(o.title ?? this._tableStyle?.title);
+        const title = this._localizeText(textOf(o.title ?? this._tableStyle?.title));
         const titleMm = title ? (title.size !== undefined ? pointsToMm(title.size) : setMm * 1.3) : 0;
-        const caption = textOf(o.caption ?? this._tableStyle?.caption);
+        const caption = this._localizeText(textOf(o.caption ?? this._tableStyle?.caption));
         const captionMm = caption ? (caption.size !== undefined ? pointsToMm(caption.size) : setMm * 0.8) : 0;
         const top0 = title ? titleMm * 1.9 : 0;
 

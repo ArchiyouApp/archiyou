@@ -2,6 +2,7 @@ import { Container } from './Container'
 import type { ContainerContent, TextAreaAlign, TextAreaOptions, PageSVGContext } from './types'
 import { isTextAreaAlign } from './typeguards'
 import { convertSizeUnitsToFontPoints, convertTextHeightUnitsToFontPoints, pointsToMm, escapeXml, wrapTextToTspans, SVG_TEXT_FONT_FAMILY } from './utils'
+import { outfitTextWidthEm } from './outfitMetrics'
 import { Color } from '@archiyou/meshup'
 
 
@@ -49,6 +50,8 @@ export class TextArea extends Container
         this._setSize( (options?.size) ? options.size : this.DEFAULT_SIZE);
         this._setColor((options?.color) ? options.color : this.DEFAULT_COLOR);
         this._setAlignment((options?.align) ? options.align : this.DEFAULT_ALIGN);
+        if(options?.bold){ this._options.bold = true; }
+        if(typeof options?.lineHeight === 'number' && options.lineHeight > 0){ this._options.lineHeight = options.lineHeight; }
     }
     
     /** Set size of text in traditional 'points'. Real doc units (mm,cm,inch) are converted to points */
@@ -85,19 +88,22 @@ export class TextArea extends Container
 
         const fontSizePt    = convertSizeUnitsToFontPoints(this._options.size ?? 10);
         const fontSizeMm    = pointsToMm(fontSizePt);
-        const lineHeightMm  = fontSizeMm * 1.4;
+        const lineHeightMm  = fontSizeMm * (this._options.lineHeight ?? 1.4);
         const fill          = this._options.color ?? 'black';
 
         const align      = this._options.align ?? 'left';
         const textAnchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
         const xBase      = align === 'center' ? String(fmt(wMm / 2)) : align === 'right' ? String(fmt(wMm)) : '0';
 
-        const charWidthMm = fontSizeMm * 0.55;
-        const tspans      = wrapTextToTspans(text, wMm, charWidthMm, lineHeightMm, xBase);
+        // wrapped where Outfit, the font of documents, ends a line
+        const bold        = !!this._options.bold;
+        const measure     = (t: string) => outfitTextWidthEm(t, bold) * fontSizeMm;
+        const tspans      = wrapTextToTspans(text, wMm, measure, lineHeightMm, xBase);
 
         const attrs = [
             `font-family="${SVG_TEXT_FONT_FAMILY}"`,
             `font-size="${fmt(fontSizeMm)}"`,
+            `font-weight="${this._options.bold ? 'bold' : 'normal'}"`,
             `fill="${escapeXml(fill)}"`,
             `text-anchor="${textAnchor}"`,
             // Both attributes on purpose — see Text.ts: browsers read dominant-baseline,

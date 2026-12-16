@@ -12,6 +12,7 @@ import { withContentNeeds } from '../modules/sdkTypes'
 import { resolveScale, scaleLabel, scaleLadder, parseScaleRatio, AUTO_SCALES, type ResolvedScale, type RoomMm } from './scale'
 import type { ViewOptions, CaptionOptions, BarOptions, ScaleInput, WidthHeightInput, ContainerHAlignment } from './types'
 import type { ModelUnits } from '../modeler/types'
+import type { OutputTranslator } from '../i18n/output'
 import { escapeXml, SVG_TEXT_FONT_FAMILY } from './utils'
 import { MM_PER_UNIT, formatLength } from '../units/UnitConverter'
 import type { ImperialNotation } from '../units/UnitConverter'
@@ -45,6 +46,8 @@ export class View extends Container
      *  NOTE: distinct from Container._caption, which is drawn BELOW the container's frame. */
     _viewCaption:boolean|string|CaptionOptions|null = null;
     _viewBar:boolean|BarOptions|null = null;
+    /** The run's translator, set by Document._localize(): the caption is translated by what it says */
+    _translator:OutputTranslator|undefined;
     /** What to do when a requested scale does not fit — see ViewOptions.overflow. */
     _overflow:'clip'|'fit' = 'clip';
     /** The sides the script gave (width(), height()): a side left open follows the drawing,
@@ -111,6 +114,7 @@ export class View extends Container
                     fits: this._resolvedScale.fits,
                   }
                 : null,
+            viewCaption: this._captionText(),
         }
     }
 
@@ -800,12 +804,34 @@ export class View extends Container
             // against what is left once this band is taken off.
             scale: this._resolveScale(wMm, hMm),
             name: this.name,
-            caption: this._viewCaption ?? undefined,
+            caption: this._translatedCaption(),
             bar: this._viewBar ?? undefined,
             modelUnits: archiyou?.modeler?.units?.(),
             unitSystem: this._page?._doc?.resolveUnitSystem(),
             hasRequestedScale: this._scale !== undefined && this._scale !== 'fit',
         });
+    }
+
+    /** The caption as written, without its scale ('Top view'); null when there is none. caption()
+     *  without a text says the view's name */
+    _captionText():string|null
+    {
+        const c = this._viewCaption;
+        if(!c){ return null; }
+        const text = (c === true) ? this.name : (typeof c === 'string') ? c : (c.text ?? this.name);
+        return (typeof text === 'string' && text.trim()) ? text : null;
+    }
+
+    /** The caption in the user's language: its text by what it says (OutputTranslator.text()),
+     *  before the scale is added, so 'Top view' is one text at every scale */
+    _translatedCaption():boolean|string|CaptionOptions|undefined
+    {
+        const c = this._viewCaption ?? undefined;
+        const text = this._captionText();
+        if(!c || !text || !this._translator){ return c; }
+        const translated = this._translator.text(text);
+        if(translated === text){ return c; }
+        return (typeof c === 'object') ? { ...c, text: translated } : translated;
     }
 
     //// UTIL ////

@@ -136,7 +136,9 @@ export type ContainerData = { // Combine all Container types for convenience
     zoom?:number,
     /** What the drawing came out at, once resolved against the room it had. */
     resolvedScale?:{ ratio:number, label:string, unitsPerMm:number, fitted:boolean, fits:boolean }|null,
-    docUnits:DocUnits, 
+    /** A view's own caption (View.caption()) as written, without its scale: what it is translated from */
+    viewCaption?:string|null,
+    docUnits:DocUnits,
     modelUnits:ModelUnits,
     
     caption?:string
@@ -429,6 +431,8 @@ export interface TextOptions
     width?:number // TODO: needed?
     height?:number // TODO: needed?
     bold?:boolean
+    /** textarea(): the distance between lines, times the text size (default 1.4) */
+    lineHeight?:number
     underline?:boolean // TODO implement in renderer
     strike?:boolean // TODO implement in renderer   
     oblique?:boolean // TODO implement in renderer
@@ -585,7 +589,14 @@ export interface TextAreaOptions
     size?:number|string // saved in 'point' (like in Word) - units are also allowed but converted in options
     color?:string // always converted to hex
     align?:TextAreaAlign
+    bold?:boolean
+    /** The distance between lines, times the text size (default 1.4) */
+    lineHeight?:number
 }
+
+/** A text in the author's own words per language: { en: 'Foundations', nl: 'Funderingen' }.
+ *  The first is the source, translated on publish into the languages it does not have. */
+export type LocaleTexts = Record<string, string>;
 
 //// DOCS:BLOCKS
 

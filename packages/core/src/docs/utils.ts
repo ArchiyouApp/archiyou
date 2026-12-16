@@ -248,7 +248,7 @@ export function imageAspectRatio(data:string, format:'jpg'|'png'|'svg'):number|u
 export function wrapTextToTspans(
     text: string,
     maxWidthMm: number,
-    charWidthMm: number,
+    charWidthMm: number | ((text: string) => number), // a width per character, or what a text measures (mm)
     lineHeightMm: number,
     xBase: string,
 ): string
@@ -283,6 +283,13 @@ export function wrapTextToTspans(
 
         for (const word of words)
         {
+            if (typeof charWidthMm === 'function')
+            {
+                const longer = (line.length > 0 ? line + ' ' : '') + word;
+                if (charWidthMm(longer) > maxWidthMm && line.length > 0) { flushLine(); }
+                line += (line.length > 0 ? ' ' : '') + word;
+                continue;
+            }
             const wordW = (word.length + 1) * charWidthMm;
             if (linePx + wordW > maxWidthMm && line.length > 0) { flushLine(); }
             line   += (line.length > 0 ? ' ' : '') + word;

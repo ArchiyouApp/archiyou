@@ -110,3 +110,47 @@ describe('the texts of documents, translated on publish', () =>
         expect(svg).not.toContain('Kostenoverzicht')
     })
 })
+
+describe('the titles and captions a table and a view draw themselves', () =>
+{
+    // what a component's part list and its drawing say: { title: 'Parts' }, caption('Top view')
+    const code = `
+        b = rect(1000, 600);
+        calc.table('parts', [['Beam', 4]], ['part', 'qty']);
+        doc.create('offer')
+            .page('plan')
+            .view('topview').autoScale().shapes(b).width(0.5).height(0.5).caption('Top view')
+            .view('side').autoScale().shapes(b).width(0.3).height(0.3).position(1, 1).pivot(1, 1).caption()
+            .table('parts', { title: 'Parts', caption: 'Count per part' }).width(0.4).position(0, 0).pivot(0, 0);
+    `
+    const NL_SAID = {
+        'text.Parts': 'Onderdelen', 'text.Count per part': 'Aantal per onderdeel',
+        'text.Top view': 'Bovenaanzicht', 'text.side': 'zijaanzicht', 'text.Beam': 'Balk',
+    }
+
+    it('reads them by what they say, a view\'s caption without its scale', async () =>
+    {
+        const texts = documentTexts(await docsOf(code))
+        expect(texts).toMatchObject({
+            'text.Parts': 'Parts', 'text.Count per part': 'Count per part',
+            'text.Top view': 'Top view', 'text.side': 'side',
+        })
+        expect(Object.values(texts).some(v => v.includes('1:'))).toBe(false)
+    })
+
+    it('draws them in the user\'s language, the scale still added after it', async () =>
+    {
+        const texts = documentTexts(await docsOf(code))
+        const published = { texts, translations: { sourceLocale: 'en', sourceHash: 'x', generated: '2026-12-16', locales: { nl: NL_SAID } } }
+        const svg = await drawn(code, { locale: 'nl', script: { name: 'house', code, published } })
+        expect(svg).toMatch(/class="table-title"[^>]*>Onderdelen</)
+        expect(svg).toContain('Aantal per onderdeel')
+        expect(svg).toMatch(/>Bovenaanzicht — 1:\d+</)
+        expect(svg).toMatch(/>zijaanzicht — 1:\d+</)
+        expect(svg).toContain('Balk')
+
+        const written = await drawn(code, { script: { name: 'house', code, published } })
+        expect(written).toMatch(/>Top view — 1:\d+</)
+        expect(written).toMatch(/class="table-title"[^>]*>Parts</)
+    })
+})

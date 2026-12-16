@@ -177,6 +177,7 @@ export class PDFExporter
                     unit: 'pt',
                     format: [wPt, hPt],
                     putOnlyUsedFonts: true,
+                    compress: true, // deflate the page streams and pictures: a PNG is otherwise stored raw
                 }) as jsPDF;
                 pdfDoc.setFont(this.TEXT_FONT_DEFAULT, 'normal');
             }
