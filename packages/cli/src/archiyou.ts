@@ -35,6 +35,9 @@ const USAGE = `archiyou <command>
       --makedb <file.json>    a snapshot of the make database for make.db() (archiyou makedb)
       --api <url>             the Archiyou server whose datasets $records() reads (or ARCHIYOU_API);
                               with ARCHIYOU_TOKEN as that signed-in user, else the public records
+      --app <url>             where the app is served (or ARCHIYOU_APP), for root-relative images
+                              like the title block's logo; default the origin of --api, else
+                              https://next.archiyou.com
       --publish <name>[:private|keeper|public]   publish the run as a record through the script's
                               record fulfillment <name>: its param values and tables, as the user of
                               ARCHIYOU_TOKEN (default private). The script is a .json as the server

@@ -29,6 +29,17 @@ export function apiBase(args: Args): string | undefined
     return url || undefined;
 }
 
+/** Where the app is served from, as the server's FRONTEND_URL: what a root-relative image in a
+ *  script resolves against, like the title block's default logo ('/img/archiyou_logo_header.png').
+ *  --app, else ARCHIYOU_APP, else the origin of --api, else the app at next.archiyou.com */
+export function appBase(args: Args): string
+{
+    const given = (args.values.app?.[0] ?? process.env.ARCHIYOU_APP ?? '').trim().replace(/\/+$/, '');
+    if (given && !/^https?:\/\//.test(given)) { throw new Error(`--app takes the URL of an Archiyou app, as in https://next.archiyou.com, got "${given}"`); }
+    const api = apiBase(args);
+    return given || (api ? new URL(api).origin : 'https://next.archiyou.com');
+}
+
 /** `--publish times` or `--publish times:public` */
 export function parsePublish(spec: string | undefined): PublishSpec | undefined
 {

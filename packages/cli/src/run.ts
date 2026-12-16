@@ -15,7 +15,7 @@ import { Resvg } from '@resvg/resvg-js';
 
 import { type Args, DATA, columns, fail, out, paramValues, quiet, round, userPath } from './common';
 import { suggestNames } from './lookup';
-import { type PublishSpec, apiBase, parsePublish, publishRecord, recordFulfillment, recordsContent, recordTablePaths, tablesOf } from './records';
+import { type PublishSpec, apiBase, appBase, parsePublish, publishRecord, recordFulfillment, recordsContent, recordTablePaths, tablesOf } from './records';
 
 //// TYPES ////
 
@@ -75,6 +75,7 @@ interface RunOptions
     makedb?: string;         // a snapshot of the make database (makedb-<version>.json), for make.db()
     components?: Array<string>; // folders whose .js files are the components $component('./name') finds
     api?: string;            // the Archiyou server: the datasets of $records(), and --publish
+    app?: string;            // where the app is served: root-relative images (the default logo) resolve against it
     publish?: PublishSpec;   // publish the run as a record through this record fulfillment
     verbose: boolean;
 }
@@ -293,6 +294,8 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     const execute = (content: Record<string, any>) => quiet(o.verbose, () => r.execute({
         kernel: o.kernel,
         ...(o.locale ? { locale: o.locale } : {}),
+        // as the server's worker does (ExecutionWorker: appBaseUrl from FRONTEND_URL)
+        ...(o.app ? { appBaseUrl: o.app } : {}),
         script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code },
         params: o.params,
         modules: catalog,
@@ -987,6 +990,7 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
         modules: moduleDirs(args),
         makedb: args.values.makedb?.[0] ? userPath(args.values.makedb[0]) : undefined,
         api: apiBase(args),
+        app: appBase(args),
         publish: parsePublish(args.values.publish?.[0]),
         components: (args.values.components ?? []).map(userPath),
         verbose: args.bools.has('verbose'),
