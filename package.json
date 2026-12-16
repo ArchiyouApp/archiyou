@@ -37,6 +37,7 @@
     "test:meshup": "pnpm --filter @archiyou/meshup test",
     "lockfile:public": "node scripts/lockfile-public.mjs",
     "db": "node scripts/db-remote.mjs",
+    "assets": "node scripts/assets.mjs",
     "db:tunnel": "node scripts/db-remote.mjs tunnel --port 15432",
     "localize:extract": "pnpm --filter @archiyou/editor localize:extract",
     "localize:build": "pnpm --filter @archiyou/editor localize:build",

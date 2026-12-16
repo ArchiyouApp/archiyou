@@ -332,6 +332,20 @@ export const config = {
     /** All of one professional's dossier files together. */
     quotaBytes: Number(process.env.SERVER_PROJECT_FILE_QUOTA_BYTES ?? 2 * 1024 * 1024 * 1024),
   },
+  /**
+   * Script assets (services/ScriptAssetStore.ts, routes/assets.ts): images an author uploads
+   * for their scripts' documents (the static pages of a manual, a logo) and `$import()`s.
+   * Public by URL, content-addressed and immutable: `{urlPrefix}/{author}/{name}-{hash}.{ext}`.
+   * A persistent volume in production, like thumbnails.
+   */
+  scriptAssets: {
+    path: process.env.SERVER_SCRIPT_ASSET_PATH ?? './data/script-assets',
+    urlPrefix: process.env.SERVER_SCRIPT_ASSET_URL_PREFIX ?? '/assets',
+    /** One file. A page of a manual with its drawings embedded is 1-3 MB as SVG. */
+    maxFileBytes: Number(process.env.SERVER_SCRIPT_ASSET_MAX_BYTES ?? 10 * 1024 * 1024),
+    /** All of one author's assets together. */
+    quotaBytes: Number(process.env.SERVER_SCRIPT_ASSET_QUOTA_BYTES ?? 500 * 1024 * 1024),
+  },
   /** Per-IP rate limit on the client's side of a delivery (the page and its files). */
   deliveryRateLimit: {
     max: Number(process.env.SERVER_DELIVERY_RATE_LIMIT ?? 120),
