@@ -80,6 +80,13 @@ function isRetryable(error: unknown): boolean {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Gemini refuses a response schema it cannot serve: the schema names every key, and a batch of
+ *  long keys (a table text is its own key: 'text.Wooden lift-and-slide door {0}x{1}') is too much
+ *  for it. Fewer keys a call is the cure, so such a batch is split, not given up. */
+function isSchemaTooLarge(error: unknown): boolean {
+  return /too many states|schema produces a constraint/i.test(String((error as Error)?.message ?? ''));
+}
+
 /** Run `tasks` with a bounded number in flight. Never rejects — a failed task yields null. */
 async function pooled<T>(tasks: Array<() => Promise<T>>, limit: number): Promise<Array<T | null>> {
   const results: Array<T | null> = new Array(tasks.length).fill(null);
@@ -257,6 +264,15 @@ export class TranslatorService {
         if (attempt < MAX_RETRIES && isRetryable(error)) {
           await sleep(2000 * (attempt + 1));
           continue;
+        }
+        if (isSchemaTooLarge(error) && keys.length > 1) {
+          // halves, one after the other: what one half translates is kept when the other fails
+          const half = Math.ceil(keys.length / 2);
+          const parts = [
+            await this.translateBatch(input, sourceLocale, targetLocale, keys.slice(0, half)),
+            await this.translateBatch(input, sourceLocale, targetLocale, keys.slice(half)),
+          ];
+          return parts.some(Boolean) ? Object.assign({}, ...parts.filter(Boolean)) : null;
         }
         console.warn(`Translator: batch ${targetLocale} failed:`, (error as Error).message);
         return null;

@@ -176,6 +176,32 @@ describe('TranslatorService — translation', () => {
     expect(Object.keys(result.locales).length).toBe(9);
   });
 
+  it('splits a batch whose schema Gemini cannot serve, and keeps all of it', async () => {
+    // A batch of long keys (a table text is its own key) is refused for its schema, not its
+    // text: the same keys in halves go through.
+    const tooMany = Object.assign(new Error('{"error":{"code":400,"message":"The specified schema produces a constraint that has too many states for serving."}}'), { status: 400 });
+    generateContent.mockImplementation(async (req: unknown) => {
+      const args = req as GenerateArgs;
+      calls.push(args);
+      const keys = args.config?.responseSchema?.required ?? [];
+      if (keys.length > 2) throw tooMany;
+      return { text: JSON.stringify(Object.fromEntries(keys.map((k) => [k, `nl:${k}`]))) };
+    });
+    try {
+      const strings = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((k) => [`text.${k}`, k]));
+      const result = await translator.translate({ strings, sourceLocale: 'en', locales: ['nl'] });
+      expect(result.failedLocales).toEqual([]);
+      expect(result.locales.nl).toEqual(Object.fromEntries(Object.keys(strings).map((k) => [k, `nl:${k}`])));
+    } finally {
+      generateContent.mockImplementation(async (req: unknown) => {
+        calls.push(req as GenerateArgs);
+        const next = responses.shift();
+        if (next instanceof Error) throw next;
+        return { text: JSON.stringify(next ?? {}) };
+      });
+    }
+  });
+
   it('does nothing at all without an API key', async () => {
     config.gemini.apiKey = '';
     const result = await translator.translate({ strings: { title: 'x' }, sourceLocale: 'nl' });
