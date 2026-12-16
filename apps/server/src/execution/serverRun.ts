@@ -75,6 +75,9 @@ export async function serverRunRequest(scriptData: ScriptData, publishedScript: 
     assetProxyUrl: internalApiUrl,
     componentLibraryUrl: internalApiUrl,
     moduleApiUrl: internalApiUrl,
+    // Where the app is served, for root-relative images such as the titleblock logo. The
+    // api knows (FRONTEND_URL); the worker is not given it, and would fall back to localhost.
+    appBaseUrl: config.frontendUrl,
     modules: moduleHost.catalogFor(authorModules),
     // Client-module bundles are fetched on the author's entitlement, like the catalog above.
     publishedScript,

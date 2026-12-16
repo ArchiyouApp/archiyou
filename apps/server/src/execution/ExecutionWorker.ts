@@ -240,9 +240,9 @@ export class ExecutionWorker
         // Node has no `location`, so a root-relative asset path in the script — the
         // default document titleblock logo is '/img/archiyou_logo_header.png' — has
         // nothing to resolve against and the image is silently dropped. Tell the run
-        // where the app is served from. Stamped here rather than at the /execute route
-        // so every server-side execution path gets it. A request that already carries
-        // one keeps it.
+        // where the app is served from. The api stamps it (serverRunRequest); this is the
+        // fallback for a request without one, and only right where the worker has
+        // FRONTEND_URL, which the compose worker does not.
         const runRequest: RunnerScriptExecutionRequest = {
             ...request,
             appBaseUrl: request.appBaseUrl ?? config.frontendUrl,
