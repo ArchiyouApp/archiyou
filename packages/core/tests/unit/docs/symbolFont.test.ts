@@ -7,6 +7,7 @@ import { Annotator } from '../../../src/annotator/Annotator'
 import { Docs } from '../../../src/docs/Docs'
 import { routeSymbolGlyphs, symbolRuns, isSymbolChar, SYMBOL_FONT_FAMILY } from '../../../src/docs/symbolFont'
 import type { ArchiyouModules } from '../../../src/types'
+import { InterSymbolsByteString } from '../../../assets/fonts/InterSymbols'
 
 const svg = (body:string) => new (new JSDOM('').window.DOMParser)()
     .parseFromString(`<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`, 'image/svg+xml').documentElement
@@ -15,7 +16,7 @@ describe('which characters go to the symbol font', () =>
 {
     it('Greek, ≤ √ and the like, not Latin, digits or what Outfit has', () =>
     {
-        for(const ch of 'φγψμΔσλ≤≥√∞₀₁') expect(isSymbolChar(ch), ch).toBe(true)
+        for(const ch of 'φγψμΔσλ≤≥√∞₀₁⌀') expect(isSymbolChar(ch), ch).toBe(true)
         for(const ch of 'AzM019 .,/·×±²³°') expect(isSymbolChar(ch), ch).toBe(false)
         expect(symbolRuns('φ = 1/200, γM ψ₀')).toEqual([['φ', true], [' = 1/200, ', false], ['γ', true], ['M ', false], ['ψ₀', true]])
     })
@@ -77,6 +78,18 @@ describe('a PDF with Greek in it', () =>
         expect(fonts.some(f => /Outfit/.test(f))).toBe(true)
         expect(fonts.some(f => /Inter/.test(f))).toBe(true)
     }, 60000)
+
+    it('draws the diameter sign, which Inter has not got, as its ø', async () =>
+    {
+        const { jsPDF } = await import('jspdf')
+        const pdf:any = new jsPDF({ unit: 'pt' })
+        pdf.addFileToVFS('s.ttf', InterSymbolsByteString)
+        pdf.addFont('s.ttf', 'S', 'normal')
+        pdf.setFont('S', 'normal')
+        expect(pdf.getStringUnitWidth('⌀')).toBeCloseTo(1228 / 2048, 3) // Inter's ø
+        // one it has not got takes the width of its empty box instead
+        expect(pdf.getStringUnitWidth('≡')).not.toBeCloseTo(1228 / 2048, 3)
+    })
 
     it('leaves the symbol font out of a PDF that does not need it', async () =>
     {

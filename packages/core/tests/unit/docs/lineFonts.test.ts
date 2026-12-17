@@ -75,6 +75,20 @@ describe('the fonts a document gets for the scripts in its text', () =>
         expect(loader.mock.calls.map(c => c[0]).filter(f => f.startsWith('NotoSansJP'))).toHaveLength(2) // once
     }, 60000)
 
+    it('draws the diameter sign in each, as its ø', async () =>
+    {
+        setLineFontLoader(fromDisk)
+        for (const text of ['あなた', '您的', 'منزلك'])
+        {
+            const [font] = await useLineFontsFor(text)
+            for (const bold of [false, true])
+            {
+                expect(font.measureEm!('⌀', bold), font.family).toBeGreaterThan(0.3)
+                expect(font.measureEm!('⌀', bold), font.family).toBe(font.measureEm!('ø', bold))
+            }
+        }
+    }, 60000)
+
     it('goes without a font it cannot load', async () =>
     {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

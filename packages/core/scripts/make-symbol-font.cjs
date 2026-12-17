@@ -16,6 +16,9 @@ const FONTS = path.join(__dirname, '../assets/fonts/');
 const ranges = [[0x0391, 0x03A9], [0x03B1, 0x03C9], [0x2080, 0x2089], [0x2070, 0x2079], [0x0400, 0x045F], [0x0490, 0x0491]];
 const extra = '№ϕϑϵϰϖϱ≤≥≠≈≡±×÷√∞∑∏∂∆∇∫·−–—′″‰→←↑↓↔⇒⇔°¹²³½¼¾µ∅∈∉⊥∥∠⌀⁄∝≪≫∼≅∘•…‹›«»';
 const chars = new Set(extra);
+// characters Inter has not got, drawn by a glyph of its own of the same shape: the diameter sign
+// as ø (an o struck through), so a dimension reads ⌀ 12 and copies as ⌀
+const ALIASES = { '⌀': 'ø' };
 for (const [a, b] of ranges) for (let c = a; c <= b; c++) if (c !== 0x03A2) chars.add(String.fromCodePoint(c));
 
 const outfit = (f) => fk.create(Buffer.from(fs.readFileSync(FONTS + f, 'utf8').match(/'([A-Za-z0-9+/=]{1000,})'/)[1], 'base64'));
@@ -27,12 +30,15 @@ for (const [weight, file] of [['normal', 'Inter-Regular.ttf'], ['bold', 'Inter-S
     const bytes = new Uint8Array(fs.readFileSync(INTER + file));
     const font = jsPDF.API.TTFFont.open(bytes);
     const inter = fk.create(Buffer.from(bytes));
-    const wanted = [...chars].filter(ch => inter.hasGlyphForCodePoint(ch.codePointAt(0)));
-    const ids = [0, ...wanted.map(ch => font.characterToGlyph(ch.codePointAt(0)))];
+    const has = (ch) => inter.hasGlyphForCodePoint(ch.codePointAt(0));
+    const source = (ch) => (!has(ch) && ALIASES[ch] && has(ALIASES[ch])) ? ALIASES[ch] : ch;
+    const glyphOf = (ch) => font.characterToGlyph(source(ch).codePointAt(0));
+    const wanted = [...chars].filter(ch => has(source(ch)));
+    const ids = [0, ...wanted.map(glyphOf)];
     // the characters this font is for: those Outfit has not
     const route = wanted.filter(ch => !outfits.some(o => o.hasGlyphForCodePoint(ch.codePointAt(0))));
     // a cmap of those alone (format 4, Windows Unicode BMP), and a post table without glyph names
-    font.cmap.raw = () => cmap4(route.map(ch => [ch.codePointAt(0), font.characterToGlyph(ch.codePointAt(0))]));
+    font.cmap.raw = () => cmap4(route.map(ch => [ch.codePointAt(0), glyphOf(ch)]));
     const post = font.post.raw().slice(0, 32);
     post[0] = 0; post[1] = 3; post[2] = 0; post[3] = 0;
     font.post.raw = () => post;
@@ -53,7 +59,7 @@ for (const [weight, file] of [['normal', 'Inter-Regular.ttf'], ['bold', 'Inter-S
     const back = fk.create(out);
     const phi = back.glyphForCodePoint(0x03C6), le = back.glyphForCodePoint(0x2264);
     const lost = route.filter(ch => !back.hasGlyphForCodePoint(ch.codePointAt(0)) || back.glyphForCodePoint(ch.codePointAt(0)).path.commands.length === 0);
-    console.log(name, out.length, 'bytes;', route.length, 'routed; φ', phi.path.commands.length, '≤', le.path.commands.length, 'cmds; empty:', JSON.stringify(lost.join('')), 'A mapped:', back.hasGlyphForCodePoint(0x41), '; missing in Inter:', [...chars].filter(ch => !inter.hasGlyphForCodePoint(ch.codePointAt(0))).join(''));
+    console.log(name, out.length, 'bytes;', route.length, 'routed; φ', phi.path.commands.length, '≤', le.path.commands.length, 'cmds; empty:', JSON.stringify(lost.join('')), 'A mapped:', back.hasGlyphForCodePoint(0x41), '; missing in Inter:', [...chars].filter(ch => !has(ch)).join(''), '; aliased:', wanted.filter(ch => source(ch) !== ch).join(''));
 }
 console.log('route', result.normal.route === result.bold.route, result.normal.route);
 // assets/fonts/InterSymbolsChars.js holds this string; the .js byte strings are the TTFs in base64

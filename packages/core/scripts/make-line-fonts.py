@@ -14,6 +14,8 @@ Each is cut down to what documents need, as TrueType (jsPDF reads no other outli
   - Noto Sans SC: the characters of GB 2312 (the ~6,800 common hanzi), Latin
   - the variable Noto fonts at weight 400 (regular) and 700 (bold)
 No layout tables (jsPDF does not read them) and no hinting: a PDF does not use them.
+A character a font has not got is drawn by a glyph of its own of the same shape (ALIASES): the
+diameter sign as ø, an o struck through.
 """
 import os, sys
 from fontTools import subset
@@ -29,6 +31,8 @@ LATIN = set(chr(c) for c in range(0x20, 0x250)) | set('‐‑‒–—―‘’�
 # fonts is set in it as a whole)
 LATIN |= set('⌀≤≥≠≈≡±√∞∑∏∂∆∇∫→←↑↓↔⇒⇔¹²³½¼¾µ∅') | set(chr(c) for c in range(0x0391, 0x03CA))
 ARABIC = set(chr(c) for r in ((0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 0x08FF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)) for c in range(r[0], r[1] + 1))
+# the characters a font may lack, and the one whose glyph draws them then
+ALIASES = {'⌀': 'ø'}
 
 
 def encodable(codec):
@@ -53,6 +57,11 @@ def cut(font, chars, name):
     sub = subset.Subsetter(options)
     sub.populate(unicodes=[ord(c) for c in chars])
     sub.subset(font)
+    for table in font['cmap'].tables:
+        if table.isUnicode():
+            for ch, like in ALIASES.items():
+                if ord(ch) not in table.cmap and ord(like) in table.cmap and (table.format != 4 or ord(ch) < 0x10000):
+                    table.cmap[ord(ch)] = table.cmap[ord(like)]
     path = os.path.join(OUT, name)
     font.save(path)
     print(f'{name}: {os.path.getsize(path) / 1e6:.2f} MB, {len(font.getBestCmap())} characters')
