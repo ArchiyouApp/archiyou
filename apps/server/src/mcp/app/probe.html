@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archiyou sandbox probe</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 12px; color: var(--color-text-primary, #222); background: transparent; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 8px; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 3px 6px; border-top: 1px solid rgba(128, 128, 128, 0.25); vertical-align: top; }
+  td.mark { width: 1.5em; text-align: center; }
+  td.ms { width: 5em; text-align: right; color: #888; white-space: nowrap; }
+  td.detail { color: #666; word-break: break-word; }
+  .yes { color: #1a7f37; } .no { color: #c62828; }
+</style>
+</head>
+<body>
+<h1>Archiyou sandbox probe</h1>
+<p id="status">Running the checks…</p>
+<table><tbody id="results"></tbody></table>
+<script type="module">
+/*__APP_SDK__*/
+
+// Filled in by the server (mcp/app/probe.ts).
+const BASE = __ARCHIYOU_BASE__;
+const KERNEL = __ARCHIYOU_KERNEL__;
+const WORKER_SOURCE = __ARCHIYOU_WORKER__;
+
+/* What the page measures, each as one row: whether it worked, how long it took, and what was
+   seen. Every check has a time limit, as some fail by never answering (a refused worker). */
+
+// A WebAssembly module of 41 bytes with one function: add(a, b).
+const ADD_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 127, 127, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 97, 100, 100, 0, 0, 10, 9, 1, 7, 0, 32, 0, 32, 1, 106, 11]);
+
+const results = [];
+const rows = document.getElementById('results');
+const status = document.getElementById('status');
+
+const message = (err) => (err && err.message) ? `${err.name}: ${err.message}` : String(err);
+
+function withTimeout(promise, ms, what)
+{
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`no answer within ${ms} ms (${what})`)), ms))]);
+}
+
+function show(result)
+{
+  const row = document.createElement('tr');
+  const cells = [
+    [result.ok ? '✓' : '✗', `mark ${result.ok ? 'yes' : 'no'}`],
+    [result.name, ''],
+    [result.ms === undefined ? '' : `${result.ms} ms`, 'ms'],
+    [result.detail ?? '', 'detail'],
+  ];
+  cells.forEach(([text, cls]) =>
+  {
+    const cell = document.createElement('td');
+    cell.textContent = text;
+    cell.className = cls;
+    row.appendChild(cell);
+  });
+  rows.appendChild(row);
+}
+
+async function check(name, body, ms = 20000)
+{
+  const start = performance.now();
+  let result;
+  try
+  {
+    const detail = await withTimeout(Promise.resolve().then(body), ms, name);
+    result = { name, ok: true, ms: Math.round(performance.now() - start), detail: detail === undefined ? undefined : String(detail).slice(0, 300) };
+  }
+  catch (err)
+  {
+    result = { name, ok: false, ms: Math.round(performance.now() - start), detail: message(err).slice(0, 300) };
+  }
+  results.push(result);
+  show(result);
+  return result;
+}
+
+/** A worker's answer to one message, or why it gave none. */
+function askWorker(worker, ms)
+{
+  return withTimeout(new Promise((resolve, reject) =>
+  {
+    worker.onmessage = (event) => resolve(event.data);
+    worker.onerror = (event) => { event.preventDefault?.(); reject(new Error(event.message || 'the worker failed to start')); };
+    worker.postMessage({ wasm: ADD_WASM });
+  }), ms, 'worker').finally(() => worker.terminate());
+}
+
+const { App } = McpApps;
+const app = new App({ name: 'archiyou-sandbox-probe', version: '0.1.0' }, {});
+const environment = {};
+
+async function run()
+{
+  await check('connect to the host', async () =>
+  {
+    await withTimeout(app.connect(), 10000, 'connect');
+    const host = app.getHostVersion();
+    environment.host = host;
+    environment.hostCapabilities = app.getHostCapabilities();
+    const context = app.getHostContext();
+    environment.hostContext = context && { platform: context.platform, displayMode: context.displayMode, locale: context.locale, userAgent: context.userAgent };
+    return host ? `${host.name} ${host.version}` : 'connected';
+  });
+
+  environment.origin = location.origin;
+  environment.userAgent = navigator.userAgent;
+  environment.crossOriginIsolated = self.crossOriginIsolated;
+  environment.cores = navigator.hardwareConcurrency;
+  environment.memoryGB = navigator.deviceMemory;
+  await check('page origin', () => `${location.origin} (cross-origin isolated: ${self.crossOriginIsolated})`);
+
+  await check('new Function (eval)', () =>
+  {
+    if (new Function('return 6 * 7')() !== 42) throw new Error('wrong answer');
+    return 'allowed';
+  });
+  await check('AsyncFunction (how scripts run)', async () =>
+  {
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    const value = await new AsyncFunction('a', 'return await Promise.resolve(a * 2)')(21);
+    if (value !== 42) throw new Error('wrong answer');
+    return 'allowed';
+  });
+
+  await check('WebAssembly: a tiny module', async () =>
+  {
+    const { instance } = await WebAssembly.instantiate(ADD_WASM);
+    if (instance.exports.add(2, 3) !== 5) throw new Error('wrong answer');
+    return 'compiled and ran';
+  });
+
+  let wasmBytes = null;
+  await check('fetch the mesh kernel (8 MB)', async () =>
+  {
+    if (!KERNEL) throw new Error('the kernel is not built on the server');
+    const response = await fetch(BASE + KERNEL.wasm);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    wasmBytes = await response.arrayBuffer();
+    return `${(wasmBytes.byteLength / 1e6).toFixed(1)} MB, ${response.headers.get('content-type')}`;
+  }, 60000);
+
+  await check('WebAssembly: compile the mesh kernel', async () =>
+  {
+    if (!wasmBytes) throw new Error('not fetched');
+    const module = await WebAssembly.compile(wasmBytes);
+    return `${WebAssembly.Module.exports(module).length} exports`;
+  }, 60000);
+
+  let kernel = null;
+  await check('import the kernel module', async () =>
+  {
+    if (!KERNEL) throw new Error('the kernel is not built on the server');
+    kernel = await import(BASE + KERNEL.module);
+    return Object.keys(kernel).join(', ');
+  }, 30000);
+
+  await check('mesh kernel: init, box minus sphere, GLB', async () =>
+  {
+    if (!kernel) throw new Error('module not imported');
+    await kernel.init({ wasm: wasmBytes ?? (BASE + KERNEL.wasm) });
+    const shape = kernel.Solid.Box(100, 60, 40).subtract(kernel.Solid.Sphere(30));
+    const glb = await shape.toGLB();
+    return `volume ${Math.round(shape.volume())} mm³, GLB ${glb ? glb.byteLength : 0} bytes`;
+  }, 60000);
+
+  await check('worker from a blob: URL', async () =>
+  {
+    const url = URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'text/javascript' }));
+    const answer = await askWorker(new Worker(url), 10000);
+    return `started; eval: ${answer.eval}; wasm: ${answer.wasm}`;
+  });
+
+  await check('module worker from the server', async () =>
+  {
+    const answer = await askWorker(new Worker(BASE + '/mcp-app/probe/worker.js', { type: 'module' }), 10000);
+    return `started; eval: ${answer.eval}; wasm: ${answer.wasm}`;
+  });
+
+  await check('import() a module from the server', async () =>
+  {
+    const module = await import(BASE + '/mcp-app/probe/module.js');
+    return `answered ${module.answer}`;
+  });
+
+  await check('WebGL2', () =>
+  {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) throw new Error('no WebGL2 context');
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  });
+
+  await check('call a server tool (whoami)', async () =>
+  {
+    const result = await app.callServerTool({ name: 'whoami', arguments: {} });
+    return (result.content?.[0]?.text ?? '').split('\n')[0];
+  });
+
+  await check('give the model the results (updateModelContext)', async () =>
+  {
+    await app.updateModelContext({ content: [{ type: 'text', text: summary() }] });
+    return 'accepted by the host';
+  });
+
+  const passed = results.filter((r) => r.ok).length;
+  status.textContent = `${passed} of ${results.length} checks passed. Sending the results to Archiyou…`;
+  try
+  {
+    await app.callServerTool({ name: 'probe_report', arguments: { results, environment } });
+    status.textContent = `${passed} of ${results.length} checks passed. The results are with Archiyou: ask the assistant to read them (probe_results).`;
+  }
+  catch (err)
+  {
+    status.textContent = `${passed} of ${results.length} checks passed, but sending them failed: ${message(err)}`;
+  }
+}
+
+function summary()
+{
+  return ['Archiyou sandbox probe:', ...results.map((r) => `${r.ok ? 'OK ' : 'NO '} ${r.name}${r.ms !== undefined ? ` (${r.ms} ms)` : ''}${r.detail ? `: ${r.detail}` : ''}`)].join('\n');
+}
+
+run().catch((err) => { status.textContent = `The probe stopped: ${message(err)}`; });
+</script>
+</body>
+</html>

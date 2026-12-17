@@ -10,6 +10,8 @@ dist
 !/apps/editor/dist
 /apps/editor/dist/*
 !/apps/editor/dist/.gitkeep
+# The MCP App's files (pnpm --filter @archiyou/editor build:mcp-app), served by the API.
+/apps/editor/dist-mcp-app
 
 *.db*
 /tmp

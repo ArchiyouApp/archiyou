@@ -32,10 +32,12 @@ To change this later, end the connection and connect again.
 * **Save a script** to your account, and give you the link to open it in the editor.
 * **Publish** it as a configurator, with a title and description, listed in the public library or reachable by its link only; **share** a script with everyone or with users you name.
 * **Show the social card**: what a link to your configurator looks like when it is posted, also for a link that opens on values of your choice ("the 3 metre version").
+* **Show the model in the chat**: in an assistant that shows pages in the conversation (Claude on the web, desktop and phone), a script opens there as a 3D model with its parameters, like a configurator. You turn it and change values in the chat; *Open in Archiyou* takes it to the editor, and *Save to my Archiyou* keeps a script the assistant wrote. Your own scripts it uses as components (`$component('./wall')`) come along.
+* **Look at the model**: the assistant gets views of the model as your browser drew it, or the line where the script failed, and can fix it before you see it. Give it a photo or a sketch of what you want, and it models it, compares the views with your picture and improves the script until they match.
 
 Two things happen in your browser, not through the assistant:
 
-* **Running a script.** The assistant cannot run a script through this connection. Open the link it gives you: the editor runs it and shows the model, or the error. An assistant with a terminal can check a script first with the Archiyou command line (`npx @archiyou/cli`).
+* **Running a script.** Archiyou runs no script for the assistant on its servers. The model in the chat runs in your browser, with the light kernel (the precise one, and script modules that need your keys, are in the editor). In an assistant without pages (Claude Code), open the link it gives you; one with a terminal can check a script with the Archiyou command line (`npx @archiyou/cli`).
 * **Pictures.** The preview picture of a published version, and the picture on its social card, are drawn by your browser. They are added the next time you open your scripts in Archiyou; until then the card shows the title and description.
 
 ### End a connection

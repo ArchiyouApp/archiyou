@@ -123,6 +123,7 @@ beforeAll(async () =>
   const root = mkdtempSync(join(tmpdir(), 'ay-mcp-'));
   process.env.SERVER_DATABASE_URL = 'memory://';
   process.env.SERVER_AI_PUBLIC_URL = origin;
+  process.env.SERVER_AI_PROBE = 'on'; // the probe's tools are tested below
   process.env.FRONTEND_URL = FRONTEND;
   process.env.SERVER_API_BASE_URL = '/api';
   process.env.SERVER_THUMBNAIL_PATH = join(root, 'thumbnails');
@@ -147,6 +148,7 @@ beforeAll(async () =>
   setupErrorHandling(app);
   await app.register((await import('../../src/routes/oauth')).registerOAuthRoutes);
   await app.register((await import('../../src/routes/mcp')).registerMcpRoutes);
+  await app.register((await import('../../src/routes/mcpApp')).registerMcpAppRoutes);
   await app.listen({ port, host: '127.0.0.1' });
 
   ({ client: alice, provider: aliceProvider } = await connect('alice', ['scripts:read', 'scripts:write', 'scripts:publish'], '2026-07-28'));
@@ -170,9 +172,9 @@ describe('the endpoint', () =>
   {
     const { tools } = await alice.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
-      'configurator_link', 'get_example', 'get_script', 'list_my_configurators', 'list_my_scripts', 'lookup_api', 'modelling_guide',
-      'preview_social_card', 'publish_script', 'read_docs', 'save_script', 'search_library', 'share_script', 'unpublish_configurator',
-      'update_configurator', 'whoami',
+      'configurator_link', 'get_example', 'get_script', 'list_my_configurators', 'list_my_scripts', 'look_at_model', 'lookup_api', 'modelling_guide',
+      'preview_social_card', 'probe_report', 'probe_results', 'publish_script', 'read_docs', 'report_views', 'sandbox_probe', 'save_script',
+      'search_library', 'share_script', 'show_model', 'unpublish_configurator', 'update_configurator', 'whoami',
     ]);
     expect(alice.getInstructions()).toContain('Archiyou');
     expect(alice.getServerVersion()).toMatchObject({ name: 'archiyou' });
@@ -385,5 +387,151 @@ describe('the library, as another user', () =>
     const closed = await call(bob, 'get_script', { name: 'shelf', author: 'alice' });
     expect(closed.isError).toBe(true);
     expect((await call(bob, 'list_my_scripts')).text).toContain('No scripts yet');
+  });
+});
+
+describe('the app in the conversation', () =>
+{
+  it('offers the probe as a page that loads only from this server', async () =>
+  {
+    const { tools } = await alice.listTools();
+    expect(tools.find((t) => t.name === 'sandbox_probe')?._meta?.ui).toMatchObject({ resourceUri: 'ui://archiyou/probe.html' });
+    expect(tools.find((t) => t.name === 'probe_report')?._meta?.ui).toMatchObject({ visibility: ['app'] });
+
+    const { contents } = await alice.readResource({ uri: 'ui://archiyou/probe.html' });
+    const page = contents[0] as { mimeType?: string; text?: string; _meta?: { ui?: { csp?: unknown } } };
+    expect(page.mimeType).toBe('text/html;profile=mcp-app');
+    expect(page.text).toContain('const McpApps = {');
+    expect(page.text).toContain(`const BASE = "${origin}";`);
+    expect(page.text).not.toMatch(/__ARCHIYOU_|__APP_SDK__/);
+    expect(page._meta?.ui?.csp).toEqual({ connectDomains: [origin], resourceDomains: [origin] });
+  });
+
+  it('keeps what the page reports, per user, for the assistant to read', async () =>
+  {
+    expect((await call(alice, 'probe_results')).text).toContain('No probe has reported yet');
+    await call(alice, 'probe_report', {
+      results: [{ name: 'WebGL2', ok: true, ms: 3, detail: 'ANGLE' }, { name: 'new Function (eval)', ok: false, detail: 'EvalError' }],
+      environment: { origin: 'https://abc.claudemcpcontent.com' },
+    });
+    const read = await call(alice, 'probe_results');
+    expect(read.text).toContain('- OK WebGL2 (3 ms): ANGLE');
+    expect(read.text).toContain('- FAILED new Function (eval): EvalError');
+    expect(read.text).toContain('abc.claudemcpcontent.com');
+
+    const { client: bob } = await connect('bob', ['scripts:read']);
+    expect((await call(bob, 'probe_results')).text).toContain('No probe has reported yet');
+  });
+
+  it('serves the files the page loads to any origin, and nothing else', async () =>
+  {
+    const { isOpenToAnyOrigin } = await import('../../src/config');
+    expect(isOpenToAnyOrigin('/mcp-app/kernel.js')).toBe(true);
+    expect(isOpenToAnyOrigin('/mcp-apps/x')).toBe(false);
+    // the public library, where the page's runs read other authors' components; not server runs
+    expect(isOpenToAnyOrigin('/scripts/shared/alice/wall:0.2')).toBe(true);
+    expect(isOpenToAnyOrigin('/scripts/published/alice/house')).toBe(true);
+    expect(isOpenToAnyOrigin('/components/alice/wall:0.2')).toBe(true);
+    expect(isOpenToAnyOrigin('/scripts/published/execute/alice/house:0.1')).toBe(false);
+    expect(isOpenToAnyOrigin('/scripts/alice/some-file-id')).toBe(false);
+    expect(isOpenToAnyOrigin('/modules')).toBe(true);
+    expect(isOpenToAnyOrigin('/modules/cloudcalc/1.2.0/bundle.js')).toBe(true);
+    expect(isOpenToAnyOrigin('/modules/cloudcalc/call')).toBe(false);
+
+    const module = await app.inject({ method: 'GET', url: '/mcp-app/probe/module.js' });
+    expect(module.statusCode).toBe(200);
+    expect(module.headers['content-type']).toContain('text/javascript');
+    expect(module.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(module.body).toContain('export const answer = 42');
+
+    expect((await app.inject({ method: 'GET', url: '/mcp-app/probe/other.js' })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/mcp-app/../package.json' })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/mcp-app/%2e%2e/package.json' })).statusCode).toBe(404);
+  });
+});
+
+describe('the model in the conversation', () =>
+{
+  type Shown = { structuredContent?: { script: { name: string; code: string; author: string }; values: Record<string, unknown>; editorUrl: string | null; label: string; canSave: boolean }; isError?: boolean; content: Array<{ text?: string }> };
+  const show = async (client: Client, args: Record<string, unknown>) => (await client.callTool({ name: 'show_model', arguments: args })) as Shown;
+
+  it('hands the page a saved script of the user, with the values to open on', async () =>
+  {
+    const { tools } = await alice.listTools();
+    expect(tools.find((t) => t.name === 'show_model')?._meta?.ui).toMatchObject({ resourceUri: 'ui://archiyou/viewer.html' });
+
+    const shown = await show(alice, { name: 'house', values: { WIDTH: 1200 } });
+    expect(shown.isError).toBeFalsy();
+    expect(shown.structuredContent?.script.code).toContain('box(');
+    expect(shown.structuredContent?.values).toEqual({ WIDTH: 1200 });
+    expect(shown.structuredContent?.editorUrl).toBe(`${FRONTEND}/editor/house`);
+    expect(shown.structuredContent?.canSave).toBe(false);
+    expect(shown.content[0].text).toContain('Showing alice/house (working copy) in the chat');
+  });
+
+  it('shows code the assistant wrote, which the user may then save', async () =>
+  {
+    const shown = await show(alice, { code: 'box(10, 20, 30);', title: 'Garden shed' });
+    expect(shown.structuredContent).toMatchObject({ script: { name: 'garden-shed', code: 'box(10, 20, 30);', author: 'alice' }, editorUrl: null, canSave: true });
+
+    const { client: reader } = await connect('bob', ['scripts:read']);
+    expect((await show(reader, { code: 'box(1);' })).structuredContent?.canSave).toBe(false);
+    // and only what bob may read
+    expect((await show(reader, { name: 'shelf', author: 'alice' })).isError).toBe(true);
+    expect((await show(alice, { name: 'house', code: 'box(1);' })).isError).toBe(true);
+    expect((await show(alice, {})).isError).toBe(true);
+  });
+
+  it('sends the user\'s own components along, and names the ones it cannot find', async () =>
+  {
+    await store.create('alice', { name: 'post', author: 'alice', code: "box(5, 5, 50);" });
+    await store.create('alice', { name: 'fence', author: 'alice', code: "$component('./post'); box(100, 2, 40);" });
+    const shown = await show(alice, { code: "$component('./fence'); $component('./gate');", title: 'Yard' });
+    const sc = shown.structuredContent as unknown as { componentScripts: Array<{ name: string; code: string }>; shownId: string };
+    expect(sc.componentScripts.map((c) => c.name).sort()).toEqual(['fence', 'post']);
+    expect(shown.content[0].text).toContain('so $component() fails on: gate');
+
+    // another author's script uses their components, which the page reads from the library
+    const { client: bob } = await connect('bob', ['scripts:read']);
+    const plain = await show(bob, { code: 'box(1);' });
+    expect((plain.structuredContent as unknown as { componentScripts: unknown[] }).componentScripts).toEqual([]);
+  });
+
+  it('gives the assistant the views the page sends, waiting for them', async () =>
+  {
+    type Looked = { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
+    const look = async (args: Record<string, unknown>) => (await alice.callTool({ name: 'look_at_model', arguments: args })) as Looked;
+
+    const shown = await show(alice, { code: 'box(10, 20, 30);', title: 'Block', views: 'iso,front' });
+    const shownId = (shown.structuredContent as unknown as { shownId: string; views: string }).shownId;
+    expect((shown.structuredContent as unknown as { views: string }).views).toBe('iso,front');
+
+    // the page has not reported yet
+    expect((await look({ wait_seconds: 0 })).content[0].text).toContain('has not reported');
+
+    // it reports while the assistant waits
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const waiting = look({ wait_seconds: 5 });
+    await alice.callTool({ name: 'report_views', arguments: { shownId, summary: 'It ran without errors in 12 ms.', values: { WIDTH: 10 }, image: PNG, views: ['iso', 'front'] } });
+    const looked = await waiting;
+    expect(looked.content[0].text).toContain('It ran without errors in 12 ms.');
+    expect(looked.content[0].text).toContain('Values: WIDTH=10.');
+    expect(looked.content[0].text).toContain('left to right and then down: iso, front');
+    expect(looked.content[1]).toEqual({ type: 'image', data: PNG, mimeType: 'image/png' });
+
+    // only the user's own shown models
+    const { client: bob } = await connect('bob', ['scripts:read']);
+    expect(((await bob.callTool({ name: 'report_views', arguments: { shownId, summary: 'x', values: {} } })) as Looked).isError).toBe(true);
+    expect(((await bob.callTool({ name: 'look_at_model', arguments: { shownId } })) as Looked).isError).toBe(true);
+  });
+
+  it('gives a page that loads only from this server, the fonts and the icons', async () =>
+  {
+    const { contents } = await alice.readResource({ uri: 'ui://archiyou/viewer.html' });
+    const page = contents[0] as { mimeType?: string; text?: string; _meta?: { ui?: { csp?: { connectDomains: string[]; resourceDomains: string[] } } } };
+    expect(page.mimeType).toBe('text/html;profile=mcp-app');
+    expect(page.text).toContain('<mcp-app-bar></mcp-app-bar>');
+    expect(page._meta?.ui?.csp?.connectDomains).toEqual([origin, 'https://cdn.jsdelivr.net']);
+    expect(page._meta?.ui?.csp?.resourceDomains).toEqual([origin, 'https://fonts.googleapis.com', 'https://fonts.gstatic.com', 'https://cdn.jsdelivr.net']);
   });
 });

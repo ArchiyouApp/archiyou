@@ -4213,6 +4213,9 @@ export interface ModelThumbnailOptions
    *  scene tree. Visibility is not in the GLB: a hidden shape is only known from here, and
    *  is left out of the picture and its framing, as the viewer leaves it out of the scene. */
   scenegraph?: SceneNodeData | null;
+  /** Where the camera looks from, in model coordinates (z up): [-1, -1, 1] (default) is the
+   *  isometric view from front left; [0, -1, 0] the front, [0, 0, 1] the top. Any length. */
+  direction?: [number, number, number];
 }
 
 /** Hide every object whose scenegraph node says `visible: false`, walking the GLB's
@@ -4386,7 +4389,10 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
     const dist = radius * 4;
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, dist * 0.01, dist * 3);
     camera.up.set(0, 0, VIEWER_MODEL_COORDSYSTEM.up === 'z' ? 1 : 0);
-    camera.position.copy(center).addScaledVector(THUMBNAIL_VIEW_DIRECTION, dist);
+    const direction = options.direction ? new THREE.Vector3(...options.direction).normalize() : THUMBNAIL_VIEW_DIRECTION;
+    // Straight down (or up), the z-up camera has no sideways: then y is up in the picture.
+    if (Math.abs(direction.z) > 0.999) camera.up.set(0, 1, 0);
+    camera.position.copy(center).addScaledVector(direction, dist);
     camera.lookAt(center);
     camera.updateMatrixWorld(true);
     const toView = camera.matrixWorld.clone().invert();

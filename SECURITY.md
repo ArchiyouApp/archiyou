@@ -169,6 +169,17 @@ What to know:
   The DNS-rebinding gap described under the asset proxy applies here too.
 - **Rate limits are in-process**, like the others: per address on the OAuth routes,
   per connection on `/mcp`.
+- **The model in the chat runs in the user's browser.** `show_model` hands a script to a
+  page the client shows in a sandboxed frame on an origin of its own
+  (`apps/server/src/mcp/app/viewer.ts`, `apps/editor/src/apps/mcp-app`). The page holds
+  no login: it gets the user's own components in the tool's result, loads its files from
+  `/mcp-app/*`, and reads the public library (`GET /scripts/{published,shared}/*`,
+  `/components/*`, `/modules`, a module's docs and bundle) with CORS open to every origin
+  (`isOpenToAnyOrigin` in `config.ts`). Those answer the same to anyone without a token;
+  a browser sends no cookie to them, and a token is only what a caller already holds.
+  Server runs (`/scripts/published/execute`) and module calls stay with this origin.
+- **Views of the model are kept in memory** (`report_views`, `look_at_model`): per user,
+  the last ten shown models, one sheet each (3 MB at most), for the assistant's turn.
 
 ### The asset proxy
 

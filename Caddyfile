@@ -72,7 +72,8 @@ next.archiyou.com {
 	# A client is given one address, https://<this domain>/mcp, and finds the rest from
 	# there: the two documents under /.well-known, then the token endpoint. The consent page
 	# /oauth/authorize is NOT here: that is a page of the editor, served by the SPA below.
-	@connected path /mcp /oauth/token /oauth/register /oauth/revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/openid-configuration
+	# /mcp-app/* are the files of the model page shown inside a conversation (routes/mcpApp.ts).
+	@connected path /mcp /mcp-app/* /oauth/token /oauth/register /oauth/revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/openid-configuration
 	handle @connected {
 		reverse_proxy api:4100
 	}

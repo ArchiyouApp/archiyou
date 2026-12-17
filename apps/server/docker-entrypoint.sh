@@ -206,8 +206,11 @@ if [ "$should_build" = '1' ]; then
     # a wrong directory went unnoticed: with the overlay present, check the log for
     # the modules being built. Two levels of glob because one repo may hold
     # several modules (modules/private/fem).
+    # build:mcp-app: the model page an AI client shows in a conversation (apps/editor/
+    # vite.mcp-app.config.ts), served by the API under /mcp-app.
     if   ! build --filter @archiyou/meshup build \
       || ! build --filter @archiyou/editor build \
+      || ! build --filter @archiyou/editor build:mcp-app \
       || ! build --filter './modules/**'  build; then
       echo "FATAL: build failed." >&2
       echo "  Skip it and boot on whatever was built last:  ARCHIYOU_SKIP_BUILD=1" >&2

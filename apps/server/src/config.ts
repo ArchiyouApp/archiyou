@@ -425,6 +425,9 @@ export const config = {
      */
     publicUrl: (process.env.SERVER_AI_PUBLIC_URL
       ?? (isProduction ? (process.env.FRONTEND_URL ?? 'http://localhost:5173') : `http://localhost:${process.env.SERVER_PORT ?? 4100}`)).replace(/\/+$/, ''),
+    /** The sandbox probe (mcp/app/probe.ts): tools that measure what a host's pages may run,
+     *  for trying a new AI client. Off unless asked for, as users have no use for them. */
+    probe: process.env.SERVER_AI_PROBE === 'on',
     /** Seconds. A code is exchanged at once; an access token is renewed by the client. */
     codeTtl: 60,
     accessTtl: Number(process.env.SERVER_AI_ACCESS_TTL ?? 3600),
@@ -629,8 +632,13 @@ export function isAllowedOrigin(origin: string): boolean {
   return !isProduction && LOCALHOST_ORIGIN.test(origin);
 }
 
-/** The routes of connected apps (routes/oauth.ts, routes/mcp.ts) that clients call directly. */
-const OPEN_PATHS = /^\/(mcp|oauth\/(token|register|revoke)|\.well-known\/(oauth-|openid-configuration))/;
+/** The routes of connected apps (routes/oauth.ts, routes/mcp.ts) that clients call directly,
+ *  the files of the app the MCP server shows in a conversation (routes/mcpApp.ts), which a
+ *  host loads from a sandbox origin of its own, and the public library that app's runs read
+ *  other authors' components and script modules from (routes/library.ts, routes/components.ts,
+ *  routes/modules.ts: their GET routes, public or with a token the caller sends itself; not
+ *  the server runs of /execute or a module's server calls). */
+const OPEN_PATHS = /^\/(mcp(\/|\?|$)|mcp-app\/|oauth\/(token|register|revoke)|\.well-known\/(oauth-|openid-configuration)|scripts\/(published|shared)(?!\/execute)(\/|\?|$)|components\/|modules(\?|$|\/[^/]+\/(docs|[^/]+\/bundle\.js)(\?|$)))/;
 
 /**
  * Whether a route answers every browser origin (see plugin.ts). Only the ones an AI client

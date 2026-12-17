@@ -69,7 +69,7 @@ function scriptText(script: ScriptData, mine: boolean): string[]
 }
 
 /** The script a name (and author, and version) points at, as this user may read it. */
-async function readScript(username: string, name: string, author?: string, version?: string): Promise<{ script: ScriptData; mine: boolean }>
+export async function readScript(username: string, name: string, author?: string, version?: string): Promise<{ script: ScriptData; mine: boolean }>
 {
   const owner = (author ?? username).trim().toLowerCase();
   const mine = owner === username;
