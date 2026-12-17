@@ -34,8 +34,35 @@ import { mmToPoints } from './utils'
 
 import { OutfitByteString } from '../../assets/fonts/Outfit'
 import { OutfitSemiBoldByteString } from '../../assets/fonts/OutfitSemiBold'
+import { InterSymbolsByteString } from '../../assets/fonts/InterSymbols'
+import { InterSymbolsSemiBoldByteString } from '../../assets/fonts/InterSymbolsSemiBold'
+import { SYMBOL_FONT_FAMILY, routeSymbolGlyphs } from './symbolFont'
+import { lineFonts, useLineFontsFor, svgText } from './lineFonts'
 
 declare var WorkerGlobalScope: any; // avoid TS errors with possibly-unknown global
+
+/** Hebrew, Arabic and the scripts like them, written from right to left */
+const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+
+/**
+ * Write a text with right-to-left characters in the order it is seen: a line of a text area in
+ * Arabic, say (see lineFonts.ts), as a right-to-left paragraph, its numbers and Latin words in
+ * their own order inside it and its brackets mirrored. jsPDF reorders every text it writes, but
+ * takes it as in that order already unless told (svg2pdf, which writes the text, does not tell it),
+ * which puts a Latin word at the end of a line at its start.
+ */
+function writeRightToLeft(pdf:any):void
+{
+    const text = pdf.text.bind(pdf);
+    pdf.text = (t:any, x:any, y:any, options:any, ...rest:Array<any>) =>
+    {
+        const str = Array.isArray(t) ? t.join('') : String(t ?? '');
+        const rtl = RTL_CHAR.test(str)
+            ? { isInputVisual: false, isOutputVisual: true, isInputRtl: true, isOutputRtl: false, isSymmetricSwapping: true }
+            : {};
+        return text(t, x, y, { ...rtl, ...(options ?? {}) }, ...rest);
+    };
+}
 
 /** Per-document set of standalone page SVGs, keyed by document name. */
 export type PDFExporterInput = Record<string, Array<DocSVGPage>>;
@@ -82,6 +109,9 @@ export class PDFExporter
     async export(data:PDFExporterInput): Promise<Record<string, ArrayBuffer>>
     {
         this.reset();
+        // the fonts of the scripts in their text Outfit has not got (lineFonts.ts), before a
+        // jsPDF document registers its fonts
+        await useLineFontsFor(svgText(Object.values(data).flat().map(page => page.svg)));
 
         try {
             await this.loadJsPDF();
@@ -140,6 +170,24 @@ export class PDFExporter
             this.addFileToVFS('OutfitBold.ttf', OutfitSemiBoldByteString); // semi-bold used as bold
             this.addFont('Outfit.ttf', 'Outfit', 'normal');
             this.addFont('OutfitBold.ttf', 'Outfit', 'bold');
+            // Greek and symbols Outfit has not got; see symbolFont.ts. Italic has no face of
+            // its own, so it takes the upright ones rather than falling back to nothing.
+            this.addFileToVFS('InterSymbols.ttf', InterSymbolsByteString);
+            this.addFileToVFS('InterSymbolsBold.ttf', InterSymbolsSemiBoldByteString);
+            this.addFont('InterSymbols.ttf', SYMBOL_FONT_FAMILY, 'normal');
+            this.addFont('InterSymbolsBold.ttf', SYMBOL_FONT_FAMILY, 'bold');
+            this.addFont('InterSymbols.ttf', SYMBOL_FONT_FAMILY, 'italic');
+            this.addFont('InterSymbolsBold.ttf', SYMBOL_FONT_FAMILY, 'bolditalic');
+            // the fonts added for lines of other scripts (Arabic and the like); see lineFonts.ts
+            for(const font of lineFonts())
+            {
+                this.addFileToVFS(`${font.family}.ttf`, font.normal);
+                this.addFileToVFS(`${font.family}Bold.ttf`, font.bold ?? font.normal);
+                this.addFont(`${font.family}.ttf`, font.family, 'normal');
+                this.addFont(`${font.family}Bold.ttf`, font.family, 'bold');
+                this.addFont(`${font.family}.ttf`, font.family, 'italic');
+                this.addFont(`${font.family}Bold.ttf`, font.family, 'bolditalic');
+            }
         }
         this._jsPDFDoc.API.events.push(['addFonts', addCustomFonts]);
 
@@ -180,12 +228,14 @@ export class PDFExporter
                     compress: true, // deflate the page streams and pictures: a PNG is otherwise stored raw
                 }) as jsPDF;
                 pdfDoc.setFont(this.TEXT_FONT_DEFAULT, 'normal');
+                writeRightToLeft(pdfDoc);
             }
             else {
                 pdfDoc.addPage([wPt, hPt], orientation);
             }
 
             const svgEl = this._svgStringToElement(page.svg);
+            routeSymbolGlyphs(svgEl);
             try {
                 // svg2pdf paints the SVG into the current page at 1mm -> mmToPoints(1)pt
                 await (pdfDoc as any).svg(svgEl, { x: 0, y: 0, width: wPt, height: hPt });
@@ -283,17 +333,35 @@ export class PDFExporter
         // jsdom does no layout, so it has no getBBox(), and its canvas has no 2D context. svg2pdf
         // measures text with one of them (for text-anchor middle/end): measure with jsPDF's own
         // metrics of the font the PDF uses instead. Only the width is read.
-        const measurer = new this._jsPDFDoc({ unit: 'pt' });
-        const fontNames = Object.keys(measurer.getFontList());
+        // made again when the fonts of other scripts differ (a document of another language)
+        const jsPDFDoc = this._jsPDFDoc;
+        let measurer:any, fontList:Record<string, Array<string>> = {}, fontNames:Array<string> = [], measuredWith:string|undefined;
+        const measuring = () =>
+        {
+            const lineFamilies = lineFonts().map(f => f.family).join();
+            if (measuredWith !== lineFamilies)
+            {
+                measurer = new jsPDFDoc({ unit: 'pt' });
+                fontList = measurer.getFontList() as Record<string, Array<string>>;
+                fontNames = Object.keys(fontList);
+                measuredWith = lineFamilies;
+            }
+            return measurer;
+        };
         dom.window.SVGElement.prototype.getBBox = function(this:Element)
         {
+            measuring();
             const fontSize = parseFloat(this.getAttribute('font-size') ?? '16') || 16;
             const family = (this.getAttribute('font-family') ?? '').split(',')
                 .map(f => f.trim().replace(/^['"]|['"]$/g, ''))
                 .find(f => fontNames.includes(f)) ?? 'helvetica';
             const bold = /bold|[6-9]00/.test(this.getAttribute('font-weight') ?? '');
-            measurer.setFont(family, bold && family === 'Outfit' ? 'bold' : 'normal');
-            const width = measurer.getStringUnitWidth(this.textContent ?? '') * fontSize;
+            // bold in each font that has a bold face (Outfit, InterSymbols), as the PDF writes it
+            measurer.setFont(family, bold && fontList[family]?.includes('bold') ? 'bold' : 'normal');
+            // Arabic as jsPDF writes it: its letters in the forms they take joined
+            const text = this.textContent ?? '';
+            const shaped = (typeof measurer.processArabic === 'function') ? measurer.processArabic(text) : text;
+            const width = measurer.getStringUnitWidth(shaped) * fontSize;
             return { x: 0, y: 0, width, height: fontSize };
         };
 
@@ -310,7 +378,7 @@ export class PDFExporter
                 {
                     try
                     {
-                        const { width, height } = measurer.getImageProperties(src);
+                        const { width, height } = measuring().getImageProperties(src);
                         this.width = width; this.height = height;
                         this.onload?.();
                     }

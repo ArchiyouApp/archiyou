@@ -188,6 +188,31 @@ $pipeline('drawings', function(){ return { front: all().elevation('front') } });
         expect(readFileSync(join(outDir, 'drawings.svg'), 'utf8')).toContain('<svg');
     });
 
+    it('--arg gives a pipeline its arguments, also for the document filled in it', () =>
+    {
+        const script = join(tmp, 'asked.js');
+        writeFileSync(script, `b = box(100, 50, 20);
+report = docs.create('report').pipeline('struct');
+$pipeline('struct', function()
+{
+    print('house ' + $HOUSE_HEIGHT + ' ' + $TERRAIN);
+    report.page('one').text('House of ' + $HOUSE_HEIGHT + ' mm');
+})
+.arg('HOUSE_HEIGHT', 'number', { units: 'mm' })
+.arg('TERRAIN', 'options', { options: ['unbuilt', 'built'], default: 'unbuilt' });`);
+        const outDir = join(tmp, 'asked');
+        const asked = (...more: Array<string>) => cli(['run', script, '--views', 'none', '--docs', '--out', outDir, ...more]);
+
+        const r = asked('--arg', 'struct.HOUSE_HEIGHT=10000', '--arg', 'struct.TERRAIN=built');
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('pipeline struct takes HOUSE_HEIGHT mm (required), TERRAIN = unbuilt   (--arg struct.NAME=value)');
+        expect(r.stdout).toContain('house 10000 built');
+        expect(readFileSync(join(outDir, 'report.svg'), 'utf8')).toContain('10000');
+
+        expect(asked('--arg', 'other.X=1', '--arg', 'struct.HOUSE_HEIGHT=1').stdout).toContain(`no such pipeline`);
+        expect(asked('--arg', 'HOUSE_HEIGHT=1').status).not.toBe(0);
+    });
+
     it('--docs writes each document as a PDF and an SVG; without a document it says so', () =>
     {
         const script = join(tmp, 'report.js');

@@ -23,6 +23,7 @@
  *      length      how far the label sits from the anchor
  *      angle       which way, in degrees: 0 is +x, 90 is up. Left unset, a drawing turns
  *                  the leader off up where something is in the way (layout/labels)
+ *      turn        with an angle: that is the way it prefers, and a drawing may still turn it
  *      labelOnly   just the label — no leader, no marker
  *
  *  `labelOnly` is the one setting whose DEFAULT differs between the two renderers, and it is
@@ -107,6 +108,7 @@ export class Label extends BaseAnnotation
     offset:number = 40;             // DEPRECATED: `length`, viewer-side only
     angle:number = 90;              // leader angle in deg (0 = +x, 90 = up on screen)
     _angleAuto:boolean = true;      // no angle asked for: a drawing's layout may turn the leader
+    turn:boolean = false;           // an angle asked for, as a preference: the layout may still turn it
     _outward:boolean = false;       // and wants it away from the middle of the drawing (a manual's parts)
     /** The part it is on, as drawn in the projection it was carried into: its box there, in the
      *  projection's plane (y up). A letter without a leader may go anywhere inside it
@@ -173,7 +175,8 @@ export class Label extends BaseAnnotation
         this.length = o?.length ?? o?.offset ?? this.length;
         this.offset = o?.offset ?? o?.length ?? this.offset;
         this.angle = o?.angle ?? this.angle;
-        if(o?.angle != null){ this._angleAuto = false }
+        this.turn = o?.turn ?? this.turn;
+        if(o?.angle != null){ this._angleAuto = this.turn }
         this.fill = o?.fill ?? this.fill;
         this.color = o?.color ?? this.color;
         this.stroke = o?.stroke ?? this.stroke;
@@ -209,7 +212,8 @@ export class Label extends BaseAnnotation
         if(!at || !annotator || !this._initialized){ return null }
         const label = annotator.label(at, String(this.value), {
             class: this.class ?? undefined, shape: this.shape ?? undefined, target: this.target, labelOnly: this.labelOnly,
-            line: this.line, length: this.length ?? undefined, angle: this._angleAuto ? undefined : this.angle,
+            line: this.line, length: this.length ?? undefined,
+            angle: (this._angleAuto && !this.turn) ? undefined : this.angle, turn: this.turn,
             fill: this.fill ?? undefined, color: this.color ?? undefined, stroke: this.stroke,
         }) as Label;
         label.linkedTo = projection as any;

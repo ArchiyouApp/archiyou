@@ -159,6 +159,8 @@ export interface ScriptGlobals
      *  - in a document: `doc.pipeline('name')`, then `.view('iso').shapes('iso')`
      *  - from the command line: `archiyou run script.js --pipeline name:dxf,svg`
      *
+     *  What it needs and the model does not, it declares with `.arg()`, see Pipeline.arg().
+     *
      *  Change a shape of the model only on a copy (`b.copy().move(100)`): the pipeline would
      *  move the model's own shape.
      *
@@ -813,6 +815,10 @@ export class Runner
     _registerPipeline(registry:Map<string, Pipeline>, pipeline:Pipeline, scope:RunnerScriptScope, auto:boolean):Pipeline
     {
         pipeline._auto = auto;
+        // the request of the run that makes the pipeline: a component's has its own
+        const request = this.getActiveExecRequest();
+        pipeline.givenArgs = () => request?.pipelineArgs?.[pipeline.name] ?? {};
+        pipeline.isParam = (name) => !!(scope?._paramManager as ParamManager|undefined)?.getParamController(name);
         pipeline.onError = (e) => scope?._archiyou?.console?.error?.(`Pipeline '${pipeline.name}' failed: ${this._describeThrown(e)}`);
         registry.set(pipeline.name, pipeline);
         return pipeline;
@@ -2555,6 +2561,7 @@ ${context}
      *  - code       the component's own source, so an edit in the editor misses by itself
      *               (the prefetch overwrites _componentScripts with the new code each run).
      *  - params     what the caller passed in. Key-order-insensitive, see stableStringify.
+     *  - pipelineArgs  another house around the same frame is another calculation.
      *  - outputs    a request for fewer outputs must not be served the fuller result, and
      *               vice versa. Sorted: order carries no meaning.
      *  - kernel/units  the same code models differently under brep and mesh.
@@ -2572,6 +2579,7 @@ ${context}
             component: request.component ?? '',
             code: script?.code ?? '',
             params: request.params ?? {},
+            pipelineArgs: request.pipelineArgs ?? {},
             outputs: [...(request.outputs ?? [])].sort(),
             kernel: request.kernel ?? '',
             unitSystem: request.unitSystem ?? '',
@@ -2765,6 +2773,7 @@ ${context}
             // read off the module, not the scope: `scope.animator` would make one
             animations: scope._archiyou?.animator?.names() ?? [], // declared animation names
             pipelines: this.getPipelineNames(scope),  // names of defined pipelines
+            ...this._pipelineArgsMeta(scope),
             tables: scope.calc.getTableNames(), // names of available tables
             metrics : scope.calc.getMetricNames(),
             bbox : bboxArr, 
@@ -2772,6 +2781,15 @@ ${context}
         } as ScriptMeta;
 
         return result;
+    }
+
+    /** meta.pipelineArgs: the arguments of the pipelines that take any */
+    _pipelineArgsMeta(scope:RunnerScriptScope):Pick<ScriptMeta, 'pipelineArgs'>
+    {
+        const withArgs = this.getPipelines(scope).filter(p => p.argDefinitions().length > 0);
+        return withArgs.length
+            ? { pipelineArgs: Object.fromEntries(withArgs.map(p => [p.name, p.argDefinitions()])) }
+            : {};
     }
 
     /** Get results out of local execution scope  
@@ -2861,14 +2879,35 @@ ${context}
             request:RunnerScriptExecutionRequest,
             result:RunnerScriptExecutionResult):Promise<Array<ScriptOutputData>>
     {
+        // Arguments for a pipeline the script does not have would otherwise be silently dropped
+        Object.keys(request.pipelineArgs ?? {})
+            .filter(name => !this.getPipelineByName(name, scope))
+            .forEach(name => (result.warnings ??= []).push(`Arguments given for pipeline '${name}', but there is no such pipeline in this script. Its pipelines: ${this.getPipelineNames(scope).join(', ') || '(none)'}`));
+
         // The pipeline names come from the requested paths: a pipeline's wildcards ('drawings/docs/*/svg')
         // can only be resolved after it ran. 'default' comes first, so what pipelines make can never
         // end up in the model's outputs.
         const pipelineNames = new ScriptOutputManager().loadRequest(request, undefined, false).getRequestedPipelines();
 
-        return pipelineNames.reduce(
+        const outputs = await pipelineNames.reduce(
             async (acc, name) => [...await acc, ...await this._exportPipeline(scope, request, name, result)],
             Promise.resolve([] as Array<ScriptOutputData>));
+
+        // A pipeline that ran for a document (or .show()) and failed: without a word the document
+        // is just empty. One asked for by its own path has its warning already
+        this._failedPipelines(scope)
+            .filter(warning => !(result.warnings ?? []).includes(warning))
+            .forEach(warning => (result.warnings ??= []).push(warning));
+
+        return outputs;
+    }
+
+    /** A line for each pipeline that ran and failed */
+    _failedPipelines(scope:RunnerScriptScope):Array<string>
+    {
+        return this.getPipelines(scope)
+            .filter(p => p.error())
+            .map(p => `Pipeline '${p.name}' failed: ${this._describeThrown(p.error())}`);
     }
 
     /** Run the pipelines the script shows (Pipeline.show()) and put copies of what they made in
@@ -2977,6 +3016,9 @@ ${context}
         if(request.outputs)
         {
             result.outputs = this.getScopeResultOutputsInternal(scope, request, result);
+            // a document's pipeline that failed: RunnerComponentImporter says so in the script that uses it
+            const failed = this._failedPipelines(scope);
+            if(failed.length){ result.warnings = [...(result.warnings ?? []), ...failed]; }
         }
         return result;
     }

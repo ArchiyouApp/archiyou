@@ -29,6 +29,8 @@ const USAGE = `archiyou <command>
       --expect WxDxH          the size asked for, e.g. 200x120x20: a line when the model is off
       --pipeline <name>[:dxf,svg,glb]   write what a pipeline of the script makes (its drawings)
                               to --out as <name>.<format>; default dxf (repeatable)
+      --arg <pipeline>.<NAME>=<value>   a value for an argument of a pipeline ($pipeline().arg()),
+                              e.g. struct.HOUSE_HEIGHT=10000; left out it has its default (repeatable)
       --clash                 list parts that share volume (touching does not count)
       --docs                  write each document the script makes (docs.create) as <name>.pdf and <name>.svg in --out
       --check <inventory.json>  compare the parts with an inventory (counts, axes, floor, relations)

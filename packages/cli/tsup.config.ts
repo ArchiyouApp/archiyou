@@ -38,5 +38,7 @@ export default defineConfig({
         await cp('skill/SKILL.md', 'dist/data/skill/SKILL.md');
         await cp('assets/PlusJakartaSans-Regular.ttf', 'dist/data/fonts/PlusJakartaSans-Regular.ttf');
         await cp('assets/OFL-PlusJakartaSans.txt', 'dist/data/fonts/OFL-PlusJakartaSans.txt');
+        await cp('assets/InterSymbols-Regular.ttf', 'dist/data/fonts/InterSymbols-Regular.ttf');
+        await cp('assets/OFL-Inter.txt', 'dist/data/fonts/OFL-Inter.txt');
     },
 });

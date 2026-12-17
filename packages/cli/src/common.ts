@@ -80,6 +80,8 @@ export const DATA = existsSync(BUILT)
         examples: join(BUILT, 'examples'),
         skill: join(BUILT, 'skill', 'SKILL.md'),
         font: join(BUILT, 'fonts', 'PlusJakartaSans-Regular.ttf'),
+        // Greek and symbols Plus Jakarta Sans has not got; resvg falls back to it per glyph
+        symbols: join(BUILT, 'fonts', 'InterSymbols-Regular.ttf'),
         evals: null as string | null,
         modules: null as string | null,
     }
@@ -90,6 +92,7 @@ export const DATA = existsSync(BUILT)
         examples: join(HERE, '../../core/tests/cadscripts/scripts'),
         skill: join(HERE, '../skill/SKILL.md'),
         font: join(HERE, '../assets/PlusJakartaSans-Regular.ttf'),
+        symbols: join(HERE, '../assets/InterSymbols-Regular.ttf'),
         evals: join(HERE, '../evals/evals.json') as string | null,
         modules: join(HERE, '../../../modules/archiyou-modules') as string | null,
     };
@@ -166,17 +169,34 @@ export function paramValues(pairs: Array<string> = []): Record<string, any>
         if (at < 1) { throw new Error(`-p takes NAME=value, got "${pair}"`); }
         const raw = pair.slice(at + 1);
         const file = geometryFile(raw);
-        const value = file ?? (() =>
-        {
-            try
-            {
-                const parsed = JSON.parse(raw);
-                return (typeof parsed === 'number' && String(parsed) !== raw.trim()) ? raw : parsed;
-            }
-            catch { return raw; }
-        })();
+        const value = file ?? plainValue(raw);
         return [pair.slice(0, at), value];
     }));
+}
+
+/** --arg pipeline.NAME=value pairs, by pipeline: values for what its pipelines ask ($pipeline().arg()).
+ *  The last dot splits, since a pipeline's name may have one and an argument's not. Values as for -p,
+ *  but a path stays a text: an argument is never a file */
+export function pipelineArgValues(pairs: Array<string> = []): Record<string, Record<string, any>>
+{
+    return pairs.reduce<Record<string, Record<string, any>>>((all, pair) =>
+    {
+        const m = pair.match(/^([^=]+)\.([A-Za-z_]\w*)=([\s\S]*)$/);
+        if (!m) { throw new Error(`--arg takes pipeline.NAME=value, as in struct.HOUSE_HEIGHT=10000, got "${pair}"`); }
+        const [, pipeline, name, raw] = m;
+        return { ...all, [pipeline]: { ...all[pipeline], [name]: plainValue(raw) } };
+    }, {});
+}
+
+/** A value typed on the command line: JSON when it is JSON, except a number JSON would change */
+function plainValue(raw: string): any
+{
+    try
+    {
+        const parsed = JSON.parse(raw);
+        return (typeof parsed === 'number' && String(parsed) !== raw.trim()) ? raw : parsed;
+    }
+    catch { return raw; }
 }
 
 /** The value of a geometry param for a file path, or undefined when `raw` is not a geometry file */

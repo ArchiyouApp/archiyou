@@ -13,6 +13,7 @@ import { config } from '../config';
 import type { QueueTaskData, QueueTaskResult, QueueDebugTask, RedisConfig } from './types';
 import { isQueueDebugTask } from './types';
 import { connectToRedis } from './utils';
+import { installLineFonts } from './lineFonts';
 import { SheetContent } from './SheetContent';
 import { RecordsContent } from './RecordsContent';
 import { makeDbStore } from '../services/MakeDbStore';
@@ -94,7 +95,14 @@ export class ExecutionWorker
     private HEALTH_CHECK_TIMEOUT = 5000; // in ms
     /** Component results kept between runs. A detailed house with its drawings has 22, so its
      *  next download need not make them again; with the Runner's own 64 every next size of it
-     *  took longer, from 2 to 7 s within ten runs. */
+     *  took longer, from 2 to 7 s within ten runs.
+     *
+     *  Measured again on 2026-12-17, through this worker: a visitor session of ur_tiny_diy with
+     *  DETAILED (model changes, four working-drawings downloads, another visitor's house in
+     *  between) took 42 s keeping 0, 40 s with 16, 37 s with 24, 39 s with 32, 44 s with 40,
+     *  59 s with 64 and 84 s with 128, the worker then at 1.8 GB of its 2 GB. Every result kept
+     *  holds its shapes and drawings, and garbage collection goes through all of them again and
+     *  again during a run: past 24 that costs more than the hits save. */
     private MAX_COMPONENT_RESULTS = 24;
     //// END SETTINGS ////
 
@@ -132,6 +140,7 @@ export class ExecutionWorker
         {
             // Init worker execution runner
             this.runner = await new Runner().load(); 
+            installLineFonts(); // documents in Arabic, Japanese or Chinese get their fonts
             this.runner.maxComponentResults = this.MAX_COMPONENT_RESULTS;
 
             // Initialize BullMQ Worker

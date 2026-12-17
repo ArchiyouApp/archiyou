@@ -518,6 +518,18 @@ export const config = {
   },
 
   /**
+   * The fonts documents set lines of Arabic, Japanese and Chinese in (packages/core
+   * src/docs/lineFonts.ts): the execution worker reads them from here when a document's text
+   * needs one, and the API serves them to the editor, which needs them to make a PDF itself.
+   */
+  lineFonts: {
+    /** Relative to apps/server, the api and worker containers' working dir */
+    path: process.env.SERVER_LINE_FONTS_PATH ?? '../../packages/core/assets/line-fonts',
+    /** Public prefix the files are served under. Relative → same origin as the API. */
+    urlPrefix: '/fonts/lines',
+  },
+
+  /**
    * Social cards: what a link crawler (Slack, LinkedIn, WhatsApp, X) sees for a published
    * configurator — Open Graph tags in the page and a 1200×630 preview image
    * (services/SocialCard.ts). Crawlers run no JavaScript, so the SPA shell served for

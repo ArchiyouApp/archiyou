@@ -16,7 +16,7 @@
  * read routes still serve if Redis is down (only /execute degrades → 503).
  */
 
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -157,6 +157,27 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     },
   });
+
+  // The fonts of other scripts (config.lineFonts): fetched by the editor only to make a PDF in
+  // Arabic, Japanese or Chinese itself. Public, like the fonts of any web page, and changed
+  // only by a deploy; embedded from another origin in dev (:5173 vs :4100), hence CORP.
+  const lineFontRoot = resolve(config.lineFonts.path);
+  if (existsSync(lineFontRoot)) {
+    await fastify.register(import('@fastify/static'), {
+      root: lineFontRoot,
+      prefix: `${config.lineFonts.urlPrefix}/`,
+      index: false,
+      dotfiles: 'deny',
+      decorateReply: false,
+      maxAge: '7d',
+      allowedPath: (path) => path.endsWith('.ttf'),
+      setHeaders: (res) => {
+        res.setHeader('Content-Type', 'font/ttf');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      },
+    });
+  }
 
   // preHandler that rejects unauthenticated requests.
   fastify.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
