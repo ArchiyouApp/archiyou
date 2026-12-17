@@ -670,7 +670,7 @@ function renderPng(svg: string, fit: { mode: 'width' | 'height' | 'zoom'; value:
     return new Resvg(svg, {
         fitTo: fit,
         background: '#ffffff',
-        font: { fontFiles: [DATA.font], loadSystemFonts: false, defaultFontFamily: 'Plus Jakarta Sans' },
+        font: { fontFiles: [DATA.font, DATA.symbols], loadSystemFonts: false, defaultFontFamily: 'Plus Jakarta Sans' },
     }).render().asPng();
 }
 

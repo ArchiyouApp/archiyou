@@ -80,6 +80,8 @@ export const DATA = existsSync(BUILT)
         examples: join(BUILT, 'examples'),
         skill: join(BUILT, 'skill', 'SKILL.md'),
         font: join(BUILT, 'fonts', 'PlusJakartaSans-Regular.ttf'),
+        // Greek and symbols Plus Jakarta Sans has not got; resvg falls back to it per glyph
+        symbols: join(BUILT, 'fonts', 'InterSymbols-Regular.ttf'),
         evals: null as string | null,
         modules: null as string | null,
     }
@@ -90,6 +92,7 @@ export const DATA = existsSync(BUILT)
         examples: join(HERE, '../../core/tests/cadscripts/scripts'),
         skill: join(HERE, '../skill/SKILL.md'),
         font: join(HERE, '../assets/PlusJakartaSans-Regular.ttf'),
+        symbols: join(HERE, '../assets/InterSymbols-Regular.ttf'),
         evals: join(HERE, '../evals/evals.json') as string | null,
         modules: join(HERE, '../../../modules/archiyou-modules') as string | null,
     };

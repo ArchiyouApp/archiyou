@@ -34,6 +34,9 @@ import { mmToPoints } from './utils'
 
 import { OutfitByteString } from '../../assets/fonts/Outfit'
 import { OutfitSemiBoldByteString } from '../../assets/fonts/OutfitSemiBold'
+import { InterSymbolsByteString } from '../../assets/fonts/InterSymbols'
+import { InterSymbolsSemiBoldByteString } from '../../assets/fonts/InterSymbolsSemiBold'
+import { SYMBOL_FONT_FAMILY, routeSymbolGlyphs } from './symbolFont'
 
 declare var WorkerGlobalScope: any; // avoid TS errors with possibly-unknown global
 
@@ -140,6 +143,14 @@ export class PDFExporter
             this.addFileToVFS('OutfitBold.ttf', OutfitSemiBoldByteString); // semi-bold used as bold
             this.addFont('Outfit.ttf', 'Outfit', 'normal');
             this.addFont('OutfitBold.ttf', 'Outfit', 'bold');
+            // Greek and symbols Outfit has not got; see symbolFont.ts. Italic has no face of
+            // its own, so it takes the upright ones rather than falling back to nothing.
+            this.addFileToVFS('InterSymbols.ttf', InterSymbolsByteString);
+            this.addFileToVFS('InterSymbolsBold.ttf', InterSymbolsSemiBoldByteString);
+            this.addFont('InterSymbols.ttf', SYMBOL_FONT_FAMILY, 'normal');
+            this.addFont('InterSymbolsBold.ttf', SYMBOL_FONT_FAMILY, 'bold');
+            this.addFont('InterSymbols.ttf', SYMBOL_FONT_FAMILY, 'italic');
+            this.addFont('InterSymbolsBold.ttf', SYMBOL_FONT_FAMILY, 'bolditalic');
         }
         this._jsPDFDoc.API.events.push(['addFonts', addCustomFonts]);
 
@@ -186,6 +197,7 @@ export class PDFExporter
             }
 
             const svgEl = this._svgStringToElement(page.svg);
+            routeSymbolGlyphs(svgEl);
             try {
                 // svg2pdf paints the SVG into the current page at 1mm -> mmToPoints(1)pt
                 await (pdfDoc as any).svg(svgEl, { x: 0, y: 0, width: wPt, height: hPt });
@@ -284,7 +296,8 @@ export class PDFExporter
         // measures text with one of them (for text-anchor middle/end): measure with jsPDF's own
         // metrics of the font the PDF uses instead. Only the width is read.
         const measurer = new this._jsPDFDoc({ unit: 'pt' });
-        const fontNames = Object.keys(measurer.getFontList());
+        const fontList = measurer.getFontList() as Record<string, Array<string>>;
+        const fontNames = Object.keys(fontList);
         dom.window.SVGElement.prototype.getBBox = function(this:Element)
         {
             const fontSize = parseFloat(this.getAttribute('font-size') ?? '16') || 16;
@@ -292,7 +305,8 @@ export class PDFExporter
                 .map(f => f.trim().replace(/^['"]|['"]$/g, ''))
                 .find(f => fontNames.includes(f)) ?? 'helvetica';
             const bold = /bold|[6-9]00/.test(this.getAttribute('font-weight') ?? '');
-            measurer.setFont(family, bold && family === 'Outfit' ? 'bold' : 'normal');
+            // bold in each font that has a bold face (Outfit, InterSymbols), as the PDF writes it
+            measurer.setFont(family, bold && fontList[family]?.includes('bold') ? 'bold' : 'normal');
             const width = measurer.getStringUnitWidth(this.textContent ?? '') * fontSize;
             return { x: 0, y: 0, width, height: fontSize };
         };

@@ -2,7 +2,8 @@
  * docs/outfitMetrics.ts — how wide the characters of Outfit are, the font documents are written in,
  * so a text area wraps its lines where the font does. Generated from assets/fonts/Outfit.js and
  * OutfitSemiBold.js (the advance widths in their hmtx table, in em); a character not here counts
- * as the average width, one of Chinese, Japanese or Korean as a full em (WIDE_CHAR).
+ * as Inter's width when a PDF sets it in Inter (Greek, Cyrillic, symbols), one of Chinese, Japanese
+ * or Korean as a full em (WIDE_CHAR), any other as the average width.
  */
 
 const CHARS = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ‘’‚“”„–—…•€×−≤≥²³°µ·'
@@ -14,6 +15,15 @@ const AVERAGE = { regular: 0.529, bold: 0.537 }
 
 const INDEX = new Map([...CHARS].map((c, i) => [c, i]))
 
+/** The characters Outfit lacks that a PDF sets in Inter (see symbolFont.ts): Greek, Cyrillic and
+ *  symbols, with Inter's widths (Regular and SemiBold, in em). Generated from its TTFs, as
+ *  scripts/make-symbol-font.cjs picks them. */
+const INTER_CHARS = '№ϕϑϵϰϖϱ≤≥≠≈√∞∑∏∂∆∫′″‰→←↔⇒⇔∅ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρςστυφχψω₀₁₂₃₄₅₆₇₈₉⁰ⁱ⁵⁶⁷⁸⁹ЀЁЂЃЄЅІЇЈЉЊЋЌЍЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяѐёђѓєѕіїјљњћќѝўџҐґ'
+
+const INTER_REGULAR = [1.092, 0.685, 0.635, 0.45, 0.725, 0.82, 0.634, 0.662, 0.662, 0.662, 0.662, 0.629, 0.936, 0.634, 0.723, 0.634, 0.681, 0.365, 0.223, 0.442, 1.335, 0.954, 0.954, 1.341, 0.954, 1.341, 0.685, 0.69, 0.654, 0.579, 0.681, 0.601, 0.629, 0.743, 0.765, 0.269, 0.672, 0.69, 0.903, 0.753, 0.656, 0.765, 0.743, 0.639, 0.689, 0.646, 0.679, 0.88, 0.682, 0.88, 0.77, 0.664, 0.596, 0.562, 0.584, 0.537, 0.509, 0.591, 0.621, 0.275, 0.525, 0.642, 0.586, 0.587, 0.559, 0.6, 0.605, 0.612, 0.569, 0.624, 0.466, 0.591, 0.721, 0.569, 0.778, 0.805, 0.459, 0.304, 0.442, 0.446, 0.46, 0.44, 0.444, 0.406, 0.45, 0.444, 0.459, 0.198, 0.44, 0.444, 0.406, 0.45, 0.444, 0.601, 0.601, 0.841, 0.579, 0.73, 0.642, 0.269, 0.269, 0.571, 1.113, 1.125, 0.884, 0.672, 0.753, 0.628, 0.722, 0.69, 0.646, 0.654, 0.579, 0.819, 0.601, 0.96, 0.618, 0.753, 0.753, 0.672, 0.748, 0.903, 0.743, 0.765, 0.743, 0.639, 0.73, 0.646, 0.628, 0.828, 0.682, 0.721, 0.7, 0.958, 0.972, 0.816, 0.883, 0.649, 0.73, 1.015, 0.644, 0.562, 0.594, 0.565, 0.436, 0.613, 0.583, 0.81, 0.494, 0.591, 0.591, 0.542, 0.575, 0.77, 0.588, 0.6, 0.588, 0.612, 0.571, 0.466, 0.562, 0.687, 0.546, 0.597, 0.578, 0.822, 0.837, 0.644, 0.736, 0.559, 0.571, 0.843, 0.554, 0.583, 0.583, 0.591, 0.436, 0.571, 0.528, 0.242, 0.242, 0.242, 0.924, 0.896, 0.591, 0.542, 0.591, 0.562, 0.588, 0.579, 0.436]
+const INTER_BOLD = [1.099, 0.728, 0.657, 0.469, 0.749, 0.892, 0.658, 0.673, 0.673, 0.673, 0.673, 0.656, 0.966, 0.705, 0.752, 0.658, 0.722, 0.382, 0.257, 0.512, 1.372, 0.954, 0.954, 1.341, 0.954, 1.341, 0.688, 0.728, 0.659, 0.581, 0.722, 0.605, 0.652, 0.746, 0.769, 0.277, 0.703, 0.728, 0.922, 0.759, 0.677, 0.769, 0.746, 0.645, 0.692, 0.66, 0.713, 0.889, 0.72, 0.889, 0.778, 0.684, 0.605, 0.587, 0.598, 0.551, 0.526, 0.612, 0.625, 0.298, 0.566, 0.669, 0.614, 0.605, 0.559, 0.609, 0.627, 0.624, 0.582, 0.642, 0.495, 0.612, 0.772, 0.591, 0.813, 0.824, 0.483, 0.324, 0.454, 0.463, 0.478, 0.463, 0.464, 0.418, 0.471, 0.464, 0.483, 0.215, 0.463, 0.464, 0.418, 0.471, 0.464, 0.605, 0.605, 0.853, 0.581, 0.737, 0.65, 0.277, 0.277, 0.58, 1.116, 1.126, 0.891, 0.703, 0.759, 0.672, 0.726, 0.728, 0.646, 0.659, 0.581, 0.852, 0.605, 1.032, 0.636, 0.759, 0.759, 0.703, 0.749, 0.922, 0.746, 0.769, 0.746, 0.645, 0.737, 0.66, 0.672, 0.833, 0.72, 0.751, 0.705, 0.979, 1.002, 0.826, 0.907, 0.658, 0.737, 1.033, 0.652, 0.574, 0.604, 0.573, 0.447, 0.645, 0.591, 0.846, 0.511, 0.612, 0.612, 0.569, 0.594, 0.798, 0.61, 0.609, 0.605, 0.624, 0.583, 0.495, 0.588, 0.747, 0.569, 0.636, 0.593, 0.847, 0.871, 0.667, 0.783, 0.579, 0.583, 0.859, 0.57, 0.591, 0.591, 0.612, 0.447, 0.583, 0.549, 0.262, 0.262, 0.262, 0.938, 0.915, 0.612, 0.569, 0.612, 0.588, 0.605, 0.581, 0.447]
+
+const INTER_INDEX = new Map([...INTER_CHARS].map((c, i) => [c, i]))
 
 /** The characters of Chinese, Japanese and Korean (not generated): Han, kana, hangul, their
  *  punctuation and the full-width forms. Each is a full em wide in the fonts that have them, and a
@@ -24,10 +34,13 @@ export const WIDE_CHAR = /[\u1100-\u115F\u2E80-\u303F\u3040-\u30FF\u3100-\u31FF\
 export function outfitTextWidthEm(text:string, bold = false):number
 {
     const widths = bold ? BOLD : REGULAR
+    const interWidths = bold ? INTER_BOLD : INTER_REGULAR
     const average = bold ? AVERAGE.bold : AVERAGE.regular
     return [...text].reduce((sum, c) =>
     {
         const i = INDEX.get(c)
-        return sum + ((i !== undefined) ? widths[i] : WIDE_CHAR.test(c) ? 1 : average)
+        if (i !== undefined) { return sum + widths[i] }
+        const j = INTER_INDEX.get(c)
+        return sum + ((j !== undefined) ? interWidths[j] : WIDE_CHAR.test(c) ? 1 : average)
     }, 0)
 }
