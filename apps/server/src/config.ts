@@ -414,6 +414,45 @@ export const config = {
   },
 
   /**
+   * Connected apps (plans/AI_CONNECT.md): the OAuth routes an AI client signs in through
+   * (routes/oauth.ts) and the MCP endpoint it then calls (routes/mcp.ts).
+   */
+  ai: {
+    /**
+     * The origin clients reach those routes on, and the OAuth issuer. In production the
+     * app's own domain: Caddy sends /mcp, /oauth/token and the /.well-known documents here.
+     * In development this server itself, as there is no Caddy in front.
+     */
+    publicUrl: (process.env.SERVER_AI_PUBLIC_URL
+      ?? (isProduction ? (process.env.FRONTEND_URL ?? 'http://localhost:5173') : `http://localhost:${process.env.SERVER_PORT ?? 4100}`)).replace(/\/+$/, ''),
+    /** Seconds. A code is exchanged at once; an access token is renewed by the client. */
+    codeTtl: 60,
+    accessTtl: Number(process.env.SERVER_AI_ACCESS_TTL ?? 3600),
+    refreshTtl: Number(process.env.SERVER_AI_REFRESH_TTL ?? 60 * 24 * 3600),
+    /** A refresh token used again within this many seconds of its replacement is a retry
+     *  after a lost answer, not a theft: it gets new tokens instead of ending the grant. */
+    refreshRetryGrace: 10,
+    /** Reading a client's metadata document. */
+    clientDocument: { maxBytes: 64 * 1024, timeoutMs: 5000, cacheMs: 24 * 3600_000 },
+    /** A client that registered itself and was never used is forgotten after this many days. */
+    unusedClientDays: 30,
+    /** Per IP, on the routes anyone can call (token, register, revoke, the documents). */
+    rateLimit: {
+      max: Number(process.env.SERVER_AI_OAUTH_RATE_LIMIT ?? 120),
+      timeWindow: '1 minute',
+    },
+    /** Per IP, on registering a client: rarely needed, and each one is a row. */
+    registerRateLimit: { max: 20, timeWindow: '1 hour' },
+    /** Per grant, on the MCP endpoint. */
+    mcpRateLimit: {
+      max: Number(process.env.SERVER_AI_MCP_RATE_LIMIT ?? 240),
+      timeWindow: '1 minute',
+    },
+    /** The most text one tool answer carries (a script's code, a docs page). */
+    maxResultChars: 60_000,
+  },
+
+  /**
    * Maximum request body size. Fastify's default is 1 MiB, which script bodies were
    * already approaching (code + params + presets) — a 413 on publish is not a failure
    * mode worth having. (Thumbnails travel as their own `image/png` body, see plugin.ts.)
@@ -588,4 +627,16 @@ const LOCALHOST_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 export function isAllowedOrigin(origin: string): boolean {
   if (config.corsOrigins.includes(origin)) return true;
   return !isProduction && LOCALHOST_ORIGIN.test(origin);
+}
+
+/** The routes of connected apps (routes/oauth.ts, routes/mcp.ts) that clients call directly. */
+const OPEN_PATHS = /^\/(mcp|oauth\/(token|register|revoke)|\.well-known\/(oauth-|openid-configuration))/;
+
+/**
+ * Whether a route answers every browser origin (see plugin.ts). Only the ones an AI client
+ * calls with a token of its own; the consent routes (/oauth/request, /oauth/decision) carry
+ * the user's session and stay with the editor's origin.
+ */
+export function isOpenToAnyOrigin(url: string): boolean {
+  return OPEN_PATHS.test(url);
 }

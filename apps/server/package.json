@@ -31,16 +31,19 @@
     "test:parity": "vitest run ./tests/parity/"
   },
   "dependencies": {
+    "@archiyou/cli": "workspace:*",
     "@archiyou/core": "workspace:*",
     "@archiyou/module-sdk": "workspace:*",
     "@archiyou/types": "workspace:*",
     "@electric-sql/pglite": "^0.5.8",
     "@fastify/cors": "^9.0.1",
+    "@fastify/formbody": "^7.4.0",
     "@fastify/helmet": "^11.1.1",
     "@fastify/jwt": "^8.0.1",
     "@fastify/rate-limit": "^9.1.0",
     "@fastify/static": "^7.0.4",
     "@google/genai": "^1.44.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@resvg/resvg-js": "^2.6.2",
     "archiver": "^7.0.1",
     "bcryptjs": "^3.0.3",
@@ -54,10 +57,12 @@
     "node-fetch": "^3.3.2",
     "pg": "^8.23.0",
     "semver": "^7.7.4",
-    "typebox": "^1.1.21"
+    "typebox": "^1.1.21",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@fastify/type-provider-typebox": "^5.2.0",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/bcryptjs": "^3.0.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/ioredis": "^5.0.0",

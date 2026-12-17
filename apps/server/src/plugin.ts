@@ -21,7 +21,7 @@ import { resolve } from 'node:path';
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 
-import { config, isAllowedOrigin } from './config';
+import { config, isAllowedOrigin, isOpenToAnyOrigin } from './config';
 import { ExecutionManager } from './execution/ExecutionManager';
 import { registerAuthRoutes } from './routes/auth';
 import { registerUserRoutes } from './routes/users';
@@ -41,6 +41,8 @@ import { registerSignalRoutes } from './routes/signals';
 import { registerAssetRoutes } from './routes/assets';
 import { registerRecordRoutes } from './routes/records';
 import { registerComponentRoutes } from './routes/components';
+import { registerOAuthRoutes } from './routes/oauth';
+import { oauthStore } from './oauth/OAuthStore';
 import { signal, startSignals } from './signals/bus';
 import { moduleHost } from './modules/ModuleHost';
 import { ValidationError } from './validate';
@@ -64,7 +66,11 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   // plus any loopback origin in development — see isAllowedOrigin.
   // Requests with no Origin header (curl, server-to-server) are allowed through —
   // CORS is a browser mechanism and blocking them would break API consumers.
-  await fastify.register(import('@fastify/cors'), {
+  //
+  // The routes an AI client calls (routes/oauth.ts, routes/mcp.ts) are the exception: open
+  // to every origin, as a client can be a web page anywhere. They take no cookie and no
+  // session, only a token the caller already holds, so an origin check would guard nothing.
+  const ownOrigins = {
     origin: (origin, cb) => {
       if (!origin || isAllowedOrigin(origin)) return cb(null, true);
       // Log it: a rejected preflight reaches the browser as a bare "no
@@ -77,7 +83,10 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
       );
       cb(new Error('Not allowed by CORS'), false);
     },
-  });
+  };
+  const anyOrigin = { origin: '*', exposedHeaders: ['WWW-Authenticate'] };
+  await fastify.register(import('@fastify/cors'), () => (request, cb) =>
+    cb(null, isOpenToAnyOrigin(request.url ?? '') ? anyOrigin : ownOrigins));
 
   // Baseline security headers at the app layer, so they hold however this is
   // deployed rather than depending on the Caddy vhost in front of it. CSP is set
@@ -230,8 +239,11 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
         signal({ type: 'maintenance.failed', source: 'api', message: `Purging old project activity failed: ${(err as Error).message}` });
       });
   };
+  // Expired codes and tokens of connected apps (oauth/OAuthStore.ts) go the same way.
+  const purgeTokens = () => { oauthStore.purge().catch((err) => console.warn('⚠️  Purging expired tokens failed:', (err as Error).message)); };
   purgeEvents();
-  const purgeTimer = setInterval(purgeEvents, 24 * 60 * 60 * 1000);
+  purgeTokens();
+  const purgeTimer = setInterval(() => { purgeEvents(); purgeTokens(); }, 24 * 60 * 60 * 1000);
   purgeTimer.unref();
   fastify.addHook('onClose', async () => { clearInterval(purgeTimer); });
 
@@ -264,6 +276,7 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerRecordRoutes);   // /records (signed in), /datasets/:keeper/:dataset (public)
   await fastify.register(registerAssetRoutes);   // /assets (signed in), /assets/:author/:file (public)
   await fastify.register(registerComponentRoutes); // /components/:user/:scriptAndVersion (as the script is read)
+  await fastify.register(registerOAuthRoutes);    // /oauth/*, /.well-known/oauth-* (connected apps)
   await fastify.register(registerAdminRoutes);    // /admin/* (operator only — users.is_admin)
 }
 

@@ -464,3 +464,74 @@ export const cardPictures = pgTable('card_pictures', {
 }, (t) => [
   index('card_pictures_by_file').on(t.author, t.fileId),
 ]);
+
+// ── Connected apps (plans/AI_CONNECT.md) ─────────────────────────────────────────────────
+//
+// An AI client (or later the CLI, or an API key) acts for a user through a GRANT: that user's
+// approval of one client for one resource, with scopes. The OAuth routes (routes/oauth.ts)
+// write these tables, the MCP route reads them on every call. Codes and tokens are kept as
+// SHA-256 hashes only: a copy of the database signs nobody in.
+
+/** A client as the consent page names it: read from its metadata document (`cimd`, the id is
+ *  that document's URL) or registered by itself (`dcr`). Neither is proof of who it is; the
+ *  redirect URIs are what an approval is bound to. */
+export const oauthClients = pgTable('oauth_clients', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),                 // 'cimd' | 'dcr'
+  name: text('name'),
+  /** The client's own page, when it gave one. */
+  uri: text('uri'),
+  redirectUris: jsonb('redirect_uris').$type<string[]>().notNull(),
+  created: at('created').notNull().defaultNow(),
+  /** When the metadata document was last read (cimd), or the registration made (dcr). */
+  fetched: at('fetched').notNull().defaultNow(),
+  lastUsed: at('last_used'),
+});
+
+export type OAuthClientRow = typeof oauthClients.$inferSelect;
+
+/** One user's approval of one client. Revoking it ends every token made from it at once. */
+export const oauthGrants = pgTable('oauth_grants', {
+  id: text('id').primaryKey(),                  // uuid
+  username: text('username').notNull(),         // the handle, as on scripts
+  clientId: text('client_id').notNull(),
+  /** As the user saw it when approving, so the list still names a client that is gone. */
+  clientName: text('client_name'),
+  /** What the tokens are for: the MCP endpoint's URL. */
+  resource: text('resource').notNull(),
+  scopes: jsonb('scopes').$type<string[]>().notNull(),
+  created: at('created').notNull().defaultNow(),
+  lastUsed: at('last_used'),
+  revoked: at('revoked'),
+}, (t) => [
+  index('oauth_grants_by_user').on(t.username),
+  index('oauth_grants_by_client').on(t.clientId),
+]);
+
+export type OAuthGrantRow = typeof oauthGrants.$inferSelect;
+
+/** Authorization codes: one use, a minute to live, bound to the PKCE challenge and the
+ *  redirect URI of the request that made them. */
+export const oauthCodes = pgTable('oauth_codes', {
+  hash: text('hash').primaryKey(),
+  grantId: text('grant_id').notNull(),
+  clientId: text('client_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  challenge: text('challenge').notNull(),       // PKCE S256
+  expires: at('expires').notNull(),
+  used: at('used'),
+});
+
+/** Access and refresh tokens. A refresh token is replaced on use; `replaced` says when, and
+ *  one presented after that revokes its grant (services in oauth/OAuthStore.ts). */
+export const oauthTokens = pgTable('oauth_tokens', {
+  hash: text('hash').primaryKey(),
+  grantId: text('grant_id').notNull(),
+  kind: text('kind').notNull(),                 // 'access' | 'refresh'
+  created: at('created').notNull().defaultNow(),
+  expires: at('expires').notNull(),
+  replaced: at('replaced'),
+}, (t) => [
+  index('oauth_tokens_by_grant').on(t.grantId),
+  index('oauth_tokens_by_expiry').on(t.expires),
+]);
