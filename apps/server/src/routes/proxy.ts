@@ -44,7 +44,7 @@ import { isIP } from 'node:net';
 import { config } from '../config';
 
 /** True for IPs we must never let the proxy reach (loopback, private, link-local, etc.). */
-function isBlockedIp(ip: string): boolean {
+export function isBlockedIp(ip: string): boolean {
   const kind = isIP(ip);
   if (kind === 4) return isBlockedIpv4(ip);
   if (kind === 6) return isBlockedIpv6(ip);

@@ -71,6 +71,13 @@
       "when": 1797359174336,
       "tag": "0009_card_pictures",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797535020955,
+      "tag": "0010_oauth",
+      "breakpoints": true
     }
   ]
 }

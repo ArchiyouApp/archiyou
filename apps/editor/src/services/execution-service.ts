@@ -126,11 +126,37 @@ export function setPublishedScript(ref: string | null): void
 // the kernel chunks.
 let workerPromise: Promise<RunnerWorkerType> | null = null;
 
+/** How the worker is made, when not the default way (a module worker from this origin). */
+let workerFactory: (() => Worker) | null = null;
+
+/**
+ * Make the Runner's worker another way: the MCP App (apps/mcp-app) runs on a host's sandbox
+ * origin, where a worker from ours is refused, and starts it from a blob: URL. Before the
+ * first run; a worker already made is not replaced.
+ */
+export function setWorkerFactory(factory: (() => Worker) | null): void
+{
+  workerFactory = factory;
+}
+
+/** Scripts every run may use as components, for a page without a workspace of its own. */
+let linkedComponents: Array<Record<string, unknown>> = [];
+
+/**
+ * The scripts runs resolve `$component('./name')` against when the caller links none: the
+ * MCP App (apps/mcp-app) is given the user's own components by the server, as it cannot ask
+ * for them itself (it holds no login). Empty, the shared library is the fallback as before.
+ */
+export function setLinkedComponents(scripts: Array<Record<string, unknown>>): void
+{
+  linkedComponents = scripts;
+}
+
 async function getWorker(): Promise<RunnerWorkerType>
 {
   if (!workerPromise)
   {
-    workerPromise = import('@archiyou/core').then(({ RunnerWorker }) => new RunnerWorker());
+    workerPromise = import('@archiyou/core').then(({ RunnerWorker }) => new RunnerWorker(workerFactory ? { createWorker: workerFactory } : {}));
   }
   return workerPromise;
 }
@@ -496,6 +522,7 @@ export async function runScript(request: RunnerScriptExecutionRequest, options: 
       // linked no local scripts — the published-configurator case. Harmless in the editor:
       // linked workspace scripts always take precedence, so this is never reached there.
       request.componentLibraryUrl ??= API_BASE_URL;
+      if (linkedComponents.length > 0) request.componentScripts ??= linkedComponents as unknown as NonNullable<typeof request.componentScripts>;
 
       // Gated script modules. The catalog is cached per user, so this is a no-op
       // after the first call (and warmupWorker() primes it). Locked modules are

@@ -139,6 +139,48 @@ Tokens are stateless JWTs with a 7-day lifetime and **no revocation list**. A
 leaked token stays valid until it expires; there is no way to invalidate it
 server-side. Refresh tokens plus revocation are tracked as an open issue.
 
+### Connected apps (MCP)
+
+An AI client acts for a user through `POST /mcp`, signed in with OAuth 2.1 against
+this server (`apps/server/src/routes/oauth.ts`): public clients only, PKCE (S256)
+required, exact redirect URIs (any port on the loopback host), authorization codes
+that live a minute and work once. Unlike the session tokens above, these tokens are
+opaque, stored only as SHA-256, and checked against the database on every call: the
+user ends a connection under *Connected apps* and it stops at once. Refresh tokens
+are replaced on use, and one that comes back after its replacement ends the
+connection. Only an account with a confirmed email address can connect an app.
+
+A connection carries scopes the user chose on the consent page: reading, saving,
+publishing. The consent page is part of the editor and makes its decision with the
+session token in a header, not a cookie, so another site cannot approve for the user;
+it shows the client's host as this server checked it, and says so when the name is
+only what the client claimed.
+
+What to know:
+
+- **The tools run no script.** A version published through MCP has not been test-run
+  by the server, where the editor's Publish dialog runs it first. A broken script
+  gives a broken configurator page, not code execution here.
+- **A client's name is not verified** unless it is identified by a metadata document
+  (then its host is). A registered client can call itself anything; the redirect URI
+  is what an approval is bound to.
+- **Client metadata documents are fetched by the server** when a client identifies
+  itself by URL: https only, public addresses only, no redirects, 64 KB, 5 seconds.
+  The DNS-rebinding gap described under the asset proxy applies here too.
+- **Rate limits are in-process**, like the others: per address on the OAuth routes,
+  per connection on `/mcp`.
+- **The model in the chat runs in the user's browser.** `show_model` hands a script to a
+  page the client shows in a sandboxed frame on an origin of its own
+  (`apps/server/src/mcp/app/viewer.ts`, `apps/editor/src/apps/mcp-app`). The page holds
+  no login: it gets the user's own components in the tool's result, loads its files from
+  `/mcp-app/*`, and reads the public library (`GET /scripts/{published,shared}/*`,
+  `/components/*`, `/modules`, a module's docs and bundle) with CORS open to every origin
+  (`isOpenToAnyOrigin` in `config.ts`). Those answer the same to anyone without a token;
+  a browser sends no cookie to them, and a token is only what a caller already holds.
+  Server runs (`/scripts/published/execute`) and module calls stay with this origin.
+- **Views of the model are kept in memory** (`report_views`, `look_at_model`): per user,
+  the last ten shown models, one sheet each (3 MB at most), for the assistant's turn.
+
 ### The asset proxy
 
 `GET /proxy?url=` is intentionally unauthenticated so browser scripts can

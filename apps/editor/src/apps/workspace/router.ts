@@ -43,6 +43,14 @@ export const routes: Route[] = [
     action: async () => { await import('../../pages/verify-email.js'); },
   },
 
+  // --- An AI client asks to act for the signed-in user (routes/oauth.ts on the server).
+  //     Standalone like the sign-in pages: the user comes from another app and goes back ---
+  {
+    path: '/oauth/authorize',
+    component: 'page-oauth-authorize',
+    action: async () => { await import('../../pages/oauth-authorize.js'); },
+  },
+
   // --- "Save as project" from a configurator: keeps the design through sign-in, sign-up
   //     and email confirmation, then opens the new project (pages/project-new.ts). Before
   //     the layout's projects/:id, which would take "new" for an id ---
@@ -107,6 +115,12 @@ export const routes: Route[] = [
         path: 'projects/:id',
         component: 'page-project',
         action: async () => { await import('../../pages/project.js'); },
+      },
+      {
+        // Connect an AI client, and the apps that are connected (pages/connections.ts)
+        path: 'connections',
+        component: 'page-connections',
+        action: async () => { await import('../../pages/connections.js'); },
       },
       {
         // /admin/{section}; /admin shows the first section (pages/admin.ts)

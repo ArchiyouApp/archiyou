@@ -113,6 +113,11 @@ export class NavBar extends SignalWatcher(LitElement)
             </button>`
           : nothing}
 
+        <button class="item" role="menuitem" @click=${() => this._go('/connections')}>
+          <wa-icon library="lucide" name="plug"></wa-icon>
+          ${msg('Connected apps')}
+        </button>
+
         <div class="theme-seg" role="group" aria-label=${msg('Theme')}>
           ${THEME_CHOICES.map(choice => html`
             <button
