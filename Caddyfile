@@ -68,6 +68,15 @@ next.archiyou.com {
 		reverse_proxy api:4100
 	}
 
+	# --- Connected apps: what an AI client calls directly (routes/oauth.ts, routes/mcp.ts) ---
+	# A client is given one address, https://<this domain>/mcp, and finds the rest from
+	# there: the two documents under /.well-known, then the token endpoint. The consent page
+	# /oauth/authorize is NOT here: that is a page of the editor, served by the SPA below.
+	@connected path /mcp /oauth/token /oauth/register /oauth/revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/openid-configuration
+	handle @connected {
+		reverse_proxy api:4100
+	}
+
 	# --- Editor SPA ---
 	handle {
 		root * /srv/app

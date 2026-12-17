@@ -42,6 +42,7 @@ import { registerAssetRoutes } from './routes/assets';
 import { registerRecordRoutes } from './routes/records';
 import { registerComponentRoutes } from './routes/components';
 import { registerOAuthRoutes } from './routes/oauth';
+import { registerMcpRoutes } from './routes/mcp';
 import { oauthStore } from './oauth/OAuthStore';
 import { signal, startSignals } from './signals/bus';
 import { moduleHost } from './modules/ModuleHost';
@@ -277,6 +278,7 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerAssetRoutes);   // /assets (signed in), /assets/:author/:file (public)
   await fastify.register(registerComponentRoutes); // /components/:user/:scriptAndVersion (as the script is read)
   await fastify.register(registerOAuthRoutes);    // /oauth/*, /.well-known/oauth-* (connected apps)
+  await fastify.register(registerMcpRoutes);      // /mcp (the tools a connected app calls)
   await fastify.register(registerAdminRoutes);    // /admin/* (operator only — users.is_admin)
 }
 

@@ -261,4 +261,34 @@ export type ScriptTranslationsData         = Static<typeof ScriptTranslationsSch
 export type ScriptSharedData               = Static<typeof ScriptSharedSchema>
 export type ScriptPublishedData            = Static<typeof ScriptPublishedSchema>
 export type ScriptPublishedFulfillmentData = Static<typeof ScriptPublishedFulfillmentSchema>
+
+/** The licence a publish or share starts from, until the author picks another */
+export const DEFAULT_PUBLISH_LICENCE: CCLicence = 'CC0-1.0'
+
+/** The fulfillments of a script published for the first time: everything it makes, free to
+ *  download. What the editor's publish dialog fills in, and what a publish without a dialog
+ *  (the app's MCP server) uses. */
+export const DEFAULT_PUBLISH_FULFILLMENTS: ScriptPublishedFulfillmentData[] = [
+    {
+        name: 'Model',
+        description: 'The parametric 3D model, ready to download in common formats.',
+        exports: ['default/model/*'],
+        delivery: 'anonymous download',
+        price: 0,
+    },
+    {
+        name: 'Data',
+        description: 'Data tables such as parts lists and bills of materials.',
+        exports: ['default/tables/*/*'],
+        delivery: 'anonymous download',
+        price: 0,
+    },
+    {
+        name: 'Documents',
+        description: 'Generated documents and technical drawings.',
+        exports: ['default/docs/*/*'],
+        delivery: 'anonymous download',
+        price: 0,
+    },
+]
 export type ScriptData                     = Static<typeof ScriptSchema>

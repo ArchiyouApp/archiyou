@@ -280,3 +280,4 @@ Two things only a browser does, and the answers say so:
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 703d427 | Connected apps: an OAuth sign-in for AI clients, with a consent page | 19:08, the answers to the plan's questions (stage 1) |

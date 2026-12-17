@@ -14,7 +14,8 @@ import {
   SCRIPT_OUTPUT_TABLE_FORMATS,
   SCRIPT_OUTPUT_DOC_FORMATS,
 } from '@archiyou/core/src/constants';
-import type { FulfillmentAccess, ScriptPublishedFulfillmentData } from '@archiyou/core/src/ScriptSchema';
+import { DEFAULT_PUBLISH_FULFILLMENTS, DEFAULT_PUBLISH_LICENCE } from '@archiyou/core/src/ScriptSchema';
+import type { FulfillmentAccess } from '@archiyou/core/src/ScriptSchema';
 
 /** Build the public configurator URL on the current frontend origin. Used as a
  *  fallback when the server did not stamp `published.url` (it normally does, from
@@ -97,7 +98,7 @@ export const LICENCE_LABELS: Record<string, string> = {
   'CC-BY-NC-ND-4.0':  'CC BY-NC-ND 4.0 — Attribution-NonCommercial-NoDerivatives',
 };
 
-export const DEFAULT_LICENCE = 'CC0-1.0';
+export const DEFAULT_LICENCE: string = DEFAULT_PUBLISH_LICENCE;
 
 /** Who can get a fulfillment, as offered in the fulfillment editor ("Who can get it"). A
  *  product is never emailed: its order form asks for an address anyway. */
@@ -123,30 +124,9 @@ export const ACCESS_SHORT_LABELS: Record<FulfillmentAccess, string> = {
   'code':      'access code',
 };
 
-/** The auto-filled fulfillments shown when publishing a script for the first time. */
-export const DEFAULT_FULFILLMENTS: ScriptPublishedFulfillmentData[] = [
-  {
-    name: 'Model',
-    description: 'The parametric 3D model, ready to download in common formats.',
-    exports: ['default/model/*'],
-    delivery: 'anonymous download',
-    price: 0,
-  },
-  {
-    name: 'Data',
-    description: 'Data tables such as parts lists and bills of materials.',
-    exports: ['default/tables/*/*'],
-    delivery: 'anonymous download',
-    price: 0,
-  },
-  {
-    name: 'Documents',
-    description: 'Generated documents and technical drawings.',
-    exports: ['default/docs/*/*'],
-    delivery: 'anonymous download',
-    price: 0,
-  },
-];
+// The auto-filled fulfillments of a first publish: in core, as the server publishes too
+// (apps/server/src/mcp).
+export { DEFAULT_PUBLISH_FULFILLMENTS as DEFAULT_FULFILLMENTS };
 
 //// OUTPUT-PATH ROWS ⇄ EXPORT STRINGS ////
 

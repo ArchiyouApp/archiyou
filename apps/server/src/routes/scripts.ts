@@ -13,10 +13,8 @@ import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/type
 import { eventStore } from '../services/EventStore';
 import { cardPictures } from '../services/CardPictures';
 import { scriptStore } from '../services/ScriptStore';
-import { queueComponentParts } from '../services/ComponentParts';
+import { publishFile, shareFile, updatePublished } from '../services/Publishing';
 import { thumbnailStore } from '../services/ThumbnailStore';
-import { translationQueue } from '../translation/TranslationQueue';
-import { configuratorUrl } from './scriptUrl';
 
 /** A thumbnail upload: the PNG itself as the request body (`Content-Type: image/png`, parsed
  *  to a Buffer in plugin.ts). Never part of a ScriptData body, so the bytes can never
@@ -95,22 +93,7 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
     '/scripts/configurators/:versionId',
     authedOnly,
     async (request, reply) => {
-      const body = request.body as ScriptData;
-      const published = body?.published;
-      if (!published) {
-        reply.code(422);
-        return { success: false, error: 'Published metadata is required' };
-      }
-      if (body.name && body.version) {
-        published.url = configuratorUrl(request.user.sub, body.name, body.version);
-      }
-      const stored = await scriptStore.updatePublishedVersion(request.user.sub, request.params.versionId, published);
-      // An in-place edit changes the title/description/fulfillments, so the stored
-      // translations are now about text that no longer exists — re-translate. The job
-      // re-checks the source hash before writing, so a stale result is discarded.
-      void translationQueue.enqueue({
-        author: request.user.sub, versionId: request.params.versionId, fileId: stored.fileId as string,
-      }).catch(() => undefined);
+      const stored = await updatePublished(request.user.sub, request.params.versionId, request.body as ScriptData);
       // The editor re-renders the preview for an edit and attaches it afterwards through
       // PUT …/versions/:versionId/thumbnail, so an existing configurator gets a fresh
       // picture without a version bump.
@@ -281,10 +264,7 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
       reply.code(201);
       // The preview follows separately (PUT …/versions/:versionId/thumbnail) once the
       // editor has rendered it, so a share never waits on — or fails over — a picture.
-      const stored = await scriptStore.share(request.user.sub, request.params.fileId, request.body);
-      // A component script publishes its parts per preset, after the share (services/ComponentParts)
-      queueComponentParts(fastify, stored);
-      return stored;
+      return shareFile(fastify, request.user.sub, request.params.fileId, request.body);
     },
   );
 
@@ -295,22 +275,9 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
     '/scripts/:user/:fileId/publish',
     authVerified,
     async (request, reply) => {
-      const body = request.body as ScriptData;
-      // Stamp the public configurator URL (built from FRONTEND_URL) so the client
-      // can show where the configurator is served — works in dev + prod.
-      if (body?.published && body.version && body.name) {
-        body.published.url = configuratorUrl(request.user.sub, body.name, body.version);
-      }
-      const stored = await scriptStore.publish(request.user.sub, request.params.fileId, body);
+      // The address, the translations and a component's parts: services/Publishing.ts
+      const stored = await publishFile(fastify, request.user.sub, request.params.fileId, request.body as ScriptData);
       reply.code(201);
-      // Fire-and-forget: the row is already committed, so translation can never fail the
-      // publish. The author is not told this is happening and never waits for it — the
-      // translations simply appear on the configurator a little later.
-      void translationQueue.enqueue({
-        author: request.user.sub, versionId: stored.id as string, fileId: request.params.fileId,
-      }).catch(() => undefined);
-      // And a component script its parts per preset, the same way (services/ComponentParts)
-      queueComponentParts(fastify, stored);
       return stored;
     },
   );
