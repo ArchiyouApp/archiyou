@@ -50,8 +50,12 @@ export class ExecutionBroker
             {
                 connection: this.redis,
                 defaultJobOptions: {
-                    removeOnComplete: { age: 1000 * 60 * 60 * 24 }, // Keep completed jobs for 24 hours
-                    removeOnFail:  { age: 1000 * 60 * 60 * 24 }, // Keep failed jobs for 24 hours
+                    // Kept for a day, and no more than 50: a job holds its whole result (the
+                    // working drawings of a house are 9 MB), in Redis memory and its append
+                    // file. BullMQ's age is in SECONDS; this once said 1000 * 60 * 60 * 24,
+                    // which kept every job for 1000 days (1.3 GB in Redis on next, Dec 2026).
+                    removeOnComplete: { age: 60 * 60 * 24, count: 50 },
+                    removeOnFail: { age: 60 * 60 * 24, count: 50 },
                     attempts: 1,
                 },
             });
