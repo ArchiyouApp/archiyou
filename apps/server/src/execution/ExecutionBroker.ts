@@ -58,6 +58,11 @@ export class ExecutionBroker
                     removeOnFail: { age: 60 * 60 * 24, count: 50 },
                     attempts: 1,
                 },
+                // The events stream (what QueueEvents and waitUntilFinished() read) holds the
+                // result of every finished job too, in its 'completed' event. BullMQ keeps
+                // 10,000 events by default: hundreds of MB. Our QueueEvents only reads what
+                // comes in while it waits, a few events per job, so a short stream will do.
+                streams: { events: { maxLen: 100 } },
             });
 
             // Initialize QueueEvents for listening to job events
