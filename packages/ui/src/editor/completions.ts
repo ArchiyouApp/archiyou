@@ -348,7 +348,7 @@ const COMPONENT_SECTIONS = {
 /** Methods of the importer $component('name') returns (RunnerComponentImporter). */
 const componentImporterMembers: Completion[] = [
   { label: 'params',  type: 'method', detail: '(params: object): this',     info: 'Set the param values of the component' },
-  { label: 'pipeline',type: 'method', detail: '(name: string): this',       info: 'Select the pipeline to get outputs from (default: "default")' },
+  { label: 'pipeline',type: 'method', detail: '(name: string, args?: object): this', info: 'Select the pipeline to get outputs from (default: "default"), with values for the arguments it declares' },
   { label: 'noCache', type: 'method', detail: '(): this',                   info: 'Execute again instead of using a memoised result' },
   { label: 'info',    type: 'method', detail: '(): this',                   info: 'Print the params and outputs of the component to the console' },
   { label: 'model',   type: 'method', detail: '(): ShapeCollection',        info: 'Execute the component and get its model' },

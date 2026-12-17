@@ -79,7 +79,11 @@ export type {
   ScriptOutputData,
   ScriptOutputDataWrapper,
   ScriptOutputFormat,
+  PipelineArgData,
+  PipelineArgPrimitive,
 } from './execution/types';
+// The arguments of a pipeline ($pipeline().arg()) in a few words, for a summary of a run
+export { describePipelineArg } from './execution/PipelineArgs';
 export type { ModelMode } from './modeler/types';
 export type { ConsoleMessage, ConsoleMessageType } from './console/types';
 

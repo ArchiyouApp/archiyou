@@ -118,6 +118,8 @@ import { ContentNeededError } from '../modules/sdkTypes';
 import { ScriptOutputManager } from '../execution/ScriptOutputManager';
 import { ScriptOutputPath } from '../execution/ScriptOutputPath';
 import { isScriptOutputCategory } from '../execution/typeguards';
+import { describePipelineArg, isPipelineArgPrimitive } from '../execution/PipelineArgs';
+import type { PipelineArgPrimitive } from '../execution/types';
 import { SCRIPT_OUTPUT_CATEGORIES } from '../constants';
 
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult, RunnerScriptScope } from './types';
@@ -151,6 +153,7 @@ export class RunnerComponentImporter
     _params:Record<string,any> = {}; // overridden by .params({...}); kept as {} so callers like $component('./x').model() never pass undefined
     _preset:string|null = null; // see preset()
     _pipeline:string = 'default'; // if single pipeline
+    _pipelineArgs:Record<string, Record<string, PipelineArgPrimitive>> = {}; // pipeline name => values for its arguments
     options:Record<string,any>; // TODO
     script?:ScriptData; // script to execute - will be fetched from library or from disk
     _requestedOutputs:Array<string> = [];  // requested outputs
@@ -226,16 +229,42 @@ export class RunnerComponentImporter
 
     /** Take the results of one of the component's pipelines instead of the default one.
      *
-     *  @param p Name of the pipeline (see `$pipeline()`)
+     *      sheets = $component('./frame').pipeline('struct', { HOUSE_HEIGHT: 10000 }).docs()
+     *
+     *  @param p     Name of the pipeline (see `$pipeline()`)
+     *  @param args  Values for the arguments the pipeline declares (see `Pipeline.arg()`), by
+     *               name. Each a number, a text or true/false. What is left out has its default.
      */
-    pipeline(p:string): this
+    pipeline(p:string, args?:Record<string, PipelineArgPrimitive>): this
     {
         if(typeof p !== 'string')
         {
             throw new Error(`$component("${this.label}")::pipeline(): Invalid pipeline string. Please supply a valid pipeline string.`);
         }
+        if(args !== undefined){ this._pipelineArgs = { ...this._pipelineArgs, [p]: this._checkPipelineArgs(p, args) }; }
         this._pipeline = p;
         return this;
+    }
+
+    /** Refuse what cannot be an argument before the component runs. undefined above all: it would
+     *  drop out of the cache key and give the result of the default */
+    _checkPipelineArgs(p:string, args:Record<string, PipelineArgPrimitive>):Record<string, PipelineArgPrimitive>
+    {
+        const at = `$component("${this.label}")::pipeline('${p}')`;
+        if(!args || typeof args !== 'object' || Array.isArray(args))
+        {
+            throw new Error(`${at}: Please give the arguments by name, like { HOUSE_HEIGHT: 10000 }`);
+        }
+        if(p === 'default')
+        {
+            throw new Error(`${at}: The model itself takes no arguments. Set its parameters with params()`);
+        }
+        const wrong = Object.entries(args).filter(([, value]) => !isPipelineArgPrimitive(value)).map(([name]) => name);
+        if(wrong.length > 0)
+        {
+            throw new Error(`${at}: ${wrong.join(', ')} should be a number, a text or true/false. Give a list or an object as separate arguments`);
+        }
+        return { ...args };
     }
 
     /** Bypass AND reset the component execution result cache for this call.
@@ -474,6 +503,10 @@ export class RunnerComponentImporter
         if(meta)
         {
             if(meta.pipelines?.length){ lines.push(`  pipelines: ${meta.pipelines.join(', ')}`); }
+            Object.entries(meta.pipelineArgs ?? {}).forEach(([name, args]) =>
+            {
+                lines.push(`  arguments of pipeline '${name}':`, ...args.map(a => `    ${describePipelineArg(a)}${a.label ? `  "${a.label}"` : ''}`));
+            });
             if(meta.tables?.length){ lines.push(`  tables: ${meta.tables.join(', ')}`); }
             if(meta.docs?.length){ lines.push(`  docs: ${meta.docs.join(', ')}`); }
             if(meta.metrics?.length){ lines.push(`  metrics: ${meta.metrics.join(', ')}`); }
@@ -663,6 +696,7 @@ export class RunnerComponentImporter
             params: this._preset ? { ...this._presetValues(script), ...this._params } : this._params,
             // the run is that preset, whatever params go over it ($PARAMS.activePreset())
             ...(this._preset ? { preset: this._preset } : {}),
+            ...(Object.keys(this._pipelineArgs).length ? { pipelineArgs: this._pipelineArgs } : {}),
             outputs: outputs,
         };
 
@@ -698,6 +732,9 @@ export class RunnerComponentImporter
 
             if(this._useCache){ this._runner.addComponentResultToCache(cacheKey, r); }
         }
+
+        // Also for a memoised result: it is as incomplete as the first time
+        (r.warnings ?? []).forEach(warning => this._scope?.console?.warn?.(`$component("${this.label}"): ${warning}`));
 
         return r;
     }

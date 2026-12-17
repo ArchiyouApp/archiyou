@@ -30,12 +30,17 @@
  *          - RETURN: `return { name: shape, ... }` makes the output scene, one layer per key.
  *                  Without a return the shapes it made are the output.
  *          - SYNC/ASYNC: the function can be async; the Runner awaits it before exporting.
+ *          - ARGS: .arg(name, type, options) declares a value the pipeline needs and the model does
+ *                  not. The pipeline reads it as $NAME; it is in the overlay, so only there. Given by
+ *                  $component().pipeline(name, values) or request.pipelineArgs (see PipelineArgs.ts).
  */
 
 import type { SceneNode } from '@archiyou/meshup'
 
 import { collectAnnotations } from '../annotator/annotationLayer'
 import { isKernelShapeOrCollection } from '../modeler/typeguards'
+import { definePipelineArg, resolvePipelineArgs } from './PipelineArgs'
+import type { PipelineArgData, PipelineArgOptions, PipelineArgType, PipelineArgValue } from './types'
 
 /** What one run of a pipeline left */
 export interface PipelineRun
@@ -67,6 +72,9 @@ interface PipelineRunStart
  *  `archiyou run script.js --pipeline name:dxf,svg`. While writing it, `.show()` puts what it
  *  makes in the model too.
  *
+ *  What it needs to know and the model does not (the height of the house a frame stands in) it
+ *  declares with `.arg()`, and whoever asks for the pipeline gives it.
+ *
  *  @example
  *  $pipeline('drawings', function()
  *  {
@@ -85,7 +93,15 @@ export class Pipeline
     onError: ((e: Error) => void) | null = null
     /** Also put what it makes in the model (see show()) */
     _show = false
+    /** The values this run gives for its arguments. Set by the Runner, from the request
+     *  @internal */
+    givenArgs: () => Record<string, unknown> = () => ({})
+    /** Whether the script has a param with this name. Set by the Runner
+     *  @internal */
+    isParam: (name: string) => boolean = () => false
 
+    private _args: Array<PipelineArgData> = [];
+    private _argValues: Array<PipelineArgValue> | null = null; // once it started
     private _vars: Record<string, any> = {}
     private _run: PipelineRun | null = null
     private _pending: Promise<this> | null = null
@@ -126,6 +142,74 @@ export class Pipeline
         return this;
     }
 
+    //// ARGUMENTS ////
+
+    /** Declare an argument: a value the pipeline needs and the model does not, like the height of
+     *  the house for a calculation of the frame in it. The pipeline reads it as `$NAME`, like a
+     *  param; outside the pipeline it has no value. What changes the shape is a param
+     *  (`$PARAMS.define()`), what only changes the output of this pipeline an argument.
+     *
+     *  It is a number, a boolean, a text or one of options. Whoever asks for the pipeline gives the
+     *  values: `$component('./frame').pipeline('struct', { HOUSE_HEIGHT: 10000 })`, or
+     *  `--arg struct.HOUSE_HEIGHT=10000` on the command line. What is not given has its default; an
+     *  argument without a default has to be given, or the pipeline stops and says so.
+     *
+     *  @param name     Its name, like 'HOUSE_HEIGHT'. Not that of a param of the script.
+     *  @param type     'number', 'boolean', 'text' or 'options'
+     *  @param options  default, label, units, description, options, min, max, step. A number has
+     *                  no range unless you give min or max.
+     *  @returns The pipeline.
+     *
+     *  @example
+     *  $pipeline('struct', function()
+     *  {
+     *      print(`Wind on a house of ${$HOUSE_HEIGHT} mm, ${$TERRAIN}`);
+     *  })
+     *  .arg('HOUSE_HEIGHT', 'number', { units: 'mm', label: 'Ground to ridge' })
+     *  .arg('TERRAIN', 'options', { options: ['unbuilt', 'built'], default: 'unbuilt' });
+     */
+    arg(name: string, type: PipelineArgType, options: PipelineArgOptions = {}): this
+    {
+        const arg = definePipelineArg(this.name, name, type, options);
+        if (this._args.some(a => a.name === arg.name))
+        {
+            throw new Error(`$pipeline('${this.name}').arg('${arg.name}'): This pipeline already has an argument ${arg.name}`);
+        }
+        this._checkNotParam(arg);
+        this._args = [...this._args, arg];
+        return this;
+    }
+
+    /** Its arguments with the values of this run. `given` is false for a value nobody gave: it is
+     *  the default, so a report can say that it was assumed.
+     *
+     *  @example
+     *  struct = $pipeline('struct', function()
+     *  {
+     *      struct.args().forEach(a => print(`${a.label}: ${a.value} ${a.units}${a.given ? '' : ' (assumed)'}`));
+     *  })
+     *  .arg('HOUSE_HEIGHT', 'number', { default: 10000, units: 'mm', label: 'Ground to ridge' });
+     */
+    args(): Array<PipelineArgValue>
+    {
+        return this._argValues ?? resolvePipelineArgs(this.name, this._args, this.givenArgs());
+    }
+
+    /** Its arguments as declared, without values
+     *  @internal */
+    argDefinitions(): Array<PipelineArgData>
+    {
+        return this._args;
+    }
+
+    private _checkNotParam(arg: PipelineArgData): void
+    {
+        if (this.isParam(arg.name))
+        {
+            throw new Error(`$pipeline('${this.name}').arg('${arg.name}'): The script has a param ${arg.name}, so $${arg.name} would mean two things. Give the argument another name`);
+        }
+    }
+
     //// RESULTS ////
 
     /** Has it run (successfully or not) */
@@ -151,7 +235,7 @@ export class Pipeline
         return this._run?.output ?? null;
     }
 
-    /** The variables it assigned and returned */
+    /** The variables it assigned and returned, and its arguments ($NAME) */
     vars(): Record<string, any>
     {
         return this._vars;
@@ -175,7 +259,7 @@ export class Pipeline
             let error: Error | null = null;
             try
             {
-                value = await this._function.call(scope, scope);
+                value = await this._call(scope);
             }
             catch (e)
             {
@@ -201,7 +285,7 @@ export class Pipeline
         let error: Error | null = null;
         try
         {
-            value = this._function.call(scope, scope);
+            value = this._call(scope);
         }
         catch (e)
         {
@@ -217,6 +301,15 @@ export class Pipeline
 
         this._finish(scope, modules, start, value, error);
         return this;
+    }
+
+    /** Call the function, its arguments as $NAME in the overlay (see _begin()) */
+    private _call(scope: Record<string, any>): any
+    {
+        this._args.forEach(a => this._checkNotParam(a)); // the param can be defined after the pipeline
+        this._argValues = this.args();
+        Object.assign(this._vars, Object.fromEntries(this._argValues.map(a => [`$${a.name}`, a.value])));
+        return this._function.call(scope, scope);
     }
 
     private _begin(scope: Record<string, any>, modules: Record<string, any>): PipelineRunStart

@@ -141,6 +141,50 @@ cutting = $component('./panel').pipeline('cut').model();     // what pipeline 'c
 sheets = $component('./panel').pipeline('cut').docs();       // the documents that use it
 ```
 
+## Arguments: what a pipeline needs to know
+
+Some pipelines need more than the model. A calculation of a timber frame needs the height of the house it stands in and the weight of the roof on it, and neither changes the frame itself. Declare such a value as an **argument** of the pipeline with `.arg()`. The pipeline reads it as `$NAME`, like a parameter:
+
+```js
+$PARAMS.define('SPAN', 'number', { default: 5000, min: 2000, max: 8000 });
+frame = box($SPAN, 100, 3000);
+
+struct = $pipeline('struct', function()
+{
+    load = $ROOF_WEIGHT * $ROOF_WIDTH / 1000; // kN/m
+    calc.table('loads', [[load, $TERRAIN]], ['kN/m', 'terrain']);
+})
+.arg('ROOF_WIDTH', 'number', { units: 'mm', label: 'Width of roof on this frame' })
+.arg('ROOF_WEIGHT', 'number', { default: 0.97, units: 'kN/m²', label: 'Roof per m²' })
+.arg('TERRAIN', 'options', { options: ['unbuilt', 'built'], default: 'unbuilt' });
+```
+
+The script that uses the frame knows the house, and gives the values:
+
+```js
+loads = $component('./frame', { SPAN: 4800 })
+    .pipeline('struct', { ROOF_WIDTH: 4000, TERRAIN: 'built' })
+    .get('struct/tables')
+    .table('loads');
+```
+
+**Parameter or argument?** What changes the shape is a parameter. What only changes the output of a pipeline is an argument: it does not show in the Parameters panel or in a configurator.
+
+* An argument is a `'number'`, a `'boolean'`, a `'text'` or one of `'options'`. Give a list or an object as separate arguments, each with a name of its own.
+* A number has no range unless you give `min` or `max`.
+* **Without a `default` an argument has to be given.** The pipeline then stops and says which one is missing. Do this for a value nobody should guess. Such a pipeline does not run from the chip in the editor, where you cannot give arguments.
+* A name the pipeline does not have, or a value that does not fit, is an error too.
+* An argument cannot have the name of a parameter of the script.
+* `$NAME` only has a value while the pipeline runs. A document that shows it gets its pages in the pipeline: `report = docs.create('report').pipeline('struct')` in the script, `report.page('loads').text($ROOF_WIDTH)` in the pipeline.
+
+`struct.args()` gives the arguments with their values. `given` is false when nobody gave it, so a report can say what was assumed:
+
+```js
+struct.args().forEach(a => print(`${a.label ?? a.name}: ${a.value}${a.given ? '' : ' (assumed)'}`));
+```
+
+From the command line: `archiyou run frame.js --pipeline struct:dxf --arg struct.ROOF_WIDTH=4000`.
+
 ## Outputs by path
 
 Outside the editor (the API, the publish menu, components) outputs are asked for by path: `pipeline/category/name/format`. The model is the `default` pipeline:

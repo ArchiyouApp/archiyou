@@ -13,7 +13,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 
 import { Resvg } from '@resvg/resvg-js';
 
-import { type Args, DATA, columns, fail, out, paramValues, quiet, round, userPath } from './common';
+import { type Args, DATA, columns, fail, out, paramValues, pipelineArgValues, quiet, round, userPath } from './common';
 import { suggestNames } from './lookup';
 import { type PublishSpec, apiBase, appBase, parsePublish, publishRecord, recordFulfillment, recordsContent, recordTablePaths, tablesOf } from './records';
 
@@ -70,6 +70,7 @@ interface RunOptions
     inventory?: Inventory;
     expect?: Vec3;           // the size asked for: a mismatch line when the model is off
     pipelines: Array<PipelineSpec>;   // pipelines whose output is written to outDir
+    pipelineArgs?: Record<string, Record<string, any>>; // values for the arguments of its pipelines, by pipeline
     outDir: string | null;   // null: write no files (sweep, eval)
     modules: Array<string>;  // directories with script modules, for $module()
     makedb?: string;         // a snapshot of the make database (makedb-<version>.json), for make.db()
@@ -92,6 +93,7 @@ interface RunResult
     min?: Vec3;
     params: Array<ParamDef>;
     pipelines: Array<string>;   // the script's pipelines ($pipeline, doc.pipeline)
+    pipelineArgs?: Record<string, Array<any>>;   // the arguments of those that take any, as declared
     parts: Array<Part>;
     unnamed: number;
     messages: Array<string>;
@@ -298,6 +300,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         ...(o.app ? { appBaseUrl: o.app } : {}),
         script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code },
         params: o.params,
+        ...(o.pipelineArgs ? { pipelineArgs: o.pipelineArgs } : {}),
         modules: catalog,
         content,
         outputs: o.outDir
@@ -352,6 +355,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         min: box?.min,
         params: paramDefs(scope),
         pipelines: res.meta?.pipelines ?? [],
+        pipelineArgs: res.meta?.pipelineArgs,
         parts,
         unnamed: parts.filter(p => /^(Mesh|Curve|Polygon|Vertex|Shape)(\[\d+\]|:\w+)$/.test(p.name)).length,
         messages: messages.filter(m => m.type === 'user').map(m => String(m.message)),
@@ -892,6 +896,8 @@ function printRun(r: RunResult, allParts: boolean): void
     out(`size ${fmtSize(r.size)}   min ${r.min ? r.min.map(fmt).join(', ') : '-'}   parts ${r.parts.length}`);
     if (r.params.length > 0) { out(`params ${r.params.map(p => `${p.name}=${fmtValue(p.value)}`).join(' ')}`); }
     if (r.pipelines.length > 0) { out(`pipelines ${r.pipelines.join(', ')}   (--pipeline <name>:dxf,svg writes their output)`); }
+    Object.entries(r.pipelineArgs ?? {}).forEach(([name, args]) =>
+        out(`pipeline ${name} takes ${args.map(core.describePipelineArg).join(', ')}   (--arg ${name}.NAME=value)`));
 
     const grouped = !allParts && r.parts.length > MAX_PART_ROWS;
     const rows = grouped
@@ -986,6 +992,7 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
         inventory: readInventory(args.values.check?.[0]),
         expect: parseSize(args.values.expect?.[0]),
         pipelines: (args.values.pipeline ?? []).map(parsePipeline),
+        pipelineArgs: args.values.arg ? pipelineArgValues(args.values.arg) : undefined,
         outDir,
         modules: moduleDirs(args),
         makedb: args.values.makedb?.[0] ? userPath(args.values.makedb[0]) : undefined,
@@ -1009,7 +1016,7 @@ export function scriptFile(args: Args, usage: string): string | null
 /** `run <file.js>`: exit 1 when the script fails */
 export async function run(args: Args): Promise<number>
 {
-    const file = scriptFile(args, 'archiyou run <file.js> [-p NAME=value]... [--views iso,front,cam:x,y,z] [--ref photo]... [--overlay photo@view@x0,y0,x1,y1]... [--pipeline name:dxf,svg]... [--clash] [--check inventory.json]');
+    const file = scriptFile(args, 'archiyou run <file.js> [-p NAME=value]... [--views iso,front,cam:x,y,z] [--ref photo]... [--overlay photo@view@x0,y0,x1,y1]... [--pipeline name:dxf,svg]... [--arg pipeline.NAME=value]... [--clash] [--check inventory.json]');
     if (!file) { return 1; }
     const outDir = userPath(args.values.out?.[0] ?? join(tmpdir(), 'archiyou', basename(file, extname(file))));
     const result = await runOnce(optionsFrom(args, file, outDir));

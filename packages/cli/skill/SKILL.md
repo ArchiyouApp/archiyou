@@ -67,6 +67,11 @@ print('seat area', seat.area());               // shows in the run summary
   `make.foldoutView(all().onlyVisible().solids(), { cutHeight: 1500 })`: aligned views, projection
   lines and overall dimensions in one call.
   Don't move or hide model shapes inside a pipeline: copy them first.
+  A value only the pipeline needs (the height of the house, for a calculation of the frame in it) is
+  an argument, not a param: `$pipeline('struct', function(){ … $HOUSE_HEIGHT … })
+  .arg('HOUSE_HEIGHT', 'number', { units: 'mm', label: 'Ground to ridge' })`. Give it with
+  `$component('./frame').pipeline('struct', { HOUSE_HEIGHT: 10000 }).docs()` or
+  `--arg struct.HOUSE_HEIGHT=10000`. Without a default it has to be given.
 - **Callouts** name parts with text outside the model and a leader back to them:
   `roof.callout('Sedum roof on CLT 120', { maxWidth: 14 })`. The anchor is the middle of a face, an
   edge (arrowhead) or a solid's front (dot); `{ at: [x, y, z] }` picks the point yourself. The viewer

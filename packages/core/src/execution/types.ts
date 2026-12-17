@@ -49,12 +49,58 @@ export interface ScriptStatementResult extends ScriptStatement
     sidLast?:number
 }
 
+//// PIPELINE ARGUMENTS ////
+
+/** What an argument of a pipeline can be, see PipelineArgs.ts */
+export type PipelineArgType = 'number'|'boolean'|'text'|'options'
+export type PipelineArgPrimitive = number|string|boolean
+
+/** Options of `$pipeline(…).arg(name, type, options)` */
+export interface PipelineArgOptions
+{
+    /** Its value when none is given. Without a default it has to be given */
+    default?: PipelineArgPrimitive
+    /** What it is, in a few words */
+    label?: string
+    description?: string
+    /** The unit of a number, like 'mm' or 'kN/m²' */
+    units?: string
+    /** The values it can have, for type 'options' */
+    options?: Array<string|number>
+    /** Smallest number */
+    min?: number
+    /** Largest number */
+    max?: number
+    /** The number is a multiple of this */
+    step?: number
+}
+
+/** An argument a pipeline declares */
+export interface PipelineArgData
+{
+    name: string // uppercase, the pipeline reads it as $NAME
+    type: PipelineArgType
+    schema: Record<string, any> // JSON Schema of its value
+    label?: string
+    description?: string
+    units?: string
+    default?: PipelineArgPrimitive // none: it has to be given
+}
+
+/** An argument with its value in this run */
+export interface PipelineArgValue extends PipelineArgData
+{
+    value: PipelineArgPrimitive
+    given: boolean // false: nobody gave it, this is the default
+}
+
 /** After execution of the script (on client or server) we fill in some metadata */
 export interface ScriptMeta
 {
     // Information after execution of script
     units: ModelUnits, // units of the script
     pipelines: Array<string>, // pipelines that are part of the script
+    pipelineArgs?: Record<string, Array<PipelineArgData>>, // the arguments of the pipelines that take any ($pipeline().arg())
     metrics: Array<string>, // metric names that are part of the script
     tables: Array<string>, // table names that are part of the script
     docs: Array<string>, // names of docs that are part of the script
