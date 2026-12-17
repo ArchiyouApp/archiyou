@@ -274,9 +274,53 @@ describe('Doc', () =>
 		expect(imperial._dimensionUnitNote()).toBe('')
 
 		// long strings are cut, formatted lengths never are
-		expect(imperial._formatTitleBlockValue('a very long value')).toBe('a very l')
+		expect(imperial._formatTitleBlockValue('a very long value')).toBe('a very long val…')
+		expect(imperial._formatTitleBlockValue('Light (Rc 3)')).toBe('Light (Rc 3)')
 		expect(imperial._formatTitleBlockValue(3000, 'mm')).toBe(`9'-10 1/8"`)
 		expect(imperial._formatTitleBlockValue(null)).toBe('none')
+	})
+
+	it('shortens the names of params and metrics in the titleblock by their words, each its own', () =>
+	{
+		const { doc } = createDoc({
+			calc: {
+				metrics()
+				{
+					return {
+						volume: { name: 'volume (net)', data: 44, options: { unit: 'm3' } },
+						price: { name: 'price', label: 'price per m2 (incl. VAT)', data: 2055, options: { unit: 'EUR/m2' } },
+						// the same but for what is between brackets
+						gross: { name: 'floor area gross', label: 'Floor area (gross)', data: 16, options: { unit: 'm2' } },
+						net: { name: 'floor area net', label: 'Floor area (net)', data: 13, options: { unit: 'm2' } },
+					}
+				},
+			},
+			runner: {
+				getActiveScope()
+				{
+					return {
+						_paramManager: {
+							getParams()
+							{
+								return [
+									{ name: 'INSULATION', label: 'Insulation', _value: 'Light (Rc 3)' },
+									{ name: 'OVERHANGS_SAME', label: 'Overhangs same', _value: true },
+									{ name: 'OVERHANG_SIZE', label: 'Overhangs Size', _value: 500, units: 'mm' },
+									// hidden by visibleIf(false): not what this run is
+									{ name: 'OVERHANG_FRONT', label: 'Overhang Front', _value: 300, units: 'mm', visible: false },
+									// a list: how many
+									{ name: 'OPENINGS', label: 'Openings', _value: [{ width: 900 }, { width: 1200 }] },
+								]
+							},
+						},
+					}
+				},
+			},
+		})
+
+		const summaryDoc = doc.create('short-names')
+		expect(summaryDoc._getParamSummary()).toBe('I:Light (Rc 3) OSA:yes OSI:500 O:2')
+		expect(summaryDoc._getMetricSummary()).toBe('V:44 m3 PPM:2055 EUR/m2 FAG:16 m2 FAN:13 m2')
 	})
 
 	it('summarises "no metrics"/"no parameters" instead of throwing when there are none', () =>

@@ -1029,24 +1029,11 @@ export class Document
                                     units: p?.units,
                                 }))
 
-        return paramsWithValues.map(p => {
-            const paramName = p.label || p.name;
-            if(!paramName){ return null } // unnamed param: nothing sensible to summarise
-            let paramSummaryName;
-            if(paramName.length <= PARAM_NAME_MAXCHAR)
-            {
-                paramSummaryName = paramName;
-            }
-            // Shorten long name of param like BEAM_WIDTH = BW, SEAT-HEIGHT => SH
-            else {
-                // Empty parts (from repeated separators like BEAM__WIDTH) have no [0] to read
-                const paramNameParts = (this._splitStringRecurse([paramName], PARAM_SPLIT_CHARS) ?? []).filter(s => s.length > 0);
-                paramSummaryName = paramNameParts.slice(0,PARAM_NAME_MAXCHAR).reduce((agg,cur) => agg += cur[0].toUpperCase(), '');
-            }
-            return `${paramSummaryName}${PARAM_IS_VALUE_CHAR}${this._formatTitleBlockValue(p.value, p.units)}`;
-        })
-        .filter(Boolean)
-        .join(PARAM_SEPERATOR_CHAR)
+        // what the user cannot set now (hidden by visibleIf(false)) is not what this run is
+        const shown = paramsWithValues.filter((p, i) => (params[i] as any)?.visible !== false && (p.label || p.name));
+        const names = this._summaryNames(shown.map(p => (p.label || p.name)!), PARAM_SPLIT_CHARS, PARAM_NAME_MAXCHAR);
+        return shown.map((p, i) => `${names[i]}${PARAM_IS_VALUE_CHAR}${this._formatTitleBlockValue(p.value, p.units)}`)
+            .join(PARAM_SEPERATOR_CHAR)
 
     }
 
@@ -1065,25 +1052,50 @@ export class Document
             return 'no metrics'
         }
 
-        return metrics.map((m: any) => {
-            const metricName = m.label || m.name;
-            if(!metricName){ return null } // unnamed metric: nothing sensible to summarise
-            let metricSummaryName;
-            if(metricName.length <= METRIC_NAME_MAXCHAR)
-            {
-                metricSummaryName = metricName;
-            }
-            else {
-                const metricNameParts = (this._splitStringRecurse([metricName], METRIC_SPLIT_CHARS) ?? []).filter(s => s.length > 0);
-                metricSummaryName = metricNameParts.slice(0,METRIC_NAME_MAXCHAR).reduce((agg,cur) => agg += cur[0].toUpperCase(), '');
-            }
+        const named = metrics.filter((m: any) => m.label || m.name); // unnamed metric: nothing sensible to summarise
+        const names = this._summaryNames(named.map((m: any) => m.label || m.name), METRIC_SPLIT_CHARS, METRIC_NAME_MAXCHAR);
+        return named.map((m: any, i: number) => {
             // an imperial length carries its marks, so the unit is not written after it
             const unit = m?.options?.unit;
             const unitText = this._isLengthWithMarks(unit) ? '' : ` ${unit ?? ''}`;
-            return `${metricSummaryName}${METRIC_IS_VALUE_CHAR}${this._formatTitleBlockValue(m.data, unit)}${unitText}`;
+            return `${names[i]}${METRIC_IS_VALUE_CHAR}${this._formatTitleBlockValue(m.data, unit)}${unitText}`;
         })
-        .filter(Boolean)
         .join(METRIC_SEPERATOR_CHAR)
+    }
+
+    /** The short names of params or metrics in the title block: a name of up to `maxChars`
+     *  characters as it is, a longer one by the first letters of its words (BEAM_WIDTH: BW). Only
+     *  its words of letters and digits count, and not what is between brackets: 'floor area
+     *  (net)' is FA, not FA(. Two that would be the same take more of their last word, then
+     *  their words between brackets too, so each says which it is ('Overhangs same' OSA and
+     *  'Overhangs size' OSI, not twice OS) */
+    _summaryNames(names:Array<string>, splitChars:Array<string>, maxChars:number):Array<string>
+    {
+        const MORE_LETTERS = 3;
+        const wordsOf = (name:string) => (this._splitStringRecurse([name], splitChars) ?? [])
+            .map(w => w.replace(/[^\p{L}\p{N}]/gu, ''))
+            .filter(w => w.length > 0);
+        // the variants of a name, from the shortest: without its brackets, then with them
+        const variant = (name:string, v:number):string =>
+        {
+            if(name.length <= maxChars){ return name; }
+            const bare = name.replace(/\([^)]*\)?/g, ' ');
+            const [text, extra] = (v <= MORE_LETTERS && wordsOf(bare).length > 0) ? [bare, v] : [name, Math.max(0, v - MORE_LETTERS - 1)];
+            const words = wordsOf(text).slice(0, maxChars);
+            if(words.length === 0){ return name.slice(0, maxChars); }
+            const last = words[words.length - 1];
+            return words.slice(0, -1).reduce((agg, w) => agg + w[0].toUpperCase(), '') + last.slice(0, 1 + extra).toUpperCase();
+        }
+        const tried = names.map(() => 0);
+        const result = names.map(n => variant(n, 0));
+        // the ones that are the same take their next variant, until they differ (or have none left)
+        for(let round = 0; round < 2*(MORE_LETTERS + 1) + 4; round++)
+        {
+            const clashing = result.map((r, i) => result.some((o, j) => j !== i && o === r));
+            if(!clashing.some(Boolean)){ break; }
+            clashing.forEach((c, i) => { if(c){ tried[i]++; result[i] = variant(names[i], tried[i]); } });
+        }
+        return result;
     }
 
     /** A param or metric value, short enough for the titleblock.
@@ -1098,7 +1110,7 @@ export class Document
      */
     _formatTitleBlockValue(v:any, sourceUnit?:string):string
     {
-        const TITLE_BLOCK_VALUE_MAXCHAR = 8;
+        const TITLE_BLOCK_VALUE_MAXCHAR = 16; // 'Light (Rc 3)' whole; longer ones end in an ellipsis
 
         if(v === null || v === undefined){ return 'none' }
         if(typeof v === 'boolean'){ return v ? 'yes' : 'no' }
@@ -1110,6 +1122,9 @@ export class Document
             return this._formatTitleBlockValue(parseFloat(withUnit[1]), withUnit[2]);
         }
         if(typeof v === 'string' && ['true','false'].includes(v)){ return (v === 'true') ? 'yes' : 'no' }
+        // a list (of openings, say): how many; another object has no short form
+        if(Array.isArray(v)){ return String(v.length) }
+        if(typeof v === 'object'){ return '…' }
 
         if(typeof v === 'number')
         {
@@ -1120,7 +1135,8 @@ export class Document
             return String(roundTo(v, 2));
         }
 
-        return String(v).slice(0, TITLE_BLOCK_VALUE_MAXCHAR);
+        const text = String(v);
+        return (text.length > TITLE_BLOCK_VALUE_MAXCHAR) ? text.slice(0, TITLE_BLOCK_VALUE_MAXCHAR - 1).trimEnd() + '…' : text;
     }
 
     /** Whether a titleblock value was written with its own unit marks (imperial lengths are) */
@@ -1250,11 +1266,28 @@ export class Document
             .pivot((i==0) ? 1 : (arr.length > 1) ? 0.5*i/(arr.length-1) : 0.5,0)
             .position(blockXRel, blockYRel+blockMarginRel+blockTextSizeRel*options?.numTextLines*1.1+blockMarginBetweenRel); // NOTE: small factor to correct for bigger height
 
-            // main text
-            this.text(texts[i] || '', { size: (i === 0) ? blockTextSizePnt : blockSecondaryTextSizePnt }) // Secondary texts are smaller
-                .width(blockWidthRel)
-                .pivot((i==0) ? 1 : (arr.length > 1) ? 0.5*i/(arr.length-1) : 0.5,0)
-                .position(blockXRel, blockYRel+blockMarginRel+((options?.numTextLines-1)*blockTextSizeRel))
+            // main text: on more lines when it has them, wrapped from the top of its room (one
+            // line stands where it did as a single line of text, on the first)
+            const pivotX = (i==0) ? 1 : (arr.length > 1) ? 0.5*i/(arr.length-1) : 0.5;
+            const size = (i === 0) ? blockTextSizePnt : blockSecondaryTextSizePnt; // Secondary texts are smaller
+            const lines = options?.numTextLines ?? 1;
+            if(lines > 1)
+            {
+                this.textarea(texts[i] || '', { size, lineHeight: 1.1 })
+                    .width(blockWidthRel)
+                    .height(blockTextSizeRel*lines*1.1)
+                    .pivot(pivotX, 1)
+                    .position(blockXRel, blockYRel+blockMarginRel+blockTextSizeRel*lines*1.1)
+                // named as the text it was: the texts after it keep their names, and with them
+                // the keys their translations are published under (see i18n/docTexts.ts)
+                this._activeContainer.name = this._generateContainerName('text');
+            }
+            else {
+                this.text(texts[i] || '', { size })
+                    .width(blockWidthRel)
+                    .pivot(pivotX, 0)
+                    .position(blockXRel, blockYRel+blockMarginRel+((lines-1)*blockTextSizeRel))
+            }
 
             if(options.vars?.[i]){ this._varAdd(options.vars[i]) }
         })
