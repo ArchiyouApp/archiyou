@@ -3,6 +3,7 @@ import { isDocUnitsWithPerc } from './typeguards'
 import { isNumeric } from '../utils'
 import { MM_PER_UNIT } from '../units/UnitConverter'
 import { DOC_DEFAULT_SVG_FONT_FAMILY, DOC_TEXT_HEIGHT_TO_FONT_SIZE_FACTOR } from '../constants'
+import { WIDE_CHAR } from './outfitMetrics'
 
 // ─── SVG rendering constants ────────────────────────────────────────────────
 
@@ -241,9 +242,82 @@ export function imageAspectRatio(data:string, format:'jpg'|'png'|'svg'):number|u
     return undefined;
 }
 
+/** Not at the start of a line (closing punctuation, small kana, the long vowel mark), nor at the end
+ *  (opening brackets and quotes): the rules of Chinese and Japanese, as wide as they need to be here */
+const NO_LINE_START = new Set([...'、。，．,.!?！？：；:;)）]］}｝〕〉》」』】〙〗〟’”ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々〻…‥'])
+const NO_LINE_END = new Set([...'([（［｛〔〈《「『【〘〖〝‘“'])
+
+/** A paragraph in the pieces a line may break between: words, and each character of Chinese,
+ *  Japanese or Korean, with whether a space goes before them */
+function lineBreakPieces(paragraph:string):Array<{ text:string, space:boolean }>
+{
+    const pieces:Array<{ text:string, space:boolean }> = [];
+    let space = false;
+    let open = false; // the last piece takes more characters
+    for (const c of paragraph)
+    {
+        if (/\s/.test(c)) { space = pieces.length > 0; open = false; continue; }
+        const last = pieces[pieces.length - 1];
+        const wide = WIDE_CHAR.test(c);
+        // a character that may not start a line stays with the one before, one that may not end it
+        // with the one after
+        const keep = last && !space && (NO_LINE_START.has(c) || NO_LINE_END.has([...last.text].pop()!));
+        if (keep || (open && !wide)) { last.text += c; }
+        else { pieces.push({ text: c, space }); }
+        open = !wide || (keep && open);
+        space = false;
+    }
+    return pieces;
+}
+
 /**
- * Word-wrap text into SVG <tspan> elements.
- * Uses an estimated character width since no font metric API is available.
+ * Wrap a text into lines no wider than a width, as measured: at spaces, and between the characters
+ * of Chinese, Japanese or Korean. A word wider than the width stays whole on its own line, or with
+ * breakWords is broken between its characters. A line break in the text starts a new paragraph;
+ * an empty one is an empty line.
+ */
+export function wrapTextLines(
+    text: string,
+    maxWidthMm: number,
+    measure: (text: string) => number,
+    breakWords = false,
+): Array<string>
+{
+    const lines:Array<string> = [];
+    for (const paragraph of text.split('\n'))
+    {
+        let line = '';
+        for (const piece of lineBreakPieces(paragraph))
+        {
+            const longer = line + (line && piece.space ? ' ' : '') + piece.text;
+            if (!line || measure(longer) <= maxWidthMm) { line = longer; }
+            else { lines.push(line); line = piece.text; }
+            // a word too wide on its own: its characters over as many lines as they take
+            while (breakWords && [...line].length > 1 && measure(line) > maxWidthMm)
+            {
+                const chars = [...line];
+                let n = 1;
+                while (n < chars.length - 1 && measure(chars.slice(0, n + 1).join('')) <= maxWidthMm) { n++; }
+                lines.push(chars.slice(0, n).join(''));
+                line = chars.slice(n).join('');
+            }
+        }
+        lines.push(line);
+    }
+    return lines;
+}
+
+/** Lines as SVG <tspan> elements, each below the one before */
+export function linesToTspans(lines:Array<string>, lineHeightMm:number, xBase:string):string
+{
+    const fmt = (n: number) => +n.toFixed(4);
+    return lines.map((line, i) =>
+        `<tspan x="${xBase}" dy="${i === 0 ? '0' : fmt(lineHeightMm)}">${line.trim() ? escapeXml(line.trim()) : ' '}</tspan>`).join('');
+}
+
+/**
+ * Word-wrap text into SVG <tspan> elements (see wrapTextLines), by what a text measures or by a
+ * width per character.
  */
 export function wrapTextToTspans(
     text: string,
@@ -253,53 +327,10 @@ export function wrapTextToTspans(
     xBase: string,
 ): string
 {
-    const fmt = (n: number) => +n.toFixed(4);
-    const paragraphs = text.split('\n');
-    const tspans: string[] = [];
-    let firstLine = true;
-
-    for (const para of paragraphs)
-    {
-        const words  = para.split(/\s+/).filter(w => w.length > 0);
-        let   line   = '';
-        let   linePx = 0;
-
-        const flushLine = () =>
-        {
-            const dy = firstLine ? '0' : `${fmt(lineHeightMm)}`;
-            tspans.push(`<tspan x="${xBase}" dy="${dy}">${escapeXml(line.trim())}</tspan>`);
-            firstLine = false;
-            line  = '';
-            linePx = 0;
-        };
-
-        if (words.length === 0)
-        {
-            const dy = firstLine ? '0' : `${fmt(lineHeightMm)}`;
-            tspans.push(`<tspan x="${xBase}" dy="${dy}"> </tspan>`);
-            firstLine = false;
-            continue;
-        }
-
-        for (const word of words)
-        {
-            if (typeof charWidthMm === 'function')
-            {
-                const longer = (line.length > 0 ? line + ' ' : '') + word;
-                if (charWidthMm(longer) > maxWidthMm && line.length > 0) { flushLine(); }
-                line += (line.length > 0 ? ' ' : '') + word;
-                continue;
-            }
-            const wordW = (word.length + 1) * charWidthMm;
-            if (linePx + wordW > maxWidthMm && line.length > 0) { flushLine(); }
-            line   += (line.length > 0 ? ' ' : '') + word;
-            linePx += wordW;
-        }
-
-        if (line.length > 0) { flushLine(); }
-    }
-
-    return tspans.join('');
+    // a width per character: a space after each word, as it always counted
+    const measure = (typeof charWidthMm === 'function') ? charWidthMm
+        : (t: string) => (t.split(/\s+/).filter(Boolean).reduce((n, w) => n + [...w].length + 1, 0)) * charWidthMm;
+    return linesToTspans(wrapTextLines(text, maxWidthMm, measure), lineHeightMm, xBase);
 }
 
 /**

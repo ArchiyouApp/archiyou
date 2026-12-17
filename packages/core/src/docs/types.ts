@@ -592,6 +592,8 @@ export interface TextAreaOptions
     bold?:boolean
     /** The distance between lines, times the text size (default 1.4) */
     lineHeight?:number
+    /** Set the text smaller when it does not fit its box (default true), down to 60% of its size */
+    fit?:boolean
 }
 
 /** A text in the author's own words per language: { en: 'Foundations', nl: 'Funderingen' }.

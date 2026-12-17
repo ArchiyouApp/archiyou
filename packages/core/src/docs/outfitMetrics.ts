@@ -2,7 +2,7 @@
  * docs/outfitMetrics.ts — how wide the characters of Outfit are, the font documents are written in,
  * so a text area wraps its lines where the font does. Generated from assets/fonts/Outfit.js and
  * OutfitSemiBold.js (the advance widths in their hmtx table, in em); a character not here counts
- * as the average width.
+ * as the average width, one of Chinese, Japanese or Korean as a full em (WIDE_CHAR).
  */
 
 const CHARS = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ‘’‚“”„–—…•€×−≤≥²³°µ·'
@@ -14,6 +14,12 @@ const AVERAGE = { regular: 0.529, bold: 0.537 }
 
 const INDEX = new Map([...CHARS].map((c, i) => [c, i]))
 
+
+/** The characters of Chinese, Japanese and Korean (not generated): Han, kana, hangul, their
+ *  punctuation and the full-width forms. Each is a full em wide in the fonts that have them, and a
+ *  line may break between any two of them (they have no spaces between words). */
+export const WIDE_CHAR = /[\u1100-\u115F\u2E80-\u303F\u3040-\u30FF\u3100-\u31FF\u3200-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7AF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u
+
 /** The width of a text in Outfit, in em (times the font size for its width) */
 export function outfitTextWidthEm(text:string, bold = false):number
 {
@@ -22,6 +28,6 @@ export function outfitTextWidthEm(text:string, bold = false):number
     return [...text].reduce((sum, c) =>
     {
         const i = INDEX.get(c)
-        return sum + ((i === undefined) ? average : widths[i])
+        return sum + ((i !== undefined) ? widths[i] : WIDE_CHAR.test(c) ? 1 : average)
     }, 0)
 }
