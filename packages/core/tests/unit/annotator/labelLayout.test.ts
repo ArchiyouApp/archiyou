@@ -74,6 +74,41 @@ describe('label pass', () =>
         expect(overlaps(placed!, wall)).toBe(false)
     })
 
+    it('keeps its text off the lines of the drawing, on paper', () =>
+    {
+        // a line straight up through the spot it wants: it turns off it
+        const drawing:Array<[any, any]> = [[{ x: 80, y: -60 }, { x: 80, y: -10 }]]
+        const placed = layoutAnnotations([label('a', 80, 0, 90)], { outline: SQUARE, drawing })
+        expect(Math.abs(angleOf(placed.get('a')!) - 90)).toBeGreaterThan(0)
+        expect(placed.get('a')!.leader[1]!.x).not.toBeCloseTo(80)
+    })
+
+    it('keeps its leader off the text of a label placed before it', () =>
+    {
+        // a label just above, clear of where the second one's text wants to go, but its leader would run up through it
+        const placed = layoutAnnotations([label('a', 80, -15, 0, 0), label('b', 80, 0, 90)], { outline: SQUARE })
+        const [from, to] = placed.get('b')!.leader
+        const a = placed.get('a')!
+        const crosses = [0, 0.25, 0.5, 0.75, 1].some(t =>
+        {
+            const x = from!.x + (to!.x - from!.x) * t, y = from!.y + (to!.y - from!.y) * t
+            return x > a.x && x < a.x + a.width && y > a.y && y < a.y + a.height
+        })
+        expect(crosses).toBe(false)
+    })
+
+    it('takes a longer leader where nothing at its own length is clear', () =>
+    {
+        // a ring of lines all round it at its leader's length, and nothing further out
+        const ring = Array.from({ length: 24 }, (_, k) => k * Math.PI / 12)
+            .map(t => [{ x: 30 * Math.cos(t), y: 30 * Math.sin(t) }, { x: 30 * Math.cos(t + Math.PI / 12), y: 30 * Math.sin(t + Math.PI / 12) }] as [any, any])
+        const spokes = Array.from({ length: 24 }, (_, k) => k * Math.PI / 12)
+            .map(t => [{ x: 22 * Math.cos(t), y: 22 * Math.sin(t) }, { x: 38 * Math.cos(t), y: 38 * Math.sin(t) }] as [any, any])
+        const placed = layoutAnnotations([label('a', 0, 0, 90)], { outline: SQUARE, drawing: [...ring, ...spokes] })
+        const [from, to] = placed.get('a')!.leader
+        expect(Math.hypot(to!.x - from!.x, to!.y - from!.y)).toBeCloseTo(45)
+    })
+
     it('keeps its text inside the bounds', () =>
     {
         const bounds = { minX: -150, minY: -150, maxX: 105, maxY: 150 }
@@ -187,6 +222,12 @@ describe('Labels in a drawing', () =>
         expect(make(0, 0, 'A', { angle: 30 })._angleAuto).toBe(false)
         expect(make(0, 0, 'A').toPlaceable({ unitsPerMm: 1 })!.freedom).toMatchObject({ kind: 'orbit', angle: 90, fixed: false })
         expect(make(0, 0, 'A', { angle: 30 }).toPlaceable({ unitsPerMm: 1 })!.freedom).toMatchObject({ angle: 30, fixed: true })
+    })
+
+    it('takes an angle that may turn as where it would rather be', () =>
+    {
+        const a = make(0, 0, 'A', { angle: -90, turn: true })
+        expect(a.toPlaceable({ unitsPerMm: 1 })!.freedom).toMatchObject({ kind: 'orbit', angle: -90, fixed: false })
     })
 
     it('draws its text where the layout put it', () =>

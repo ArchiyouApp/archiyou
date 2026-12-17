@@ -9,12 +9,17 @@
  *  When something is (a label placed before it, a dimension row, what another annotation points
  *  at) it turns, as little as it can, to where it fits.
  *
- *  A label whose script names its angle keeps it, and a label without a leader sits on its
- *  anchor. Both are still placed: what they cover is in the way of the labels after them.
+ *  On paper the lines of the drawing are in its way too: a value on a diagram reads badly with
+ *  the diagram's own line through it. Where no angle on its leader is clear, the leader may grow
+ *  once, to half as long again, before the label settles for covering something.
+ *
+ *  A label whose script names its angle keeps it, unless the script lets it turn (`turn`), and a
+ *  label without a leader sits on its anchor. All are still placed: what they cover is in the way
+ *  of the labels after them.
  */
 
 import type { XY, Rect } from './geometry'
-import { boundsOf, coverOf } from './geometry'
+import { boundsOf, coverOf, crossesBox } from './geometry'
 import type { Freedom, LayoutContext, LayoutPass, Placeable, Placement } from './types'
 
 type Orbit = Extract<Freedom, { kind:'orbit' }>
@@ -31,6 +36,18 @@ const TURN_COST = 0.01;
  *  to keep it from swinging to and fro between two turns that fit as well (as far up as down)
  *  as the model is turned. */
 const STAY_BONUS = TURN_COST / 2;
+
+/** What a line of the drawing through the text costs: half of covering another label */
+const DRAWING_LINE_COST = 0.25;
+
+/** A leader through another label's text, or another label's leader through its own: as bad
+ *  as a line of the drawing through it */
+const LEADER_CROSS_COST = DRAWING_LINE_COST;
+
+/** The longer leader a label may take where nothing at its own length is clear, and what that
+ *  costs: more than turning all the way round, less than a line of the drawing through it */
+const LONGER_LEADER = 1.5;
+const LONGER_COST = 0.2;
 
 export const labelPass:LayoutPass =
 {
@@ -87,9 +104,9 @@ function isFree(item:Placeable):boolean
 }
 
 /** The label with its text at the end of its leader, the leader at an angle (degrees, 90 up) */
-function placeAt(item:Placeable, angle:number):Placement
+function placeAt(item:Placeable, angle:number, stretch:number = 1):Placement
 {
-    const radius = orbitOf(item).radius;
+    const radius = orbitOf(item).radius * stretch;
     const a = angle * Math.PI / 180;
     const at = { x: item.anchor.x + Math.cos(a) * radius, y: item.anchor.y - Math.sin(a) * radius };
     return {
@@ -112,12 +129,24 @@ function turnClear(item:Placeable, wanted:number, inTheWay:Array<Rect>, context:
     // 0, +1, -1, +2, -2 ... : the nearer turn first, so a tie goes to it
     const turns = Array.from({ length: 2 * steps }, (_, n) => (n % 2 ? 1 : -1) * Math.ceil(n / 2) || 0);
 
-    const tried = turns.map(turn =>
+    const drawing = context.drawing ?? [];
+    const linesThrough = (p:Placement) => drawing.reduce((n, [a, b]) => crossesBox(a, b, p, -pad) ? n + 1 : n, 0);
+    // the leaders of what is placed, and this one's leader as far as its text
+    const leaders = inTheWay.filter((r:any) => r.leader?.length === 2).map((r:any) => r.leader as [XY, XY]);
+    const leadersCrossed = (p:Placement) =>
     {
-        const p = placeAt(item, wanted + turn * ORBIT_STEP_DEG);
-        const stay = (turn === before) ? STAY_BONUS : 0;
-        return { p, turn, cost: coverOf(p, inTheWay, pad, context.bounds) + Math.abs(turn) * TURN_COST - stay };
-    });
+        const [from, to] = p.leader;
+        const through = (from && to) ? inTheWay.filter(r => r.width > 0 && crossesBox(from, to, r, 0)).length : 0;
+        return through + leaders.filter(([a, b]) => crossesBox(a, b, p, -pad)).length;
+    };
+    const tried = [1, LONGER_LEADER].flatMap(stretch => turns.map(turn =>
+    {
+        const p = placeAt(item, wanted + turn * ORBIT_STEP_DEG, stretch);
+        const stay = (turn === before && stretch === 1) ? STAY_BONUS : 0;
+        return { p, turn, cost: coverOf(p, inTheWay, pad, context.bounds) + linesThrough(p) * DRAWING_LINE_COST
+                                + leadersCrossed(p) * LEADER_CROSS_COST
+                                + Math.abs(turn) * TURN_COST + (stretch > 1 ? LONGER_COST : 0) - stay };
+    }));
     const best = tried.reduce((b, t) => (t.cost < b.cost) ? t : b);
     context.memory?.turns?.set(item.id, best.turn);
     return best.p;

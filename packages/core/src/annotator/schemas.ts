@@ -37,6 +37,7 @@ export const LabelOptionsSchema = Type.Optional(
         length:     Type.Optional(Type.Number()),   // leader length — screen px in the viewer, page mm on paper
         offset:     Type.Optional(Type.Number()),   // DEPRECATED: `length`, viewer-side only
         angle:      Type.Optional(Type.Number()),   // leader angle in degrees, 0 = +x, 90 = up (default)
+        turn:       Type.Optional(Type.Boolean()),  // with an angle: the way it prefers, but a drawing's layout may turn it clear of what is in the way
         circle:     Type.Optional(Type.Boolean()),  // DEPRECATED: `target: 'circle'` / `target: 'none'`
         arrow:      Type.Optional(Type.Boolean()),  // DEPRECATED: `target: 'arrow'`
         fill:       Type.Optional(Type.String()),   // fill of the label's box, on paper ('#1d1d1f': a filled badge)
