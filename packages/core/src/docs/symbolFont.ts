@@ -10,6 +10,7 @@
  */
 
 import { InterSymbolsChars } from '../../assets/fonts/InterSymbolsChars'
+import { lineFontOf } from './lineFonts'
 
 export const SYMBOL_FONT_FAMILY = 'InterSymbols'
 
@@ -50,7 +51,7 @@ export function routeSymbolGlyphs(root:Element):number
         {
             if(child.nodeType === 3)
             {
-                if(inText && child.textContent && Array.from(child.textContent).some(ch => SYMBOLS.has(ch))){ textNodes.push(child as Text) }
+                if(inText && child.textContent && (lineFontOf(child.textContent) || Array.from(child.textContent).some(ch => SYMBOLS.has(ch)))){ textNodes.push(child as Text) }
             }
             else if(child.nodeType === 1)
             {
@@ -65,6 +66,21 @@ export function routeSymbolGlyphs(root:Element):number
     for(const node of textNodes)
     {
         const parent = node.parentNode!
+        // a line in a script of its own: in its font as a whole
+        const lineFont = lineFontOf(node.textContent!)
+        if(lineFont)
+        {
+            let span = parent as Element
+            if(parent.childNodes.length > 1)
+            {
+                span = doc.createElementNS(ns, 'tspan')
+                parent.insertBefore(span, node)
+                span.appendChild(node)
+            }
+            setFontFamily(span, lineFont.family)
+            moved++
+            continue
+        }
         // a tspan of this text alone (a line of a text area): its runs become tspans beside it, the
         // first in its place and position. Nested in it, svg2pdf would move the text after a first
         // run by the line's dy and x once more (a tspan's first child takes its parent's position).

@@ -3,9 +3,13 @@ import type { ContainerContent, TextAreaAlign, TextAreaOptions, PageSVGContext }
 import { isTextAreaAlign } from './typeguards'
 import { convertSizeUnitsToFontPoints, convertTextHeightUnitsToFontPoints, pointsToMm, escapeXml, wrapTextLines, linesToTspans, SVG_TEXT_FONT_FAMILY } from './utils'
 import { outfitTextWidthEm } from './outfitMetrics'
+import { lineMeasureOf } from './lineFonts'
 import { Color } from '@archiyou/meshup'
 
 
+
+/** Hebrew, Arabic and the scripts like them, written from right to left */
+const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 
 /** The smallest a text is set to fit its box, of its size */
 export const TEXTAREA_MIN_FIT = 0.6;
@@ -14,6 +18,18 @@ const TEXTAREA_FIT_STEP = 0.025;
 /** The height a line takes, times the text size: from the top of the box, where Outfit's ascent
  *  starts, to its baseline 1 em below (descenders go 0.26 em further) */
 const TEXTAREA_LINE_EM = 1.0;
+
+/** The width of a text in em: in Outfit, or for a line in a font of its own (an Arabic one, say)
+ *  as that font measures it, or its characters of that script by the font's average width */
+function textWidthEm(text:string, bold:boolean):number
+{
+    const font = lineMeasureOf(text);
+    if (font?.measureEm) { return font.measureEm(text, bold); }
+    if (!font?.widthEm) { return outfitTextWidthEm(text, bold); }
+    const chars = [...text];
+    const own = chars.filter(c => font.test.test(c) || /\s/.test(c)).length;
+    return own * font.widthEm + outfitTextWidthEm(chars.filter(c => !(font.test.test(c) || /\s/.test(c))).join(''), bold);
+}
 
 export class TextArea extends Container
 {
@@ -57,7 +73,7 @@ export class TextArea extends Container
     {
         this._setSize( (options?.size) ? options.size : this.DEFAULT_SIZE);
         this._setColor((options?.color) ? options.color : this.DEFAULT_COLOR);
-        this._setAlignment((options?.align) ? options.align : this.DEFAULT_ALIGN);
+        if(options?.align){ this._setAlignment(options.align); } // else left, or right for a right-to-left text
         if(options?.bold){ this._options.bold = true; }
         if(typeof options?.lineHeight === 'number' && options.lineHeight > 0){ this._options.lineHeight = options.lineHeight; }
         if(options?.fit === false){ this._options.fit = false; }
@@ -98,7 +114,8 @@ export class TextArea extends Container
         const fontSizePt    = convertSizeUnitsToFontPoints(this._options.size ?? 10);
         const fill          = this._options.color ?? 'black';
 
-        const align      = this._options.align ?? 'left';
+        // a text in a script written from right to left starts at the right, unless set otherwise
+        const align      = this._options.align ?? (RTL_CHAR.test(text) ? 'right' : this.DEFAULT_ALIGN);
         const textAnchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
         const xBase      = align === 'center' ? String(fmt(wMm / 2)) : align === 'right' ? String(fmt(wMm)) : '0';
 
@@ -131,7 +148,7 @@ export class TextArea extends Container
         const at = (scale:number, breakWords:boolean) =>
         {
             const fontSizeMm = sizeMm * scale;
-            const measure = (t: string) => outfitTextWidthEm(t, bold) * fontSizeMm;
+            const measure = (t: string) => textWidthEm(t, bold) * fontSizeMm;
             const lines = wrapTextLines(text, wMm, measure, breakWords);
             const height = (lines.length - 1) * fontSizeMm * lineHeight + fontSizeMm * TEXTAREA_LINE_EM;
             const fits = height <= hMm + SLACK_MM && lines.every(l => measure(l) <= wMm + SLACK_MM);

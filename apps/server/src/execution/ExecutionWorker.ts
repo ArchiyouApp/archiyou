@@ -13,6 +13,7 @@ import { config } from '../config';
 import type { QueueTaskData, QueueTaskResult, QueueDebugTask, RedisConfig } from './types';
 import { isQueueDebugTask } from './types';
 import { connectToRedis } from './utils';
+import { installLineFonts } from './lineFonts';
 import { SheetContent } from './SheetContent';
 import { RecordsContent } from './RecordsContent';
 import { makeDbStore } from '../services/MakeDbStore';
@@ -132,6 +133,7 @@ export class ExecutionWorker
         {
             // Init worker execution runner
             this.runner = await new Runner().load(); 
+            installLineFonts(); // documents in Arabic, Japanese or Chinese get their fonts
             this.runner.maxComponentResults = this.MAX_COMPONENT_RESULTS;
 
             // Initialize BullMQ Worker

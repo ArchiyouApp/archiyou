@@ -46,6 +46,7 @@ import { Document } from './Document'
 import { Pipeline } from '../execution/Pipeline'
 import { Instruct } from './instruct/Instruct'
 import { PDFExporter } from './PDFExporter'
+import { useLineFontsFor } from './lineFonts'
 
 
 //// MAIN CLASS ////
@@ -466,6 +467,14 @@ export class Docs
         if(rules.some(r => r.hatch)){ await loadStylerHatchImages(rules, this._archiyou?.materials) }
     }
 
+    /** The texts of documents' text areas, titles and captions: what decides the fonts of other
+     *  scripts they need (lineFonts.ts) */
+    _textOf(docs:Array<Document>):string
+    {
+        return docs.flatMap(doc => doc._pages.flatMap(page => page._containers.flatMap((c:any) =>
+            [c._text, c._title, c._caption].filter(t => typeof t === 'string')))).join(' ');
+    }
+
     /** Export selected or all Documents to pdfs
      *  @param only string/Array of doc names to export. Default is all
      *  @returns Either single pdf ArrayBuffer or Record of ArrayBuffers if multiple docs are exported
@@ -474,6 +483,7 @@ export class Docs
     {
         const onlyDocs = (Array.isArray(only)) ? only : (typeof only === 'string') ? [only] : [];
         const docs = this.getDocs(onlyDocs).map(doc => doc._localize(this._translator()));
+        await useLineFontsFor(this._textOf(docs)); // their lines wrap by the fonts they are set in
 
         // PDF is a thin wrapper over SVG: render each page to a standalone SVG,
         // then let the exporter paint each into its own PDF page (see PDFExporter).
@@ -503,6 +513,7 @@ export class Docs
     {
         const onlyDocs = (Array.isArray(only)) ? only : (typeof only === 'string') ? [only] : [];
         const docs = this.getDocs(onlyDocs).map(doc => doc._localize(this._translator()));
+        await useLineFontsFor(this._textOf(docs)); // their lines wrap by the fonts they are set in
 
         await this._loadHatchImages(docs);
         const pagesByDocName: Record<string, Array<DocSVGPage>> = {};
