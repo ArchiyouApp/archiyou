@@ -757,6 +757,19 @@ export function renamePreset(oldName: string, newName: string): void
   saveCore();
 }
 
+/** Put the presets in this order (their names, as the presets menu has them after a drag). A
+ *  preset left out keeps its place after the named ones; an unknown name is skipped. */
+export function reorderPresets(orderedNames: string[]): void
+{
+  const s = editorScript.get();
+  if (!s) return;
+  const names = [...orderedNames.filter(n => n in s.presets), ...Object.keys(s.presets).filter(n => !orderedNames.includes(n))];
+  if (names.every((n, i) => Object.keys(s.presets)[i] === n)) return; // already in this order
+  s.presets = Object.fromEntries(names.map(n => [n, s.presets[n]]));
+  bumpScript();
+  saveCore();
+}
+
 export function activatePreset(name: string): void
 {
   const s = editorScript.get();

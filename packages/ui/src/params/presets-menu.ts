@@ -11,6 +11,7 @@ import {
   deletePreset,
   renamePreset,
   activatePreset,
+  reorderPresets,
   scheduleExecution,
 } from '@archiyou/editor/src/state/workspace';
 
@@ -22,6 +23,9 @@ export class PresetsMenu extends SignalWatcher(LitElement)
   @state() private _renamingPreset: string | null = null;
   @state() private _renameDraft = '';
   @state() private _deletingPreset: string | null = null;
+  /** The preset being dragged, and where it would land: before or after the row under the pointer */
+  @state() private _draggingPreset: string | null = null;
+  @state() private _dropTarget: { name: string; after: boolean } | null = null;
 
   // ── Render ──
 
@@ -41,7 +45,10 @@ export class PresetsMenu extends SignalWatcher(LitElement)
       </div>
 
       ${!collapsed ? html`
-        <div class="preset-list">
+        <div class="preset-list"
+            @dragover=${this._onDragOver}
+            @drop=${this._onDrop}
+            @dragleave=${this._onDragLeave}>
           ${presets.length === 0
             ? html`<div class="empty-list">No presets — save one from the Parameters panel</div>`
             : presets.map(p => this._renderPresetRow(p))
@@ -57,9 +64,19 @@ export class PresetsMenu extends SignalWatcher(LitElement)
   {
     const isRenaming = preset.name === this._renamingPreset;
     const isDeleting = preset.name === this._deletingPreset;
+    const drop = (this._dropTarget?.name === preset.name) ? (this._dropTarget.after ? 'drop-after' : 'drop-before') : '';
+    const dragging = (this._draggingPreset === preset.name) ? 'dragging' : '';
 
     return html`
-      <div class="preset-row">
+      <div class="preset-row ${drop} ${dragging}"
+          data-name=${preset.name}
+          @dragstart=${(e: DragEvent) => this._onDragStart(e, preset.name)}
+          @dragend=${this._onDragEnd}
+          @pointerup=${this._disarm}>
+        ${isRenaming ? nothing : html`
+          <span class="grip" title="Drag to reorder" @pointerdown=${this._arm}>
+            <wa-icon library="lucide" name="grip-horizontal"></wa-icon>
+          </span>`}
         <wa-icon class="preset-icon" library="lucide" name="bookmark"></wa-icon>
 
         ${isRenaming
@@ -160,6 +177,68 @@ export class PresetsMenu extends SignalWatcher(LitElement)
     deletePreset(name);
   }
 
+  // ── Reorder (drag a row by its grip) ──
+
+  /** A row is draggable only while its grip is pressed: elsewhere a press renames (double click)
+   *  or presses a button, and must not start a drag */
+  private _arm(e: PointerEvent)
+  {
+    (e.currentTarget as HTMLElement).closest('.preset-row')?.setAttribute('draggable', 'true');
+  }
+
+  private _disarm(e: Event)
+  {
+    (e.currentTarget as HTMLElement).removeAttribute('draggable');
+  }
+
+  private _onDragStart(e: DragEvent, name: string)
+  {
+    if (!(e.currentTarget as HTMLElement).hasAttribute('draggable')) { e.preventDefault(); return; }
+    e.dataTransfer!.effectAllowed = 'move';
+    e.dataTransfer!.setData('text/plain', name);
+    this._draggingPreset = name;
+    this._deletingPreset = null;
+  }
+
+  private _onDragOver(e: DragEvent)
+  {
+    if (!this._draggingPreset) return; // not one of these rows: a file, a param
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'move';
+    const row = (e.target as HTMLElement).closest('.preset-row[data-name]') as HTMLElement | null;
+    if (!row) return;
+    const box = row.getBoundingClientRect();
+    this._dropTarget = { name: row.dataset['name']!, after: e.clientY > box.top + box.height / 2 };
+  }
+
+  private _onDrop(e: DragEvent)
+  {
+    if (!this._draggingPreset) return;
+    e.preventDefault();
+    const moved = this._draggingPreset;
+    const target = this._dropTarget;
+    this._onDragEnd();
+    if (!target || target.name === moved) return;
+
+    const names = scriptPresets.get().map(p => p.name).filter(n => n !== moved);
+    const at = names.indexOf(target.name) + (target.after ? 1 : 0);
+    names.splice(at, 0, moved);
+    reorderPresets(names);
+  }
+
+  private _onDragLeave(e: DragEvent)
+  {
+    const into = e.relatedTarget as Node | null;
+    if (!into || !this.renderRoot.querySelector('.preset-list')?.contains(into)) this._dropTarget = null;
+  }
+
+  private _onDragEnd()
+  {
+    this.renderRoot.querySelectorAll('.preset-row[draggable]').forEach(row => row.removeAttribute('draggable'));
+    this._draggingPreset = null;
+    this._dropTarget = null;
+  }
+
   // ── Collapse ──
 
   private _toggleCollapse()
@@ -245,6 +324,28 @@ export class PresetsMenu extends SignalWatcher(LitElement)
     .preset-row:hover {
       background: color-mix(in srgb, var(--color-border) 20%, transparent);
     }
+
+    /* The handle to drag a row by, as the params have it: shown on hover */
+    .grip {
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+      visibility: hidden;
+      opacity: 0.45;
+      cursor: grab;
+      color: var(--color-text-gray, #666);
+      font-size: 11px;
+      transition: opacity 0.1s;
+    }
+
+    .preset-row:hover .grip { visibility: visible; }
+    .grip:hover { opacity: 0.9; }
+    @media (hover: none) { .grip { visibility: visible; } }
+
+    /* Where a dragged preset lands: a line above or below the row */
+    .preset-row.drop-before { box-shadow: inset 0 2px 0 var(--color-gray-dark); }
+    .preset-row.drop-after { box-shadow: inset 0 -2px 0 var(--color-gray-dark); }
+    .preset-row.dragging { opacity: 0.5; }
 
     .preset-icon {
       flex-shrink: 0;
