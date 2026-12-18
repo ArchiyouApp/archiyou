@@ -575,3 +575,22 @@ describe('ScriptStore title', () => {
     expect((await store.getFile(AUTHOR, fileId)).title).toBeUndefined();
   });
 });
+
+describe('ScriptStore saves that must say what they were made from', () => {
+  it('refuses a change without a base when asked to (the save route), not when nothing changed', async () => {
+    const created = await store.create(AUTHOR, payload({ name: 'needs-base' }));
+    const fileId = created.fileId as string;
+    const changed = payload({ name: 'needs-base', code: 'const a = 2;' });
+
+    await expect(store.saveVersion(AUTHOR, fileId, changed, { requireBase: true }))
+      .rejects.toMatchObject({ code: 'conflict' });
+    // the same content without a base: nothing to refuse
+    await expect(store.saveVersion(AUTHOR, fileId, payload({ name: 'needs-base' }), { requireBase: true })).resolves.toBeTruthy();
+    // with the base it was made from: saved
+    const latest = await store.getFile(AUTHOR, fileId);
+    const saved = await store.saveVersion(AUTHOR, fileId, changed, { requireBase: true, base: { id: latest.id as string, updated: latest.updated as string } });
+    expect(saved.code).toBe('const a = 2;');
+    // a caller that does not ask for it (scripts, the admin tools) saves as before
+    await expect(store.saveVersion(AUTHOR, fileId, payload({ name: 'needs-base', code: 'const a = 3;' }))).resolves.toBeTruthy();
+  });
+});

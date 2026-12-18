@@ -67,6 +67,12 @@ vi.mock('../src/services/api.js', () =>
         calls.push('409');
         throw new ApiError(409, 'newer version');
       }
+      // …and so is a change that does not say what it was made from (the route requires the base)
+      if (latest && !base && latest.code !== data.code)
+      {
+        calls.push('409');
+        throw new ApiError(409, 'no base');
+      }
       return server.save(data);
     },
     async post(path: string, data: any)
@@ -153,16 +159,32 @@ describe('scripts: local copies vs the server', () =>
     expect(core.scripts.get().find(s => s.fileId === 'F1')?.code).toBe('server');
   });
 
-  it('2. on load, a newer local edit is pushed up', async () =>
+  it('2. on load, a newer local edit is pushed up when its base is the saved version', async () =>
+  {
+    const saved = server.save(stored('server', 0));
+    const later = server.clock + 60_000;
+    const edit = { ...stored('local edit', later), syncBase: { id: saved.id, updated: saved.updated } };
+    storage.set(ACTIVE_KEY, JSON.stringify(edit));
+    storage.set(LIST_KEY, JSON.stringify([edit]));
+    storage.set('archiyou:editor:sync-dirty', JSON.stringify(['F1']));
+
+    const { core } = await loadEditor();
+    await vi.advanceTimersByTimeAsync(1000); // the push, to its end
+    expect(core.editorScript.get()?.code).toBe('local edit');
+    expect(serverCode()).toBe('local edit');
+  });
+
+  it('2b. a local edit stored without any base (from before they were kept) is asked, not put on top', async () =>
   {
     server.save(stored('server', 0));
     const later = server.clock + 60_000;
     storage.set(ACTIVE_KEY, JSON.stringify(stored('local edit', later)));
     storage.set(LIST_KEY, JSON.stringify([stored('local edit', later)]));
 
-    const { core } = await loadEditor();
-    expect(core.editorScript.get()?.code).toBe('local edit');
-    expect(serverCode()).toBe('local edit');
+    const { sync } = await loadEditor();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(serverCode()).toBe('server');
+    expect(sync.saveConflict.get()?.fileId).toBe('F1');
   });
 
   it('3. an open tab never sees a later server version', async () =>
@@ -323,6 +345,43 @@ describe('scripts: local copies vs the server', () =>
     second.core.updateScriptCode('and more');
     await second.sync.syncSaveNow(second.core.editorScript.get()!);
     expect(calls.filter(c => !c.startsWith('GET'))).toEqual([]);
+  });
+
+  it('12. a copy keeps its own base: an old copy beside a newer base (written by another tab) takes the saved version', async () =>
+  {
+    const v1 = server.save(stored('v1', 0));                       // the version both tabs opened
+    const v2 = server.save(stored('v2 from the other tab', 0));    // saved by the other tab
+    // This tab stored its old copy with its own base; the other tab wrote its newer base into the
+    // map all tabs share. Before, the copy was paired with that base, and its edit went on top of v2
+    const old = { ...stored('v1', 0), syncBase: { id: v1.id, updated: v1.updated } };
+    storage.set(ACTIVE_KEY, JSON.stringify(old));
+    storage.set(LIST_KEY, JSON.stringify([old]));
+    storage.set('archiyou:editor:sync-bases', JSON.stringify({ F1: { id: v2.id, updated: v2.updated } }));
+
+    const { core } = await loadEditor();
+    expect(core.editorScript.get()?.code).toBe('v2 from the other tab');
+    core.updateScriptCode('v2 edited');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(server.versions.get('F1')!.map(r => r.data.code)).toEqual(['v1', 'v2 from the other tab', 'v2 edited']);
+  });
+
+  it('13. the stored copy carries the base of its last save', async () =>
+  {
+    server.save(stored('v1', 0));
+    storage.set(ACTIVE_KEY, JSON.stringify(stored('v1', 0)));
+    storage.set(LIST_KEY, JSON.stringify([stored('v1', 0)]));
+    const { core } = await loadEditor();
+    core.updateScriptCode('v1 edited');
+    await vi.advanceTimersByTimeAsync(1000);
+    core.saveCore({ sync: false });
+    const latest = server.latest('F1')!;
+    expect(latest.code).toBe('v1 edited');
+    // F1 as stored, under whichever space's key state/core.ts uses (one per account)
+    const stores = (key: string) => [...storage.entries()].filter(([k]) => k === key || k.startsWith(`${key}:`)).map(([, v]) => JSON.parse(v));
+    const active = stores(ACTIVE_KEY).find((d: any) => d?.fileId === 'F1');
+    const listed = stores(LIST_KEY).flat().find((d: any) => d?.fileId === 'F1');
+    expect(active.syncBase).toEqual({ id: latest.id, updated: latest.updated });
+    expect(listed.syncBase).toEqual({ id: latest.id, updated: latest.updated });
   });
 
   it('11. a script of another user is never saved under this account', async () =>

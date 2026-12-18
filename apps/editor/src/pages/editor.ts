@@ -253,11 +253,15 @@ export class PageEditor extends SignalWatcher(LitElement)
           <strong>${saveConflict.get()?.name || 'This script'}</strong> was saved elsewhere (another tab,
           browser or a script) after you opened it here. Your changes here are not saved yet.
         </p>
-        <wa-button slot="footer" appearance="outlined" @click=${() => this._handleConflict('theirs')}>
-          Load the saved version
+        <p class="delete-message">
+          Load the saved version to go on from it. Overwrite only when this copy is the one to keep:
+          it goes on top of the saved version, which stays in the history.
+        </p>
+        <wa-button slot="footer" appearance="outlined" @click=${() => this._handleConflict('mine')}>
+          Overwrite with mine
         </wa-button>
-        <wa-button slot="footer" variant="brand" @click=${() => this._handleConflict('mine')}>
-          Keep mine
+        <wa-button slot="footer" variant="brand" @click=${() => this._handleConflict('theirs')}>
+          Load the saved version
         </wa-button>
       </wa-dialog>
     `;

@@ -835,11 +835,16 @@ export class ScriptStore {
    *  losing that one. A save equal to the latest row is no conflict. Without `base` there is
    *  no such check (scripts, older editors). */
   async saveVersion(author: string, fileId: string, payload: unknown,
-    opts: { checkpoint?: boolean; base?: { id: string; updated?: string | number } } = {}): Promise<ScriptData> {
+    opts: { checkpoint?: boolean; base?: { id: string; updated?: string | number }; requireBase?: boolean } = {}): Promise<ScriptData> {
     const latest = await this.latestRow(author, fileId); // ownership gate (throws not_found)
     const data = this.normalize(payload);
     if (opts.base && !this.isBase(latest, opts.base) && !this.sameContent(latest, data)) {
       throw new ScriptStoreError('conflict', `The file has a newer version (${latest.id}) than the one this save was made from (${opts.base.id})`);
+    }
+    // A change that does not say what it was made from cannot be checked against the latest
+    // version: refused, so the editor asks instead of putting it on top (`requireBase`, the route)
+    if (opts.requireBase && !opts.base && !this.sameContent(latest, data)) {
+      throw new ScriptStoreError('conflict', `A save of ${fileId} without the version it was made from: the latest is ${latest.id}`);
     }
     const now = new Date();
     const shared = latest.shared ?? null; // versions inherit the file's shared state

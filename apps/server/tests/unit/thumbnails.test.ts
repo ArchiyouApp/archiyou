@@ -425,9 +425,12 @@ describe('upload → serve (HTTP)', () => {
       expect((await store.getFile(AUTHOR, wip)).thumbnail).toBe(firstUrl);
       expect((await app.inject({ method: 'GET', url: firstUrl })).statusCode).toBe(200);
 
-      // An ordinary save (a new row) keeps pointing at the picture.
+      // An ordinary save (a new row) keeps pointing at the picture. It says which version it
+      // was made from, as the editor does: the route refuses a change without it.
+      const base = await store.getFile(AUTHOR, wip);
+      const query = new URLSearchParams({ base: base.id as string, baseUpdated: new Date(base.updated as any).toISOString() });
       const saved = await app.inject({
-        method: 'PUT', url: `/scripts/${AUTHOR}/${wip}`, headers: auth(),
+        method: 'PUT', url: `/scripts/${AUTHOR}/${wip}?${query}`, headers: auth(),
         payload: { name: 'wip-http', code: 'box(2);' },
       });
       expect(saved.statusCode).toBe(200);

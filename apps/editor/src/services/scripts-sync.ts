@@ -34,17 +34,15 @@ import { uuid4 } from '@archiyou/core/src/utils';
 import { api, ApiError } from './api.js';
 import { authService, authReady } from './auth-service.js';
 import { scripts, editorScript, bumpScripts, saveCollection } from '../state/core.js';
+import { baseOfCopy, setBaseOfCopy, type SyncBase } from '../state/sync-base.js';
 
 /** fileIds we know exist on the server (so we choose PUT vs POST correctly). */
 const serverFileIds = new Set<string>();
 
 /** The server version a local copy was made from, per fileId. Kept in localStorage, so a
- *  reload still knows what the copies in the browser are based on. */
-interface SyncBase
-{
-  id: string;
-  updated: string;
-}
+ *  reload still knows what the copies in the browser are based on. Every tab of the browser
+ *  shares it, so a copy's own base (stored with it, state/sync-base.ts) goes first: this map
+ *  is only for copies stored before they carried one (baseFor) */
 const BASES_STORAGE_KEY = 'archiyou:editor:sync-bases';
 /** Files with edits that have not reached the server yet (kept across reloads). */
 const DIRTY_STORAGE_KEY = 'archiyou:editor:sync-dirty';
@@ -63,13 +61,22 @@ function writeStored(key: string, value: unknown): void
 const bases = new Map<string, SyncBase>(Object.entries(readStored<Record<string, SyncBase>>(BASES_STORAGE_KEY, {})));
 const dirty = new Set<string>(readStored<string[]>(DIRTY_STORAGE_KEY, []));
 
-/** Remember the server version a file's local copy now matches. */
+/** Remember the server version a file's local copy now matches: beside the copies of that
+ *  file in this tab (stored with them, see state/sync-base.ts) and in the map kept apart */
 function setBase(fileId: string, data: { id?: string; updated?: string | number | Date | null }): void
 {
   if (!data.id || !data.updated) return;
   const updated = data.updated instanceof Date ? data.updated.toISOString() : new Date(data.updated).toISOString();
   bases.set(fileId, { id: data.id, updated });
   writeStored(BASES_STORAGE_KEY, Object.fromEntries(bases));
+  [...scripts.get(), editorScript.get()].filter(s => s?.fileId === fileId).forEach(s => setBaseOfCopy(s, { id: data.id!, updated }));
+}
+
+/** The version a copy was made from: its own (stored with it), else the one kept for its file.
+ *  The latter is shared by every tab of this browser, so only for a copy stored without one */
+function baseFor(script: Script | null | undefined, fileId: string): SyncBase | undefined
+{
+  return baseOfCopy(script) ?? bases.get(fileId);
 }
 
 function setDirty(fileId: string, on: boolean): void
@@ -195,7 +202,7 @@ export async function pullUserScripts(): Promise<void> {
 
     const localMs  = local.updated?.getTime() ?? 0;
     const remoteMs = remoteData.updated ? new Date(remoteData.updated).getTime() : 0;
-    const base = bases.get(fileId);
+    const base = baseFor(local, fileId);
     const unchanged = base && base.id === remoteData.id && new Date(base.updated).getTime() === remoteMs;
 
     if (dirty.has(fileId) || (!base && localMs > remoteMs)) {
@@ -212,6 +219,7 @@ export async function pullUserScripts(): Promise<void> {
       setBase(fileId, remoteData);
       const merged = Script.fromData(remoteData);
       if (merged) {
+        setBaseOfCopy(merged, bases.get(fileId));
         list[i] = merged;
         // Keep the open script's instance in sync when it is this file.
         if (active && active.fileId === fileId && active !== merged) {
@@ -226,7 +234,7 @@ export async function pullUserScripts(): Promise<void> {
     if (seenLocal.has(fileId)) continue;
     setBase(fileId, data);
     const script = Script.fromData(data);
-    if (script) list.push(script);
+    if (script) { setBaseOfCopy(script, bases.get(fileId)); list.push(script); }
   }
 
   bumpScripts();
@@ -237,7 +245,7 @@ export async function pullUserScripts(): Promise<void> {
   for (const script of toPush) {
     // A copy without a base (from before bases were kept) cannot be checked: it goes on top as
     // a row of its own, never merged into the server's latest one.
-    await syncSaveNow(script, { checkpoint: !bases.has(script.fileId) });
+    await syncSaveNow(script, { checkpoint: !baseFor(script, script.fileId) });
   }
 }
 
@@ -318,7 +326,7 @@ async function saveOne(user: string, script: Script, opts: { checkpoint?: boolea
   const data = script.toData();
   const put = async () =>
   {
-    const base = bases.get(fileId);
+    const base = baseFor(script, fileId);
     const query = new URLSearchParams();
     if (opts.checkpoint) query.set('checkpoint', '1');
     if (base) { query.set('base', base.id); query.set('baseUpdated', base.updated); }
@@ -343,7 +351,7 @@ async function saveOne(user: string, script: Script, opts: { checkpoint?: boolea
       // base the save goes through as a version (the server checks the base); without one this
       // copy cannot be checked against the server's versions: a conflict.
       serverFileIds.add(fileId);
-      if (!bases.has(fileId)) { saveConflict.set({ fileId, name: script.name ?? '' }); return; }
+      if (!baseFor(script, fileId)) { saveConflict.set({ fileId, name: script.name ?? '' }); return; }
       try { done(await put()); }
       catch (e) {
         if (e instanceof ApiError && e.status === 409) saveConflict.set({ fileId, name: script.name ?? '' });
@@ -396,7 +404,7 @@ export async function refreshFromServer(fileId: string): Promise<void>
   const latest = await fetchLatest(fileId);
   if (!latest || latest === 'missing' || !latest.id) return;
   serverFileIds.add(fileId);
-  const base = bases.get(fileId);
+  const base = baseFor(local, fileId);
   const same = base && base.id === latest.id && new Date(base.updated).getTime() === new Date(latest.updated ?? 0).getTime();
   if (!same && !dirty.has(fileId) && !saveTimers.has(fileId)) adopt(latest);
 }

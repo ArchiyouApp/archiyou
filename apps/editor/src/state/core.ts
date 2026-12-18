@@ -26,6 +26,7 @@ import { scenegraph, reconcileScenegraph, setInteractiveShapes, applyManagedPara
 import { applyManagedBehaviours, evaluateParamBehaviours } from './param-behaviours';
 import { currentUser, authService, onAccountChange } from '../services/auth-service.js';
 import { syncCreate, syncSaveActive, syncSaveNow, syncDelete, flushPendingSave, cancelPendingSaves } from '../services/scripts-sync.js';
+import { splitStoredCopy, setBaseOfCopy, storedCopy } from './sync-base.js';
 
 //// LOCAL STORAGE ////
 
@@ -239,8 +240,10 @@ function _loadPersistedScript(): Script
       return s ?? _freshScript();
     }
 
-    // Canonical ScriptData
-    const loaded = Script.fromData(data);
+    // Canonical ScriptData, stored with the server version it was made from (sync-base.ts)
+    const { data: copy, base } = splitStoredCopy(data);
+    const loaded = Script.fromData(copy);
+    if (loaded instanceof Script) setBaseOfCopy(loaded, base);
     return (loaded instanceof Script) ? loaded : _freshScript();
   }
   catch { return _freshScript(); }
@@ -283,8 +286,9 @@ function _loadPersistedScripts(): Script[]
     const out: Script[] = [];
     for (const entry of data)
     {
-      const s = Script.fromData(entry);
-      if (s) out.push(s);
+      const { data: copy, base } = splitStoredCopy(entry);
+      const s = Script.fromData(copy);
+      if (s) { setBaseOfCopy(s, base); out.push(s); }
     }
     return out;
   }
@@ -301,7 +305,7 @@ export function saveActive(opts: { sync?: boolean } = {}): void
   {
     const script = editorScript.get();
     if (!script) return;
-    localStorage.setItem(_activeKey(), JSON.stringify(script.toData()));
+    localStorage.setItem(_activeKey(), JSON.stringify(storedCopy(script)));
     if (opts.sync === false) return;
     // Never mirror a foreign (read-only) script back to our own account.
     if (_scriptIsForeign(script)) return;
@@ -319,7 +323,7 @@ export function saveCollection(): void
   try
   {
     const list = scripts.get();
-    localStorage.setItem(_listKey(), JSON.stringify(list.map(s => s.toData())));
+    localStorage.setItem(_listKey(), JSON.stringify(list.map(s => storedCopy(s))));
   }
   catch { /* storage unavailable – silently ignore */ }
 }
