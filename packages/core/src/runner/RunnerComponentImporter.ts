@@ -128,7 +128,7 @@ import { ImportComponentResult, ImportComponentResultPipelines } from './types';
 import { SceneNode } from '@archiyou/meshup';
 import type { ComponentGraphNode } from '@archiyou/meshup';
 import type { Document } from '../docs/Document';
-import { COMPONENT_DATA_TABLE, componentDataCode, type ComponentData } from '../make/parts/component';
+import { COMPONENT_DATA_TABLE, componentDataCode, componentDataCodeQuiet, type ComponentData } from '../make/parts/component';
 
 
 /** What `$component()` returns: another script, used as a part of this one. Set its
@@ -414,10 +414,13 @@ export class RunnerComponentImporter
         // not published (yet): run it, with what makes it hand over its parts
         const script = this._getComponentScript();
         if(!script){ throw new Error(`$component("${this.label}")::parts(): Cannot find the component script. Make sure it is loaded and available.`); }
-        const withData = Script.fromData({ ...script.toData(), code: componentDataCode(script.code ?? '') }) as Script;
-        const r = this._executeRaw(withData, [`default/tables/internal`]);
-        const tables = (r.outputs ?? []).find(o => o.path?.category === 'tables')?.output as any;
-        const cell = tables?.table?.(COMPONENT_DATA_TABLE)?.toData?.()?.[0]?.data;
+        // made already, by the run for its documents (see _executeRaw())
+        let cell = this._useCache ? this._runner.getComponentDataFromCache(this._runner._componentDataKey(script, this._componentRequest(script, []))) : null;
+        if(cell === null)
+        {
+            const withData = Script.fromData({ ...script.toData(), code: componentDataCode(script.code ?? '') }) as Script;
+            cell = this._componentDataCell(this._executeRaw(withData, [`default/tables/internal`], script));
+        }
         if(typeof cell !== 'string'){ throw new Error(`$component("${this.label}")::parts(): the component handed over no parts`); }
         const note = published ? `published no parts for preset '${preset || '(none)'}'` : (this.ref.trim().startsWith('@') && !this.ref.includes(':dev') ? 'has no published parts' : '');
         return make.componentParts(JSON.parse(cell) as ComponentData, 'run', note ? `$component('${this.ref}') ${note}: they were made by running it` : undefined);
@@ -672,10 +675,11 @@ export class RunnerComponentImporter
         return doc;
     }
 
-    /** Execute (or get memoised) raw Runner result of the component for the given outputs.
-     *  No side effects in the calling scope: the component's scene tree is only recreated
-     *  by _executeComponentScript() */
-    _executeRaw(script:Script, outputs:Array<string>):RunnerScriptExecutionResult
+    /** The request to run the component with: the run-wide settings of whoever calls it, its
+     *  params and preset, and the outputs asked. The preset's values are those of `own`, the
+     *  component's script as it is: not of a wrapped one (see parts()), which would run it once
+     *  more to learn them */
+    _componentRequest(script:Script, outputs:Array<string>, own:Script = script):RunnerScriptExecutionRequest
     {
         // Inherit the run-wide settings from whoever is calling us — the main script, or the
         // enclosing component when this one is nested. Without kernel, _executionStartRunInScope
@@ -693,14 +697,36 @@ export class RunnerComponentImporter
             script: script,
             component: this.label, // scope identifier
             // a preset's values, and over them the params given (see preset())
-            params: this._preset ? { ...this._presetValues(script), ...this._params } : this._params,
+            params: this._preset ? { ...this._presetValues(own), ...this._params } : this._params,
             // the run is that preset, whatever params go over it ($PARAMS.activePreset())
             ...(this._preset ? { preset: this._preset } : {}),
             ...(Object.keys(this._pipelineArgs).length ? { pipelineArgs: this._pipelineArgs } : {}),
             outputs: outputs,
         };
 
-        this._runner._checkRequestAndAddDefaults(request); // check request and add defaults if needed
+        return this._runner._checkRequestAndAddDefaults(request); // check request and add defaults if needed
+    }
+
+    /** Execute (or get memoised) raw Runner result of the component for the given outputs.
+     *  No side effects in the calling scope: the component's scene tree is only recreated
+     *  by _executeComponentScript() */
+    _executeRaw(script:Script, outputs:Array<string>, own:Script = script):RunnerScriptExecutionResult
+    {
+        // A run for documents, by a script that also asks the component's parts(): the same run
+        // makes the parts table, so parts() need not run the component once more. Its code ends
+        // with componentDataCodeQuiet(), and it is asked the tables output as well.
+        const parentCode = this._runner.getActiveExecRequest()?.script?.code ?? '';
+        const withData = this._useCache && outputs.some(o => o.split('/')[1] === 'docs')
+            && !script.code?.includes(COMPONENT_DATA_TABLE) && parentCode.includes('.parts(');
+        const tablesOutput = `default/tables/internal`;
+        const addedTables = withData && !outputs.some(o => o.startsWith('default/tables'));
+        if(withData)
+        {
+            script = Script.fromData({ ...script.toData(), code: componentDataCodeQuiet(script.code ?? '') }) as Script;
+            if(addedTables){ outputs = [...outputs, tablesOutput]; }
+        }
+
+        const request = this._componentRequest(script, outputs, own);
 
         // Identity of this activation. Built AFTER _checkRequestAndAddDefaults, so the
         // defaults it fills in (outputs above all) are part of the key rather than a
@@ -736,7 +762,23 @@ export class RunnerComponentImporter
         // Also for a memoised result: it is as incomplete as the first time
         (r.warnings ?? []).forEach(warning => this._scope?.console?.warn?.(`$component("${this.label}"): ${warning}`));
 
+        if(withData)
+        {
+            const cell = this._componentDataCell(r);
+            if(cell !== null){ this._runner.addComponentDataToCache(this._runner._componentDataKey(own, this._componentRequest(own, [])), cell); }
+            // the caller gets what it asked for, not the tables it did not
+            if(addedTables){ r = { ...r, outputs: (r.outputs ?? []).filter(o => !(o.path?.category === 'tables' && o.path?.pipeline === 'default')) }; }
+        }
+
         return r;
+    }
+
+    /** The parts table's JSON cell in a run's outputs, or null */
+    _componentDataCell(r:RunnerScriptExecutionResult):string|null
+    {
+        const tables = (r.outputs ?? []).find(o => o.path?.category === 'tables')?.output as any;
+        const cell = tables?.table?.(COMPONENT_DATA_TABLE)?.toData?.()?.[0]?.data;
+        return (typeof cell === 'string') ? cell : null;
     }
 
      /** Get component script from Runners cache (in Runner.componentScripts) */

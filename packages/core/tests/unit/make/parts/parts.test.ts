@@ -525,6 +525,45 @@ describe('a component\'s parts, scaled', () =>
         expect(scope.GROUPS).toEqual(['walls/frame', 'walls'])
         expect(scope.STUDS).toBe(10)
     })
+
+    it('are made by the run for its documents, when the script asks both: the component runs once', async () =>
+    {
+        const withDoc = `${COMPONENT}\n docs.create('spec').page('p').text('wall');`
+        const runs = vi.spyOn(Runner.prototype, '_executeComponentScript')
+        try
+        {
+            const { result, scope } = await run(`
+                a = $component('wallscript').get('default/model', 'default/docs');
+                KEYS = Object.keys(a).sort();
+                AREA = $component('wallscript').parts().info().measures.area;
+                // another preset is another run, for its documents and for its parts
+                $component('wallscript').preset('short').get('default/model', 'default/docs');
+                SHORT = $component('wallscript').preset('short').parts().info();
+            `, { wallscript: withDoc })
+            expect(result.errors ?? []).toEqual([])
+            // its documents with the parts, and those of the preset; and once at its defaults, to
+            // learn the preset's values (it declares them in its code)
+            expect(runs.mock.calls.map(([q]: any) => [q.preset ?? '', q.outputs.some((o: string) => o.includes('/docs/'))]))
+                .toEqual([['', true], ['', false], ['short', true]])
+            expect(scope.KEYS).toEqual(['docs', 'model']) // not the tables it was not asked for
+            expect(close(scope.AREA)).toBe(4.8)
+            expect([scope.SHORT.component, close(scope.SHORT.measures.area)]).toEqual(['short_wall', 2.4])
+        }
+        finally { runs.mockRestore() }
+    })
+
+    it('are not made by a run for documents when the script asks no parts', async () =>
+    {
+        const runs = vi.spyOn(Runner.prototype, '_executeComponentScript')
+        try
+        {
+            const { result } = await run(`a = $component('wallscript').get('default/model', 'default/docs');`,
+                { wallscript: `${COMPONENT}\n docs.create('spec').page('p').text('wall');` })
+            expect(result.errors ?? []).toEqual([])
+            expect(runs.mock.calls.map(([request]: any) => request.script.code.includes('make.componentData()'))).toEqual([false])
+        }
+        finally { runs.mockRestore() }
+    })
 })
 
 describe('published parts', () =>

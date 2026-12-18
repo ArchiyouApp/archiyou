@@ -63,6 +63,14 @@ export function componentDataCode(code: string): string
     return `${code}\n;calc.table('${COMPONENT_DATA_TABLE}', [{ data: JSON.stringify(make.componentData()) }], ['data']);\n`;
 }
 
+/** The same, for a run that is asked for more than the data (its model and documents, see
+ *  RunnerComponentImporter._executeRaw()): a failure to make the data must not fail that run,
+ *  so it is swallowed there, and parts() runs the component itself */
+export function componentDataCodeQuiet(code: string): string
+{
+    return `${code}\n;try { calc.table('${COMPONENT_DATA_TABLE}', [{ data: JSON.stringify(make.componentData()) }], ['data']); } catch (e) { }\n`;
+}
+
 /** The output path to ask for it */
 export const COMPONENT_DATA_OUTPUT = `default/tables/${COMPONENT_DATA_TABLE}/json`;
 

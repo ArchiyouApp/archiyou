@@ -2563,7 +2563,8 @@ ${context}
      *  - params     what the caller passed in. Key-order-insensitive, see stableStringify.
      *  - pipelineArgs  another house around the same frame is another calculation.
      *  - outputs    a request for fewer outputs must not be served the fuller result, and
-     *               vice versa. Sorted: order carries no meaning.
+     *               vice versa. Sorted: order carries no meaning. (Only the parts table is
+     *               shared across outputs, see _componentDataKey().)
      *  - kernel/units  the same code models differently under brep and mesh.
      *  - modelUnits  the same numbers are other lengths in inches than in millimeters, and
      *               every dimension and doc scale follows them.
@@ -2624,11 +2625,44 @@ ${context}
         if(key === undefined)
         {
             this._componentResults.clear();
+            this._componentDataCells.clear();
         }
         else {
             this._componentResults.delete(key);
         }
         return this;
+    }
+
+    /** The parts table of a component activation, by _componentDataKey(): the JSON cell a run
+     *  with componentDataCodeQuiet() made along with its documents, so parts() of the same
+     *  activation does not run the component again. Capped like the results. */
+    private _componentDataCells: Map<string, string> = new Map();
+
+    /** Identity of a component activation whatever outputs are asked of it: the parts table is
+     *  made at the end of the main code, before any pipeline, so it is the same for every set of
+     *  outputs. The preset is in it as well: make.componentData() names it. */
+    _componentDataKey(script:Script, request:RunnerScriptExecutionRequest):string
+    {
+        return hash(`${this._componentResultCacheKey(script, { ...request, outputs: [] })}|${request.preset ?? ''}`);
+    }
+
+    getComponentDataFromCache(key:string):string|null
+    {
+        const cell = this._componentDataCells.get(key);
+        if(cell === undefined){ return null; }
+        this._componentDataCells.delete(key);
+        this._componentDataCells.set(key, cell);
+        return cell;
+    }
+
+    addComponentDataToCache(key:string, cell:string):void
+    {
+        this._componentDataCells.delete(key);
+        this._componentDataCells.set(key, cell);
+        while(this._componentDataCells.size > Math.max(this.maxComponentResults, 1))
+        {
+            this._componentDataCells.delete(this._componentDataCells.keys().next().value as string);
+        }
     }
 
     /** Number of memoised component results. For tests and debugging. */
