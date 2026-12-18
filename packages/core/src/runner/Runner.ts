@@ -2760,10 +2760,13 @@ ${context}
 
     //// RESULTS ////
 
-    _addMetaToResult(scope:RunnerScriptScope, request:RunnerScriptExecutionRequest, result:RunnerScriptExecutionResult):RunnerScriptExecutionResult
+    /** `withBbox` false: no meta.bbox. A component's run is measured after its pipelines, so its
+     *  scene holds all the lines of its drawings too: for the working drawings of a detailed
+     *  house that was 15,000 curve measurements (0.6 s of 5.4) for a bbox nobody reads. */
+    _addMetaToResult(scope:RunnerScriptScope, request:RunnerScriptExecutionRequest, result:RunnerScriptExecutionResult, withBbox:boolean = true):RunnerScriptExecutionResult
     {
         const shapes = scope.modeler.all();
-        const bbox = shapes.length ? shapes.bbox() : undefined;
+        const bbox = (withBbox && shapes.length) ? shapes.bbox() : undefined;
         const bboxArr = bbox ? bbox.min().toArray().concat(bbox.max().toArray()) : undefined;
 
         // Add meta info to result
@@ -3005,7 +3008,7 @@ ${context}
     {
         const result = {} as RunnerScriptExecutionResult;
 
-        this._addMetaToResult(scope, request, result);
+        this._addMetaToResult(scope, request, result, false); // a component's meta has no bbox: see there
 
         // Param definitions, for RunnerComponentImporter.info()
         result.params = (scope._paramManager?.getParams?.() ?? []).map((p:any) => p.toData?.() ?? p);
