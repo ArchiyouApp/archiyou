@@ -33,6 +33,20 @@ import { signal } from '../signals/bus';
 
 import archiver from 'archiver'
 
+/** Every output once, by its path: the first of those with the same path stays. The outputs the
+ *  run made come first, so they win over a cached result for the same path */
+function withoutRepeats(outputs: Array<ScriptOutputData>): Array<ScriptOutputData>
+{
+    const seen = new Set<string>();
+    return outputs.filter((output) =>
+    {
+        const key = (output?.path as ScriptOutputPathData)?.resolvedPath ?? JSON.stringify(output?.path);
+        if (seen.has(key)) { return false; }
+        seen.add(key);
+        return true;
+    });
+}
+
 export class ExecutionManager
 {
     library:Library
@@ -71,8 +85,6 @@ export class ExecutionManager
             console.warn(`ExecutionManager::execute(): No outputs requested, using default outputs: ["${DEFAULT_OUTPUTS.join(', ')}"]`);
             request.outputs = DEFAULT_OUTPUTS;
         }
-        const originalOutputs = request.outputs;
-
         let cacheResult = null;
         let noExecutionNeeded = false;
         let queueResult:QueueTaskResult|null = null;        
@@ -85,7 +97,7 @@ export class ExecutionManager
         }
 
         // If everything is cached we skip execution
-        if(cacheResult && cacheResult.outputsInCache.length === originalOutputs.length)
+        if(cacheResult && request.outputs.length === 0)
         {
             console.info(`ExecutionManager::execute(): All outputs are cached: "${request?.outputs?.join(',')}". Skipping execution.`);
             noExecutionNeeded = true;
@@ -156,7 +168,7 @@ export class ExecutionManager
         const computedOutputs = execResult?.outputs;
         const combinedOutputs = (computedOutputs)
             ? (cacheResult?.cachedResults)
-                ? [...computedOutputs, ...cacheResult.cachedResults] as Array<ScriptOutputData>
+                ? withoutRepeats([...computedOutputs, ...cacheResult.cachedResults])
                 : computedOutputs
             : queueResult as any; // raw result (probably debug data)
 
@@ -308,27 +320,16 @@ export class ExecutionManager
         //  - cachedResults: the cached results for the outputs per pipeline
         if(cacheResult && cacheResult?.outputsInCache?.length > 0)
         {
-            // We can omit the requested outputs that are cached from the request
-            // And return its results to be added to the resulting RunnerScriptExecutionResult after executing
+            // The requested outputs that are cached go from the request: the run makes only the
+            // others, and the cached results are added to its result after executing
+            const cached = new Set(cacheResult.outputsInCache);
             const originalOutputs = request.outputs;
-            const cachedOutputs = request.outputs.filter((output) => cacheResult.outputsInCache.includes(output));
-            if(cachedOutputs.length > 0)
-            {
-                console.info(`ExecutionManager::checkResultsInCache(): Removed [${cachedOutputs.length}/${originalOutputs.length}] requested outputs because they are in cache!`);
-            }
+            request.outputs = originalOutputs.filter((output) => !cached.has(output));
+            console.info(`ExecutionManager::checkResultsInCache(): Removed [${originalOutputs.length - request.outputs.length}/${originalOutputs.length}] requested outputs because they are in cache!`);
 
             return cacheResult;
         }
         return null;
-    }
-
-    /** Cache results per output */
-    async writeResultCache(result: RunnerScriptExecutionResult): Promise<void>
-    {
-        if(result.status !== 'success' && Object.keys(result.outputs).length > 0)
-        {
-            await this.library.writeResultCache(result);
-        }
     }
 
 
