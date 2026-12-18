@@ -188,6 +188,7 @@ export class ScriptStore {
       fileId: row.fileId,
       author: row.author ?? undefined,
       name: row.name ?? undefined,
+      title: row.title ?? undefined,
       description: row.description ?? undefined,
       details: row.details ?? undefined,
       version: row.version ?? null,
@@ -213,6 +214,7 @@ export class ScriptStore {
       fileId: opts.fileId,
       author,
       name: data.name ?? null,
+      title: data.title || null,
       description: data.description ?? null,
       details: data.details ?? null,
       version: opts.version, // reset-on-save: set by caller (null on ordinary saves)
@@ -879,6 +881,7 @@ export class ScriptStore {
     const json = (v: unknown) => JSON.stringify(v ?? null);
     return row.code === data.code
       && row.name === (data.name ?? null)
+      && row.title === (data.title || null)
       && row.description === (data.description ?? null)
       && row.details === (data.details ?? null)
       && json(row.tags ?? []) === json(data.tags ?? [])

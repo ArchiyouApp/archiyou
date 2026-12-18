@@ -100,6 +100,7 @@ export function setActiveParamEntry(ref: ParamEntryRef | null): void
 
 export const scriptMetadata = signal<ScriptMetadata>({
   projectName: '',
+  title: '',
   version: '',
   description: '',
   projectDetails: '',

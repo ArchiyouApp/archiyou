@@ -57,6 +57,7 @@ function isHigherVersion(a: string, b: string): boolean {
 
 const FIELD_HELP: Record<string, string> = {
   name:        'The script identifier (lowercase). Used when referencing this script from other scripts or the API.',
+  title:       'What people see: the title of the configurator, its cards in lists and the card when its link is shared, like "UR Tiny". Left empty, they show the name.',
   version:     'Automatically set when the script is published. Read-only — use the Publish action to update it.',
   links:       'Public URLs for this script, once shared or published as a configurator.',
   description: 'A one- or two-sentence summary shown in listings and search results.',
@@ -233,6 +234,16 @@ export class EditorFileInfo extends SignalWatcher(LitElement)
                 : nothing}
             `;
           })())}
+
+          ${this._renderField('title', html`
+            <input
+              class="text-input"
+              .value=${this._draft.title}
+              placeholder=${this._draft.projectName || 'title…'}
+              @input=${(e: InputEvent) =>
+                (this._draft = { ...this._draft, title: (e.target as HTMLInputElement).value })}
+            />
+          `)}
 
           ${this._renderField('version', html`
             <input
@@ -612,6 +623,7 @@ export class EditorFileInfo extends SignalWatcher(LitElement)
   {
     return {
       projectName:    editorScript.get()?.name ?? '',
+      title:          '',
       version:        '',
       description:    '',
       projectDetails: '',
@@ -627,6 +639,7 @@ export class EditorFileInfo extends SignalWatcher(LitElement)
     const script = editorScript.get();
     return {
       projectName:    script?.name ?? '',
+      title:          script?.title ?? '',
       version:        script?.version ?? '',
       description:    script?.description ?? '',
       projectDetails: script?.details ?? '',
@@ -771,6 +784,7 @@ export class EditorFileInfo extends SignalWatcher(LitElement)
 
     // Persist metadata onto the canonical Script (description / details / tags)
     updateScriptMeta({
+      title:       this._draft.title,
       description: this._draft.description,
       details:     this._draft.projectDetails,
       tags:        this._draft.categories,

@@ -179,7 +179,7 @@ function stored(row: ScriptVersionRow): Record<string, unknown>
 {
     const day = row.updated.toISOString().slice(0, 10);
     return Object.fromEntries(Object.entries({
-        id: row.id, fileId: row.fileId, author: row.author, name: row.name, description: row.description,
+        id: row.id, fileId: row.fileId, author: row.author, name: row.name, title: row.title, description: row.description,
         version: row.version, tags: row.tags, code: row.code, params: row.params ?? {}, presets: row.presets ?? {},
         created: row.created.toISOString(), updated: row.updated.toISOString(),
         source: { source: `${row.author}/${row.name}@${row.version ?? `unversioned, ${day}`}`, id: row.id },

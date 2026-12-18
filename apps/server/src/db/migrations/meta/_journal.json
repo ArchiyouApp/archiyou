@@ -78,6 +78,13 @@
       "when": 1797535020955,
       "tag": "0010_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797604520140,
+      "tag": "0011_script_title",
+      "breakpoints": true
     }
   ]
 }

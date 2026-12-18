@@ -78,6 +78,7 @@ export const scriptVersions = pgTable('script_versions', {
   fileId: text('file_id').notNull(),           // Script.fileId (groups versions)
   author: text('author'),                      // owner handle (lowercase)
   name: text('name'),
+  title: text('title'),                        // what people see ('UR Tiny'), beside the name
   description: text('description'),
   details: text('details'),
   // nullable top-level semver; unique per (fileId, version). Null for working scripts.

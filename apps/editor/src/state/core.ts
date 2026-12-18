@@ -776,11 +776,12 @@ export function updateScriptName(name: string): void
 
 /** Persist editor metadata onto the active Script (canonical model) and save. */
 export function updateScriptMeta(
-  meta: { description?: string; details?: string; tags?: string[] },
+  meta: { title?: string; description?: string; details?: string; tags?: string[] },
 ): void
 {
   const script = editorScript.get();
   if (!script) return;
+  if (meta.title !== undefined)       script.title       = meta.title.trim() || undefined;
   if (meta.description !== undefined) script.description = meta.description;
   if (meta.details !== undefined)     script.details     = meta.details;
   if (meta.tags !== undefined)        script.tags        = [...meta.tags];

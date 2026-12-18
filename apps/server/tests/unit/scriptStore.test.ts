@@ -561,3 +561,17 @@ describe('ScriptStore autosave merging', () => {
     expect((await store.getFile(AUTHOR, fileId)).thumbnail).toBe('/thumbs/pictured.png');
   });
 });
+
+describe('ScriptStore title', () => {
+  it('keeps a script\'s title beside its name, and a save without one clears it', async () => {
+    const fileId = (await store.create(AUTHOR, payload({ name: 'ur_tiny_diy', title: 'UR Tiny' }))).fileId as string;
+    expect((await store.getFile(AUTHOR, fileId)).title).toBe('UR Tiny');
+    expect((await store.getFile(AUTHOR, fileId)).name).toBe('ur_tiny_diy');
+
+    await store.saveVersion(AUTHOR, fileId, payload({ name: 'ur_tiny_diy', title: 'UR Tiny 2', code: 'const a = 2;' }));
+    expect((await store.getFile(AUTHOR, fileId)).title).toBe('UR Tiny 2');
+
+    await store.saveVersion(AUTHOR, fileId, payload({ name: 'ur_tiny_diy', code: 'const a = 3;' }));
+    expect((await store.getFile(AUTHOR, fileId)).title).toBeUndefined();
+  });
+});

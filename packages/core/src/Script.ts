@@ -64,6 +64,11 @@ export class Script
     get author(): string|undefined { return this._author; }
     set author(v: string|undefined) { this._author = v; }
 
+    /** What the script is called where people see it ('UR Tiny'), beside its name, the identifier
+     *  (ur_tiny_diy). Published as the configurator's title; without it the name is shown */
+    get title(): string|undefined { return this._title; }
+    set title(v: string|undefined) { this._title = v; }
+
     get description(): string|undefined { return this._description; }
     set description(v: string|undefined) { this._description = v; }
 
@@ -490,6 +495,7 @@ export class Script
 
         script._name = data.name?.toLowerCase(); // some scripts don't have names
         script._author = data.author?.toLowerCase();
+        script._title = data.title || undefined;
         script._description = data.description;
         script._details = (data as any).details;
         script._tags = Array.isArray(data.tags) ? data.tags : [];
@@ -531,6 +537,7 @@ export class Script
             fileId: this.fileId,
             name: this.name,
             author: this.author,
+            title: this.title,
             description: this.description,
             details: this.details,
             tags: this.tags,

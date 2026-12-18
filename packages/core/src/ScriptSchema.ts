@@ -222,6 +222,10 @@ export const ScriptSchema = Type.Object(
     name:        Type.Optional(Type.String()),
     author:      Type.Optional(Type.String()), // name of author
 
+    // what it is called where people see it ('UR Tiny'), beside its name, the identifier; the
+    // title a publish gives the configurator (published.title)
+    title:       Type.Optional(Type.String()),
+
     description: Type.Optional(Type.String()),
     details:     Type.Optional(Type.String()),
     tags:        Type.Optional(Type.Array(Type.String())),

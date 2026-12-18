@@ -4,12 +4,12 @@
  *
  * Publishing makes the parametric script available as an embeddable configurator
  * where end-users tweak parameters and download "fulfillments" (a model, data
- * tables, documents). The menu collects a title, description, version (prefilled
+ * tables, documents). The menu collects a version (prefilled
  * with a +0.1 bump over the highest version the file already used — published OR
  * shared, since `(fileId, version)` is unique server-side), public flag, licence
  * and a list of fulfillments — each a named bundle of output paths with a delivery
  * method and optional price. Fulfillments are edited in a sub-pane on the same
- * modal.
+ * modal. The title and description are the script's own (the file menu).
  *
  * Prechecks (before the form shows): the user must be signed in, and the script
  * is executed once to measure duration + gather meta (entity names for the
@@ -49,6 +49,7 @@ import { shareReferencedComponents, type ComponentShareResult } from '@archiyou/
 import { OVERLAY_MENU_WIDTH } from '@archiyou/editor/src/settings';
 
 import { userStub } from './user-picker.js';
+import { titleToPublish } from './publish-title.js';
 import {
   publicConfiguratorUrl,
   accessOptions,
@@ -1014,7 +1015,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
     // Compose the published metadata + version onto the script for the request.
     script.version = version;
     script.published = {
-      title:        script.name || undefined,
+      title:        titleToPublish(script.title, script.name), // its title (file menu), else its name
       description:  script.description?.trim() || undefined,
       public:       this._public,
       licence:      this._licence as CCLicence,
@@ -1087,7 +1088,7 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       ...editData,
       published: {
         ...(editData.published ?? {}),
-        title:        editData.name || undefined,
+        title:        editData.published?.title || titleToPublish(editData.title, editData.name), // kept
         description:  editData.description?.trim() || undefined,
         public:       this._public,
         licence:      this._licence as CCLicence,

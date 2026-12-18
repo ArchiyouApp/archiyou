@@ -95,6 +95,8 @@ export interface WorkspaceCoreState
 export interface ScriptMetadata
 {
   projectName: string;
+  /** What people see ('UR Tiny'), beside the name; published as the configurator's title. */
+  title: string;
   version: string;
   /** Short introductory description (markdown). */
   description: string;
