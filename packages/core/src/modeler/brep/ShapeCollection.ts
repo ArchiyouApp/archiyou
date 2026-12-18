@@ -64,6 +64,7 @@ import { gridCounts, moveUntilTouching } from '@archiyou/meshup'
 // run at class-definition time, before it has finished initialising.
 import { checkInput } from './decorators'
 import { hostModeler, hostUnits, hostAnnotator, nextName } from './host'
+import { tagIs, tagCollectionIs } from '../ifcTag'
 import { getKernel } from "./index"
 import type { Kernel, KShape } from "./kernel"
 
@@ -2516,6 +2517,14 @@ import type { Kernel, KShape } from "./kernel"
       name(n?:string):this|string|undefined
       {
          return (n) ? this.setName(n) : this.getName();
+      }
+
+      /** What this is in a building model, for the IFC export: 'ifc:IfcWindow', 'ifc:door'. One
+       *  element when it has a layer of its own (a group), else every shape in it. As meshup's
+       *  (ifcTag.ts). Chainable. */
+      is(tag:string, options?:Record<string, any>):this
+      {
+         return tagCollectionIs(this, tag, options);
       }
 
       /** Name this collection. Mirrored onto its scene layer node when it has one, so a

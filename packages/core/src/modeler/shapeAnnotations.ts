@@ -25,6 +25,7 @@ import type { DimensionOptions, DimensionLevelLine, LabelOptions, CalloutOptions
 import { collectAnnotations } from '../annotator/annotationLayer'
 import { renderDrawing, sceneSVG } from '../exporters/SVGExporter'
 import { layoutShapes } from './Layouter'
+import { tagIs, tagCollectionIs } from './ifcTag'
 
 /** meshup's own collection serializer, kept as the fallback for a drawing with nothing
  *  core can add to it (an empty collection, which meshup answers with a placeholder). */
@@ -77,6 +78,12 @@ declare module '@archiyou/meshup' {
         onClick(cb: (shape: this) => void): this
         /** Add this shape to the modeler's active scene layer. */
         addToScene(): this
+        /** What this is in a building model, for the IFC export: `'ifc:IfcWindow'`, `'ifc:door'`,
+         *  `'IfcRoof'`. The exporter takes it before its own guess. Chainable.
+         *  @example
+         *  box(2000, 200, 2400).is('ifc:IfcWall')
+         */
+        is(tag: string, options?: Record<string, any>): this
     }
 }
 
@@ -92,6 +99,12 @@ declare module '@archiyou/meshup' {
         carbon(): number | undefined
         /** Per-material mass/carbon breakdown — feed to calc.table('carbon', …). */
         materialTotals(): any
+        /** What this is in a building model, for the IFC export: `'ifc:IfcWindow'`, `'ifc:door'`,
+         *  `'IfcRoof'`. The exporter takes it before its own guess. Chainable.
+         *  @example
+         *  layer('windows').is('ifc:IfcElementAssembly')
+         */
+        is(tag: string, options?: Record<string, any>): this
     }
 }
 
@@ -129,6 +142,13 @@ declare module '@archiyou/meshup' {
          *  'partstack' (stacks of stock), 'row' (laid flat in a row) or 'exploded'. Short for
          *  `new Layouter(collection).packed(options).apply()`, see Layouter. */
         layout(name: string, options?: Record<string, any>): this
+        /** What this is in a building model, for the IFC export, as one element when it has a layer of its
+         *  own (a group, make.frame()), else every shape in it: `'ifc:IfcWindow'`, `'ifc:door'`,
+         *  `'IfcRoof'`. The exporter takes it before its own guess. Chainable.
+         *  @example
+         *  make.frame(1000, 1400, 100, 100).is('ifc:IfcWindow')
+         */
+        is(tag: string, options?: Record<string, any>): this
     }
 }
 
@@ -393,6 +413,19 @@ function linkedAnnotations(modeler: any, shapes: Array<any>): Array<any> {
     // DXF and SVG can never disagree about which dimensions exist, or how many times.
     const annotations = [...new Set([...linkedAnnotations(this._modeler, shapes), ...collectAnnotations(this)])]
     return buildDXF(shapes, annotations, { units: this._modeler?.units?.(), ...options })
+}
+
+//// IFC CLASS (Shape, ShapeCollection, SceneNode) ////
+
+/*  `.is('ifc:IfcWindow')`: what it is in a building model, read first by IFC4Exporter (ifcTag.ts) */
+;(meshup.Shape.prototype as any).is = function (this: any, tag: string, options?: Record<string, any>) {
+    return tagIs(this, tag, options)
+}
+;(meshup.SceneNode.prototype as any).is = function (this: any, tag: string, options?: Record<string, any>) {
+    return tagIs(this, tag, options)
+}
+;(meshup.ShapeCollection.prototype as any).is = function (this: any, tag: string, options?: Record<string, any>) {
+    return tagCollectionIs(this, tag, options)
 }
 
 //// LAYOUT (ShapeCollection) ////

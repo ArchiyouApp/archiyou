@@ -68,6 +68,7 @@ const PROJECTION_TOLERANCE = 0.01;
 // at class-definition time, before it has finished initialising.
 import { checkInput, protectKernel, flatSceneUpdate } from './decorators'
 import { hostModeler, hostAnnotator } from './host'
+import { tagIs, tagCollectionIs } from '../ifcTag'
 
 
 // this can disable TS errors when subclasses are not initialized yet
@@ -4817,6 +4818,13 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
     name(n?:string):this|string|undefined
     {
         return (n) ? this.setName(n) : this.getName();
+    }
+
+    /** What this is in a building model, for the IFC export: 'ifc:IfcWindow', 'ifc:door'.
+     *  The exporter takes it before its own guess. As meshup's (ifcTag.ts). Chainable. */
+    is(tag:string, options?:Record<string, any>):this
+    {
+        return tagIs(this, tag, options);
     }
 
     /** Name this Shape. The name is mirrored onto its SceneNode so the scene graph, the

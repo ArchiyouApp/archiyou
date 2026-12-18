@@ -171,6 +171,33 @@ describe('IFC4 export of a synthetic wall', () =>
         expect(wallEl.qto!.netVolume).toBeCloseTo(3 * 0.2 * 2.55, 2)
     })
 
+    it('takes what the script says a shape, a group or a layer is (.is())', () =>
+    {
+        wall()
+        // a window frame as make.frame() makes it: a group of four members, named so that nothing
+        // in the name says what it is, in a layer of openings and not in the wall
+        modeler.layer('openings')
+        const member = (w: number, h: number, x: number, z: number) => modeler.box(w, 100, h).move(x, 400, z)
+        const frame = modeler.group('Frame', member(600, 100, 1300, 950), member(600, 100, 1300, 1850),
+            member(100, 1000, 1050, 1400), member(100, 1000, 1550, 1400))
+        expect(frame.is('ifc:IfcWindow')).toBe(frame)
+        // a single shape, and a layer
+        modeler.box(3000, 3000, 200).move(1500, 1500, 3000).name('Solid').is('ifc:IfcRoof')
+        const stair = modeler.layer('things')
+        modeler.box(900, 2000, 100).move(0, 2000, 500)
+        modeler.box(900, 2000, 100).move(0, 2000, 700)
+        stair.is('IfcStair')
+
+        const { model } = buildIFC(modeler.scene(), PANEL)
+        const entity = (name: string) => model.elements.find(e => e.name === name)?.entity
+        expect(entity('Frame')).toBe('IfcWindow')
+        expect(entity('Solid')).toBe('IfcRoof')
+        expect(entity('things')).toBe('IfcStair')
+        // the members of the frame are parts of the window, not elements of their own
+        expect(model.elements.filter(e => e.entity === 'IfcWindow')).toHaveLength(2) // and the wall's own
+        expect(() => modeler.box(10, 10, 10).is('' as any)).toThrow(/is\(tag\)/)
+    })
+
     it('writes a structurally sound file', () =>
     {
         wall()
