@@ -67,10 +67,10 @@ describe('fulfillmentExports', () =>
     expect(formats).toContain('stl');
     expect(formats).toContain('glb');
     expect(formats).toContain('dxf');
-    // step needs the brep kernel and obj the Archiyou Services backend; either one
-    // throwing takes down every other format in the same run.
+    expect(formats).toContain('obj');
+    // step needs the brep kernel: it throws on the default one, and that takes down
+    // every other format in the same run.
     expect(formats).not.toContain('step');
-    expect(formats).not.toContain('obj');
     // BTLx is for timber models only, and needs the mesh kernel
     expect(formats).not.toContain('btlx');
   });

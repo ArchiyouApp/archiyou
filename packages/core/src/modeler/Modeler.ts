@@ -1478,6 +1478,62 @@ export class Modeler
         ].join('\n')
     }
 
+    /** Export all Meshes in the scene to one Wavefront OBJ document. Each mesh becomes its own
+     *  `o` object; non-mesh shapes are skipped. Returns null when the scene has no meshes.
+     *
+     *  Triangles, like the STL: readers split a larger face as a fan, which is wrong for a concave
+     *  one. Vertices that read the same are written once, so an object's faces are connected.
+     *  OBJ states neither its unit nor its up axis: the model's own are written (Z up, as the STL),
+     *  and named in the header. */
+    toOBJ(): string | null
+    {
+        const meshes = this._sceneMeshes('toOBJ')
+        if (meshes.length === 0) return null
+
+        // fixed decimals, never an exponent: not every reader takes 1e-7. The + 0 turns -0 into 0
+        const coord = (v: number): string => String(+v.toFixed(6) + 0)
+
+        const lines: Array<string> = []
+        let numVertices = 0 // OBJ counts vertices over the whole file, from 1
+
+        meshes.forEach((mesh, i) =>
+        {
+            const { positions, indices } = mesh.toBuffer()
+            const ids = new Map<string, number>()
+
+            const vertexId = (index: number): number =>
+            {
+                const o = index * 3
+                const line = `v ${coord(positions[o])} ${coord(positions[o + 1])} ${coord(positions[o + 2])}`
+                if (!ids.has(line)) ids.set(line, numVertices + ids.size + 1)
+                return ids.get(line)!
+            }
+
+            const faces = Array.from({ length: Math.floor(indices.length / 3) }, (_, t) =>
+                    [vertexId(indices[t * 3]), vertexId(indices[t * 3 + 1]), vertexId(indices[t * 3 + 2])])
+                // a sliver whose corners became one vertex is no face any more
+                .filter(([a, b, c]) => a !== b && b !== c && c !== a)
+                .map(face => `f ${face.join(' ')}`)
+            if (faces.length === 0) return;
+
+            // a name ends at the first space in many readers
+            const name = String(mesh.name?.() || `object${i}`).trim().replace(/\s+/g, '_')
+            // one by one: spreading a big mesh into push() overflows the stack
+            lines.push(`o ${name}`)
+            ids.forEach((_, line) => lines.push(line))
+            faces.forEach(face => lines.push(face))
+            numVertices += ids.size
+        })
+
+        if (lines.length === 0)
+        {
+            console.warn('Modeler::toOBJ(): Meshes in scene produced no triangles.')
+            return null
+        }
+
+        return [`# Archiyou OBJ export, units: ${this.units()}, up: Z`, lines.join('\n'), ''].join('\n')
+    }
+
     /** Export the whole scene's 2D shapes (and all dimension annotations) to a DXF
      *  string. Non-2D shapes are skipped. The drawing plane is detected from the geometry
      *  itself — a model standing on XZ exports as a front elevation without being rotated

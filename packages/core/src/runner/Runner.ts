@@ -2757,15 +2757,6 @@ ${context}
         return process.env.COMPONENT_LIBRARY_URL || 'http://localhost:4000';
     }
 
-    getServicesUrl():string
-    {
-        if(process.env.SERVICES_API_URL)
-        {
-            return process.env.SERVICES_API_URL;
-        }
-        console.warn(`Runner::getServicesUrl(): SERVICES_API_URL is not defined: Please set in ENV!`);
-    }
-
     /** Get a script directly from URL
      * We need to parse the url to get the library address and that of the script */
     async getScriptFromUrl(url:string):Promise<Script>
@@ -3250,30 +3241,14 @@ ${context}
                     }
                     break;
 
-                // Using external services
-                case 'obj':
-                    if(!(await scope.ay.services.isUp()))
+                case 'obj': // Wavefront OBJ of all scene meshes (via the new Modeler pipeline)
+                    outp = scope.modeler.toOBJ();
+                    if(outp)
                     {
-                        console.error(`Runner::_getScopeRunnerScriptExecutionResult(): Cannot export to ${outputPath.format} because Archiyou Services are not available at: '${this.getServicesUrl()}'!`);
-                    }
-                    else 
-                    {
-                        const glb = await (scope.exporter as any)
-                            .exportToGLTF(null, 
-                                { archiyouFormat: false, includePointsAndLines: false, extraShapesAsPointLines: false }, 
-                                null);
-                        const conversion = await scope.ay.services.convert(glb, 'glb', outputPath.format);
-                        if(!conversion.success)
-                        { 
-                            console.error(`Runner::_getScopeRunnerScriptExecutionResult(): ${outputPath.format} conversion failed: ${conversion.error}`); 
-                        }
-                        else 
-                        {
-                            outputs.push({
-                                path: outputPath.toData(),
-                                output: conversion.data
-                            });
-                        }
+                        outputs.push({
+                            path: outputPathData,
+                            output: outp
+                        } as ScriptOutputData);
                     }
                     break;
 

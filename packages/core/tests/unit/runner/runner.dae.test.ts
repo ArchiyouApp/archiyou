@@ -4,24 +4,13 @@ import { Runner } from '../../../src/runner/Runner'
 import type { RunnerScriptExecutionResult } from '../../../src/runner/types'
 
 /**
- * The `dae` model output. This used to be routed through the remote Archiyou Services
- * (glb -> dae conversion) alongside `obj`; it is now produced locally by Modeler.toDAE().
- * These tests therefore also assert that no service call is attempted.
+ * The `dae` model output, produced by Modeler.toDAE().
  */
 describe('Runner dae output', () =>
 {
-    it('produces a COLLADA document with no services call', async () =>
+    it('produces a COLLADA document', async () =>
     {
         const runner = await new Runner().load()
-
-        // Fail loudly if anything reaches for the remote converter
-        let servicesCalled = false
-        const scopeServices = (runner as any)?.scope?.ay?.services
-        if (scopeServices)
-        {
-            scopeServices.isUp = async () => { servicesCalled = true; return false }
-            scopeServices.convert = async () => { servicesCalled = true; return { success: false } }
-        }
 
         const result: RunnerScriptExecutionResult = await runner.execute({
             script: { code: 'box(100,100,100).color("red")' },
@@ -34,7 +23,6 @@ describe('Runner dae output', () =>
         expect(output as string).toContain('<COLLADA')
         expect(output as string).toContain('<up_axis>Z_UP</up_axis>')
         expect(output as string).toContain('<polylist')
-        expect(servicesCalled).toBe(false)
     })
 
     it('passes format options through the output path', async () =>

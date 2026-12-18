@@ -121,23 +121,21 @@ const CATEGORY_FORMATS: Record<string, readonly string[]> = {
 };
 
 /**
- * Formats a `*` never expands to. All four CAN be exported — an author who wants one
+ * Formats a `*` never expands to. All three CAN be exported — an author who wants one
  * names it explicitly in the fulfillment — but none of them may be pulled in by a
  * wildcard, because a wildcard promises "everything this model can give" and these
- * four depend on something the model does not control:
+ * three depend on something the model does not control:
  *
  *   step    — needs the brep kernel (scope.exporter); on the default kernel the
  *             export throws, and one throwing format fails the whole run, taking the
  *             formats that did work down with it
- *   obj     — converted by the Archiyou Services backend, so it fails whenever that
- *             is unreachable (offline, self-hosted), same all-or-nothing effect
  *   svg-pages — the per-page intermediate the PDF is painted from, not a separate
  *             deliverable: in a `*` it would ship the same drawing twice (once as
  *             the document SVG, once as page SVGs with a "-2" suffix)
  *   btlx    — timber machining data: it only means something for a timber model, and
  *             it needs the mesh kernel (on brep it throws, with the same effect as step)
  */
-const WILDCARD_EXCLUDED_FORMATS = ['step', 'obj', 'svg-pages', 'btlx'];
+const WILDCARD_EXCLUDED_FORMATS = ['step', 'svg-pages', 'btlx'];
 
 /** The file extension a format ends up as, without the dot ('svg-pages' → 'svg'). */
 export function formatExtension(format: string): string

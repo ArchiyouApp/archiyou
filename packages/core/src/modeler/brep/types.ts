@@ -28,7 +28,6 @@ import type { ScriptData, ScriptParamData } from '../../execution/types'
 
 // Stubs for modules not yet ported to archiyou-core-next
 export type ParamManager = any;
-export type Services = any;
 
 import type { Console } from '../../console/Console'
 
@@ -185,7 +184,6 @@ export interface ArchiyouApp
     exporter?: Exporter,
     calc?: Calc,
     make?: Make,
-    services?: Services,
     // TODO: importer?
     gizmos?: Array<Gizmo>, // TODO: move this to Geom?
     paramManager?:ParamManager
