@@ -183,6 +183,30 @@ export function stripOuterSVGTags(svg: string): string
 }
 
 /**
+ * Give the ids in an SVG a prefix, and what refers to them with it: url(#id), href="#id" and the
+ * #id selectors of its own <style>. References to ids it has not got are left alone.
+ *
+ * Ids count for the whole file an SVG ends up in, and programs number them from 1: two drawings
+ * from the same program both have a 'clip_1', and the second is then cut off by the clip path of
+ * the first.
+ */
+export function prefixSVGIds(svg: string, prefix: string): string
+{
+    const ids = new Set([...svg.matchAll(/\sid\s*=\s*(["'])(.*?)\1/g)].map(m => m[2]));
+    if(ids.size === 0){ return svg }
+
+    const prefixed = (id:string) => ids.has(id) ? `${prefix}${id}` : id;
+
+    return svg
+        .replace(/(\sid\s*=\s*)(["'])(.*?)\2/g, (_, attr, quote, id) => `${attr}${quote}${prefixed(id)}${quote}`)
+        .replace(/(\s(?:xlink:)?href\s*=\s*)(["'])#(.*?)\2/g, (_, attr, quote, id) => `${attr}${quote}#${prefixed(id)}${quote}`)
+        .replace(/(url\(\s*(?:["']|&quot;|&apos;)?#)([^"'()&\s]+)/g, (_, start, id) => `${start}${prefixed(id)}`)
+        // only in selectors (before a '{'): in a declaration a '#abc' is a color
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, style =>
+            style.replace(/#([\w-]+)(?=[^{};]*\{)/g, (_, id) => `#${prefixed(id)}`));
+}
+
+/**
  * Width/height of an image, read from its own data — or undefined when it cannot tell.
  *
  *  SVG: the viewBox of the outer <svg> tag, else its width/height attributes.

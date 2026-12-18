@@ -1,7 +1,7 @@
 import { Container } from './Container'
 import type { ContainerData, ContainerContent, ContainerAlignment, ImageOptionsFit, ImageOptions, PageSVGContext, WidthHeightInput } from './types'
 import { isContainerAlignment, isImageOptionsFit } from './typeguards'
-import { arrayBufferToBase64, stripOuterSVGTags, stripXMLDeclaration, getPreserveAspectRatio, imageAspectRatio } from './utils'
+import { arrayBufferToBase64, stripOuterSVGTags, stripXMLDeclaration, prefixSVGIds, getPreserveAspectRatio, imageAspectRatio } from './utils'
 import { assetProxyUrlFor } from '../utils'
 
 
@@ -378,7 +378,10 @@ export class Image extends Container
                                     .map(([name, value]) => ` ${name}="${value}"`)
                                     .join('');
             // what the outer tag set for its content (a font-family, say) goes on a group
-            const inner        = inherited ? `<g${inherited}>${stripOuterSVGTags(cleaned)}</g>` : stripOuterSVGTags(cleaned);
+            // its ids are made its own: all pages are one SVG in the viewer, and the clip paths of
+            // two drawings with the same ids (clip_1, ...) would cut each other off
+            const content      = prefixSVGIds(stripOuterSVGTags(cleaned), `${ctx.nextClipId()}-`);
+            const inner        = inherited ? `<g${inherited}>${content}</g>` : content;
             const vbAttr       = viewBox ? ` viewBox="${viewBox}"` : '';
             // its prefixes (xlink:href, inkscape:label, ...) stay declared: without them the page
             // is no XML, and the PDF export leaves the whole page empty
