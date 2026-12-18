@@ -7,6 +7,9 @@ import type { ParamUIMode } from './param-item.js';
 import type { ScriptParam } from '@archiyou/editor/src/state/workspace';
 import { paramValue, paramMinLength, paramMaxLength } from '@archiyou/editor/src/state/workspace';
 
+/** Not synced yet: unlike undefined, no value is ever this */
+const NOT_SYNCED = Symbol('not synced');
+
 @localized()
 @customElement('param-item-text')
 export class ParamItemText extends LitElement
@@ -33,7 +36,9 @@ export class ParamItemText extends LitElement
 
     // ── 2. State & Properties ──
 
-    @property({ attribute: false }) param!: ScriptParam;
+    // hasChanged: always true, as in param-item-number: the editor writes a new value (a preset,
+    // a handle) into the SAME param object, so the reference alone never changes
+    @property({ attribute: false, hasChanged: () => true }) param!: ScriptParam;
     /** UI density — see ParamUIMode. */
     @property({ type: String, reflect: true }) mode: ParamUIMode = 'compact';
     /** Externally-owned value (the configurator's runtime value); `undefined`
@@ -42,6 +47,10 @@ export class ParamItemText extends LitElement
 
     @state() private _value = '';
     @state() private _error = '';
+
+    /** The outside value last shown: with `param` always changed, the control follows the outside
+     *  only when that value changed, so what the user is busy with is never reset by a re-render */
+    private _synced: unknown = NOT_SYNCED;
 
     // ── 3. Lifecycle ──
 
@@ -59,6 +68,8 @@ export class ParamItemText extends LitElement
     private _sync()
     {
         const v = this.value !== undefined ? this.value : (this.param ? paramValue(this.param) : '');
+        if (v === this._synced) { return; }
+        this._synced = v;
         this._value = String(v ?? '');
     }
 

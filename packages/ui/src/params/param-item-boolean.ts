@@ -8,6 +8,9 @@ import type { ParamUIMode } from './param-item.js';
 import type { ScriptParam } from '@archiyou/editor/src/state/workspace';
 import { paramValue } from '@archiyou/editor/src/state/workspace';
 
+/** Not synced yet: unlike undefined, no value is ever this */
+const NOT_SYNCED = Symbol('not synced');
+
 @customElement('param-item-boolean')
 export class ParamItemBoolean extends LitElement
 {
@@ -29,7 +32,9 @@ export class ParamItemBoolean extends LitElement
 
     // ── 2. State & Properties ──
 
-    @property({ attribute: false }) param!: ScriptParam;
+    // hasChanged: always true, as in param-item-number: the editor writes a new value (a preset,
+    // a handle) into the SAME param object, so the reference alone never changes
+    @property({ attribute: false, hasChanged: () => true }) param!: ScriptParam;
     /** UI density — see ParamUIMode. */
     @property({ type: String, reflect: true }) mode: ParamUIMode = 'compact';
     /** Externally-owned value (the configurator's runtime value); `undefined`
@@ -37,6 +42,10 @@ export class ParamItemBoolean extends LitElement
     @property({ attribute: false }) value: boolean | undefined = undefined;
 
     @state() private _checked = false;
+
+    /** The outside value last shown: with `param` always changed, the control follows the outside
+     *  only when that value changed, so what the user is busy with is never reset by a re-render */
+    private _synced: unknown = NOT_SYNCED;
 
     // ── 3. Lifecycle ──
 
@@ -53,9 +62,10 @@ export class ParamItemBoolean extends LitElement
 
     private _sync()
     {
-        this._checked = Boolean(
-            this.value !== undefined ? this.value : (this.param ? paramValue(this.param) : false)
-        );
+        const v = this.value !== undefined ? this.value : (this.param ? paramValue(this.param) : false);
+        if (v === this._synced) { return; }
+        this._synced = v;
+        this._checked = Boolean(v);
     }
 
     // ── 4. Behaviour ──

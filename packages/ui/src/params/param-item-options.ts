@@ -9,6 +9,9 @@ import { paramOptionKey } from '@archiyou/core/src/i18n/keys';
 import type { TranslatorFn } from '@archiyou/core/src/i18n/resolve';
 import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
+/** Not synced yet: unlike undefined, no value is ever this */
+const NOT_SYNCED = Symbol('not synced');
+
 @localized()
 @customElement('param-item-options')
 export class ParamItemOptions extends LitElement
@@ -44,7 +47,9 @@ export class ParamItemOptions extends LitElement
 
     // ── 2. State & Properties ──
 
-    @property({ attribute: false }) param!: ScriptParam;
+    // hasChanged: always true, as in param-item-number: the editor writes a new value (a preset,
+    // a handle) into the SAME param object, so the reference alone never changes
+    @property({ attribute: false, hasChanged: () => true }) param!: ScriptParam;
     /** Content translator, supplied by the configurator. Identity by default so the
      *  editor's authoring rows are unaffected — see the note in param-item.ts. */
     @property({ attribute: false }) t: TranslatorFn = (_key, fallback) => fallback;
@@ -55,6 +60,10 @@ export class ParamItemOptions extends LitElement
     @property({ attribute: false }) value: string | number | undefined = undefined;
 
     @state() private _value = '';
+
+    /** The outside value last shown: with `param` always changed, the control follows the outside
+     *  only when that value changed, so what the user is busy with is never reset by a re-render */
+    private _synced: unknown = NOT_SYNCED;
 
     // ── 3. Lifecycle ──
 
@@ -72,6 +81,8 @@ export class ParamItemOptions extends LitElement
     private _sync()
     {
         const v = this.value !== undefined ? this.value : (this.param ? paramValue(this.param) : '');
+        if (v === this._synced) { return; }
+        this._synced = v;
         this._value = String(v ?? '');
     }
 
