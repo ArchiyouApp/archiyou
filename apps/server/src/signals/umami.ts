@@ -16,6 +16,8 @@ import type { Signal } from '@archiyou/types';
 
 import { config } from '../config';
 
+import { PAGE_VIEW } from './rules';
+
 const MAX_QUEUE = 500;
 const CONCURRENCY = 2;
 const TIMEOUT_MS = 3000;
@@ -43,9 +45,17 @@ export function umamiConfigured(): boolean
   return Boolean(config.signals.umamiUrl && config.signals.umamiWebsiteId);
 }
 
-/** The Umami event of a signal (exported for tests). */
-export function umamiPayload(s: Signal, name: string): Record<string, unknown>
+/** The Umami event of a signal (exported for tests). A page view is an event without a name,
+ *  and carries nothing but the page. */
+export function umamiPayload(s: Signal, name: string | typeof PAGE_VIEW): Record<string, unknown>
 {
+  const page = {
+    website: config.signals.umamiWebsiteId,
+    hostname: hostnameOf(config.frontendUrl),
+    url: s.url || '/',
+  };
+  if (name === PAGE_VIEW) return { type: 'event', payload: page };
+
   const data: Record<string, string | number | boolean> = { source: s.source };
   if (s.script) data.script = s.script;
   if (s.message) data.message = s.message.slice(0, 200);
@@ -57,9 +67,7 @@ export function umamiPayload(s: Signal, name: string): Record<string, unknown>
   return {
     type: 'event',
     payload: {
-      website: config.signals.umamiWebsiteId,
-      hostname: hostnameOf(config.frontendUrl),
-      url: s.url || '/',
+      ...page,
       name,
       data,
       // The design without its version, so all versions of a configurator add up.
@@ -69,7 +77,7 @@ export function umamiPayload(s: Signal, name: string): Record<string, unknown>
 }
 
 /** Queue a signal for Umami. Returns at once; never throws. */
-export function sendToUmami(s: Signal, name: string, context: SignalContext, serverAgent: string): void
+export function sendToUmami(s: Signal, name: string | typeof PAGE_VIEW, context: SignalContext, serverAgent: string): void
 {
   if (!umamiConfigured()) return;
   if (queue.length >= MAX_QUEUE)

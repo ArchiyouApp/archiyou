@@ -383,9 +383,10 @@ export const config = {
     retentionDays: Number(process.env.SERVER_SIGNALS_RETENTION_DAYS ?? 90),
     /** Alert emails in one hour at most; the rest are only counted, in the report. */
     alertMaxPerHour: Number(process.env.SERVER_SIGNALS_ALERT_MAX_PER_HOUR ?? 10),
-    /** Per-IP rate limit on POST /signals, which anonymous visitors call. */
+    /** Per-IP rate limit on POST /signals, which anonymous visitors call: every page opened is
+     *  a request, and an office shares one address. */
     rateLimit: {
-      max: Number(process.env.SERVER_SIGNALS_RATE_LIMIT ?? 30),
+      max: Number(process.env.SERVER_SIGNALS_RATE_LIMIT ?? 120),
       timeWindow: process.env.SERVER_SIGNALS_RATE_WINDOW ?? '10 minutes',
     },
   },

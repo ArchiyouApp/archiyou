@@ -79,6 +79,24 @@ describe('clean and fingerprint', () =>
   });
 });
 
+describe('page views', () =>
+{
+  it('are sent to Umami without a name or anything but the page, and are not stored', async () =>
+  {
+    const { umamiPayload } = await import('../../src/signals/umami');
+    const { RULES, PAGE_VIEW } = await import('../../src/signals/rules');
+    const view: Signal = { type: 'page.view', source: 'editor', url: '/browser/public', appVersion: '1.0.0', user: 'alice' };
+    expect(RULES['page.view'].umami).toBe(PAGE_VIEW);
+    const { type, payload } = umamiPayload(view, PAGE_VIEW) as { type: string; payload: Record<string, unknown> };
+    expect(type).toBe('event');
+    expect(Object.keys(payload).sort()).toEqual(['hostname', 'url', 'website']);
+    expect(payload.url).toBe('/browser/public');
+    bus.signal(view);
+    await bus.flushSignals();
+    expect(await rows()).toHaveLength(0);
+  });
+});
+
 describe('counting', () =>
 {
   it('stores a thousand identical errors as one problem counted a thousand times', async () =>

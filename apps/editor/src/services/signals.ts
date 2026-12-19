@@ -28,6 +28,8 @@ const BATCH_MS = 2000;
 
 let queue: ClientSignal[] = [];
 let sent = 0;
+let views = 0;
+let lastView: string | undefined;
 const seen = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
@@ -42,23 +44,69 @@ export function sendSignal(s: ClientSignal): void
     if (seen.has(key)) return;
     seen.add(key);
     sent++;
-    queue.push({
+    enqueue({
       ...s,
       message: errorOnly(s.message),
       url: s.url ?? `${window.location.pathname}${window.location.search}`.slice(0, SIGNAL_LIMITS.url),
       appVersion: APP_VERSION,
     });
-    timer ??= setTimeout(() => { void flush(); }, BATCH_MS);
-    if (!listening)
-    {
-      listening = true;
-      window.addEventListener('pagehide', () => { void flush(); });
-    }
   }
   catch
   {
     // Reporting is never worth an error of its own.
   }
+}
+
+/** Count a visit to a page of the app (Umami). `path` is what visitPath makes of the route, never
+ *  the address itself. Staying on the same page is one visit, and views have a limit of their own,
+ *  so they never take the place of an error. A configurator embedded in another site is not
+ *  counted: that site counts its own pages. */
+export function sendPageView(path: string): void
+{
+  try
+  {
+    if (typeof window === 'undefined' || window.self !== window.top) return;
+    if (path === lastView || views >= SIGNAL_LIMITS.viewsPerPage) return;
+    lastView = path;
+    views++;
+    enqueue({
+      type: 'page.view',
+      source: path.startsWith('/configurators/') ? 'configurator' : 'editor',
+      url: path,
+      appVersion: APP_VERSION,
+    });
+  }
+  catch
+  {
+    // Reporting is never worth an error of its own.
+  }
+}
+
+/** The page of a matched route as statistics show it: the route's pattern, such as
+ *  '/editor/:author/:scriptAndVersion'. Addresses hold tokens (/d/:token, /reset-password?...)
+ *  and names of private scripts and projects, so only what is listed here is filled in: the
+ *  sections of our own pages, and the author and name of a published configurator. */
+export function visitPath(routePaths: string[], params: Record<string, string | string[] | undefined> = {}): string
+{
+  const pattern = `/${routePaths.flatMap((p) => p.split('/')).filter(Boolean).join('/')}`;
+  const text = (key: string) => (typeof params[key] === 'string' ? params[key] as string : '');
+  if (pattern === '/configurators/:user/:scriptAndVersion' && text('user') && text('scriptAndVersion'))
+  {
+    return `/configurators/${text('user')}/${text('scriptAndVersion').split(':')[0]}`.slice(0, SIGNAL_LIMITS.url);
+  }
+  return pattern
+    .replace('/:section?', /^[a-z-]{1,30}$/.test(text('section')) ? `/${text('section')}` : '')
+    .replace(/\/:\w+\?/g, (optional) => (text(optional.slice(2, -1)) ? optional.slice(0, -1) : ''));
+}
+
+function enqueue(s: ClientSignal): void
+{
+  queue.push(s);
+  if (queue.length >= SIGNAL_LIMITS.batch) void flush();
+  else timer ??= setTimeout(() => { void flush(); }, BATCH_MS);
+  if (listening) return;
+  listening = true;
+  window.addEventListener('pagehide', () => { void flush(); });
 }
 
 async function flush(): Promise<void>

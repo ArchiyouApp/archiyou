@@ -12,6 +12,7 @@ import { Router, type Route } from '@vaadin/router';
 
 import { userState } from '../../state/core.js';
 import { authReady } from '../../services/auth-service.js';
+import { sendPageView, visitPath } from '../../services/signals.js';
 
 export const routes: Route[] = [
   // --- OAuth pages (no layout) ---
@@ -145,6 +146,12 @@ export const routes: Route[] = [
 ];
 
 export function initRouter(outlet: HTMLElement): Router {
+  // Every page the router opens is a visit (redirects are followed first). What pages do to the
+  // address themselves, with history.replaceState, is not.
+  window.addEventListener('vaadin-router-location-changed', (event) => {
+    const { routes: matched, params } = event.detail.location;
+    sendPageView(visitPath(matched.map((route) => route.path), params));
+  });
   const router = new Router(outlet);
   router.setRoutes(routes);
   return router;

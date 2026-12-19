@@ -10,6 +10,8 @@
  */
 
 export const CLIENT_SIGNAL_TYPES = [
+  /** Someone opened a page of the app (Umami only, as a page view). */
+  'page.view',
   /** A published configurator showed its first model (for the failure rate, Umami only). */
   'configurator.view',
   /** A run of a published configurator failed. */
@@ -66,6 +68,8 @@ export const SIGNAL_LIMITS = {
   batch: 10,
   /** Signals one page sends in its whole life. */
   perPage: 10,
+  /** Page views on top of those: the app is one page to the browser, however much is opened in it. */
+  viewsPerPage: 100,
 } as const;
 
 /** The error itself out of a Runner's formatted message ('**** EXECUTION ERROR ****', see
