@@ -81,7 +81,16 @@ export type {
   ScriptOutputFormat,
   PipelineArgData,
   PipelineArgPrimitive,
+  EnvKey,
+  EnvPrimitive,
+  EnvValue,
 } from './execution/types';
+// The environment of a run ($env): what scripts know about the site and the building
+export { Env, ENV_KEYS, envKey } from './execution/Env';
+export { DesignTable, designTableError, designGrid, designCodeMark } from './execution/DesignTable';
+export type { DesignTableData, DesignAxis, DesignRow, DesignLookup, DesignValue } from './execution/DesignTable';
+export { makeDesignTables, readDesignRow } from './execution/designTables';
+export type { DesignRun, DesignRunRequest, DesignRunResult, MakeDesignTablesOptions } from './execution/designTables';
 // The arguments of a pipeline ($pipeline().arg()) in a few words, for a summary of a run
 export { describePipelineArg } from './execution/PipelineArgs';
 export type { ModelMode } from './modeler/types';

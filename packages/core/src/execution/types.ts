@@ -73,6 +73,9 @@ export interface PipelineArgOptions
     max?: number
     /** The number is a multiple of this */
     step?: number
+    /** A name of the environment ($env) to take its value from when nobody gave one, like
+     *  'building.height'. A length is brought to the argument's units */
+    from?: string
 }
 
 /** An argument a pipeline declares */
@@ -85,13 +88,68 @@ export interface PipelineArgData
     description?: string
     units?: string
     default?: PipelineArgPrimitive // none: it has to be given
+    from?: string // the name of the environment it takes its value from when it is not given
+}
+
+/** A table of a pipeline to work out over a range of inputs ($pipeline().tabulate()) */
+export interface PipelineDesignData
+{
+    table: string // the table of the pipeline whose first row is the result
+    over: Record<string, Array<number | string | boolean>> // per input the values to work it out for
+    worst?: { column: string, order: 'max' | 'min' } // which of two results counts as the worse
+    params?: Record<string, { default?: any, units?: string, label?: string }> // the inputs that are params of the script (in a result's meta)
+    inputs?: PipelineDesignInputs // what this run went by (in a result's meta)
+}
+
+/** Everything a run of a pipeline went by, as far as the runner can see it: a table worked out
+ *  ahead holds only where these are the same */
+export interface PipelineDesignInputs
+{
+    params: Record<string, number | string | boolean | null> // every param of the script with its value
+    paramDefaults?: Record<string, number | string | boolean | null> // and what each is when nobody gives it
+    args: Record<string, { value: number | string | boolean, from?: string, default?: number | string | boolean, units?: string }> // every argument of the pipeline
+    env: Record<string, number | string | boolean | null> // every name of the environment the run read
+    envAll?: boolean // it listed the environment or handed it to a component: any name counts
+    envGiven?: Record<string, number | string | boolean> // then: what the environment was given
 }
 
 /** An argument with its value in this run */
 export interface PipelineArgValue extends PipelineArgData
 {
     value: PipelineArgPrimitive
-    given: boolean // false: nobody gave it, this is the default
+    given: boolean // false: nobody gave it, it is assumed (its default, or what the environment assumes)
+    /** Where the value is from: given to the pipeline, the environment ($env), or a default */
+    source: 'given'|'env'|'default'
+}
+
+//// ENVIRONMENT ////
+
+/** A value of the environment ($env), see Env.ts */
+export type EnvPrimitive = number|string|boolean
+
+/** A name of the environment with a meaning of its own */
+export interface EnvKey
+{
+    name: string // like 'building.height'
+    type: 'number'|'text'|'boolean'
+    label: string
+    description?: string
+    units?: string
+    default?: EnvPrimitive // what to assume when nobody gave it
+    min?: number
+    max?: number
+}
+
+/** A name of the environment with its value in this run */
+export interface EnvValue
+{
+    name: string
+    type: 'number'|'text'|'boolean'
+    label: string
+    description?: string
+    units?: string
+    value?: EnvPrimitive // none: not given, and nothing to assume
+    given: boolean // false: nobody gave it
 }
 
 /** After execution of the script (on client or server) we fill in some metadata */
@@ -101,6 +159,7 @@ export interface ScriptMeta
     units: ModelUnits, // units of the script
     pipelines: Array<string>, // pipelines that are part of the script
     pipelineArgs?: Record<string, Array<PipelineArgData>>, // the arguments of the pipelines that take any ($pipeline().arg())
+    designs?: Record<string, Array<PipelineDesignData>>, // the tables pipelines ask to be worked out over a range ($pipeline().tabulate())
     metrics: Array<string>, // metric names that are part of the script
     tables: Array<string>, // table names that are part of the script
     docs: Array<string>, // names of docs that are part of the script

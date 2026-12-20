@@ -42,10 +42,12 @@ import type { AssetPayload } from '../importer/Importer';
 import { Script } from '../Script'; // Script class for handling script data and params
 import { ScriptParam, searchLoadUrl, toSearchValue } from '../execution/ScriptParam'; 
 import { ScriptOutputManager } from '../execution/ScriptOutputManager'; 
-import type { ScriptOutputFormat, ScriptOutputFormatModel, ScriptStatement, ScriptStatementResult, ScriptParamData, ScriptData, ScriptMeta } from '../execution/types'; // Script output format types
+import type { ScriptOutputFormat, ScriptOutputFormatModel, ScriptStatement, ScriptStatementResult, ScriptParamData, ScriptData, ScriptMeta, PipelineDesignInputs } from '../execution/types'; // Script output format types
+import { designTableError, type DesignTableData } from '../execution/DesignTable';
 import { CodeParser } from '../execution/CodeParser'; // helper for parsing code into ScriptStatements and pipelines
 import { ScriptSyntaxError, findSyntaxError } from '../execution/syntaxError'; // where a syntax error is, and what is wrong
 import { Pipeline } from '../execution/Pipeline'; // Pipeline class
+import { Env } from '../execution/Env'; // the environment of a run ($env)
 import { ScriptOutputPath } from '../execution/ScriptOutputPath';
 import { isModuleOutputFormat } from '../execution/typeguards';
 
@@ -136,6 +138,15 @@ export interface ScriptGlobals
      *  box($WIDTH, 50, 20)
      */
     $PARAMS: ParamManager;
+    /** The environment: what scripts know about where the model stands and what it is part of,
+     *  like the country and the height of the building. The script on top gives it once and
+     *  every component under it reads it. A known name has a value to assume when nobody gave one.
+     *
+     *  @example
+     *  $env.set({ 'site.country': 'NL', 'building.height': 9000 })
+     *  print($env.get('building.depth'))     // 12000, assumed: $env.given('building.depth') is false
+     */
+    $env: Env;
 
     //// $ FUNCTIONS ////
 
@@ -276,6 +287,7 @@ export class Runner
     /** What authored components published per preset ($component('@a/n').preset(p).parts()), by
      *  the reference the script gives: fetched with the component's script, for the version it is */
     private _publishedParts: Record<string, Array<any>|null> = {};
+    private _designTables: Record<string, Array<DesignTableData>> = {}; // per component, see setDesignTables()
     /** Which version each of those is of ('archiyou/timberwall:0.31'): fetched again when it changes */
     private _publishedPartsOf: Record<string, string> = {};
     /** Same memo for the rename fallback (_getRenamedComponentScript), keyed by old name.
@@ -818,6 +830,7 @@ export class Runner
         // the request of the run that makes the pipeline: a component's has its own
         const request = this.getActiveExecRequest();
         pipeline.givenArgs = () => request?.pipelineArgs?.[pipeline.name] ?? {};
+        pipeline.env = () => (scope?._env as Env|undefined) ?? null;
         pipeline.isParam = (name) => !!(scope?._paramManager as ParamManager|undefined)?.getParamController(name);
         pipeline.onError = (e) => scope?._archiyou?.console?.error?.(`Pipeline '${pipeline.name}' failed: ${this._describeThrown(e)}`);
         registry.set(pipeline.name, pipeline);
@@ -1631,6 +1644,9 @@ ${context}
         // for params the script only declares in code ($PARAMS.define) and that have no stored definition
         scope._paramManager._requestValues = paramValues;
         scope.$PARAMS = scope._paramManager;
+        // the environment of this run: the site and the building, as given with the request
+        scope._env = new Env(request.env);
+        scope.$env = scope._env;
         // the script's own name ('timberwall'), as a component run and as the main script: make.component() defaults to it
         scope._scriptName = String(request.script?.name ?? '').trim();
         // the preset the run was asked to be ($component(...).preset(name)): $PARAMS.activePreset() gives it
@@ -2518,6 +2534,30 @@ ${context}
         })();
     }
 
+    /** Give the design tables of a component (see execution/DesignTable.ts), so that
+     *  `$component(ref).pipeline(p).lookup(table)` reads them instead of running it. By the name
+     *  the component is asked for: 'frame' for './frame', '@author/name:1.0.0' for a library one. */
+    setDesignTables(ref:string, tables:Array<DesignTableData>|null):this
+    {
+        const key = Runner._designKey(ref);
+        if(tables === null){ delete this._designTables[key]; return this; }
+        const wrong = tables.map(designTableError).find(Boolean);
+        if(wrong){ throw new Error(`Runner::setDesignTables('${ref}'): ${wrong}`); }
+        this._designTables[key] = tables;
+        return this;
+    }
+
+    /** The design tables given for a component, or null */
+    getDesignTables(ref:string):Array<DesignTableData>|null
+    {
+        return this._designTables[Runner._designKey(ref)] ?? null;
+    }
+
+    static _designKey(ref:string):string
+    {
+        return String(ref ?? '').trim().replaceAll(/\\/g, '').replace(/^\.\//, '').replace(/\.(js|json)$/i, '').toLowerCase();
+    }
+
     /** What an authored component published per preset (see _fetchPublishedParts()), or null */
     getPublishedParts(ref:string):Array<any>|null
     {
@@ -2562,6 +2602,7 @@ ${context}
      *               (the prefetch overwrites _componentScripts with the new code each run).
      *  - params     what the caller passed in. Key-order-insensitive, see stableStringify.
      *  - pipelineArgs  another house around the same frame is another calculation.
+     *  - env        and so is another site or building.
      *  - outputs    a request for fewer outputs must not be served the fuller result, and
      *               vice versa. Sorted: order carries no meaning. (Only the parts table is
      *               shared across outputs, see _componentDataKey().)
@@ -2581,6 +2622,7 @@ ${context}
             code: script?.code ?? '',
             params: request.params ?? {},
             pipelineArgs: request.pipelineArgs ?? {},
+            env: request.env ?? {},
             outputs: [...(request.outputs ?? [])].sort(),
             kernel: request.kernel ?? '',
             unitSystem: request.unitSystem ?? '',
@@ -2811,6 +2853,7 @@ ${context}
             animations: scope._archiyou?.animator?.names() ?? [], // declared animation names
             pipelines: this.getPipelineNames(scope),  // names of defined pipelines
             ...this._pipelineArgsMeta(scope),
+            ...this._designsMeta(scope),
             tables: scope.calc.getTableNames(), // names of available tables
             metrics : scope.calc.getMetricNames(),
             bbox : bboxArr, 
@@ -2818,6 +2861,48 @@ ${context}
         } as ScriptMeta;
 
         return result;
+    }
+
+    /** meta.designs: the tables pipelines ask to be worked out over a range (Pipeline.tabulate()) */
+    _designsMeta(scope:RunnerScriptScope):Pick<ScriptMeta, 'designs'>
+    {
+        const withDesigns = this.getPipelines(scope).filter(p => p.designDefinitions().length > 0);
+        if(!withDesigns.length){ return {}; }
+        // which of the inputs are params of the script, and what they are when nothing gives them:
+        // a param defined in code is only known while the script runs
+        const defined:Array<any> = ((scope as any)._paramManager?.getParams?.() ?? []).map((p:any) => p.toData?.() ?? p);
+        const paramsOf = (names:Array<string>) => Object.fromEntries(names
+            .map(name => defined.find(p => p?.name === name)).filter(Boolean)
+            .map(p => [p.name, { ...(p.default !== undefined ? { default: p.default } : {}), ...(p.units ? { units: p.units } : {}), ...(p.label ? { label: p.label } : {}) }]));
+        return { designs: Object.fromEntries(withDesigns.map(p => [p.name, p.designDefinitions().map(d => ({ ...d, params: paramsOf(Object.keys(d.over)) }))])) };
+    }
+
+    /** meta.designs[..].inputs: everything this run went by, for who works a table out from it
+     *  (makeDesignTables()): a lookup may only answer where these are the same */
+    _addDesignInputs(scope:RunnerScriptScope, result:RunnerScriptExecutionResult):void
+    {
+        const designs = result.meta?.designs;
+        if(!designs){ return; }
+        const plain = (v:any) => (v === null || ['number', 'string', 'boolean'].includes(typeof v)) ? v : JSON.stringify(v ?? null);
+        const defined:Array<any> = ((scope as any)._paramManager?.getParams?.() ?? []).map((p:any) => p.toData?.() ?? p);
+        const params = Object.fromEntries(defined.filter(p => p?.name)
+            .map(p => [p.name, plain((scope as any)['$' + p.name] ?? p._value ?? p.default ?? null)]));
+        const env = (scope as any)._env as Env|undefined;
+        const read = env?.wasRead() ?? { names: {}, all: false };
+        this.getPipelines(scope).filter(p => designs[p.name]).forEach(p =>
+        {
+            let args:PipelineDesignInputs['args'] = {};
+            // an argument nobody gave and without a default: the run said so itself
+            try
+            {
+                args = Object.fromEntries(p.args().map(a => [a.name, { value: a.value, ...(a.from ? { from: a.from } : {}),
+                    ...(a.default !== undefined ? { default: a.default } : {}), ...(a.units ? { units: a.units } : {}) }]));
+            }
+            catch(e){ /* no inputs for this pipeline */ }
+            const paramDefaults = Object.fromEntries(defined.filter(p => p?.name).map(p => [p.name, plain(p.default ?? null)]));
+            const inputs:PipelineDesignInputs = { params, paramDefaults, args, env: read.names, ...(read.all ? { envAll: true, envGiven: env!.values() } : {}) };
+            designs[p.name] = designs[p.name]!.map(d => ({ ...d, inputs }));
+        });
     }
 
     /** meta.pipelineArgs: the arguments of the pipelines that take any */
@@ -2864,6 +2949,8 @@ ${context}
         else {
             throw new Error(`Runner::getScopeResults(): No outputs requested`);
         }
+        // after the outputs: what a pipeline read it read while it ran for them
+        if(scope._main) this._addDesignInputs(scope, result);
 
         // What the modules read and offer. Main scope only: a pipeline's sub-scope is the
         // same run, and its modules' reports are the run's.

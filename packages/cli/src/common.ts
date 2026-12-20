@@ -188,6 +188,18 @@ export function pipelineArgValues(pairs: Array<string> = []): Record<string, Rec
     }, {});
 }
 
+/** --env name=value pairs: the environment of the run ($env), like building.height=9000 or
+ *  site.country=NL. Values as for --arg */
+export function envValues(pairs: Array<string> = []): Record<string, any>
+{
+    return Object.fromEntries(pairs.map(pair =>
+    {
+        const at = pair.indexOf('=');
+        if (at < 1) { throw new Error(`--env takes name=value, as in building.height=9000, got "${pair}"`); }
+        return [pair.slice(0, at), plainValue(pair.slice(at + 1))];
+    }));
+}
+
 /** A value typed on the command line: JSON when it is JSON, except a number JSON would change */
 function plainValue(raw: string): any
 {

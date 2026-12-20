@@ -119,7 +119,9 @@ import { ScriptOutputManager } from '../execution/ScriptOutputManager';
 import { ScriptOutputPath } from '../execution/ScriptOutputPath';
 import { isScriptOutputCategory } from '../execution/typeguards';
 import { describePipelineArg, isPipelineArgPrimitive } from '../execution/PipelineArgs';
-import type { PipelineArgPrimitive } from '../execution/types';
+import type { EnvPrimitive, PipelineArgPrimitive } from '../execution/types';
+import { Env, envKey, convertEnvLength } from '../execution/Env';
+import { DesignTable, designCodeMark, type DesignAxis } from '../execution/DesignTable';
 import { SCRIPT_OUTPUT_CATEGORIES } from '../constants';
 
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult, RunnerScriptScope } from './types';
@@ -154,6 +156,7 @@ export class RunnerComponentImporter
     _preset:string|null = null; // see preset()
     _pipeline:string = 'default'; // if single pipeline
     _pipelineArgs:Record<string, Record<string, PipelineArgPrimitive>> = {}; // pipeline name => values for its arguments
+    _env:Record<string, EnvPrimitive|null> = {}; // over the environment of the script that asks for it, see env()
     options:Record<string,any>; // TODO
     script?:ScriptData; // script to execute - will be fetched from library or from disk
     _requestedOutputs:Array<string> = [];  // requested outputs
@@ -244,6 +247,34 @@ export class RunnerComponentImporter
         if(args !== undefined){ this._pipelineArgs = { ...this._pipelineArgs, [p]: this._checkPipelineArgs(p, args) }; }
         this._pipeline = p;
         return this;
+    }
+
+    /** Give this component another environment than the script that asks for it has: its values
+     *  go over those of `$env`, for this component and the components under it. `null` takes a
+     *  value away, so the component assumes what is known for that name.
+     *
+     *      shed = $component('./frame').env({ 'building.height': 3000 }).pipeline('struct').docs()
+     *
+     *  @param values  values by name of the environment, each a number, a text or true/false
+     */
+    env(values:Record<string, EnvPrimitive|null>): this
+    {
+        if(!values || typeof values !== 'object' || Array.isArray(values))
+        {
+            throw new Error(`$component("${this.label}")::env(): Please give the values by name, like { 'building.height': 9000 }`);
+        }
+        try { new Env(values); }
+        catch(e){ throw new Error(`$component("${this.label}")::env(): ${(e as Error).message.replace(/^\$env\.set\(\): /, '')}`); }
+        this._env = { ...this._env, ...values };
+        return this;
+    }
+
+    /** The environment the component runs in: that of the script asking for it as it is now, and
+     *  over it what env() gave */
+    _componentEnv():Record<string, EnvPrimitive>
+    {
+        const parent = ((this._scope as any)?._env ?? (this._runner as any).getActiveScope?.()?._env) as Env|undefined;
+        return new Env({ ...(parent?.handDown() ?? this._runner.getActiveExecRequest()?.env ?? {}), ...this._env }).values();
     }
 
     /** Refuse what cannot be an argument before the component runs. undefined above all: it would
@@ -424,6 +455,98 @@ export class RunnerComponentImporter
         if(typeof cell !== 'string'){ throw new Error(`$component("${this.label}")::parts(): the component handed over no parts`); }
         const note = published ? `published no parts for preset '${preset || '(none)'}'` : (this.ref.trim().startsWith('@') && !this.ref.includes(':dev') ? 'has no published parts' : '');
         return make.componentParts(JSON.parse(cell) as ComponentData, 'run', note ? `$component('${this.ref}') ${note}: they were made by running it` : undefined);
+    }
+
+    /**
+     *  Look up what one of the component's pipelines gives for these params, arguments and this
+     *  environment, in the table it had worked out (`$pipeline().tabulate()`), without running it.
+     *
+     *      frame = $component('./frame', { SPAN: 4882 }).pipeline('struct').lookup('frame')
+     *      frame.values.beam   // '70x270'
+     *      frame.from          // 'exact', 'neighbour' (the worst of the results around it) or 'run'
+     *
+     *  Where the table has no answer (an input outside it, no table at all) the pipeline runs and
+     *  its table's first row is the result, `from: 'run'` with `why` it ran. With `{ run: false }`
+     *  that gives null instead.
+     *
+     *  @param table    Name of the table, as the pipeline tabulates it
+     *  @param options  `run: false`: never run the component, null when the table has no answer
+     */
+    lookup(table:string, options:{ run?:boolean } = {}): { values:Record<string, any>, from:'exact'|'neighbour'|'run', at?:Record<string, any>, why?:string }|null
+    {
+        const at = `$component("${this.label}")::lookup()`;
+        if(typeof table !== 'string' || !table){ throw new Error(`${at}: Please give the name of the table, like lookup('frame')`); }
+        const pipeline = this._pipeline ?? 'default';
+        const data = this._runner.getDesignTables(this.ref)?.find(t => t.name === table && t.pipeline === pipeline);
+        let why = data ? null : `no table '${table}' of pipeline '${pipeline}' was worked out for this component`;
+        if(data)
+        {
+            const designTable = new DesignTable(data);
+            const inputs = this._lookupInputs(designTable, pipeline);
+            // made from other code: the script changed since
+            const code = this._getComponentScript()?.code;
+            const stale = !!data.made?.code && typeof code === 'string' && designCodeMark(code) !== data.made.code;
+            // the table is of one value of everything that is no axis: another value, another calculation
+            why = stale ? 'the script changed since the table was made' : this._lookupDiffers(designTable, pipeline);
+            const found = why ? null : designTable.lookup(inputs);
+            if(found){ return { values: found.values, from: found.from, at: found.at }; }
+            why = why ?? designTable.why(inputs);
+        }
+        if(options.run === false){ return null; }
+        // the real thing: run the pipeline and take the first row of its table
+        const db:any = this.get(`${pipeline}/tables`);
+        const row = db?.table?.(table)?.toData?.()?.[0];
+        if(!row){ throw new Error(`${at}: pipeline '${pipeline}' of the component made no table '${table}'`); }
+        return { values: row, from: 'run', ...(why ? { why } : {}) };
+    }
+
+    /** What this component is asked with that the table was not made with, in words; or null */
+    _lookupDiffers(table:DesignTable, pipeline:string):string|null
+    {
+        const env = new Env(this._componentEnv());
+        const script = this._getComponentScript();
+        const preset = (this._preset && script) ? this._presetValues(script) : {};
+        const given = this._pipelineArgs[pipeline] ?? {};
+        const plain = (v:any) => (v === undefined || v === null || ['number', 'string', 'boolean'].includes(typeof v)) ? v : JSON.stringify(v);
+        const unknown = Object.keys(given).find(name => !table.axes.some(a => a.name === name) && table.fixed && !(name in table.fixed.args));
+        if(unknown){ return `${unknown} is no argument the table knows`; }
+        return table.differs({
+            // a param nobody gave is at its default: as it was for the table, unless that gave it another value
+            param: (name) => plain(this._params[name] ?? preset[name] ?? table.fixed?.paramDefaults?.[name]),
+            arg: (name, as) => plain(this._argValue({ name, ...as }, given, env)),
+            env: (name) => env.get(name) ?? null,
+            envGiven: () => env.values(),
+        });
+    }
+
+    /** The value an argument has for this component: given, else from the environment, else its default */
+    _argValue(arg:{ name:string, from?:string, default?:any, units?:string }, given:Record<string, any>, env:Env):any
+    {
+        if(given[arg.name] !== undefined){ return given[arg.name]; }
+        const fromEnv = (v:any) => (typeof v === 'number' ? convertEnvLength(v, envKey(arg.from!)?.units, arg.units) : v);
+        if(arg.from && env.given(arg.from)){ return fromEnv(env.get(arg.from)); }
+        return arg.default ?? (arg.from ? fromEnv(env.get(arg.from)) : undefined);
+    }
+
+    /** The inputs of a design table as this component is asked for: its params, the arguments
+     *  given to the pipeline and the environment, each with what it is when nothing gave it */
+    _lookupInputs(table:DesignTable, pipeline:string):Record<string, number|string|boolean>
+    {
+        const env = new Env(this._componentEnv());
+        const script = this._getComponentScript();
+        const preset = (this._preset && script) ? this._presetValues(script) : {};
+        const given = this._pipelineArgs[pipeline] ?? {};
+        const value = (axis:DesignAxis):any =>
+        {
+            if(axis.kind === 'env'){ return env.get(axis.name); }
+            if(axis.kind === 'param')
+            {
+                const param:any = script?.params?.[axis.name];
+                return this._params[axis.name] ?? preset[axis.name] ?? param?.default ?? param?._default ?? axis.default;
+            }
+            return this._argValue(axis, given, env);
+        };
+        return Object.fromEntries(table.axes.map(a => [a.name, value(a)]).filter(([, v]) => v !== undefined && v !== null));
     }
 
     /** Shortcut method for getting everything of single/default pipeline */
@@ -701,6 +824,7 @@ export class RunnerComponentImporter
             // the run is that preset, whatever params go over it ($PARAMS.activePreset())
             ...(this._preset ? { preset: this._preset } : {}),
             ...(Object.keys(this._pipelineArgs).length ? { pipelineArgs: this._pipelineArgs } : {}),
+            env: this._componentEnv(),
             outputs: outputs,
         };
 

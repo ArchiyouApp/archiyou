@@ -2,7 +2,7 @@ import type { AyModuleCatalogEntry, AyContentItem, AyContentKind, AyContentNeeds
 
 import type { ArchiyouModules } from "../types";
 import type { Modeler } from "../modeler/Modeler";
-import type { PipelineArgPrimitive, ScriptOutputData } from '../execution/types';
+import type { EnvPrimitive, PipelineArgPrimitive, ScriptOutputData } from '../execution/types';
 import type { Docs } from "../docs/Docs";
 import type { Calc } from "../calc/Calc";
 
@@ -97,6 +97,9 @@ export interface RunnerScriptExecutionRequest
     /** Values for the arguments of the script's pipelines ($pipeline().arg()), by pipeline name:
      *  { struct: { HOUSE_HEIGHT: 10000 } }. An argument left out has its default. */
     pipelineArgs?:Record<string, Record<string, PipelineArgPrimitive>>
+    /** The environment of the run ($env): what its scripts know about the site and the building,
+     *  by name: { 'site.country': 'NL', 'building.height': 9000 }. Components get it too. */
+    env?:Record<string, EnvPrimitive>
     /** Scene paths of shapes the viewer reports as selected (click-selection).
      *  Single-element today (single-select). Read by Interactor.beginRun so
      *  shape.selected()/shape.onClick() can react. Identity is the scene path

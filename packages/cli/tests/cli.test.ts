@@ -213,6 +213,67 @@ $pipeline('struct', function()
         expect(asked('--arg', 'HOUSE_HEIGHT=1').status).not.toBe(0);
     });
 
+    it('--env gives the script its environment, and an argument that names it its value', () =>
+    {
+        const script = join(tmp, 'env.js');
+        writeFileSync(script, `b = box(100, 50, 20);
+print('country ' + $env.get('site.country') + ', depth ' + $env.get('building.depth'));
+$pipeline('struct', function()
+{
+    print('house ' + $HOUSE_HEIGHT);
+})
+.arg('HOUSE_HEIGHT', 'number', { units: 'm', from: 'building.height' });`);
+        const outDir = join(tmp, 'env');
+        const asked = (...more: Array<string>) => cli(['run', script, '--views', 'none', '--pipeline', 'struct:glb', '--out', outDir, ...more]);
+
+        const r = asked('--env', 'building.height=7500', '--env', 'site.country=NL');
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('country NL, depth 12000');
+        expect(r.stdout).toContain('house 7.5');
+        expect(r.stdout).toContain('pipeline struct takes HOUSE_HEIGHT m (from building.height)');
+        expect(asked().stdout).toContain('house 9');
+        expect(asked('--arg', 'struct.HOUSE_HEIGHT=4', '--env', 'building.height=7500').stdout).toContain('house 4');
+        expect(asked('--env', 'height').status).not.toBe(0);
+    });
+
+    it('tabulate makes the tables a script asks for, and run reads them for a component instead of running it', () =>
+    {
+        const dir = mkdtempSync(join(tmp, 'tab-'));
+        writeFileSync(join(dir, 'frame.js'), `$PARAMS.define('SPAN', 'number', { default: 4000, min: 1000, max: 10000 });
+box($SPAN, 100, 100);
+$pipeline('struct', function()
+{
+    const need = $SPAN/20 + $HOUSE_HEIGHT/100;
+    const depth = [220, 270, 320].find(d => d >= need);
+    if (!depth) { throw new Error('no beam of the list holds'); }
+    calc.table('beam', [{ depth, used: Math.round(need/depth*100) }]);
+})
+.arg('HOUSE_HEIGHT', 'number', { units: 'mm', from: 'building.height' })
+.tabulate('beam', { over: { SPAN: [3000, 4000, 5000], HOUSE_HEIGHT: [6000, 9000, 12000] }, worst: 'used' });`);
+        const made = cli(['tabulate', join(dir, 'frame.js')]);
+        expect(made.status).toBe(0);
+        expect(made.stdout).toContain('struct/beam  9 runs over SPAN (param, 3) x HOUSE_HEIGHT (arg, 3), 2 without a result');
+        expect(made.stdout).toMatch(/3000\s+6000\s+220\s+95/);
+        expect(made.stdout).toMatch(/5000\s+12000\s+\(none: no beam of the list holds\)/);
+        const tables = JSON.parse(readFileSync(join(dir, 'frame.design.json'), 'utf8'));
+        expect(tables[0]).toMatchObject({ name: 'beam', pipeline: 'struct', worst: { column: 'used', order: 'max' } });
+        expect(tables[0].rows).toHaveLength(9);
+
+        // a house of 6 m around it: on the grid, between two points (the worse of the two), outside (a run)
+        writeFileSync(join(dir, 'house.js'), `$env.set({ 'building.height': 6000 });
+box(10);
+const beam = (span) => $component('./frame', { SPAN: span }).pipeline('struct').lookup('beam');
+[3000, 3500, 2000].forEach(span => { const b = beam(span); print(span + ': ' + b.values.depth + ' ' + b.from + (b.why ? ' (' + b.why + ')' : '')); });`);
+        const r = cli(['run', join(dir, 'house.js'), '--views', 'none', '--out', join(dir, 'out')]);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('3000: 220 exact');
+        expect(r.stdout).toContain('3500: 270 neighbour'); // 3000 is 95% of 220, 4000 is 96% of 270
+        expect(r.stdout).toContain('2000: 220 run (SPAN 2000 is outside the table (3000 to 5000))');
+
+        // a script that asks for none
+        expect(cli(['tabulate', join(FIXTURES, 'plate.js')]).stderr).toContain('asks for no tables');
+    });
+
     it('--docs writes each document as a PDF and an SVG; without a document it says so', () =>
     {
         const script = join(tmp, 'report.js');
