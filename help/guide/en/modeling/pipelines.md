@@ -185,6 +185,89 @@ struct.args().forEach(a => print(`${a.label ?? a.name}: ${a.value}${a.given ? ''
 
 From the command line: `archiyou run frame.js --pipeline struct:dxf --arg struct.ROOF_WIDTH=4000`.
 
+## The environment: what many scripts need to know
+
+Some values belong to no script in particular. The country a house stands in and the height of the building matter to the frame, the wall and the roof alike. Handing them down by name to every component, and from there to the components under it, does not last. Say them once, in the **environment**:
+
+```js
+// the house
+$env.set({ 'site.country': 'NL', 'building.height': 9200, 'building.depth': $DEPTH });
+frame = $component('./frame').pipeline('struct').docs();   // the frame reads them, and so does what it uses
+```
+
+```js
+// the frame
+print($env.get('building.height'));     // 9200
+```
+
+An argument of a pipeline can name what it is in the environment with `from`. The declaration still says everything the pipeline needs; the environment only fills it in:
+
+```js
+$pipeline('struct', function(){ /* … $HOUSE_HEIGHT … */ })
+.arg('HOUSE_HEIGHT', 'number', { units: 'mm', label: 'Ground to ridge', from: 'building.height' });
+```
+
+Its value is then, in this order: what the pipeline was given, what the environment was given, its own default, what the environment assumes. A length comes in the argument's units: `units: 'm'` reads 9200 mm as 9.2.
+
+* **Names** are words with a dot in between: `site.…` for where it is, `building.…` for what it is part of. You can use names of your own, like `site.windArea`.
+* **Values** are a number, a text or true/false.
+* **Known names** have a meaning, a unit and often a value to assume when nobody gave one. They are on the large side for a house, since a larger building catches more wind and carries more:
+
+| Name | | Assumed |
+|---|---|---|
+| `site.country` | Two letters, like `NL`: the rules that apply | |
+| `site.place` | The town or village | |
+| `site.lat`, `site.lon` | Degrees | |
+| `site.altitude` | m above sea level | |
+| `building.use` | | `house` |
+| `building.width` | mm, across the ridge | 8000 |
+| `building.depth` | mm, along the ridge | 12000 |
+| `building.height` | mm, ground to ridge | 9000 |
+| `building.storeys` | The one under the roof included | 2 |
+
+* `$env.given(name)` is false for a value that is only assumed, and `$env.all()` lists every name with its value, so a report can show what it went by. In `struct.args()` an argument says where its value is from: `source` is `'given'`, `'env'` or `'default'`.
+* A component gets the environment of the script that asks for it, as it is at that moment. What a component sets is for itself and the components under it. For one component with other values: `$component('./frame').env({ 'building.height': 3000 })`.
+
+**Parameter, argument or environment?** A parameter changes the model. An argument is what one pipeline asks for. The environment is what many scripts ask for, given once.
+
+From the command line: `archiyou run house.js --env site.country=NL --env building.height=9200`.
+
+## Tables worked out ahead: look up instead of run
+
+A pipeline that calculates is slow to run for every component of a house. What it gives over a range of inputs can be worked out once and looked up after: the beam a frame needs per span and height of the house.
+
+The pipeline says which of its tables, and over which inputs:
+
+```js
+$pipeline('struct', function()
+{
+    // … the calculation …
+    calc.table('frame', [{ beam: '70x270', used: 90 }]);
+})
+.arg('HOUSE_HEIGHT', 'number', { units: 'mm', from: 'building.height' })
+.tabulate('frame', { over: { SPAN: [4000, 5000, 6000], HOUSE_HEIGHT: [6000, 9000, 12000] }, worst: 'used' });
+```
+
+* The first row of the table is the result. Keep it to plain values: numbers, texts, true or false.
+* An input is an argument of the pipeline, a param of the script, or a name of the environment (`'site.windArea'`). Numbers go up; a text is one of a list.
+* Nothing runs when the script runs. The table is made with `archiyou tabulate frame.js`: one run per combination of the values (3 × 3 = 9 here, 400 at most), written next to the script as `frame.design.json`. A combination that fails is kept with its reason.
+
+The script that uses the component looks it up:
+
+```js
+frame = $component('./frame', { SPAN: 4882 }).pipeline('struct').lookup('frame');
+frame.values.beam   // '70x270'
+frame.from          // 'exact', 'neighbour' or 'run'
+```
+
+* It reads the inputs as a run would: the params and arguments given, what the environment says, else their defaults.
+* **Between two values** it takes no average. It takes the results at the values around it (4000 and 5000 for a span of 4882; four of them when two inputs are in between) and gives the worst one whole, by the `worst` column: the larger, or the smaller with `worst: { column, order: 'min' }`. `at` says which point that was. This is safe only where the worst of the neighbours is on the safe side for everything in between; a table of a calculation should have its values close enough for that.
+* **Outside the table** (a span of 7000, a text that is not in it, a point that failed) the pipeline runs as it would have, and the result says so: `from: 'run'`, with `why`. `lookup('frame', { run: false })` gives `null` instead.
+* Without a `worst` column only the exact points are answered.
+* **What does not vary** is kept with the table: the other params and arguments, and each name of the environment the runs read. A component asked with another value of one of them (a roof of another weight, another wind area) is another calculation: the pipeline runs, and `why` says which value it was. So a table never answers for something it was not made for.
+* A table also says which code it was made from. After a change of the script it no longer answers (the pipeline runs) until you make it again.
+* A table for other values of the params than the defaults: `archiyou tabulate frame.js -p WIDTH=200`.
+
 ## Outputs by path
 
 Outside the editor (the API, the publish menu, components) outputs are asked for by path: `pipeline/category/name/format`. The model is the `default` pipeline:
