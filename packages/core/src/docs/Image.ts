@@ -26,6 +26,8 @@ const IMAGE_FETCH_TIMEOUT_MS = 8_000;
 
 /** An image given as SVG markup itself rather than a url: '<svg …>…</svg>'. */
 const isInlineSVG = (url:string):boolean => /^\s*(<\?xml[^>]*>\s*)?<svg\b/i.test(url);
+/** An image by the name of what a pipeline returns (see Image._resolveRef) */
+const IMAGE_REF = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 /** Presentation attributes of an outer <svg> that its content inherits, and that are lost
  *  when the outer tag is replaced by the container's own. */
@@ -41,6 +43,8 @@ export class Image extends Container
     DEFAULT_GRAYSCALE = 0;
 
     _url:string;
+    /** The name of what a pipeline returns, for an image given by a name (see _resolveRef) */
+    _ref:string|null|undefined = undefined;
     _options:ImageOptions = {}
     /** Whether the script set width/height itself — the other side then follows the image. */
     _widthSet:boolean = false;
@@ -161,15 +165,33 @@ export class Image extends Container
 
     //// OUTPUT ////
 
+    /** An image given by a name ('facades': letters, digits, - and _, no dot, slash or scheme) is what the
+     *  document's pipeline returns under that name: SVG markup, or a drawing with its markup in `svg`
+     *  ({ svg, width, height }). Resolved when the document is made, after its pipeline ran. */
+    _resolveRef():void
+    {
+        // the name stays, so every rendering takes what the pipeline returns now
+        this._ref ??= IMAGE_REF.test(this._url) ? this._url : null;
+        if(!this._ref){ return; }
+        const doc = (this as any)._page?._doc;
+        const returned = doc?._pipelineVar?.(this._ref) ?? { found: false };
+        if(!returned.found){ return; }
+        const value = returned.value;
+        const svg = (typeof value === 'string') ? value : (typeof value?.svg === 'string') ? value.svg : null;
+        if(svg){ this.setContent(svg); }
+    }
+
     /** The size of an image can depend on its data, so that is loaded before placing it */
     async toSVG(ctx:PageSVGContext):Promise<{def:string, html:string}>
     {
+        this._resolveRef();
         await this._loadAspect(ctx.cache);
         return super.toSVG(ctx);
     }
 
     async toData(cache?:Record<string,any>|undefined):Promise<ContainerData> 
     {
+        this._resolveRef();
         const format = this.getImageFormat();
 
         let data;

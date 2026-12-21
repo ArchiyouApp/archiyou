@@ -434,3 +434,18 @@ describe('Runner pipelines: from a script module', () =>
         expect(result.outputs?.find(o => o.path.category === 'docs' && o.path.format === 'pdf')?.output).toBeTruthy()
     }, 60_000)
 })
+
+describe('Runner pipelines: an image a document takes from its pipeline', () =>
+{
+    it('draws the SVG the pipeline returns under the name the image gives', async () =>
+    {
+        const result = await run(`
+            $pipeline('report', () => ({ map: { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect x="0" y="0" width="40" height="20" fill="#7ad151"/></svg>', width: 40, height: 20 } }));
+            docs.create('report').pipeline('report').page('p').image('map');
+        `, ['report/docs/report/svg'])
+
+        expect(result.status).toBe('success')
+        const svg = result.outputs?.find(o => o.path.category === 'docs' && o.path.format === 'svg')?.output as string
+        expect(svg).toContain('#7ad151')
+    }, 60_000)
+})
