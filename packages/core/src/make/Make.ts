@@ -2931,6 +2931,42 @@ export class Make
         return PartManager.combine(ctx, [...own, ...managers], options);
     }
 
+    /**
+     *  Parts that are one of several alternatives, each by its label: a foundation on ground
+     *  screws or a concrete slab. The chosen one (default the first) is what they are: in every
+     *  view, cost() and the price. In an offer by group their line becomes a choice of all of
+     *  them, with what each costs more or less, picked on its page.
+     *
+     *      foundation = make.alternatives({
+     *          'Ground screws': $component('ur_floor_foundation').parts().scaleToArea(footprint),
+     *          'Concrete slab': make.parts([{ product: 'concrete-c20', volume: footprint * 0.2 }, { product: 'xps-150', area: footprint }]),
+     *      })
+     *      house = make.parts(foundation, walls, roof)
+     *      house.by('group').offer()             // the line 'Foundation': Ground screws / Concrete slab
+     *      foundation.choose('Concrete slab')    // from here on the slab
+     *
+     *  @param alternatives - parts by label: part managers (make.parts(), $component().parts()) or rows
+     *  @param options.chosen - the label of the one they are (default the first)
+     */
+    alternatives(alternatives: Record<string, any>, options: { chosen?: string } = {}): PartManager
+    {
+        if (!alternatives || typeof alternatives !== 'object' || Array.isArray(alternatives) || Object.keys(alternatives).length < 2)
+        {
+            throw new Error(`make.alternatives(): give two or more alternatives by label, like { 'Ground screws': make.parts(...), 'Concrete slab': make.parts([...]) }`);
+        }
+        const unknown = Object.keys(options ?? {}).filter(k => k !== 'chosen');
+        if (unknown.length) { throw new Error(`make.alternatives(): '${unknown[0]}' is no option. There is: chosen`); }
+        const entries = Object.entries(alternatives).map(([label, parts]): [string, PartManager] =>
+        {
+            if (isPartManager(parts)) { return [label, parts]; }
+            if (Array.isArray(parts) && parts.length > 0 && parts.every(isPartEntry)) { return [label, this.parts(parts)]; }
+            throw new Error(`make.alternatives(): '${label}' is no parts. Give make.parts(...), $component(...).parts() or rows like [{ product: 'concrete-c20', volume: 2 }]`);
+        });
+        const chosen = options.chosen === undefined ? 0 : entries.findIndex(([label]) => label === options.chosen);
+        if (chosen < 0) { throw new Error(`make.alternatives(): no alternative '${options.chosen}' to choose. There are: ${entries.map(([label]) => label).join(', ')}`); }
+        return PartManager.fromAlternatives(this._partsContext(), entries, chosen);
+    }
+
     /** What parts are reckoned with: the run's make database, modules, pricing, problems and the
      *  words it shows */
     private _partsContext()

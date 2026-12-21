@@ -771,3 +771,83 @@ describe('several solids as one product (product(..., { asOne: true }))', () =>
         expect(scope.model.rows().length).toBe(2)
     })
 })
+
+describe('make.alternatives()', () =>
+{
+    const HOUSE = `
+        frame = make.parts([{ product: 'sls-38x140', length: 10 }]);
+        foundation = make.alternatives({
+            'Ground screws': make.parts([{ product: 'sls-38x140', length: 4 }, { operation: 'install_wall', pcs: 1 }]),
+            'Concrete slab': [{ product: 'woodfiber-16', area: 10 }],
+        });
+        house = make.parts(frame, foundation);
+    `
+
+    it('is the chosen alternative: in its rows, cost() and every view', async () =>
+    {
+        const { scope, result } = await run(HOUSE + `
+            A1 = foundation.alternatives(); C1 = house.cost().subtotal; P1 = foundation.products().toData().map(r => r.product);
+            foundation.choose('Concrete slab');
+            A2 = foundation.alternatives(); C2 = house.cost().subtotal; P2 = foundation.products().toData().map(r => r.product);
+            G = [...new Set(house.rows().map(r => r.group.join('/')))];
+            try { foundation.choose('Bricks') } catch(e) { BAD = e.message }
+            try { frame.choose(0) } catch(e) { NONE = e.message }
+            try { make.alternatives({ only: frame }) } catch(e) { ONE = e.message }
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.A1).toEqual({ labels: ['Ground screws', 'Concrete slab'], chosen: 'Ground screws' })
+        expect(scope.A2.chosen).toBe('Concrete slab')
+        expect(scope.P1).toEqual(['sls-38x140'])
+        expect(scope.P2).toEqual(['woodfiber-16'])
+        expect(scope.C1).not.toBe(scope.C2)
+        // its parts are in the group of its own name, not of the alternative's
+        expect(scope.G).toEqual(['frame', 'foundation'])
+        expect(scope.BAD).toContain('There are: Ground screws, Concrete slab')
+        expect(scope.NONE).toContain('no alternatives')
+        expect(scope.ONE).toContain('two or more alternatives')
+    })
+
+    it('makes its line in an offer by group a choice, each alternative worked out as if chosen', async () =>
+    {
+        const { scope, result } = await run(HOUSE + `
+            O = house.by('group').offer({ phases: true }); ROWS = O.toData(); ALTS = O.alternatives();
+            TOTAL = O.computeFooterRows().find(f => f.values.description === 'Total incl. VAT').values['price (EUR)'];
+            foundation.choose('Concrete slab');
+            O2 = house.by('group').offer({ phases: true }); ROWS2 = O2.toData();
+            TOTAL2 = O2.computeFooterRows().find(f => f.values.description === 'Total incl. VAT').values['price (EUR)'];
+            C2 = house.cost().total;
+            PAGE = O.toHtml('Offer');
+        `)
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.ROWS.map((r: any) => r.group)).toEqual(['Frame', 'Foundation'])
+        expect(scope.ALTS).toHaveLength(1)
+        expect(scope.ALTS[0]).toMatchObject({ row: 1, labels: ['Ground screws', 'Concrete slab'], chosen: 0, column: 'group', compare: 'price (EUR)' })
+        // the other alternative's line is the line the offer has when it is chosen
+        const slab = scope.ALTS[0].rows[1]
+        const chosen = scope.ROWS2[1]
+        expect(slab.description).toBe('Wood fibre 16')
+        expect(close(slab['price (EUR)'])).toBe(close(chosen['price (EUR)']))
+        expect(close(slab.material)).toBe(close(chosen.material))
+        expect(close(scope.TOTAL2)).toBe(close(scope.C2))
+        expect(close(scope.TOTAL)).not.toBe(close(scope.TOTAL2))
+        // on the page: a choice in the line, the other alternative hidden
+        expect(scope.PAGE).toContain('<option value="1">Concrete slab</option>')
+        expect(scope.PAGE).toContain(' hidden>')
+    })
+
+    it('says when a line holds more than one set of alternatives', async () =>
+    {
+        const { scope } = await run(`
+            a = make.alternatives({ x: [{ product: 'sls-38x140', length: 1 }], y: [{ product: 'sls-38x140', length: 2 }] });
+            b = make.alternatives({ p: [{ product: 'woodfiber-16', area: 1 }], q: [{ product: 'woodfiber-16', area: 2 }] });
+            base = make.parts(a, b);
+            house = make.parts(base);
+            O = house.by('group').offer(); ALTS = O.alternatives();
+            DEEP = house.by('group', { depth: 2 }).offer().alternatives().length;
+            WARN = make.check().map(i => i.message);
+        `)
+        expect(scope.ALTS).toEqual([])
+        expect(scope.WARN.some((m: string) => m.includes('2 sets of alternatives in one line'))).toBe(true)
+        expect(scope.DEEP).toBe(2)
+    })
+})

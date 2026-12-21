@@ -193,7 +193,9 @@ export class PartManager
     private _name: string | null = null;
     /** Its own rows (from shapes, or read back); null when it is made of others */
     private readonly _own: Array<LiveRow> | null;
-    private readonly _children: Array<PartManager>;
+    private readonly _childList: Array<PartManager>;
+    /** Parts that are one of several alternatives (make.alternatives()): the chosen one is its parts */
+    private _alternatives: { labels: Array<string>, managers: Array<PartManager>, chosen: number } | null = null;
     /** A view of another: where() and by() */
     private readonly _parent: PartManager | null;
     private readonly _filter: ((row: LiveRow) => boolean) | null;
@@ -215,12 +217,27 @@ export class PartManager
         this._ctx = ctx;
         this._options = options;
         this._own = own;
-        this._children = children;
+        this._childList = children;
         this._parent = parent;
         this._filter = filter;
         this._by = by;
         this._issues = issues;
         this._loose = loose;
+    }
+
+    /** The part managers it is made of; of alternatives the chosen one */
+    private get _children(): Array<PartManager>
+    {
+        return this._alternatives ? [this._alternatives.managers[this._alternatives.chosen]!] : this._childList;
+    }
+
+    /** Parts that are one of several alternatives, by label: the chosen one (default the first) is
+     *  its parts (make.alternatives()) */
+    static fromAlternatives(ctx: PartsContext, alternatives: Array<[string, PartManager]>, chosen: number, options: PartsOptions = {}): PartManager
+    {
+        const pm = new PartManager(ctx, options, null, []);
+        pm._alternatives = { labels: alternatives.map(([label]) => label), managers: alternatives.map(([, m]) => m), chosen };
+        return pm;
     }
 
     /** The parts of shapes, collections and scene nodes, with what their scripts added */
@@ -488,6 +505,7 @@ export class PartManager
     {
         const own = this._own
             ?? (this._parent ? this._parent.rows()
+                : this._alternatives ? this._children[0]!.rows()
                 : this._children.flatMap(child =>
                 {
                     const prefix = child._name ?? child._onlyComponent();
@@ -530,6 +548,48 @@ export class PartManager
     {
         this._tags = { ...this._tags, [text(dimension)]: text(value) };
         return this;
+    }
+
+    //// ALTERNATIVES ////
+
+    /**
+     *  The alternatives these parts are one of (make.alternatives()): their labels and the
+     *  chosen one, whose parts these are; null when they are no alternatives.
+     *
+     *      foundation.alternatives()      // { labels: ['Ground screws', 'Concrete slab'], chosen: 'Ground screws' }
+     */
+    alternatives(): { labels: Array<string>, chosen: string } | null
+    {
+        const own = this._alternatives;
+        if (own) { return { labels: [...own.labels], chosen: own.labels[own.chosen]! }; }
+        return this._parent ? this._parent.alternatives() : null;
+    }
+
+    /**
+     *  Choose another of the alternatives (make.alternatives()), by label or number (from 0):
+     *  from then on these are its parts, in every view, cost() and offer().
+     *
+     *      foundation.choose('Concrete slab')
+     */
+    choose(alternative: string | number): this
+    {
+        const own = this._alternatives;
+        if (!own) { throw new Error(`parts.choose(): ${this._name ? `'${this._name}' is` : 'these parts are'} no alternatives. Make them with make.alternatives({ label: parts, ... })`); }
+        const index = typeof alternative === 'number' ? alternative : own.labels.indexOf(text(alternative));
+        if (!(Number.isInteger(index) && index >= 0 && index < own.managers.length))
+        {
+            throw new Error(`parts.choose(): no alternative ${JSON.stringify(alternative)}. There are: ${own.labels.join(', ')}`);
+        }
+        own.chosen = index;
+        return this;
+    }
+
+    /** The alternatives inside a group (its path, from the parts this view is of), each once */
+    private _alternativesIn(path: string): Array<PartManager>
+    {
+        const inside = (node: PartManager): Array<PartManager> => node._alternatives ? [node] : node._childList.flatMap(inside);
+        const node = this._groupParts(path);
+        return node ? inside(node) : [];
     }
 
     /**
@@ -845,24 +905,57 @@ export class PartManager
         });
         const price = `price (${s.currency})`;
         const P = `col(${JSON.stringify(price)})`;
-        const costs = [...groups.values()].map(g => ({ g, c: costsOf(g.lines, p) }));
+        type Line = { lines: Array<PriceLine>, c: PartCosts, q: PartsQuantity | { value: number, unit: string } | null };
+        const lineOf = (keys: Record<string, string>, lines: Array<PriceLine>): Line => ({ lines, c: costsOf(lines, p), q: this._lineQuantity(keys, lines) });
+        const costs = [...groups.values()].map(g => ({ g, line: lineOf(g.keys, g.lines) }));
+        // a line with alternatives inside it (make.alternatives()): the line of each, its parts chosen in turn
+        const sameKeys = (a: Record<string, string>, b: Record<string, string>) => Object.keys(b).every(k => a[k] === b[k]);
+        const variants = costs.map(({ g }) =>
+        {
+            const dims = this._by?.dims ?? [];
+            if (dims.length !== 1 || dims[0] !== 'group' || g.keys.group === undefined || g.keys.group === '(none)') { return null; }
+            const nodes = this._alternativesIn(g.keys.group);
+            if (nodes.length > 1)
+            {
+                this._ctx.issue({ level: 'warning', where: 'offer()', name: g.keys.group,
+                    message: `${nodes.length} sets of alternatives in one line ('${g.keys.group}'): only the chosen ones are shown. Group deeper, by('group', { depth: 2 }), to give each a line of its own` });
+            }
+            if (nodes.length !== 1) { return null; }
+            const own = nodes[0]!._alternatives!;
+            const keep = own.chosen;
+            try
+            {
+                return { labels: own.labels, chosen: keep, lines: own.labels.map((_, i) =>
+                {
+                    own.chosen = i;
+                    return lineOf(g.keys, this._priceLines(p).filter(l => sameKeys(l.keys, g.keys)));
+                }) };
+            }
+            finally { own.chosen = keep; }
+        });
         // with phases: every phase in building order, also one with no work here (the same columns
         // for every offer); a phase the make database has besides these after them
-        const phases = !given.phases ? [] : [...PHASES, ...new Set(costs.flatMap(({ c }) => Object.keys(c.phases))
-            .filter(k => k !== 'material' && !PHASES.includes(k)))];
+        const phases = !given.phases ? [] : [...PHASES, ...new Set([...costs.map(({ line }) => line), ...variants.flatMap(v => v?.lines ?? [])]
+            .flatMap(({ c }) => Object.keys(c.phases)).filter(k => k !== 'material' && !PHASES.includes(k)))];
         const laborColumns = given.phases ? phases : ['labor'];
-        const rows = costs.map(({ g, c }) =>
-        {
-            const q = this._lineQuantity(g.keys, g.lines);
-            return {
-                ...g.keys, ...(g.keys.group !== undefined ? { group: this._groupName(g.keys.group) } : {}),
-                description: this._madeOf(g.lines), quantity: q ? r(q.value, 2) : '', unit: q ? t.word(q.unit) : '',
-                material: clean(c.material), ...(given.phases ? {} : { labor: clean(c.labor) }),
-                ...Object.fromEntries(phases.map(phase => [phase, clean(c.phases[phase] ?? 0)])),
-            };
+        const rowOf = (keys: Record<string, string>, { lines, c, q }: Line) => ({
+            ...keys, ...(keys.group !== undefined ? { group: this._groupName(keys.group) } : {}),
+            description: this._madeOf(lines), quantity: q ? r(q.value, 2) : '', unit: q ? t.word(q.unit) : '',
+            material: clean(c.material), ...(given.phases ? {} : { labor: clean(c.labor) }),
+            ...Object.fromEntries(phases.map(phase => [phase, clean(c.phases[phase] ?? 0)])),
         });
+        const rows = costs.map(({ g, line }) => rowOf(g.keys, line));
         const columns = [...this._keyColumns(), 'description', 'quantity', 'unit', 'material', ...laborColumns, price];
         const table = this._table('offer', rows, columns);
+        // the alternatives of a line: one row with a choice, its parts' line chosen
+        variants.forEach((v, i) =>
+        {
+            if (!v) { return; }
+            const inTable = table.toDataRows()[i]!;
+            const altRows = v.lines.map((line, j) => j === v.chosen ? inTable
+                : Object.fromEntries(columns.map(c => [c, (rowOf(costs[i]!.g.keys, line) as Record<string, unknown>)[c] ?? ''])) as Record<string, any>);
+            table._setAlternatives(i, altRows, { labels: v.labels.map(label => t.text(label)), chosen: v.chosen, column: columns[this._keyColumns().length - 1] ?? columns[0], compare: price });
+        });
         const money = { format: '#,##0.00', align: 'right' as const };
         const labor = laborColumns.map(column => `col(${JSON.stringify(column)})`).join(' + ');
         table.vars({ margins: s.margins, surcharges: s.surcharges, vat: s.vat, ...(given.area ? { area: given.area } : {}) });
