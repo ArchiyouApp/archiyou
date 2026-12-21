@@ -13,7 +13,8 @@
  */
  
  import { SCRIPT_OUTPUT_CATEGORIES, SCRIPT_OUTPUT_DOC_FORMATS, SCRIPT_OUTPUT_METRIC_FORMATS, 
-        SCRIPT_OUTPUT_MODEL_FORMATS, SCRIPT_OUTPUT_TABLE_FORMATS }
+        SCRIPT_OUTPUT_MODEL_FORMATS, SCRIPT_OUTPUT_TABLE_FORMATS, SCRIPT_OUTPUT_DATA_FORMATS,
+        SCRIPT_OUTPUT_ENTITYLESS_CATEGORIES }
             from '../constants' // constants
 
  import type { ScriptMeta, ScriptOutputCategory, ScriptOutputFormat, 
@@ -134,7 +135,7 @@ import { convertStringValue, recordToUrlParams } from '../utils'; // utils
      *  We try to keep it the same as normal use */
     internalize()
     {
-        this.entityName = (this.category !== 'model' ) ? '*' : null; // all entities for internal outputs in tables, docs, metrics
+        this.entityName = !entityless(this.category) ? '*' : null; // all entities for internal outputs in tables, docs, metrics
         this.format = 'internal';
         this.formatOptions = {};
         // Make resolved path, keeping wildcard in for metrics, tables, docs
@@ -253,7 +254,7 @@ import { convertStringValue, recordToUrlParams } from '../utils'; // utils
             if(!this.hasWildCard())
             {
                 // check entity name
-                if (this.category !== 'model' && !this._metaHasEntityName(meta, this.category as ScriptOutputCategory, this.entityName))
+                if (!entityless(this.category) && !this._metaHasEntityName(meta, this.category as ScriptOutputCategory, this.entityName))
                 {
                     const w = `ScriptOutputPath::resolve(): Invalid entity name "${this.entityName}" for category "${this.category}". Skipped! Please use any of these: "${meta[this.category as ScriptOutputCategory]?.join(', ')}"`;
                     console.warn(w);
@@ -283,8 +284,8 @@ import { convertStringValue, recordToUrlParams } from '../utils'; // utils
                     entities = this._getEntitiesFromMeta(meta, category as ScriptOutputCategory);
                 }
                 else {
-                    entities = (category === 'model') 
-                                        ? [null] // model has no entity name
+                    entities = entityless(category) 
+                                        ? [null] // model and data have no entity name
                                         // validate the entity name - otherwise return empty array - so next loop is skipped
                                         : (this._metaHasEntityName(meta, category as ScriptOutputCategory, this.entityName)) ? [this.entityName] : []; 
 
@@ -366,7 +367,7 @@ import { convertStringValue, recordToUrlParams } from '../utils'; // utils
 
     private _getEntitiesFromMeta(meta:ScriptMeta, category:ScriptOutputCategory):Array<string>|null
     {
-        if(category === 'model') return null;
+        if(entityless(category)) return null;
         if(typeof meta !== 'object') throw new Error(`ScriptOutputPath::getEntitiesFromMeta(): Cannot get entities from invalid meta data!`);
         return meta[category]; 
     }
@@ -382,6 +383,7 @@ import { convertStringValue, recordToUrlParams } from '../utils'; // utils
             case 'metrics': return (internal ? ['internal'] : []).concat(SCRIPT_OUTPUT_METRIC_FORMATS);
             case 'tables': return (internal ? ['internal'] : []).concat(SCRIPT_OUTPUT_TABLE_FORMATS);
             case 'docs': return (internal ? ['internal'] : []).concat(SCRIPT_OUTPUT_DOC_FORMATS);
+            case 'data': return [...SCRIPT_OUTPUT_DATA_FORMATS];
             default: return [];
         }
     }
@@ -406,4 +408,10 @@ import { convertStringValue, recordToUrlParams } from '../utils'; // utils
             return agg;
         }, {} as Record<string, any>);
     }
+}
+
+/** A category whose paths have no entity name: 'default/model/glb', 'report/data/json' */
+function entityless(category:string|null):boolean
+{
+    return !!category && SCRIPT_OUTPUT_ENTITYLESS_CATEGORIES.includes(category);
 }

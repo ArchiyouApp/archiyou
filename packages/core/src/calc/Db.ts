@@ -175,6 +175,42 @@ export class Db
         return tableBufferByName;
     }
 
+    /**
+     * The tables (all, or `only` these) in one workbook, a sheet per table, for data exports: the
+     * values as toTableData() gives them under a header row, without the formulas, footers and
+     * styles of a table's own workbook (toTableExcel()). A table that carries a ready-made workbook
+     * (Table.xlsx()) has its rows here too. Sheet names are the table names as Excel takes them
+     * (31 characters, none of []:*?/\), made unique.
+     */
+    async toDataWorkbook(only?:string|Array<string>):Promise<ArrayBuffer|null>
+    {
+        const data = this.toTableData(only) as Record<string, Array<Record<string, any>>>;
+        const names = Object.keys(data);
+        if(names.length === 0){ return null; }
+
+        const sheetName = (name:string) => (String(name || 'table').replace(/[\[\]:*?\/\\]/g, ' ').trim() || 'table').slice(0, 31);
+        const unique = names.reduce((taken, name) =>
+        {
+            const base = sheetName(name);
+            const free = (n:number):string => { const c = (n === 1) ? base : `${base.slice(0, 31 - String(n).length - 1)} ${n}`; return taken.includes(c) ? free(n + 1) : c; };
+            return [...taken, free(1)];
+        }, [] as Array<string>);
+
+        const sheets = names.map(name =>
+        {
+            const table = this._tables[name];
+            const rows = data[name] ?? [];
+            const columns = table?.columns?.()?.length ? table.columns() : [...new Set(rows.flatMap(r => Object.keys(r ?? {})))];
+            const header = columns.map(c => ({ value: table?.headerOf?.(c) ?? c, fontWeight: 'bold' }));
+            const cell = (v:any) => (v === null || v === undefined || v === '') ? { value: null } : { value: cellText(v) };
+            return [header, ...rows.map(row => columns.map(c => cell(row?.[c])))];
+        });
+
+        const writeXlsxFile = (await import('write-excel-file/universal')).default;
+        const blob = await writeXlsxFile(sheets as any, { sheets: unique } as any);
+        return blob.arrayBuffer();
+    }
+
     /** The tables (all, or `only` these) as flat HTML pages, by name. See Table.toHtml(). */
     toTableHtml(only?:string|Array<string>):Record<string, string>
     {

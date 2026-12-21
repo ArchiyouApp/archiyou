@@ -10,16 +10,18 @@ import { ScriptParamSchema } from './schemas';
 // Re-exported here so existing `execution/types` consumers keep working.
 export type { ScriptData, ScriptPublishedData, ScriptPublishedFulfillmentData, ScriptSharedData as ScriptShared } from '../ScriptSchema'
 
-export type ScriptOutputCategory = 'model'|'metrics'|'tables'|'docs'
+export type ScriptOutputCategory = 'model'|'metrics'|'tables'|'docs'|'data'
 export type ScriptOutputFormatInternal = 'internal'; // basics
 
 export type ScriptOutputFormatModel = 'buffer'|'gltf'|'glb'|'step'|'stl'|'svg'|'dae'|'obj'|'dxf'|'amf'|'fcstd'|'ifc'|'scad'; // TODO:brep,dxf. Script modules add their own (see MODULE_FORMAT_RE)
 export type ScriptOutputFormatMetric = 'json'|'xlsx';
 export type ScriptOutputFormatTable = 'json'|'xlsx'|'html';
 export type ScriptOutputFormatDoc = 'json'|'pdf'|'svg'|'svg-pages';
+// A pipeline's data as a whole: its dataset (or all its tables) as JSON, or all its tables in one workbook
+export type ScriptOutputFormatData = 'json'|'xlsx';
 export type ScriptOutputFormat = ScriptOutputFormatInternal|ScriptOutputFormatModel
                                 |ScriptOutputFormatMetric|ScriptOutputFormatTable|
-                                ScriptOutputFormatDoc
+                                ScriptOutputFormatDoc|ScriptOutputFormatData
 
 export type ModelFormat = 'buffer'|'glb'|'svg'
 

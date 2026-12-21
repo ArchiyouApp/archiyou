@@ -248,6 +248,12 @@ export interface AyArchiyou {
      *  `classify(...)` and friends (core's Recipe.ts `recipeApi`). Present for runs
      *  that record recipes, i.e. when a loaded module declares `recipes: true`. */
     recipes?: any;
+    /** Add a pipeline to the run of the script that declared the module: a named step that runs
+     *  when its output is asked for (a document made from it, or the pipeline picked in the
+     *  editor), as the script's own `$pipeline(name, fn)` does. What `fn` returns is its output:
+     *  shapes and tables by key, and `data` (a JSON object) as `<name>/data/json`. Returns the
+     *  core Pipeline. Present in runs from core 0.10 on. */
+    pipeline?: (name: string, fn: (mainScope?: any) => any) => any;
     [key: string]: any;
 }
 
@@ -282,8 +288,10 @@ export interface AyModuleWarmContext {
  *  that the app makes with the user's key (see AyGoogleSheetCopy): the run asks for
  *  it, the app makes it, and the next run gets its address. 'make-db' is a snapshot
  *  of the product sheet that the server keeps (core's make/db), as JSON: its id is
- *  a version ('2026-11-24.1') or 'latest'. */
-export type AyContentKind = 'google-sheet' | 'google-sheet-copy' | 'make-db';
+ *  a version ('2026-11-24.1') or 'latest'. 'records' is a dataset of records that
+ *  signed-in visitors of a configurator published ($records()), as JSON: its id
+ *  is '<keeper>/<dataset>', and it holds the records this run's reader may see. */
+export type AyContentKind = 'google-sheet' | 'google-sheet-copy' | 'make-db' | 'records';
 
 /** Content the app fetched BEFORE the run and hands to modules through warm().
  *
@@ -321,8 +329,9 @@ export interface AyContentNeed {
     /** The key the script named for it (`{ key: 'urbuild' }`), if any. A name. */
     key?: string;
     /** 'open': the script asked for it. 'import': content it opened refers to it.
-     *  'make.db': the script reckons with the make database. */
-    reason?: 'open' | 'import' | 'make.db';
+     *  'make.db': the script reckons with the make database. 'records': the script
+     *  reads a dataset with $records(). */
+    reason?: 'open' | 'import' | 'make.db' | 'records';
     /** For a 'google-sheet-copy': the copy to make. */
     copy?: AyGoogleSheetCopy;
 }
@@ -353,6 +362,15 @@ export class ContentNeededError extends Error {
 export function contentNeedsOf(e: unknown): AyContentNeeds | null {
     const content = (e as any)?.needs?.content;
     return Array.isArray(content) && content.length ? { content } : null;
+}
+
+/** `error`, carrying the needs of `cause` when it has them: a failure that comes from content
+ *  the run was not given (a pipeline that needed the make database) stays one, so the run asks
+ *  for the content instead of failing. */
+export function withContentNeeds<E extends Error>(error: E, cause: unknown): E {
+    const needs = contentNeedsOf(cause);
+    if (needs) { (error as any).needs = needs; }
+    return error;
 }
 
 //// AFTER A RUN ////

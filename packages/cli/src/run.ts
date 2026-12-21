@@ -399,7 +399,9 @@ async function runOnce(o: RunOptions): Promise<RunResult>
                 return;
             }
             const file = join(o.outDir as string, `${name}.${format}`);
-            writeFileSync(file, typeof output === 'string' ? output : Buffer.from(output));
+            const bytes = (format === 'json' && typeof output === 'object' && !(output instanceof ArrayBuffer) && !ArrayBuffer.isView(output))
+                ? JSON.stringify(output, null, 2) : output;
+            writeFileSync(file, typeof bytes === 'string' ? bytes : Buffer.from(bytes as ArrayBuffer));
             result.files[`${name}.${format}`] = file;
         });
         // --docs: each document as <name>.pdf and <name>.svg
@@ -440,11 +442,16 @@ async function runOnce(o: RunOptions): Promise<RunResult>
     return result;
 }
 
-/** The output path of a pipeline's model in a format. DXF, SVG and GLB carry the pipeline's dimensions */
+/** The output path of a pipeline in a format: json and xlsx are its data as a whole (its dataset, or its
+ *  tables; a workbook with a sheet per table), the others its model. DXF, SVG and GLB carry its dimensions */
 function pipelinePath(name: string, format: string): string
 {
+    if (PIPELINE_DATA_FORMATS.includes(format)) { return `${name}/data/${format}`; }
     return `${name}/model/${format}${['dxf', 'svg', 'glb'].includes(format) ? '?annotations=true' : ''}`;
 }
+
+/** --pipeline formats that are a pipeline's data rather than its model */
+const PIPELINE_DATA_FORMATS = ['json', 'xlsx'];
 
 /** `drawings` or `drawings:dxf,svg` */
 function parsePipeline(spec: string): PipelineSpec

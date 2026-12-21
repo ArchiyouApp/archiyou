@@ -259,6 +259,12 @@ export interface AyArchiyou {
      *  `classify(...)` and friends (core's Recipe.ts `recipeApi`). Present for runs
      *  that record recipes, i.e. when a loaded module declares `recipes: true`. */
     recipes?: any;
+    /** Add a pipeline to the run of the script that declared the module: a named step that runs
+     *  when its output is asked for (a document made from it, or the pipeline picked in the
+     *  editor), as the script's own `$pipeline(name, fn)` does. What `fn` returns is its output:
+     *  shapes and tables by key, and `data` (a JSON object) as `<name>/data/json`. Returns the
+     *  core Pipeline. Present in runs from core 0.10 on. */
+    pipeline?: (name: string, fn: (mainScope?: any) => any) => any;
     [key: string]: any;
 }
 

@@ -361,3 +361,76 @@ describe('Runner pipelines', () =>
         expect(runner.getScope('default').modeler.all().length).toBe(1)
     }, 60_000)
 })
+
+describe('Runner pipelines: their data as a whole', () =>
+{
+    const data = (result: RunnerScriptExecutionResult, format: string) =>
+        result.outputs?.find(o => o.path.category === 'data' && o.path.format === format)?.output
+
+    it("gives the dataset a pipeline returns as '<pipeline>/data/json'", async () =>
+    {
+        const result = await run(`
+            $pipeline('report', () => ({ faces: calc.table('faces', [{ face: 'south', area: 26 }]), data: { house: { floorArea: 49 }, faces: 1 } }));
+        `, ['report/data/json'])
+
+        expect(result.status).toBe('success')
+        expect(data(result, 'json')).toEqual({ house: { floorArea: 49 }, faces: 1 })
+    })
+
+    it('gives all its tables by name when it returns no dataset', async () =>
+    {
+        const result = await run(`
+            $pipeline('report', () => ({ faces: calc.table('faces', [{ face: 'south', area: 26 }]), months: calc.table('months', [{ month: 1, heat: 120 }]) }));
+        `, ['report/data/json'])
+
+        expect(result.status).toBe('success')
+        expect(data(result, 'json')).toEqual({ faces: [{ face: 'south', area: 26 }], months: [{ month: 1, heat: 120 }] })
+    })
+
+    it("puts all its tables in one workbook, a sheet each, as '<pipeline>/data/xlsx'", async () =>
+    {
+        const result = await run(`
+            $pipeline('report', () => ({ faces: calc.table('faces', [{ face: 'south', area: 26 }]), months: calc.table('months', [{ month: 1, heat: 120 }]) }));
+        `, ['report/data/xlsx'])
+
+        expect(result.status).toBe('success')
+        const bytes = new Uint8Array(data(result, 'xlsx') as ArrayBuffer)
+        expect(bytes[0]).toBe(0x50)   // a zip: PK
+        expect(bytes[1]).toBe(0x4b)
+        // the sheet names are in the workbook's xml, stored uncompressed or not: look for the parts list
+        const { unzipSync, strFromU8 } = await import('fflate')
+        const files = unzipSync(bytes)
+        const workbook = strFromU8(files['xl/workbook.xml']!)
+        expect(workbook).toContain('name="faces"')
+        expect(workbook).toContain('name="months"')
+    })
+
+    it('says so when a pipeline without tables is asked for a workbook', async () =>
+    {
+        const result = await run(`$pipeline('report', () => ({ data: { a: 1 } }));`, ['report/data/xlsx'])
+
+        expect(data(result, 'xlsx')).toBeUndefined()
+        expect(result.warnings?.join(' ')).toContain('made no tables')
+    })
+})
+
+describe('Runner pipelines: from a script module', () =>
+{
+    it('adds a pipeline to the scope of the script that declared the module, its documents find it', async () =>
+    {
+        const scope = () => runner.getScope('default')
+        await run(`b = box(100);`, ['default/model/glb'])
+        // the hook every scope's engine reference has, as a module gets it (ay.pipeline)
+        expect(typeof scope()._archiyou.pipeline).toBe('function')
+
+        const result = await run(`
+            _archiyou.pipeline('module-report', () => ({ rows: calc.table('rows', [{ a: 1 }]) }));
+            docs.create('module-report').pipeline('module-report').page('p').table('rows');
+        `, ['module-report/tables/rows/json', 'module-report/docs/module-report/pdf'])
+
+        expect(result.status).toBe('success')
+        expect(runner.getPipelineNames(scope())).toContain('module-report')
+        expect(result.outputs?.find(o => o.path.category === 'tables')?.output).toEqual([{ a: 1 }])
+        expect(result.outputs?.find(o => o.path.category === 'docs' && o.path.format === 'pdf')?.output).toBeTruthy()
+    }, 60_000)
+})

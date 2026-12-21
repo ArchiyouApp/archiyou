@@ -28,7 +28,8 @@ const USAGE = `archiyou <command>
                               object's rectangle in it (fractions or pixels; repeatable)
       --expect WxDxH          the size asked for, e.g. 200x120x20: a line when the model is off
       --pipeline <name>[:dxf,svg,glb]   write what a pipeline of the script makes (its drawings)
-                              to --out as <name>.<format>; default dxf (repeatable)
+                              to --out as <name>.<format>; default dxf (repeatable); json and xlsx
+                              write its data: its dataset (or tables) as JSON, its tables in one workbook
       --arg <pipeline>.<NAME>=<value>   a value for an argument of a pipeline ($pipeline().arg()),
                               e.g. struct.HOUSE_HEIGHT=10000; left out it has its default (repeatable)
       --clash                 list parts that share volume (touching does not count)

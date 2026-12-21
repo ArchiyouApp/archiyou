@@ -14,6 +14,7 @@ import {
   SCRIPT_OUTPUT_METRIC_FORMATS,
   SCRIPT_OUTPUT_TABLE_FORMATS,
   SCRIPT_OUTPUT_DOC_FORMATS,
+  SCRIPT_OUTPUT_DATA_FORMATS,
 } from '../constants';
 import { RECORD_VISIBILITIES, type FulfillmentAccess, type RecordVisibility, type ScriptPublishedFulfillmentData } from '../ScriptSchema';
 import type { ScriptOutputData, ScriptOutputDataWrapper } from './types';
@@ -118,6 +119,7 @@ const CATEGORY_FORMATS: Record<string, readonly string[]> = {
   metrics: SCRIPT_OUTPUT_METRIC_FORMATS,
   tables:  SCRIPT_OUTPUT_TABLE_FORMATS,
   docs:    SCRIPT_OUTPUT_DOC_FORMATS,
+  data:    SCRIPT_OUTPUT_DATA_FORMATS,
 };
 
 /**
@@ -195,7 +197,7 @@ export function fulfillmentExports(
     if (!groups) return [];
 
     const { pipeline, category, options } = groups;
-    const entity = category === 'model' ? null : (groups.entity ?? '*');
+    const entity = (category === 'model' || category === 'data') ? null : (groups.entity ?? '*');
     const query  = options ? `?${options}` : '';
 
     const formats = (groups.format === '*')

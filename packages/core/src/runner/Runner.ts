@@ -365,6 +365,8 @@ export class Runner
         state._archiyou.console.setParent(parentScope?._archiyou?.console);
 
         state._pipelines = new Map(); // pipelines of this scope, see pipeline()
+        // A module adds its pipelines to the scope of the script that declared it (sdkTypes AyArchiyou.pipeline)
+        state._archiyou.pipeline = (name:string, fn:(mainScope?:any) => any) => this.pipeline(name, fn, state as RunnerScriptScope);
         // While a pipeline runs, the variables it assigns go here instead of on the scope, and are
         // read from here first. Set by Pipeline.run(); see the proxy below
         state._overlay = null;
@@ -2973,6 +2975,7 @@ ${context}
                 ...await this._exportPipelineMetrics(scope, request, name, result),
                 ...await this._exportPipelineTables(scope, request, name, result),
                 ...await this._exportPipelineDocs(scope, request, name, result),
+                ...await this._exportPipelineData(scope, request, name, result),
             ];
         }
 
@@ -3012,6 +3015,7 @@ ${context}
             ...await this._exportPipelineMetrics(scope, pipelineRequest, name, pipelineResult),
             ...await this._exportPipelineTables(scope, pipelineRequest, name, pipelineResult),
             ...await this._exportPipelineDocs(scope, pipelineRequest, name, pipelineResult),
+            ...await this._exportPipelineData(scope, pipelineRequest, name, pipelineResult, pipeline),
         ];
     }
 
@@ -3338,6 +3342,44 @@ ${context}
         return outputs;
     }
 
+
+    /** A pipeline's data as a whole ('<pipeline>/data/json', '<pipeline>/data/xlsx'): as JSON the
+     *  `data` object the pipeline returned, or else all its tables by name; as a workbook all its
+     *  tables, a sheet each. Its tables are the ones it made (the script's own for 'default'). */
+    async _exportPipelineData(scope: any, request: RunnerScriptExecutionRequest, pipeline: string, result:RunnerScriptExecutionResult, own?:Pipeline): Promise<Array<ScriptOutputData>>
+    {
+        const outputManager = new ScriptOutputManager().loadRequest(request, result);
+        const paths = outputManager.getOutputsByPipelineCategory(pipeline, 'data') as Array<ScriptOutputPath>;
+        if(paths.length === 0){ return []; }
+
+        const tables = (result?.meta?.tables ?? []) as Array<string>;
+        const returned = own?.result()?.returned?.data;
+        const dataset = (returned && typeof returned === 'object' && !Array.isArray(returned)) ? returned : null;
+        const db = scope.calc?.db as Db;
+
+        const outputs: Array<ScriptOutputData> = [];
+        for (const path of paths)
+        {
+            switch(path.format)
+            {
+                case 'json':
+                    outputs.push({ path: path.toData(), output: dataset ?? (tables.length ? db.toTableData(tables) : {}) } as ScriptOutputData);
+                    break;
+                case 'xlsx':
+                    if(tables.length === 0)
+                    {
+                        result.warnings ??= [];
+                        result.warnings.push(`'${path.requestedPath}': pipeline '${pipeline}' made no tables to put in a workbook`);
+                        break;
+                    }
+                    outputs.push({ path: path.toData(), output: await db.toDataWorkbook(tables) } as ScriptOutputData);
+                    break;
+                default:
+                    throw new Error(`Runner::_exportPipelineData(): Unknown data export format '${path.format}'`);
+            }
+        }
+        return outputs;
+    }
 
     async _exportPipelineTables(scope: any, request: RunnerScriptExecutionRequest, pipeline: string, result:RunnerScriptExecutionResult): Promise<Array<ScriptOutputData>>
     {

@@ -20,4 +20,4 @@ export type {
     AyGoogleSheetCopyResult,
 } from './types';
 
-export { defineModule, defineServerModule, contentKey, ContentNeededError, contentNeedsOf } from './types';
+export { defineModule, defineServerModule, contentKey, ContentNeededError, contentNeedsOf, withContentNeeds } from './types';

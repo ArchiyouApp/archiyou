@@ -51,6 +51,9 @@ export interface ArchiyouModules
     /** What the run shows, in the user's language (i18n/output.ts). Set by the Runner per run;
      *  undefined outside a run, which shows everything as written. */
     translator?: OutputTranslator,
+    /** Add a pipeline to this scope, as `$pipeline()` does: for script modules (sdkTypes
+     *  AyArchiyou.pipeline). Set by the Runner per scope. */
+    pipeline?: (name:string, fn:(mainScope?:any) => any) => any,
     // modeling kernels
     oc?: any, // the brep kernel (cadrs)
     meshup?: any, // Meshup (mesh/curve) // TODO: TS typing

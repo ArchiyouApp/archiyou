@@ -2,7 +2,7 @@ import type { ScriptParam } from "./ScriptParam";
 import type { ScriptOutputPathData, ScriptParamData, ScriptOutputFormat, ScriptOutputCategory, ScriptOutputDataWrapper } from "./types";
 import { ScriptParamType } from "./types";
 
-import { SCRIPT_OUTPUT_MODEL_FORMATS, SCRIPT_OUTPUT_METRIC_FORMATS, SCRIPT_OUTPUT_TABLE_FORMATS, SCRIPT_OUTPUT_DOC_FORMATS, MODULE_FORMAT_RE } from "../constants";
+import { SCRIPT_OUTPUT_CATEGORIES, SCRIPT_OUTPUT_MODEL_FORMATS, SCRIPT_OUTPUT_METRIC_FORMATS, SCRIPT_OUTPUT_TABLE_FORMATS, SCRIPT_OUTPUT_DOC_FORMATS, MODULE_FORMAT_RE } from "../constants";
 
 export function isScriptOutputPathData(o:any): o is ScriptOutputPathData
 {
@@ -56,7 +56,7 @@ export function isModuleOutputFormat(o:any):boolean
 
 export function isScriptOutputCategory(o:any):o is ScriptOutputCategory
 {
-    return typeof o === "string" && ['model','metrics','tables','docs'].includes(o);
+    return typeof o === "string" && SCRIPT_OUTPUT_CATEGORIES.includes(o);
 }
 
 export function isScriptOutputDataWrapper(o:any): o is ScriptOutputDataWrapper

@@ -76,7 +76,7 @@ export const FACTORY_RETURN_TYPES: Record<string, string> = {
 
 //// EXECUTION AND OUTPUT SETTINGS ////
 
-export const SCRIPT_OUTPUT_CATEGORIES = ['model','metrics','tables','docs'] // see types: ScriptOutputCategory
+export const SCRIPT_OUTPUT_CATEGORIES = ['model','metrics','tables','docs','data'] // see types: ScriptOutputCategory
 export const SCRIPT_OUTPUT_MODEL_FORMATS = ['gltf','glb','step','stl','svg', 'dae', 'obj', 'dxf', 'amf', 'fcstd', 'ifc', 'scad'] // see types: ScriptOutputModelFormat
 /** A model format a script module builds (manifest `outputs`, e.g. 'btlx'): any plain lowercase
  *  token that is not one of the built-in formats above. See ModuleRegistry.outputProvider(). */
@@ -112,6 +112,11 @@ export const SCRIPT_OUTPUT_METRIC_FORMATS = ['json','xlsx'] // see types: Script
 export const METRIC_DEFAULT_ICON = 'gauge' // default icon for metrics without an explicit icon set (Lucide icon name)
 export const SCRIPT_OUTPUT_TABLE_FORMATS = ['json','xlsx','html'] // see types: ScriptOutputTableFormat
 export const SCRIPT_OUTPUT_DOC_FORMATS = ['json','pdf','svg','svg-pages'] // see types: ScriptOutputDocFormat
+/** A pipeline's data as a whole, without an entity name: '<pipeline>/data/json' (its dataset, or all its
+ *  tables) and '<pipeline>/data/xlsx' (all its tables in one workbook, a sheet each). See types: ScriptOutputFormatData */
+export const SCRIPT_OUTPUT_DATA_FORMATS = ['json','xlsx']
+/** The categories without an entity name in their path */
+export const SCRIPT_OUTPUT_ENTITYLESS_CATEGORIES = ['model','data']
 
 /** The output path for a script's thumbnail as an SVG line drawing (see
  *  exporters/SVGExporter.ts) — for headless consumers that want the drawing itself. The app
