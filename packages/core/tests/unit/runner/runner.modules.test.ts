@@ -416,3 +416,28 @@ describe('Runner — what a module adds to a run', () =>
         expect((result.messages ?? []).map((m: any) => m.message).join(' ')).toContain('recorded')
     })
 })
+
+describe('Runner — a script module after a component', () =>
+{
+    // A module holds one back-reference to the engine. A component's scope re-points it at
+    // its own modeler; when the component ends, the module must point back at the parent's,
+    // or what it builds lands in a scope that is gone (the energy model that never showed).
+    it('builds into the parent scope once a component has run', async () =>
+    {
+        const runner = await new Runner().load()
+        withModule(runner)
+        const component = (await import('../../../src/Script')).Script.fromData({ name: 'cube', code: `box(10, 10, 10);` })!
+        runner.linkComponentScripts([component])
+
+        const result = await runner.execute({
+            kernel: 'mesh',
+            script: { code: `$module('example')\nc = $component('./cube').model()\nm = example._ay.modeler === _archiyou.modeler\nif (!m) throw new Error('module points at the component scope')\nbox(1, 1, 1)` },
+            modules: [entry()],
+            outputs: [],
+        } as any)
+
+        expect(errorText(result)).toBe('')
+        expect(result.status).toBe('success')
+    })
+})
+

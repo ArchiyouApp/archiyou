@@ -896,6 +896,10 @@ export class Runner
         // scope's Console stays installed globally and every later run stacks another one on top.
         globalThis.console = this._localScopes[target]?._archiyou?.console ?? NATIVE_CONSOLE;
 
+        // ...and the script modules: the deleted scope pointed them at its own modeler and docs
+        const back = this._localScopes[target]?._archiyou;
+        if(back) this._moduleRegistry?.relinkToArchiyou(back);
+
         return this;
     }
 

@@ -467,6 +467,26 @@ export class ModuleRegistry
         });
     }
 
+    /** Hand each resolved client module the engine back-reference again, without a reset: for
+     *  the scope a run returns to after a nested one (a component) ended. A module holds one
+     *  back-reference, which a nested scope re-points at its own modeler; without this the
+     *  module would go on building into the nested scope's modeler, which is gone. */
+    relinkToArchiyou(archiyou: AyArchiyou): void
+    {
+        Object.values(this._globals).forEach((mod: any) =>
+        {
+            if(!this._isInstance(mod)) return;
+            try
+            {
+                mod.setArchiyou(archiyou);
+            }
+            catch(e)
+            {
+                console.error(`ModuleRegistry: module threw while relinking: ${(e as Error)?.message}`);
+            }
+        });
+    }
+
     /** Let each resolved client module do async per-run setup before the script
      *  runs. Called from Runner.execute(), where awaiting is still possible —
      *  the scope build below is synchronous by design.
