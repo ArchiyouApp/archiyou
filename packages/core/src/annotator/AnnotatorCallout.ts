@@ -203,21 +203,24 @@ export class Callout extends BaseAnnotation
         return this.target;
     }
 
-    /** The text in lines: wrapped at word boundaries after `maxWidth` characters */
+    /** The text in lines: a newline starts one, and each is wrapped at word boundaries after
+     *  `maxWidth` characters */
     lines():Array<string>
     {
         const text = (this.value ?? '').toString();
         const max = this.maxWidth;
-        if(!max || text.length <= max){ return [text] }
-
-        return text.split(/\s+/).reduce((lines:Array<string>, word) =>
+        return text.split('\n').flatMap(line =>
         {
-            const last = lines[lines.length - 1];
-            if(last === undefined){ return [word] }
-            return ((last + ' ' + word).length <= max)
-                ? [...lines.slice(0, -1), last + ' ' + word]
-                : [...lines, word];
-        }, []);
+            if(!max || line.length <= max){ return [line] }
+            return line.split(/\s+/).reduce((lines:Array<string>, word) =>
+            {
+                const last = lines[lines.length - 1];
+                if(last === undefined){ return [word] }
+                return ((last + ' ' + word).length <= max)
+                    ? [...lines.slice(0, -1), last + ' ' + word]
+                    : [...lines, word];
+            }, []);
+        });
     }
 
     /** Move this callout along with the drawing it is linked to */

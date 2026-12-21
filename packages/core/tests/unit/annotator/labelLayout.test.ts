@@ -252,3 +252,62 @@ describe('Labels in a drawing', () =>
         boxes.forEach((p, i) => boxes.slice(i + 1).forEach(q => expect(overlaps(p, q)).toBe(false)))
     })
 })
+
+describe('layoutAnnotations — a callout with no room beside the model', () =>
+{
+    it('goes above or below the model rather than back over it', () =>
+    {
+        // the model from x 0 to 400, the view only 450 wide: a 200 wide text right of it does not fit
+        const outline = [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }]
+        // side 'auto', as the viewer passes it
+        const wide = (id:string, x:number, y:number):Placeable => ({
+            id, anchor: { x, y }, width: 200, height: 30,
+            freedom: { kind: 'outside', layout: 'radial', side: 'auto', gap: 20, pad: 4, shoulder: 8 },
+        } as Placeable)
+        const placed = layoutAnnotations([wide('high', 380, 60), wide('low', 380, 260)],
+            { outline, bounds: { minX: 0, minY: -400, maxX: 450, maxY: 700 } })
+        const high = placed.get('high')!, low = placed.get('low')!
+        expect(high.y + high.height).toBeLessThanOrEqual(0)
+        expect(low.y).toBeGreaterThanOrEqual(300)
+    })
+
+    it('stacks the texts above and below the model, never back into it', () =>
+    {
+        const outline = [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }]
+        const wide = (id:string, y:number):Placeable => ({
+            id, anchor: { x: 380, y }, width: 200, height: 30,
+            freedom: { kind: 'outside', layout: 'radial', side: 'auto', gap: 20, pad: 4, shoulder: 8 },
+        } as Placeable)
+        const placed = layoutAnnotations([wide('a', 200), wide('b', 230), wide('c', 260)],
+            { outline, bounds: { minX: 0, minY: -400, maxX: 450, maxY: 900 } })
+        const all = ['a', 'b', 'c'].map(id => placed.get(id)!)
+        all.forEach(p => expect(p.y >= 300 || p.y + p.height <= 0).toBe(true))
+        all.forEach((p, i) => all.slice(i + 1).forEach(q => expect(overlaps(p, q)).toBe(false)))
+        // shared out: not all three on one side
+        expect(all.some(p => p.y >= 300) && all.some(p => p.y + p.height <= 0)).toBe(true)
+    })
+
+    it('clears a sloping outline over the whole width of the text', () =>
+    {
+        // the bottom slopes from y 300 at the left to 200 at the right; the anchor low on the high side
+        const outline = [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 200 }, { x: 0, y: 300 }]
+        const placed = layoutAnnotations([{
+            id: 'c', anchor: { x: 380, y: 180 }, width: 200, height: 30,
+            freedom: { kind: 'outside', layout: 'radial', side: 'auto', gap: 20, pad: 4, shoulder: 8 },
+        } as Placeable], { outline, bounds: { minX: 0, minY: -400, maxX: 450, maxY: 900 } })
+        const c = placed.get('c')!
+        // its left end is at x 280, where the outline comes down to y 230
+        expect(c.y).toBeGreaterThanOrEqual(230)
+    })
+
+    it('stays beside the model when it fits there', () =>
+    {
+        const outline = [{ x: 0, y: 0 }, { x: 400, y: 0 }, { x: 400, y: 300 }, { x: 0, y: 300 }]
+        const placed = layoutAnnotations([{
+            id: 'c', anchor: { x: 380, y: 150 }, width: 200, height: 30,
+            freedom: { kind: 'outside', layout: 'radial', gap: 20, pad: 4, shoulder: 8 },
+        } as Placeable], { outline, bounds: { minX: 0, minY: 0, maxX: 1000, maxY: 700 } })
+        expect(placed.get('c')!.x).toBeGreaterThanOrEqual(400)
+    })
+})
+

@@ -204,7 +204,7 @@ export function clusterAlong<T>(list:Array<Span<T>>, gap:number):Array<Span<T>>
 
 /** Push overlapping boxes apart, up and down, a number of rounds; inside the bounds when there
  *  are any. Moves the boxes given. `fixed` boxes are in the way but are not moved. */
-export function separateBoxes(boxes:Array<Rect>, pad:number, bounds?:Bounds, fixed:Array<Rect> = [], rounds:number = 60):void
+export function separateBoxes(boxes:Array<Rect & { away?:number }>, pad:number, bounds?:Bounds, fixed:Array<Rect> = [], rounds:number = 60):void
 {
     const clamp = (b:Rect) =>
     {
@@ -220,6 +220,11 @@ export function separateBoxes(boxes:Array<Rect>, pad:number, bounds?:Bounds, fix
             const o = overlapOf(a, b, pad);
             if(o.x <= 0 || o.y <= 0){ return }
             const [upper, lower] = (a.y + a.height / 2 <= b.y + b.height / 2) ? [a, b] : [b, a];
+            // two boxes that may only move away from what they keep clear of (above it: up,
+            // below it: down) make room that way only; otherwise each goes half the way
+            const away = (r:Rect) => (r as Rect & { away?:number }).away ?? 0;
+            if(away(upper) < 0 && away(lower) < 0){ upper.y -= o.y; return }
+            if(away(upper) > 0 && away(lower) > 0){ lower.y += o.y; return }
             upper.y -= o.y / 2;
             lower.y += o.y / 2;
         }));
@@ -227,6 +232,10 @@ export function separateBoxes(boxes:Array<Rect>, pad:number, bounds?:Bounds, fix
         {
             const o = overlapOf(a, f, pad);
             if(o.x <= 0 || o.y <= 0){ return }
+            // a box that may only move away from what it keeps clear of goes past it that way
+            const away = (a as Rect & { away?:number }).away ?? 0;
+            if(away < 0){ a.y = f.y - a.height - pad; return }
+            if(away > 0){ a.y = f.y + f.height + pad; return }
             a.y += (a.y + a.height / 2 <= f.y + f.height / 2) ? -o.y : o.y;
         }));
         boxes.forEach(clamp);

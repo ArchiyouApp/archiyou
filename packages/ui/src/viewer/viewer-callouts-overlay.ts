@@ -179,7 +179,8 @@ export class ViewerCalloutsOverlay extends LitElement
       position: absolute;
       top: 0;
       left: 0;
-      white-space: nowrap;
+      /* a newline in the text is a line break; otherwise one line */
+      white-space: pre;
       font-family: var(--font-sans, sans-serif);
       font-size: var(--ay-callout-font-size);
       line-height: 1.25;
@@ -190,7 +191,7 @@ export class ViewerCalloutsOverlay extends LitElement
       will-change: transform;
     }
     .ay-callout--wrap {
-      white-space: normal;
+      white-space: pre-line;
       width: max-content;
       max-width: calc(var(--ay-callout-max-ch, 24) * 1ch);
     }

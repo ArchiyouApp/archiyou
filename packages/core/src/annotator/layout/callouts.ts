@@ -56,9 +56,9 @@ export function calloutLeader(kind:CalloutLayout, anchor:XY, box:Rect, side:'lef
 function layoutRadial(items:Array<Placeable>, hull:Array<XY>, centre:XY, f:Outside,
     context:LayoutContext, placed:Array<Placement>):Array<Placement>
 {
-    const boxes = items.map(item =>
+    /** The text out along `d` from its anchor, just past the outline */
+    const along = (item:Placeable, d:XY) =>
     {
-        const d = radialDirection(item, centre);
         const exit = exitDistance(hull, item.anchor, d);
         const reach = (Number.isFinite(exit) ? exit : 0) + f.gap;
         const at = { x: item.anchor.x + d.x * reach, y: item.anchor.y + d.y * reach };
@@ -69,12 +69,72 @@ function layoutRadial(items:Array<Placeable>, hull:Array<XY>, centre:XY, f:Outsi
         const x = sideways ? (d.x > 0 ? at.x : at.x - item.width) : at.x - item.width / 2;
         const y = sideways ? at.y - item.height / 2 : (d.y > 0 ? at.y : at.y - item.height);
         const side:'left'|'right' = (d.x < 0) ? 'left' : 'right';
-        return { id: item.id, x, y, width: item.width, height: item.height, side, anchor: item.anchor };
+        return { id: item.id, x, y, width: item.width, height: item.height, side, anchor: item.anchor, away: undefined as number | undefined };
+    };
+    // A text beside the model that does not fit between it and the edge of the view would be
+    // pushed back over the model: it goes straight above or below the model instead, the way
+    // its anchor is from the middle, where there is room
+    const b = context.bounds;
+    const fits = (box:Rect) => !b || (box.x >= b.minX && box.x + box.width <= b.maxX);
+    // clear of the outline: wholly above or below it over the width of the text
+    const clear = (box:Rect) =>
+    {
+        const low = hullExtent(hull, box.x, box.x + box.width, true);
+        const high = hullExtent(hull, box.x, box.x + box.width, false);
+        return low === null || high === null || box.y >= low - 1e-6 || box.y + box.height <= high + 1e-6;
+    };
+    const first = items.map(item => ({ item, box: along(item, radialDirection(item, centre)) }));
+    const moved = first.filter(({ item, box }) =>
+    {
+        const forced = (item.freedom as Outside).side;
+        return !(forced === 'left' || forced === 'right') && !(fits(box) && clear(box));
+    });
+
+    // the ones that go above or below: each to the side of the middle its anchor is on, unless
+    // that side is already the fuller one by more than its own height
+    const stacked = { up: 0, down: 0 };
+    const vertical = new Map(moved
+        .sort((p, q) => Math.abs(q.item.anchor.y - centre.y) - Math.abs(p.item.anchor.y - centre.y))
+        .map(({ item }) =>
+        {
+            const natural = item.anchor.y > centre.y;
+            const [mine, other] = natural ? [stacked.down, stacked.up] : [stacked.up, stacked.down];
+            const down = (mine - other > item.height) ? !natural : natural;
+            stacked[down ? 'down' : 'up'] += item.height + f.pad;
+            return [item.id, down];
+        }));
+
+    const boxes = first.map(({ item, box }) =>
+    {
+        if(!vertical.has(item.id)){ return box }
+        // centred over its anchor, clear of the outline over its whole width
+        const down = vertical.get(item.id)!;
+        const x = item.anchor.x - item.width / 2;
+        const edge = hullExtent(hull, x, x + item.width, down) ?? item.anchor.y;
+        const y = down ? Math.max(edge, item.anchor.y) + f.gap : Math.min(edge, item.anchor.y) - f.gap - item.height;
+        return { id: item.id, x, y, width: item.width, height: item.height, side: box.side, anchor: item.anchor, away: down ? 1 : -1 };
     });
 
     separateBoxes(boxes, f.pad, context.bounds, placed);
 
-    return boxes.map(({ anchor, ...p }) => ({ ...p, leader: calloutLeader('radial', anchor, p, p.side, f.shoulder) }));
+    return boxes.map(({ anchor, away: _away, ...p }) => ({ ...p, leader: calloutLeader('radial', anchor, p, p.side, f.shoulder) }));
+}
+
+/** The lowest (`down`) or highest point of a convex outline between x0 and x1, in y-down
+ *  space: where a text above or below it must clear it. Null when the outline is not there. */
+function hullExtent(hull:Array<XY>, x0:number, x1:number, down:boolean):number|null
+{
+    const ys = hull.flatMap((a, i) =>
+    {
+        const b = hull[(i + 1) % hull.length]!;
+        const lo = Math.max(Math.min(a.x, b.x), x0), hi = Math.min(Math.max(a.x, b.x), x1);
+        if(lo > hi){ return [] }
+        // an edge's ends within the range, and where it crosses the range's sides
+        const at = (x:number) => (Math.abs(b.x - a.x) < 1e-9) ? Math.max(a.y, b.y) : a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+        return (Math.abs(b.x - a.x) < 1e-9) ? [a.y, b.y] : [at(lo), at(hi)];
+    });
+    if(!ys.length){ return null }
+    return down ? Math.max(...ys) : Math.min(...ys);
 }
 
 /** The way out from the middle of the model through the anchor, bent to a forced side */
