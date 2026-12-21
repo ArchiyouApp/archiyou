@@ -32,6 +32,8 @@ const USAGE = `archiyou <command>
                               write its data: its dataset (or tables) as JSON, its tables in one workbook
       --arg <pipeline>.<NAME>=<value>   a value for an argument of a pipeline ($pipeline().arg()),
                               e.g. struct.HOUSE_HEIGHT=10000; left out it has its default (repeatable)
+      --env <name>=<value>    a value of the environment ($env) for the script and its components,
+                              e.g. building.height=9000 or site.country=NL (repeatable)
       --clash                 list parts that share volume (touching does not count)
       --docs                  write each document the script makes (docs.create) as <name>.pdf and <name>.svg in --out
       --check <inventory.json>  compare the parts with an inventory (counts, axes, floor, relations)
@@ -63,6 +65,10 @@ const USAGE = `archiyou <command>
   animate <file.js>         the model as a GLB with one of its animations (--animation name;
                             default the first parameter sweep), a sweep run once per frame
                             and merged into one clip; takes -p, --kernel, --modules, --out file.glb
+  tabulate <file.js|.json>  make the design tables a script asks for ($pipeline().tabulate()): one run
+                            per combination of the inputs, written next to it as <name>.design.json,
+                            where run finds them for $component('./name').pipeline(p).lookup(table);
+                            takes -p, --env, --modules, --components, --out file.json, --json
   components <file.js|.json>  what a component script publishes per preset (make.componentData()):
                             its component, unit and size, parts, weight, hours, Rc and price per unit;
                             a .json is a library script (pnpm admin:components export, in apps/server)
@@ -159,6 +165,7 @@ async function main(argv: Array<string>): Promise<number>
         case 'eval': return (await import('./run')).evaluate(args);
         case 'mark': return (await import('./run')).markPhoto(args);
         case 'components': return (await import('./components')).components(args);
+        case 'tabulate': return (await import('./tabulate')).tabulate(args);
         case 'makedb': return (await import('./makedb')).makedb(args);
         case 'api': return api(args.positional.join(' ') || undefined);
         case 'docs': return docs(args.positional.join(' ') || undefined);

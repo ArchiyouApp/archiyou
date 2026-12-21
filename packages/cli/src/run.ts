@@ -13,7 +13,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 
 import { Resvg } from '@resvg/resvg-js';
 
-import { type Args, DATA, columns, fail, out, paramValues, pipelineArgValues, quiet, round, userPath } from './common';
+import { type Args, DATA, columns, envValues, fail, out, paramValues, pipelineArgValues, quiet, round, userPath } from './common';
 import { suggestNames } from './lookup';
 import { type PublishSpec, apiBase, appBase, parsePublish, publishRecord, recordFulfillment, recordsContent, recordTablePaths, tablesOf } from './records';
 
@@ -71,6 +71,7 @@ interface RunOptions
     expect?: Vec3;           // the size asked for: a mismatch line when the model is off
     pipelines: Array<PipelineSpec>;   // pipelines whose output is written to outDir
     pipelineArgs?: Record<string, Record<string, any>>; // values for the arguments of its pipelines, by pipeline
+    env?: Record<string, any>;                   // the environment of the run ($env), by name
     outDir: string | null;   // null: write no files (sweep, eval)
     modules: Array<string>;  // directories with script modules, for $module()
     makedb?: string;         // a snapshot of the make database (makedb-<version>.json), for make.db()
@@ -186,6 +187,13 @@ export function linkComponents(r: any, folders: Array<string>): Array<string>
         if (typeof data?.code === 'string') { scripts.set(basename(f, '.json').toLowerCase(), core.Script.fromData({ name: basename(f, '.json'), ...data })); }
     }));
     r.linkComponentScripts([...scripts.values()].filter(Boolean));
+    // the design tables made for a component (archiyou tabulate), next to it as <name>.design.json
+    folders.filter(existsSync).forEach(folder => readdirSync(folder).filter(f => f.endsWith('.design.json')).forEach(f =>
+    {
+        const name = basename(f, '.design.json');
+        try { r.setDesignTables?.(name, JSON.parse(readFileSync(join(folder, f), 'utf8'))); }
+        catch (e) { process.stderr.write(`warn: ${join(folder, f)} is not read: ${(e as Error).message}\n`); }
+    }));
     return [...scripts.keys()];
 }
 
@@ -301,6 +309,7 @@ async function runOnce(o: RunOptions): Promise<RunResult>
         script: o.stored ? { ...o.stored, name: o.stored.name ?? name, code: o.code } : { name, code: o.code },
         params: o.params,
         ...(o.pipelineArgs ? { pipelineArgs: o.pipelineArgs } : {}),
+        ...(o.env ? { env: o.env } : {}),
         modules: catalog,
         content,
         outputs: o.outDir
@@ -1000,6 +1009,7 @@ function optionsFrom(args: Args, file: string, outDir: string | null): RunOption
         expect: parseSize(args.values.expect?.[0]),
         pipelines: (args.values.pipeline ?? []).map(parsePipeline),
         pipelineArgs: args.values.arg ? pipelineArgValues(args.values.arg) : undefined,
+        env: args.values.env ? envValues(args.values.env) : undefined,
         outDir,
         modules: moduleDirs(args),
         makedb: args.values.makedb?.[0] ? userPath(args.values.makedb[0]) : undefined,
@@ -1023,7 +1033,7 @@ export function scriptFile(args: Args, usage: string): string | null
 /** `run <file.js>`: exit 1 when the script fails */
 export async function run(args: Args): Promise<number>
 {
-    const file = scriptFile(args, 'archiyou run <file.js> [-p NAME=value]... [--views iso,front,cam:x,y,z] [--ref photo]... [--overlay photo@view@x0,y0,x1,y1]... [--pipeline name:dxf,svg]... [--arg pipeline.NAME=value]... [--clash] [--check inventory.json]');
+    const file = scriptFile(args, 'archiyou run <file.js> [-p NAME=value]... [--views iso,front,cam:x,y,z] [--ref photo]... [--overlay photo@view@x0,y0,x1,y1]... [--pipeline name:dxf,svg]... [--arg pipeline.NAME=value]... [--env name=value]... [--clash] [--check inventory.json]');
     if (!file) { return 1; }
     const outDir = userPath(args.values.out?.[0] ?? join(tmpdir(), 'archiyou', basename(file, extname(file))));
     const result = await runOnce(optionsFrom(args, file, outDir));

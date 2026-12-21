@@ -40,7 +40,8 @@ import type { SceneNode } from '@archiyou/meshup'
 import { collectAnnotations } from '../annotator/annotationLayer'
 import { isKernelShapeOrCollection } from '../modeler/typeguards'
 import { definePipelineArg, resolvePipelineArgs } from './PipelineArgs'
-import type { PipelineArgData, PipelineArgOptions, PipelineArgType, PipelineArgValue } from './types'
+import type { Env } from './Env'
+import type { PipelineArgData, PipelineArgOptions, PipelineArgType, PipelineArgValue, PipelineDesignData } from './types'
 
 /** What one run of a pipeline left */
 export interface PipelineRun
@@ -96,11 +97,18 @@ export class Pipeline
     /** The values this run gives for its arguments. Set by the Runner, from the request
      *  @internal */
     givenArgs: () => Record<string, unknown> = () => ({})
+    /** The environment of this run ($env), for arguments that name it (`from`). Set by the Runner
+     *  @internal */
+    env: () => Env | null = () => null
     /** Whether the script has a param with this name. Set by the Runner
      *  @internal */
     isParam: (name: string) => boolean = () => false
 
     private _args: Array<PipelineArgData> = [];
+
+    private _designs: Array<PipelineDesignData> = [];
+    /** The most runs one table may take */
+    static MAX_TABULATE_RUNS = 400;
     private _argValues: Array<PipelineArgValue> | null = null; // once it started
     private _vars: Record<string, any> = {}
     private _run: PipelineRun | null = null
@@ -154,10 +162,15 @@ export class Pipeline
      *  `--arg struct.HOUSE_HEIGHT=10000` on the command line. What is not given has its default; an
      *  argument without a default has to be given, or the pipeline stops and says so.
      *
+     *  With `from` it names what it is in the environment (`$env`): what the script on top said
+     *  about the site and the building reaches it without being handed down by name. What the
+     *  pipeline is given still goes first.
+     *
      *  @param name     Its name, like 'HOUSE_HEIGHT'. Not that of a param of the script.
      *  @param type     'number', 'boolean', 'text' or 'options'
-     *  @param options  default, label, units, description, options, min, max, step. A number has
-     *                  no range unless you give min or max.
+     *  @param options  default, label, units, description, options, min, max, step, from. A
+     *                  number has no range unless you give min or max. `from` is a name of the
+     *                  environment, like 'building.height'.
      *  @returns The pipeline.
      *
      *  @example
@@ -165,7 +178,7 @@ export class Pipeline
      *  {
      *      print(`Wind on a house of ${$HOUSE_HEIGHT} mm, ${$TERRAIN}`);
      *  })
-     *  .arg('HOUSE_HEIGHT', 'number', { units: 'mm', label: 'Ground to ridge' })
+     *  .arg('HOUSE_HEIGHT', 'number', { units: 'mm', label: 'Ground to ridge', from: 'building.height' })
      *  .arg('TERRAIN', 'options', { options: ['unbuilt', 'built'], default: 'unbuilt' });
      */
     arg(name: string, type: PipelineArgType, options: PipelineArgOptions = {}): this
@@ -181,7 +194,8 @@ export class Pipeline
     }
 
     /** Its arguments with the values of this run. `given` is false for a value nobody gave: it is
-     *  the default, so a report can say that it was assumed.
+     *  the default, so a report can say that it was assumed. `source` says where a value is from:
+     *  'given' to the pipeline, 'env' for the environment, 'default'.
      *
      *  @example
      *  struct = $pipeline('struct', function()
@@ -192,7 +206,7 @@ export class Pipeline
      */
     args(): Array<PipelineArgValue>
     {
-        return this._argValues ?? resolvePipelineArgs(this.name, this._args, this.givenArgs());
+        return this._argValues ?? resolvePipelineArgs(this.name, this._args, this.givenArgs(), this.env());
     }
 
     /** Its arguments as declared, without values
@@ -200,6 +214,71 @@ export class Pipeline
     argDefinitions(): Array<PipelineArgData>
     {
         return this._args;
+    }
+
+    /** Have one of its tables worked out over a range of inputs, once, so that who uses this
+     *  script as a component can look the result up instead of running the pipeline: the beam a
+     *  frame needs per span and height of the house.
+     *
+     *  The first row of the table is the result. An input is an argument of this pipeline, a
+     *  param of the script, or a name of the environment (`'site.windArea'`). Nothing runs here:
+     *  the table is made when the script is published, or with `archiyou tabulate` on the command
+     *  line, with one run per combination of the values. Read it with
+     *  `$component(..).pipeline(name).lookup(table)`.
+     *
+     *  @param table    Name of a table the pipeline makes (`calc.table(name, …)`)
+     *  @param options  `over`: per input the values to work it out for, numbers going up.
+     *                  `worst`: the column that says which of two results is the worse, the
+     *                  larger unless `{ column, order: 'min' }`: between two values of an input
+     *                  a lookup takes the worse of the results around it.
+     *  @returns The pipeline.
+     *
+     *  @example
+     *  $pipeline('struct', function()
+     *  {
+     *      calc.table('frame', [{ beam: '70x270', used: 90 }]);
+     *  })
+     *  .arg('HOUSE_HEIGHT', 'number', { units: 'mm', from: 'building.height' })
+     *  .tabulate('frame', { over: { SPAN: [4000, 5000, 6000], HOUSE_HEIGHT: [6000, 9000, 12000] }, worst: 'used' });
+     */
+    tabulate(table: string, options: { over: Record<string, Array<number | string | boolean>>, worst?: string | { column: string, order?: 'max' | 'min' } }): this
+    {
+        const at = `$pipeline('${this.name}').tabulate(${typeof table === 'string' ? `'${table}'` : String(table)})`;
+        if (typeof table !== 'string' || !table.trim()) { throw new Error(`${at}: Please give the name of a table the pipeline makes`); }
+        if (this._designs.some(d => d.table === table)) { throw new Error(`${at}: This pipeline already has that table worked out`); }
+        const over = options?.over;
+        if (!over || typeof over !== 'object' || Array.isArray(over) || Object.keys(over).length === 0)
+        {
+            throw new Error(`${at}: Please say over which inputs, like { over: { SPAN: [4000, 5000, 6000] } }`);
+        }
+        const plain = (v: unknown) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
+        const axes = Object.entries(over).map(([name, values]) =>
+        {
+            if (!Array.isArray(values) || values.length === 0 || !values.every(plain))
+            {
+                throw new Error(`${at}: ${name} should be a list of numbers, texts or true/false, like [4000, 5000, 6000]`);
+            }
+            const sorted = values.every(v => typeof v === 'number') ? [...values].sort((a, b) => (a as number) - (b as number)) : [...values];
+            if (new Set(sorted).size !== sorted.length) { throw new Error(`${at}: ${name} has the same value twice`); }
+            return [name, sorted] as const;
+        });
+        const runs = axes.reduce((n, [, values]) => n * values.length, 1);
+        if (runs > Pipeline.MAX_TABULATE_RUNS)
+        {
+            throw new Error(`${at}: ${axes.map(([, v]) => v.length).join(' x ')} = ${runs} runs is more than the ${Pipeline.MAX_TABULATE_RUNS} a table may take. Give fewer values or fewer inputs`);
+        }
+        const worst = typeof options.worst === 'string' ? { column: options.worst, order: 'max' as const }
+            : options.worst ? { column: options.worst.column, order: options.worst.order ?? 'max' } : undefined;
+        if (worst && (typeof worst.column !== 'string' || !worst.column)) { throw new Error(`${at}: worst should name a column of the table, like 'used'`); }
+        this._designs = [...this._designs, { table, over: Object.fromEntries(axes), ...(worst ? { worst } : {}) }];
+        return this;
+    }
+
+    /** The tables it asks to be worked out, as declared
+     *  @internal */
+    designDefinitions(): Array<PipelineDesignData>
+    {
+        return this._designs;
     }
 
     private _checkNotParam(arg: PipelineArgData): void

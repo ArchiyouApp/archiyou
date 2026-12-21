@@ -51,6 +51,7 @@ const ENTRY_POINTS = [
     'src/animator/Animation.ts',
     'src/docs/styler/Styler.ts',
     'src/execution/Pipeline.ts',
+    'src/execution/Env.ts',
     'src/annotator/types.ts', // the options of annotations (the levels of autoDim())
     '../meshup/src/index.ts',
 ].map(p => join(ROOT, p))
@@ -61,7 +62,7 @@ const CLASSES = [
     'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox',
     'Docs', 'Document', 'Calc', 'Make', 'PartManager', 'Pricing', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
-    'Animator', 'Animation', 'Styler', 'Pipeline',
+    'Animator', 'Animation', 'Styler', 'Pipeline', 'Env',
 ]
 
 /** Public for the engine's sake, not for scripts */

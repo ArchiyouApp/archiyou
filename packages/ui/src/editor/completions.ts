@@ -349,6 +349,7 @@ const COMPONENT_SECTIONS = {
 const componentImporterMembers: Completion[] = [
   { label: 'params',  type: 'method', detail: '(params: object): this',     info: 'Set the param values of the component' },
   { label: 'pipeline',type: 'method', detail: '(name: string, args?: object): this', info: 'Select the pipeline to get outputs from (default: "default"), with values for the arguments it declares' },
+  { label: 'env',     type: 'method', detail: '(values: object): this',     info: 'Give the component other values of the environment ($env) than this script has' },
   { label: 'noCache', type: 'method', detail: '(): this',                   info: 'Execute again instead of using a memoised result' },
   { label: 'info',    type: 'method', detail: '(): this',                   info: 'Print the params and outputs of the component to the console' },
   { label: 'model',   type: 'method', detail: '(): ShapeCollection',        info: 'Execute the component and get its model' },
@@ -359,7 +360,7 @@ const componentImporterMembers: Completion[] = [
 ];
 
 /** Importer methods that return the importer itself, so a chain stays completable. */
-const COMPONENT_CHAIN_METHODS = new Set(['params', 'pipeline', 'noCache', 'info']);
+const COMPONENT_CHAIN_METHODS = new Set(['params', 'pipeline', 'env', 'noCache', 'info']);
 
 /** Completion inside `$component(` / `$component('@ma`. Without a quote typed yet, the
  *  reference is inserted quoted. Own scripts come first, in their own section. */

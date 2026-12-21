@@ -72,6 +72,17 @@ print('seat area', seat.area());               // shows in the run summary
   .arg('HOUSE_HEIGHT', 'number', { units: 'mm', label: 'Ground to ridge' })`. Give it with
   `$component('./frame').pipeline('struct', { HOUSE_HEIGHT: 10000 }).docs()` or
   `--arg struct.HOUSE_HEIGHT=10000`. Without a default it has to be given.
+  What many scripts need to know (the country, the height of the building) is the environment:
+  the script on top says it once with `$env.set({ 'site.country': 'NL', 'building.height': 9000 })`,
+  every component under it reads `$env.get('building.height')`, and an argument takes it with
+  `{ from: 'building.height' }`. A known name has a value to assume when nobody gave one
+  (`$env.all()` lists them). From the command line: `--env building.height=9000`.
+  A slow pipeline can have a table worked out over a range of inputs:
+  `.tabulate('frame', { over: { SPAN: [4000, 5000, 6000], HOUSE_HEIGHT: [6000, 9000] }, worst: 'used' })`
+  on the pipeline, `archiyou tabulate frame.js` to make it (one run per combination, written as
+  `frame.design.json`), and `$component('./frame', { SPAN: 4882 }).pipeline('struct').lookup('frame')`
+  to read it: `{ values, from }`, the worst of the points around it between two values, a real run
+  outside the table.
 - **Callouts** name parts with text outside the model and a leader back to them:
   `roof.callout('Sedum roof on CLT 120', { maxWidth: 14 })`. The anchor is the middle of a face, an
   edge (arrowhead) or a solid's front (dot); `{ at: [x, y, z] }` picks the point yourself. The viewer
