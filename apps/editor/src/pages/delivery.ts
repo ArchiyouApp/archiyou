@@ -4,8 +4,10 @@
  *
  * The design in 3D (the frozen GLB in the viewer, no CAD kernel: this route sits outside
  * layout-main, which is what loads the kernel), the documents and spreadsheets, and, for
- * an offer, the total with Accept / Request changes / Decline. Opening the page and
- * downloading are what the professional sees; the footer says so. No cookies.
+ * an offer, the total with Accept / Request changes / Decline. Tables sent as pages (an
+ * offer to play with) are shown under it, each in a sandboxed frame: its script runs in an
+ * opaque origin. What the client picks there (alternatives) goes with their answer. Opening
+ * the page and downloading are what the professional sees; the footer says so. No cookies.
  *
  * Chrome is plain English, as on the configurator.
  */
@@ -29,6 +31,15 @@ import { BREAKPOINT_COMPACT } from '../styles/design-tokens.js';
 
 const KIND_ICONS: Record<string, string> = { model: 'box', document: 'file-text', sheet: 'sheet', preview: 'image', attachment: 'paperclip' };
 
+/** What a page said of itself (see Table.toHtml(): its message 'archiyou-table-choices') */
+type PageState = { title: string; height: number; choices: Array<{ row: string; label: string }> };
+
+/** A table's page (HTML), shown in a sandboxed frame */
+function isPage(f: DeliveryFile): boolean
+{
+  return f.kind !== 'attachment' && f.mime.startsWith('text/html');
+}
+
 @customElement('page-delivery')
 export class PageDelivery extends LitElement
 {
@@ -50,6 +61,7 @@ export class PageDelivery extends LitElement
 
     // The viewer shows the GLB; an internal delivery can hold other model formats besides
     const model = d.files.find(f => f.kind === 'model' && f.mime === 'model/gltf-binary');
+    const pages = d.files.filter(f => isPage(f));
     const others = d.files.filter(f => f !== model && f.kind !== 'preview');
     return html`
       <header class="bar">
@@ -91,6 +103,8 @@ export class PageDelivery extends LitElement
         </aside>
       </div>
 
+      ${pages.length ? html`<section class="pages">${pages.map(f => this._renderPage(f))}</section>` : nothing}
+
       <footer class="privacy">
         ${d.professional} sees when this page is opened and when files are downloaded. No cookies are used.
       </footer>
@@ -105,6 +119,7 @@ export class PageDelivery extends LitElement
         <div class="total">${formatMoney(offer.total, offer.currency)}</div>
         ${offer.validUntil ? html`<div class="valid">Valid until ${new Date(offer.validUntil).toLocaleDateString()}</div>` : nothing}
         ${offer.note ? html`<p class="offer-note">${offer.note}</p>` : nothing}
+        ${!d.response && this._choicesText() ? html`<p class="choices">Your choices: ${this._choicesText()}</p>` : nothing}
         ${d.response ? this._renderAnswer(d) : this._renderRespond()}
       </section>`;
   }
@@ -157,11 +172,32 @@ export class PageDelivery extends LitElement
       </div>`;
   }
 
+  /** A table's page: in a frame that may run its script, but in an opaque origin (no cookies,
+   *  no storage, no API), as the server's CSP sandbox also makes it */
+  private _renderPage(f: DeliveryFile)
+  {
+    const seen = this._pageState[f.name];
+    return html`
+      <article class="page">
+        <header>
+          <h2>${seen?.title || f.name.replace(/\.html$/i, '').replace(/[_-]+/g, ' ')}</h2>
+          <a href=${deliveryFileUrl(this._token, f.name)} target="_blank" rel="noopener">Open as page</a>
+          <a href=${deliveryFileUrl(this._token, f.name, true)} download=${f.name}>Download</a>
+        </header>
+        <iframe data-page=${f.name} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
+          class=${seen ? 'sized' : ''} title=${seen?.title || f.name}
+          src=${deliveryFileUrl(this._token, f.name)}></iframe>
+        ${seen?.choices.length
+          ? html`<p class="choices">${seen.choices.map(c => html`<span>${c.row ? `${c.row}: ` : ''}<strong>${c.label}</strong></span>`)}</p>`
+          : nothing}
+      </article>`;
+  }
+
   private _renderFile(f: DeliveryFile)
   {
     // What the browser shows in place (the server serves these inline): the documents, and
     // of the attachments a PDF or a picture
-    const viewable = f.mime === 'application/pdf'
+    const viewable = f.mime === 'application/pdf' || isPage(f)
       || (f.kind === 'attachment' && /^image\/(png|jpeg|webp|gif)$/.test(f.mime));
     return html`
       <div class="file">
@@ -187,6 +223,8 @@ export class PageDelivery extends LitElement
   @state() private _note = '';
   @state() private _sending = false;
   @state() private _error = '';
+  /** What each page (by file name) said last: its title, height and the alternatives picked */
+  @state() private _pageState: Record<string, PageState> = {};
 
   // ── 3. Lifecycle ──
   override willUpdate(changed: Map<string, unknown>)
@@ -197,6 +235,24 @@ export class PageDelivery extends LitElement
   override updated()
   {
     void this._loadModel();
+    // a page's height, as it said
+    this.renderRoot.querySelectorAll<HTMLIFrameElement>('iframe[data-page]').forEach(frame =>
+    {
+      const height = this._pageState[frame.dataset.page ?? '']?.height;
+      if (height) frame.style.height = `${height}px`;
+    });
+  }
+
+  override connectedCallback()
+  {
+    super.connectedCallback();
+    window.addEventListener('message', this._onPageMessage);
+  }
+
+  override disconnectedCallback()
+  {
+    super.disconnectedCallback();
+    window.removeEventListener('message', this._onPageMessage);
   }
 
   // ── 4. Behaviour & Methods ──
@@ -245,6 +301,27 @@ export class PageDelivery extends LitElement
     }
   }
 
+  /** A page says what it shows: only from one of our frames, and taken as text (a script may
+   *  have given its table a page of its own) */
+  private _onPageMessage = (e: MessageEvent) =>
+  {
+    const frame = [...this.renderRoot.querySelectorAll<HTMLIFrameElement>('iframe[data-page]')].find(f => f.contentWindow === e.source);
+    const data = e.data as Record<string, unknown> | null;
+    if (!frame || !data || data.type !== 'archiyou-table-choices') return;
+    const text = (v: unknown, max = 120) => (typeof v === 'string' ? v : '').slice(0, max);
+    const choices = (Array.isArray(data.choices) ? data.choices : []).slice(0, 20)
+      .map(c => ({ row: text((c as Record<string, unknown>)?.row), label: text((c as Record<string, unknown>)?.label) }))
+      .filter(c => c.label);
+    const height = typeof data.height === 'number' && Number.isFinite(data.height) ? Math.min(Math.max(Math.round(data.height), 120), 6000) : 0;
+    this._pageState = { ...this._pageState, [frame.dataset.page ?? '']: { title: text(data.title), height, choices } };
+  };
+
+  /** The alternatives picked on the pages, as one line: 'Foundation: Concrete slab, Facade: Thermowood' */
+  private _choicesText(): string
+  {
+    return Object.values(this._pageState).flatMap(p => p.choices).map(c => (c.row ? `${c.row}: ${c.label}` : c.label)).join(', ');
+  }
+
   private _answer(response: DeliveryResponse)
   {
     this._answering = response;
@@ -260,7 +337,10 @@ export class PageDelivery extends LitElement
     this._error = '';
     try
     {
-      await respondToDelivery(this._token, response, this._note.trim() || null);
+      // what was picked on the pages goes with the answer
+      const choices = this._choicesText();
+      const note = [this._note.trim(), choices ? `Chosen: ${choices}` : ''].filter(Boolean).join('\n\n').slice(0, 2000);
+      await respondToDelivery(this._token, response, note || null);
       this._answering = null;
       await this._load();
     }
@@ -445,6 +525,56 @@ export class PageDelivery extends LitElement
     .answer q {
       flex-basis: 100%;
       font-weight: normal;
+      color: var(--color-text-muted);
+    }
+
+    .pages {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-lg);
+      padding: var(--space-lg);
+    }
+
+    .page {
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .page header {
+      display: flex;
+      align-items: baseline;
+      gap: var(--space-md);
+      padding: var(--space-sm) var(--space-md);
+      border-bottom: 1px solid var(--color-border);
+    }
+
+    .page h2 {
+      flex: 1;
+      margin: 0;
+      font-size: var(--text-base);
+    }
+
+    .page iframe {
+      display: block;
+      width: 100%;
+      height: 70vh;
+      border: 0;
+      background: #fff;
+    }
+
+    .page iframe.sized {
+      transition: height 0.15s ease;
+    }
+
+    .choices {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-xs) var(--space-md);
+      margin: 0;
+      padding: var(--space-sm) var(--space-md);
+      font-size: var(--text-sm);
       color: var(--color-text-muted);
     }
 

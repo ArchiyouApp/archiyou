@@ -292,9 +292,18 @@ export async function registerClientRoutes(fastify: FastifyInstance): Promise<vo
         if (visitor) await projectStore.recordDownload(row, name, visitor);
       }
       // A spreadsheet is always saved, never opened in the browser; of the attachments only
-      // a PDF or a picture opens in place
-      const opens = type.kind === 'attachment' ? !!projectFileType(name)?.inline : !!type.inline;
+      // a PDF or a picture opens in place. An HTML page (a table's page: an offer to play with)
+      // opens in place sandboxed: its script runs in an opaque origin (no cookies, no API), it
+      // loads nothing from elsewhere, and only the delivery page may frame it
+      const sandboxed = type.kind !== 'attachment' && 'sandboxed' in type && !!type.sandboxed;
+      const opens = type.kind === 'attachment' ? !!projectFileType(name)?.inline : (!!type.inline || sandboxed);
       const disposition = download || !opens ? 'attachment' : 'inline';
+      if (sandboxed && !download)
+      {
+        reply
+          .header('Content-Security-Policy', sandboxedPageCsp())
+          .removeHeader('X-Frame-Options');
+      }
       reply
         .header('Content-Type', type.mime)
         .header('Content-Length', String(file.bytes))
@@ -353,3 +362,24 @@ export async function registerClientRoutes(fastify: FastifyInstance): Promise<vo
     return { success: true, data: { response: answered.response, responseAt: answered.responseAt?.toISOString() ?? null } };
   });
 }
+
+/** The CSP of a delivery's HTML page shown in place: its own inline style and script only, in
+ *  a sandbox without same-origin (an opaque origin: no cookies, no storage, no API), nothing
+ *  loaded from elsewhere, framed by the delivery page alone. */
+export function sandboxedPageCsp(): string
+{
+  const frontend = (() =>
+  {
+    try { return new URL(config.frontendUrl).origin; }
+    catch { return ''; }
+  })();
+  return [
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    "script-src 'unsafe-inline'",
+    'img-src data:',
+    `frame-ancestors 'self'${frontend ? ` ${frontend}` : ''}`,
+    'sandbox allow-scripts',
+  ].join('; ');
+}
+

@@ -135,6 +135,7 @@ export class DeliveryMenu extends LitElement
           @change=${(e: Event) => { this._sheets = (e.target as HTMLInputElement).checked; }}>
           ${msg('Spreadsheets (XLSX)')}
         </wa-checkbox>
+        ${this._renderPages()}
         ${this._foreign
           ? html`<p class="hint">${msg('Another author\'s configurator: only the model and what it offers for download.')}</p>`
           : nothing}
@@ -183,6 +184,24 @@ export class DeliveryMenu extends LitElement
 
       <p class="hint">${msg('The files are made now and frozen: what the client opens never changes.')}</p>
     `;
+  }
+
+  /** The tables of a pipeline as pages the client plays with (an offer: its numbers and
+   *  alternatives change on the page), per pipeline of the design */
+  private _renderPages()
+  {
+    const pipelines = (this._meta?.pipelines ?? []).filter(p => p !== 'default');
+    if (this._metaLoading) return html`<p class="hint"><wa-spinner></wa-spinner> ${msg('Looking up the design\'s pipelines…')}</p>`;
+    if (!pipelines.length) return nothing;
+    return html`
+      <div class="pages">
+        <span class="hint">${msg('Tables as pages to play with (HTML), of:')}</span>
+        ${pipelines.map(p => html`
+          <wa-checkbox size="small" ?checked=${this._pages.includes(p)} ?disabled=${!this._allowed.pages}
+            @change=${(e: Event) => { this._pages = (e.target as HTMLInputElement).checked ? [...new Set([...this._pages, p])] : this._pages.filter(x => x !== p); }}>
+            ${p}
+          </wa-checkbox>`)}
+      </div>`;
   }
 
   /** Internal: only files, of the outputs chosen as in a fulfillment. */
@@ -311,7 +330,9 @@ export class DeliveryMenu extends LitElement
   /** The configuration `_meta` is of. */
   private _metaOf = '';
   @state() private _configurationId = '';
-  @state() private _allowed = { documents: true, sheets: true };
+  @state() private _allowed = { documents: true, sheets: true, pages: true };
+  /** For the client: the pipelines whose tables go as pages */
+  @state() private _pages: string[] = [];
   @state() private _foreign = false;
   @state() private _documents = true;
   @state() private _sheets = false;
@@ -409,8 +430,8 @@ export class DeliveryMenu extends LitElement
       // Another author's configurator: only what its downloads give every visitor
       const downloadCategories = fulfillments.filter(f => f.category !== 'product').flatMap(f => f.exports.map(categoryOf));
       this._allowed = this._foreign
-        ? { documents: downloadCategories.includes('docs'), sheets: downloadCategories.some(c => c === 'tables' || c === 'metrics') }
-        : { documents: true, sheets: true };
+        ? { documents: downloadCategories.includes('docs'), sheets: downloadCategories.some(c => c === 'tables' || c === 'metrics'), pages: false }
+        : { documents: true, sheets: true, pages: true };
 
       // An order: preselect what its product says the author makes for it
       const product = fulfillments.find(f => f.category === 'product' && f.name === chosen.fulfillment);
@@ -419,7 +440,9 @@ export class DeliveryMenu extends LitElement
       this._sheets = this._allowed.sheets && (preset ? preset.some(c => c === 'tables' || c === 'metrics') : false);
       // Internal: the product's own outputs when it has them
       this._rows = exportsToRows(product?.exports.length ? product.exports : DEFAULT_INTERNAL_EXPORTS);
-      if (this._internal) void this._loadMeta();
+      // the design's pipelines: for the outputs' entity names (internal), and the pages (client)
+      this._pages = [];
+      void this._loadMeta();
     }
     catch (err)
     {
@@ -440,14 +463,23 @@ export class DeliveryMenu extends LitElement
   {
     const project = this.project;
     const configuration = project?.configurations.find(c => c.id === this._configurationId);
-    if (!project || !configuration || this._metaOf === configuration.id) return;
+    if (!project || !configuration) return;
+    if (this._metaOf === configuration.id)
+    {
+      if (this._meta) this._pages = this._offerPipelines(this._meta);
+      return;
+    }
     this._metaOf = configuration.id;
     this._meta = null;
     this._metaLoading = true;
     try
     {
       const meta = await configurationMeta(project.id, configuration);
-      if (this._metaOf === configuration.id) this._meta = meta;
+      if (this._metaOf === configuration.id)
+      {
+        this._meta = meta;
+        this._pages = this._offerPipelines(meta);
+      }
     }
     catch (err)
     {
@@ -457,6 +489,12 @@ export class DeliveryMenu extends LitElement
     {
       if (this._metaOf === configuration.id) this._metaLoading = false;
     }
+  }
+
+  /** The pipelines whose tables go as pages by default: an offer's */
+  private _offerPipelines(meta: ScriptMeta | null): string[]
+  {
+    return this._allowed.pages ? (meta?.pipelines ?? []).filter(p => /offer/i.test(p)) : [];
   }
 
   private _toggleAttach(id: string, on: boolean)
@@ -517,7 +555,8 @@ export class DeliveryMenu extends LitElement
     try
     {
       this._step = 'making';
-      const files = await generateDeliveryFiles(project.id, configuration, { documents: this._documents, sheets: this._sheets });
+      const files = await generateDeliveryFiles(project.id, configuration,
+        { documents: this._documents, sheets: this._sheets, pages: this._allowed.pages ? this._pages : [] });
 
       this._step = 'uploading';
       const draft = await createDelivery(project.id, {
@@ -643,6 +682,13 @@ export class DeliveryMenu extends LitElement
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
       gap: var(--space-sm);
+    }
+
+    .pages {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--wa-space-xs) var(--wa-space-m);
     }
 
     .hint {

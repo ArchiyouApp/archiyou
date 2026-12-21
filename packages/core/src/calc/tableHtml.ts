@@ -290,7 +290,7 @@ if(td)td.textContent=show(F[f.fn](p=>ci(p[0])>=0?s(p[0]):num(D.vars[p.join('.')]
 D.groups.forEach((g,gi)=>{const at=g.rows[g.chosen];document.querySelectorAll('select[data-g="'+gi+'"]').forEach(sel=>{sel.value=String(g.chosen);
 [...sel.options].forEach((o,i)=>{let t=g.labels[i];if(g.compare&&i!==g.chosen){const d=(+cell(g.rows[i],g.compare))-(+cell(at,g.compare));
 if(isFinite(d)&&Math.abs(d)>=0.005)t+=' ('+(d>0?'+ ':'− ')+show(Math.abs(d),g.compare)+')'}o.textContent=t})})});
-if(window.parent!==window)window.parent.postMessage({type:'archiyou-table-choices',title:document.title,
+if(window.parent!==window)window.parent.postMessage({type:'archiyou-table-choices',title:document.title,height:document.documentElement.scrollHeight,
 choices:D.groups.map(g=>({row:String(D.rows[g.rows[g.chosen]][ci(g.column)]??''),label:g.labels[g.chosen]})),
 totals:D.footFns.map(f=>{const td=document.querySelector('td[data-fr="'+f.at+'"][data-c="'+CSS.escape(f.c)+'"]');
 const row=td&&td.parentElement?[...td.parentElement.children].map(x=>x.textContent.trim()).filter(Boolean):[];return{label:row.slice(0,-1).join(' '),value:td?td.textContent:''}})},'*')}

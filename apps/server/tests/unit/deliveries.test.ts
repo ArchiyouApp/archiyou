@@ -248,9 +248,21 @@ describe('an internal delivery', () =>
 
     const token = (sent_.json().data.link as string).split('/d/')[1];
     expect((await visit(`/d/${token}`)).json().data).toMatchObject({ internal: true, recipient: null });
-    // An HTML page is never shown in place on the API's origin
+    // An HTML page (a table's page) is shown in place only sandboxed: its script runs in an
+    // opaque origin, it loads nothing, and only the delivery page may frame it
     const page = await visit(`/d/${token}/files/t_parts.html`);
-    expect(page.headers['content-disposition']).toMatch(/^attachment/);
+    expect(page.headers['content-disposition']).toMatch(/^inline/);
+    const csp = String(page.headers['content-security-policy']);
+    expect(csp).toContain('sandbox allow-scripts');
+    expect(csp).not.toContain('allow-same-origin');
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toMatch(/frame-ancestors 'self'/);
+    expect(page.headers['x-frame-options']).toBeUndefined();
+    expect(page.headers['x-content-type-options']).toBe('nosniff');
+    // saved, it is a file like any other
+    const saved = await visit(`/d/${token}/files/t_parts.html?download=1`);
+    expect(saved.headers['content-disposition']).toMatch(/^attachment/);
+    expect(saved.headers['content-security-policy']).toBeUndefined();
     expect((await app.inject({ method: 'POST', url: `/d/${token}/respond`, payload: { response: 'accepted' } })).statusCode).toBe(422);
 
     const events = (await call('GET', `/projects/${bare.id}`)).json().data.events;

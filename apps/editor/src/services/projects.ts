@@ -231,7 +231,10 @@ export interface DeliveryInput
 
 /** What goes into a client's delivery besides the 3D model, which always does; or, for an
  *  internal one, the output paths to make (a fulfillment's `exports`). */
-export type DeliveryOutputs = { documents: boolean; sheets: boolean } | string[];
+/** What a delivery is made of. For a client: the model always, documents and spreadsheets when
+ *  asked, and the HTML pages of the tables of these pipelines (an offer to play with: its
+ *  numbers and alternatives change on the page). Internal: the output paths given. */
+export type DeliveryOutputs = { documents: boolean; sheets: boolean; pages?: string[] } | string[];
 
 const projectPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 const deliveryPath = (projectId: string, id: string) => `${projectPath(projectId)}/deliveries/${encodeURIComponent(id)}`;
@@ -285,8 +288,8 @@ function safeFileName(name: string): string
  * Make a delivery's files from a configuration: run its script snapshot at its values
  * (here, in the professional's browser — the server runs no scripts) and turn the outputs
  * into files, as a configurator's download does. For a client: the 3D model always,
- * documents as PDF and tables and metrics as spreadsheets when asked, and a picture of the
- * model. Internal: just the output paths given.
+ * documents as PDF and tables and metrics as spreadsheets when asked, the tables of the
+ * pipelines asked as pages, and a picture of the model. Internal: just the output paths given.
  */
 export async function generateDeliveryFiles(
   projectId: string,
@@ -305,6 +308,7 @@ export async function generateDeliveryFiles(
         'default/model/glb',
         ...(outputs.documents ? ['default/docs/*/pdf'] : []),
         ...(outputs.sheets ? ['default/tables/*/xlsx', 'default/metrics/*/xlsx'] : []),
+        ...(outputs.pages ?? []).map(pipeline => `${pipeline}/tables/*/html`),
       ],
     delivery: 'anonymous download',
   });

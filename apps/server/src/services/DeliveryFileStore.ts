@@ -22,7 +22,9 @@ import { projectFileType } from './ProjectFileStore';
 /** What a delivery may hold, by extension, and whether the browser may show it in place
  *  (the rest is always saved). The first four are what goes to a client; the rest is
  *  what a script can make besides, for an internal delivery's outputs. */
-const FILE_TYPES: Record<string, { kind: DeliveryFileKind; mime: string; inline?: boolean }> = {
+/** `sandboxed`: shown in place only under a CSP sandbox (scripts run, but in an opaque origin:
+ *  no cookies, no API, and framed only by the delivery page) */
+const FILE_TYPES: Record<string, { kind: DeliveryFileKind; mime: string; inline?: boolean; sandboxed?: boolean }> = {
   glb: { kind: 'model', mime: 'model/gltf-binary', inline: true },
   pdf: { kind: 'document', mime: 'application/pdf', inline: true },
   xlsx: { kind: 'sheet', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
@@ -37,10 +39,11 @@ const FILE_TYPES: Record<string, { kind: DeliveryFileKind; mime: string; inline?
   ifc: { kind: 'model', mime: 'application/x-step' },
   fcstd: { kind: 'model', mime: 'application/octet-stream' },
   scad: { kind: 'model', mime: 'text/plain; charset=utf-8' },
-  // Never shown in place: an SVG or HTML page on the API's origin could run script
+  // Never shown in place as they are: an SVG or HTML page on the API's origin could run script.
+  // An HTML page (a table's page, an offer) is shown in place sandboxed, see `sandboxed`
   svg: { kind: 'document', mime: 'image/svg+xml' },
   json: { kind: 'sheet', mime: 'application/json' },
-  html: { kind: 'sheet', mime: 'text/html; charset=utf-8' },
+  html: { kind: 'sheet', mime: 'text/html; charset=utf-8', sandboxed: true },
 };
 
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -52,7 +55,7 @@ function safeName(name: string): boolean
 }
 
 /** The kind and content type of a made file's name, or null when a delivery cannot hold it. */
-export function deliveryFileType(name: string): { kind: DeliveryFileKind; mime: string; inline?: boolean } | null
+export function deliveryFileType(name: string): { kind: DeliveryFileKind; mime: string; inline?: boolean; sandboxed?: boolean } | null
 {
   if (!safeName(name)) return null;
   const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
