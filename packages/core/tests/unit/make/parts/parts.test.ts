@@ -552,6 +552,34 @@ describe('a component\'s parts, scaled', () =>
         finally { runs.mockRestore() }
     })
 
+    it('are named by presets(): the stored ones without a run, else those its code declares', async () =>
+    {
+        // stored as the editor saves them: the param, with its value
+        const width = (v: number) => ({ WIDTH: { name: 'WIDTH', type: 'number', default: 2400, _value: v, schema: { type: 'number', default: 2400 } } })
+        const runs = vi.spyOn(Runner.prototype, '_executeComponentScript')
+        try
+        {
+            const r = await new Runner().load()
+            r.linkComponentScripts([
+                Script.fromData({ name: 'declared', code: COMPONENT }) as Script,
+                Script.fromData({ name: 'stored', code: COMPONENT, presets: { tall: width(3000), wide: width(5000) } } as any) as Script,
+            ])
+            const result: any = await r.execute({ script: { code: `
+                STORED = $component('stored').presets();
+                DECLARED = $component('declared').presets();
+                AGAIN = $component('declared').params({ WIDTH: 900 }).preset('short').presets();
+            ` }, content: { 'make-db:latest': item(snapshot()) }, outputs: [] } as any)
+            const scope = r.getScope('default') as any
+            expect(result.errors ?? []).toEqual([])
+            expect(scope.STORED).toEqual(['tall', 'wide'])
+            expect(scope.DECLARED).toEqual(['short'])
+            expect(scope.AGAIN).toEqual(['short'])
+            // one run, at the defaults of 'declared', the second one cached
+            expect(runs.mock.calls.map(([q]: any) => [q.script.name, q.preset ?? '', JSON.stringify(q.params ?? {})])).toEqual([['declared', '', '{}']])
+        }
+        finally { runs.mockRestore() }
+    })
+
     it('are not made by a run for documents when the script asks no parts', async () =>
     {
         const runs = vi.spyOn(Runner.prototype, '_executeComponentScript')

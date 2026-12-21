@@ -206,6 +206,35 @@ export class RunnerComponentImporter
         return this;
     }
 
+    /** The names of the component's presets, in the order the script has them: to run each.
+     *
+     *      $component('ur_house_sketch').presets()   // ['Schuurtje', 'Cabin', ...]
+     *      prices = $component('ur_house_sketch').presets().map(name => ...)
+     *
+     *  The presets stored with the script are read and nothing runs. A script without them
+     *  declares its presets in its code ($PARAMS.preset()): it runs once at its defaults to
+     *  learn them (cached, like any activation). */
+    presets(): Array<string>
+    {
+        const script = this._getComponentScript();
+        if(!script)
+        {
+            throw new Error(`$component("${this.label}")::presets(): Cannot find the component script. Make sure it is loaded and available.`);
+        }
+        const stored = Object.keys(script.presets ?? {});
+        return (stored.length > 0) ? stored : Object.keys(this._declaredPresets(script));
+    }
+
+    /** The presets the component's code declares ($PARAMS.preset()), by name: it runs once at
+     *  its defaults, whatever params() and preset() say */
+    _declaredPresets(script:Script):Record<string, any>
+    {
+        const [preset, params] = [this._preset, this._params];
+        this._preset = null; this._params = {};
+        try { return (this._executeRaw(script, this.DEFAULT_OUTPUTS) as any)?.presets ?? {}; }
+        finally { this._preset = preset; this._params = params; }
+    }
+
     /** The values of the preset asked for with preset(), by param name; {} without one */
     _presetValues(script:Script):Record<string,any>
     {
@@ -213,18 +242,13 @@ export class RunnerComponentImporter
         const valuesOf = (rec:Record<string, any>) => Object.fromEntries(Object.entries(rec ?? {}).map(([k, p]) => [k, (p as any)?._value ?? p]));
         const stored = script.presets?.[this._preset];
         if(stored){ return valuesOf(stored); }
-        // declared in the code: run it once at its defaults to learn them
-        const [preset, params] = [this._preset, this._params];
-        this._preset = null; this._params = {};
-        let declared:Record<string, any> = {};
-        try { declared = (this._executeRaw(script, this.DEFAULT_OUTPUTS) as any)?.presets ?? {}; }
-        finally { this._preset = preset; this._params = params; }
-        if(!declared[preset])
+        const declared = this._declaredPresets(script);
+        if(!declared[this._preset])
         {
             const names = [...new Set([...Object.keys(script.presets ?? {}), ...Object.keys(declared)])];
-            throw new Error(`$component("${this.label}")::preset(): no preset "${preset}"; it has: ${names.join(', ') || 'none'}`);
+            throw new Error(`$component("${this.label}")::preset(): no preset "${this._preset}"; it has: ${names.join(', ') || 'none'}`);
         }
-        return valuesOf(declared[preset]);
+        return valuesOf(declared[this._preset]);
     }
 
     /** Take the results of one of the component's pipelines instead of the default one.
