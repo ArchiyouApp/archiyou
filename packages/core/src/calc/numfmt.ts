@@ -105,6 +105,36 @@ function tokenize(section:string):Array<Token>|null
 
 function formatPlainNumber(value:number, tokens:Array<Token>, locale?:string):string
 {
+    return applyNumberSpec(value, plainSpec(tokens), locale);
+}
+
+/** A number format compiled to what a page needs to show numbers like formatNumber() does:
+ *  the text before and after the number, its digits, grouping and multiplier (percent,
+ *  thousands). Null for a format that is no plain number (a date, text, fractions). */
+export interface NumberSpec
+{
+    pre:string;
+    suf:string;
+    minInt:number;
+    minFrac:number;
+    maxFrac:number;
+    group:boolean;
+    mult:number;
+}
+
+/** The spec of a number format's first section (see NumberSpec), or null */
+export function numberFormatSpec(format:string|undefined|null):NumberSpec|null
+{
+    if(!format || /^general$/i.test(format) || format === '@'){ return null; }
+    const tokens = tokenize(splitSections(format)[0]);
+    if(tokens === null){ return null; }
+    const code = tokens.filter(t => t.kind === 'code').map(t => t.text).join('');
+    if(!/[0#?]/.test(code)){ return null; }
+    return plainSpec(tokens);
+}
+
+function plainSpec(tokens:Array<Token>):NumberSpec
+{
     // the number placeholders run from the first to the last digit code; the rest is text around it
     const codes = tokens.map(t => t.kind === 'code' ? t.text : '').join('');
     const percent = (codes.match(/%/g) ?? []).length;
@@ -112,26 +142,45 @@ function formatPlainNumber(value:number, tokens:Array<Token>, locale?:string):st
     const [intPart, fracPart = ''] = num.split('.');
     const scale = (intPart.match(/,+$/)?.[0].length ?? 0);    // '#,##0,' shows thousands
     const digits = intPart.replace(/,+$/, '');
-
-    const shown = value * Math.pow(100, percent) / Math.pow(1000, scale);
-    const nf = new Intl.NumberFormat(locale, {
-        minimumIntegerDigits: Math.max(1, (digits.match(/0/g) ?? []).length),
-        minimumFractionDigits: (fracPart.match(/0/g) ?? []).length,
-        maximumFractionDigits: (fracPart.match(/[0#?]/g) ?? []).length,
-        useGrouping: digits.includes(','),
-    });
-    const text = nf.format(shown);
-
     // put the number where the first digit code was; % signs and literals stay in place
     let placed = false;
-    return tokens.map(t =>
+    const around = tokens.reduce((acc, t) =>
     {
-        if(t.kind === 'literal'){ return t.text; }
-        const pct = t.text.replace(/[^%]/g, '');
-        if(/[0#?.,]/.test(t.text) && !placed){ placed = true; return text + pct; }
-        return pct;
-    }).join('');
+        const text = t.kind === 'literal' ? t.text : t.text.replace(/[^%]/g, '');
+        if(t.kind === 'code' && /[0#?.,]/.test(t.text) && !placed)
+        {
+            placed = true;
+            return { ...acc, suf: acc.suf + text };
+        }
+        return placed ? { ...acc, suf: acc.suf + text } : { ...acc, pre: acc.pre + text };
+    }, { pre: '', suf: '' });
+    return {
+        ...around,
+        minInt: Math.max(1, (digits.match(/0/g) ?? []).length),
+        minFrac: (fracPart.match(/0/g) ?? []).length,
+        maxFrac: (fracPart.match(/[0#?]/g) ?? []).length,
+        group: digits.includes(','),
+        mult: Math.pow(100, percent) / Math.pow(1000, scale),
+    };
 }
+
+/** Show a number by a NumberSpec. Self-contained (no outside references): table pages carry
+ *  its source to format the numbers they work out again. */
+export function applyNumberSpec(value:number, spec:NumberSpec, locale?:string):string
+{
+    let loc = locale;
+    try { new Intl.NumberFormat(loc); } catch { loc = undefined; }
+    const nf = new Intl.NumberFormat(loc, {
+        minimumIntegerDigits: spec.minInt,
+        minimumFractionDigits: spec.minFrac,
+        maximumFractionDigits: Math.max(spec.minFrac, spec.maxFrac),
+        useGrouping: spec.group,
+    });
+    return spec.pre + nf.format(value * spec.mult) + spec.suf;
+}
+
+/** What a number without a format shows: at most 2 decimals, no grouping */
+export const PLAIN_NUMBER_SPEC:NumberSpec = { pre: '', suf: '', minInt: 1, minFrac: 0, maxFrac: 2, group: false, mult: 1 };
 
 //// DATES ////
 

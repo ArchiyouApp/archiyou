@@ -177,4 +177,59 @@ describe('a table with formulas', () =>
         // without formulas the page is as it was: no fields, no script
         expect(new Table([{ a: 1 }]).toHtml()).not.toContain('<script')
     })
+
+    it('shows its page with the look of its style: number formats in its locale, title, caption, columns', () =>
+    {
+        const t = new Table([{ part: 'A', product: 'Stud', size: '38 x 140, 38 x 235', area: 12.3456, price: 1234.5 }, { part: 'B', product: 'Board', size: '12 x 1200', area: 8, price: 99999.123 }])
+            .style({ locale: 'nl-NL', title: 'Walls', caption: '2 parts',
+                columns: { part: { badge: true, under: 'product' }, size: { wrap: true }, area: { format: '#,##0.00', label: 'Oppervlak' }, price: { format: '"€ "#,##0.00', fill: '#0e4e8a' } } })
+            .footer({ part: 'Total', area: 'sum', price: 'sum' })
+        const page = t.toHtml('ignored')
+        const doc = new JSDOM(page).window.document
+        expect(doc.documentElement.lang).toBe('nl-NL')
+        expect(doc.title).toBe('Walls')
+        expect(doc.querySelector('.caption')!.textContent).toBe('2 parts')
+        // numbers in the column's format and the locale, also the totals; no stray floats
+        expect(page).toContain('12,35')
+        expect(page).toContain('€ 99.999,12')
+        expect(page).toContain('20,35')
+        expect(page).not.toContain('20.3455')
+        // the product is written under the part (no column of its own), the part a badge
+        expect([...doc.querySelectorAll('th')].map(th => th.textContent)).toEqual(['part', 'size', 'Oppervlak', 'price'])
+        expect(doc.querySelector('td .badge')!.textContent).toBe('A')
+        expect(doc.querySelector('td .under')!.textContent).toBe('Stud')
+        expect(doc.querySelectorAll('td .piece').length).toBe(3) // after its comma: 2 in the first row, 1 in the second
+        // a style is a class with its rule in the page's style sheet, never inline
+        expect(page).not.toMatch(/style="/)
+        expect(page).toMatch(/background: #0e4e8a/)
+        // number headers stand over their numbers
+        expect(page).toMatch(/text-align: right/)
+        // a page without a locale is English
+        expect(new JSDOM(new Table([{ a: 1 }]).toHtml()).window.document.documentElement.lang).toBe('en')
+    })
+
+    it('takes numbers typed as the user writes them on its page, and shows them in the format', () =>
+    {
+        const t = offer().vars({ vat: 21 }).style({ locale: 'nl-NL', columns: { price: { format: '#,##0.00' }, area: { format: '#,##0.0' } },
+            vars: { vat: { label: 'Btw (%)' } }, texts: { values: 'Waarden' } })
+        t.footer({ item: 'Total', price: 'sum' }).footer({ item: 'VAT', price: '=price * vat / 100' })
+        const dom = new JSDOM(t.toHtml('Offer'), { runScripts: 'dangerously' })
+        const doc = dom.window.document
+        const text = (sel:string) => doc.querySelector(sel)!.textContent
+        const area = doc.querySelector('input[data-r="0"][data-c="area"]') as HTMLInputElement
+        expect(area.value).toBe('100,0')
+        expect(text('td[data-r="0"][data-c="price"]')).toBe('5000,00'.replace('5000', '5.000'))
+        expect(doc.querySelector('h2')!.textContent).toBe('Waarden')
+        expect(doc.querySelector('table.values td')!.textContent).toBe('Btw (%)')
+        area.value = '120,5'
+        area.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        expect(text('td[data-r="0"][data-c="price"]')).toBe('6.025,00')
+        expect(text('td[data-fr="0"][data-c="price"]')).toBe('11.225,00')
+        area.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+        expect(area.value).toBe('120,5')
+        // a dot is a decimal point too
+        area.value = '99.5'
+        area.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        expect(text('td[data-r="0"][data-c="price"]')).toBe('4.975,00')
+    })
 })

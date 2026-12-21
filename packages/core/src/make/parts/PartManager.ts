@@ -868,7 +868,17 @@ export class PartManager
         table.vars({ margins: s.margins, surcharges: s.surcharges, vat: s.vat, ...(given.area ? { area: given.area } : {}) });
         table.formula(price, `=material * (1 + margins.material / 100) * (1 + margins.general / 100) + (${labor}) * (1 + margins.labor / 100) * (1 + margins.general / 100)`)
             .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), description: { wrap: true }, quantity: { format: '#,##0.0#', align: 'right' },
-                material: money, ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money } });
+                material: money, ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money },
+                // the values under the offer on its page, by name in the user's language
+                texts: { values: t.word('Values') },
+                vars: {
+                    'margins.material': { label: `${t.word('Margin on material')} (%)` },
+                    'margins.labor': { label: `${t.word('Margin on labour')} (%)` },
+                    'margins.general': { label: `${t.word('General margin')} (%)` },
+                    ...Object.fromEntries(Object.keys(s.surcharges).map(k => [`surcharges.${k}`, { label: `${t.word(words(k))} (%)` }])),
+                    vat: { label: `${t.word('VAT')} (%)` },
+                    ...(given.area ? { area: { label: `${t.word('Floor area')} (m2)` } } : {}),
+                } });
         const surcharges = Object.keys(s.surcharges).map(k => `surcharges.${k}`).join(' + ');
         const exclVat = `${P} * (1 + (${surcharges || 0}) / 100)`;
         table.footer({ description: t.word('Subtotal'), material: 'sum', ...Object.fromEntries(laborColumns.map(column => [column, 'sum'])), [price]: 'sum' });

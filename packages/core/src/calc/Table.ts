@@ -16,7 +16,8 @@ import type { DataRowColumnValue, DataRows, DataRowsColumnValue,
 import { isDataRowsValues, isDataRowsColumnValue, isTableStyle } from './typeguards';
 import { cellStyleOf } from './style';
 import { formatNumber } from './numfmt';
-import { parseFormula, evaluateFormula, isFormulaText, unescapeFormulaText, formulaToExcel, formulaToJs, type Formula } from './formula';
+import { staticTableHtml, interactiveTableHtml } from './tableHtml';
+import { parseFormula, evaluateFormula, isFormulaText, unescapeFormulaText, formulaToExcel, type Formula } from './formula';
 
 import writeXlsxFile from 'write-excel-file/universal' // see: https://www.npmjs.com/package/write-excel-file
 
@@ -860,9 +861,6 @@ export class Table
         return this;
     }
 
-    /** This Table as a flat HTML page: one table of its rows, no scripts, readable on a phone
-     *  and in print. A page attached with html() is returned as-is.
-     *  @param title - The page's title. Default: the table's name. */
     /** The header a column shows: its label (style columns.<name>.label), else its name. The
      *  name stays what formulas, scripts and data read; the label is for the reader (another
      *  language, a shorter word). */
@@ -871,140 +869,16 @@ export class Table
         return this._style?.columns?.[column]?.label ?? column;
     }
 
+    /** This Table as an HTML page: one table of its rows, readable on a phone and in print, with
+     *  the look of its style (number formats in its locale, column and cell styles, its title and
+     *  caption). A table that works things out (formulas) gets a page that keeps doing so, its
+     *  numbers fields (see tableHtml.ts); else the page has no script. A page attached with html()
+     *  is returned as-is.
+     *  @param title - The page's title when the style has none. Default: the table's name. */
     toHtml(title?:string):string
     {
         if(this._html !== null){ return this._html; }
-        if(this.hasFormulas()){ return this._interactiveHtml(title); }
-
-        const escape = (v:any) => String(v === null || v === undefined ? '' : cellText(v))
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        const cols = this.columns();
-        const head = cols.map(c => `<th>${escape(this.headerOf(c))}</th>`).join('');
-        const row = (values:DataRowColumnValue, cls = '') =>
-            `<tr${cls}>${cols.map(c => `<td${typeof values[c] === 'number' ? ' class="n"' : ''}>${escape(values[c])}</td>`).join('')}</tr>`;
-        const body = this._dataRows.map(r => row(r)).join('\n');
-        // the footers (totals, subtotals) as in the other outputs
-        const foot = this.computeFooterRows().map(f =>
-        {
-            const cls = [f.line ? 'line' : '', f.bold ? 'b' : ''].filter(Boolean).join(' ');
-            return row(f.values, cls ? ` class="${cls}"` : '');
-        }).join('\n');
-        return [
-            '<!doctype html>',
-            '<html lang="nl"><head><meta charset="utf-8">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1">',
-            `<title>${escape(title ?? this._name)}</title>`,
-            '<style>body{font-family:system-ui,sans-serif;margin:16px;color:#1d1d1f;background:#fff}',
-            'table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}',
-            'th{background:#f3f3f3}td.n{text-align:right;font-variant-numeric:tabular-nums}',
-            'tfoot tr.b td{font-weight:600}tfoot tr.line td{border-top:2px solid #1d1d1f}',
-            '.wrap{overflow-x:auto}</style></head><body>',
-            `<h1>${escape(title ?? this._name)}</h1>`,
-            `<div class="wrap"><table><thead><tr>${head}</tr></thead><tbody>`,
-            body,
-            foot ? `</tbody><tfoot>\n${foot}\n</tfoot></table></div></body></html>` : '</tbody></table></div></body></html>',
-        ].join('\n');
-    }
-
-    /** The page of a table that works things out: every number that is not worked out is a
-     *  field, and so is every value the formulas read besides the rows (under the table). Change
-     *  one, and the cells and totals that depend on it follow. Without scripts it still shows
-     *  the values as they were worked out. */
-    _interactiveHtml(title?:string):string
-    {
-        const escape = (v:any) => String(v === null || v === undefined ? '' : cellText(v))
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        const cols = this.columns();
-        // numbers with the decimals (and thousands) of their column's format, the same here as on
-        // the page when it works them out again: [decimals, grouping]
-        const locale = this._style?.locale ?? 'en-US';
-        const formats = Object.fromEntries(cols.flatMap(c =>
-        {
-            const f = this._style?.columns?.[c]?.format;
-            return f ? [[c, [f.match(/\.(0+)/)?.[1]?.length ?? 0, f.includes(',')]]] : [];
-        })) as Record<string, [number, boolean]>;
-        const show = (v:any, c?:string) => typeof v !== 'number' ? escape(v)
-            : !Number.isFinite(v) ? String(v)
-            : formats[c!] ? v.toLocaleString(locale, { minimumFractionDigits: formats[c!]![0], maximumFractionDigits: formats[c!]![0], useGrouping: formats[c!]![1] })
-            : String(+v.toFixed(2));
-        const fns:Array<string> = [];
-        const fn = (f:Formula) => { fns.push(formulaToJs(f)); return fns.length - 1 };
-
-        // per row, per column: the formula it is worked out with (its index), or none
-        const rowFns = this._dataRows.map(row => Object.fromEntries(cols.flatMap(c =>
-        {
-            const f = this._formulaOf(row, c);
-            return f ? [[c, fn(f)]] : [];
-        })));
-        const body = this._dataRows.map((row, r) => `<tr>${cols.map(c =>
-        {
-            const v = row[c];
-            if(c in rowFns[r]!){ return `<td class="n f" data-r="${r}" data-c="${escape(c)}">${show(v, c)}</td>` }
-            if(typeof v === 'number'){ return `<td class="n"><input type="number" step="any" data-r="${r}" data-c="${escape(c)}" value="${v}"></td>` }
-            return `<td>${escape(v)}</td>`;
-        }).join('')}</tr>`).join('\n');
-
-        // the footers: totals and formulas are worked out on the page too (not per group)
-        const footFns:Array<{ at:number, c:string, fn:number }> = [];
-        let at = 0;
-        const foot = this._footers.flatMap(({ spec, options }) => this._footerBlock(spec, options).map(f =>
-        {
-            const row = at++;
-            const cls = [f.line ? 'line' : '', f.bold ? 'b' : ''].filter(Boolean).join(' ');
-            return `<tr${cls ? ` class="${cls}"` : ''}>${cols.map(c =>
-            {
-                const own = spec[c];
-                const live = options.groupBy === undefined && (own === 'sum' || isFormulaText(own));
-                if(!live){ return `<td${typeof f.values[c] === 'number' ? ' class="n"' : ''}>${show(f.values[c], c)}</td>` }
-                footFns.push({ at: row, c, fn: fn(parseFormula(own === 'sum' ? `sum(${JSON.stringify(c)})` : own)) });
-                return `<td class="n f" data-fr="${row}" data-c="${escape(c)}">${show(f.values[c], c)}</td>`;
-            }).join('')}</tr>`;
-        })).join('\n');
-
-        const used = [...this.usedVars().entries()];
-        const values = used.length
-            ? `<h2>Values</h2><div class="wrap"><table class="values"><tbody>${used.map(([k, v]) =>
-                `<tr><td>${escape(k)}</td><td class="n">${typeof v === 'number'
-                    ? `<input type="number" step="any" data-v="${escape(k)}" value="${v}">` : escape(v)}</td></tr>`).join('')}</tbody></table></div>`
-            : '';
-
-        // the data the page works with; '<' written <, as it sits in a <script>
-        const data = JSON.stringify({ cols, rows: this._dataRows.map(row => cols.map(c => row[c] ?? null)), rowFns, footFns,
-            vars: Object.fromEntries(used), formats, locale }).replace(/</g, '\\u003c');
-        const script = `(()=>{const D=${data};const F=[${fns.join(',')}];
-const num=v=>typeof v==='string'&&v.trim()!==''&&!isNaN(+v)?+v:v;
-const show=(v,c)=>{const f=D.formats[c];return typeof v!=='number'?(v??''):!isFinite(v)?String(v):f?v.toLocaleString(D.locale,{minimumFractionDigits:f[0],maximumFractionDigits:f[0],useGrouping:f[1]}):String(+v.toFixed(2))};
-const ci=c=>D.cols.indexOf(c);
-function run(){const done={};
-const cell=(r,c)=>{const i=D.rowFns[r][c];if(i===undefined)return num(D.rows[r][ci(c)]);const k=r+':'+c;if(k in done)return done[k];done[k]=NaN;
-return done[k]=F[i](p=>ci(p[0])>=0?cell(r,p[0]):num(D.vars[p.join('.')]),s)};
-const s=c=>D.rows.reduce((t,_,r)=>{const v=+cell(r,c);return t+(isNaN(v)?0:v)},0);
-document.querySelectorAll('td[data-r]').forEach(td=>{td.textContent=show(cell(+td.dataset.r,td.dataset.c),td.dataset.c)});
-D.footFns.forEach(f=>{const td=document.querySelector('td[data-fr="'+f.at+'"][data-c="'+CSS.escape(f.c)+'"]');
-if(td)td.textContent=show(F[f.fn](p=>ci(p[0])>=0?s(p[0]):num(D.vars[p.join('.')]),s),f.c)})}
-document.addEventListener('input',e=>{const t=e.target;if(!(t instanceof HTMLInputElement))return;
-if(t.dataset.v!==undefined)D.vars[t.dataset.v]=t.value;else if(t.dataset.r!==undefined)D.rows[+t.dataset.r][ci(t.dataset.c)]=t.value;run()});})();`;
-
-        return [
-            '<!doctype html>',
-            '<html lang="nl"><head><meta charset="utf-8">',
-            '<meta name="viewport" content="width=device-width, initial-scale=1">',
-            `<title>${escape(title ?? this._name)}</title>`,
-            '<style>body{font-family:system-ui,sans-serif;margin:16px;color:#1d1d1f;background:#fff}',
-            'table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}',
-            'th{background:#f3f3f3}td.n{text-align:right;font-variant-numeric:tabular-nums}td.f{background:#fafafa}',
-            'input{font:inherit;width:7em;text-align:right;border:1px solid #ccc;border-radius:4px;padding:2px 4px;background:#fffbe6}',
-            'table.values{width:auto}h2{font-size:16px;margin-top:24px}',
-            'tfoot tr.b td{font-weight:600}tfoot tr.line td{border-top:2px solid #1d1d1f}',
-            '.wrap{overflow-x:auto}</style></head><body>',
-            `<h1>${escape(title ?? this._name)}</h1>`,
-            `<div class="wrap"><table><thead><tr>${cols.map(c => `<th>${escape(this.headerOf(c))}</th>`).join('')}</tr></thead><tbody>`,
-            body,
-            foot ? `</tbody><tfoot>\n${foot}\n</tfoot></table></div>` : '</tbody></table></div>',
-            values,
-            `<script>${script}</script>`,
-            '</body></html>',
-        ].join('\n');
+        return this.hasFormulas() ? interactiveTableHtml(this, title) : staticTableHtml(this, title);
     }
 
     /** Export this Table to Excel format in ArrayBuffer

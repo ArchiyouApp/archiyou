@@ -63,6 +63,8 @@ export interface TableStyle
     locale?: string;                   // shows formatted numbers with this locale's separators, like 'nl-NL' (default: the viewer's)
     title?: string;                    // shown above it (a document's table, the HTML page)
     caption?: string;                  // shown under it: '7 parts, 16 pieces'
+    vars?: Record<string, { label?: string }>; // the values the formulas read (vars()), as the HTML page names them: { 'margins.labor': { label: 'Margin on labour (%)' } }
+    texts?: { values?: string };       // words of the HTML page: the heading over the values (default 'Values')
 }
 
 export type MetricName = 'cost_material' | 'cost_labor' | 'production_time' | 'price_est' | 'price' | 'weight' | 'volume' | 'size' | 'r-value' | 'carbon' // TODO: more

@@ -97,7 +97,7 @@ describe('make in the user\'s language', () =>
         expect(foot).toContain('Totaal excl. btw')
         expect(foot.some((d: string) => /^Btw \(\d+ %\)$/.test(d))).toBe(true)
         // the Excel and HTML outputs show the labels too
-        expect(O.toHtml()).toContain('<th>montage</th>')
+        expect(O.toHtml()).toMatch(/<th[^>]*>montage<\/th>/)
     })
 
     it('shows product types and make\'s words in the part list in Dutch', async () =>
