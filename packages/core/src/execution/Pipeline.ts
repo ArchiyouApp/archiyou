@@ -348,13 +348,23 @@ export class Pipeline
 
         const createdOf = (now: Array<string>, then: Array<string>) => now.filter(n => !then.includes(n));
 
+        // A table it returns is its output by the name it returns it under ({ offer: house.offer() }
+        // gives <pipeline>/tables/offer/*), as a document's .table('offer') finds it; the name it
+        // was made under is not an output of its own then
+        const db = modules?.calc?.db;
+        const returnedTables = Object.entries(returned ?? {}).filter(([, v]) => isCalcTable(v));
+        returnedTables.forEach(([key, table]) => db?.saveTable?.(table, key));
+        const aliased = new Set(returnedTables.map(([, table]) => table));
+        const tables = createdOf(modules?.calc?.getTableNames?.() ?? [], start.tables)
+            .filter(n => returnedTables.some(([key]) => key === n) || !aliased.has(db?.table?.(n)));
+
         this._run = {
             returned,
             output: modules?.modeler?.pipelineScene?.(this.name, capture, returned) ?? capture,
             annotations: [...new Set([...made, ...fromReturned])],
             created: {
                 docs: createdOf(modules?.docs?.docs?.() ?? [], start.docs),
-                tables: createdOf(modules?.calc?.getTableNames?.() ?? [], start.tables),
+                tables,
                 metrics: createdOf(modules?.calc?.getMetricNames?.() ?? [], start.metrics),
             },
             error,
@@ -376,4 +386,10 @@ export class Pipeline
         if (value && typeof value === 'object' && !Array.isArray(value)) { return value }
         return null;
     }
+}
+
+/** A calc Table (not a document's): rows, footers and an HTML page */
+function isCalcTable(v: any): boolean
+{
+    return !!v && typeof v === 'object' && typeof v.toData === 'function' && typeof v.computeFooterRows === 'function' && typeof v.toHtml === 'function';
 }

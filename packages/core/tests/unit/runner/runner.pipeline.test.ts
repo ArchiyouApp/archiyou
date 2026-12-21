@@ -215,6 +215,26 @@ describe('Runner pipelines', () =>
         expect(result.outputs!.filter(o => o.path.category === 'docs')).toHaveLength(2)
     })
 
+    it('gives the tables it returns as outputs by the names it returns them under', async () =>
+    {
+        const result = await run(`
+            $pipeline('offer', function()
+            {
+                const made = () => calc.table('same name', [{ item: 'wall', price: 10 }], null, { replace: true });
+                return { offer: made(), budget: made().footer({ item: 'Total', price: 'sum' }) };
+            });
+        `, ['offer/tables/*/json', 'offer/tables/offer/html'])
+
+        expect(result.status).toBe('success')
+        const tables = result.outputs!.filter(o => o.path.category === 'tables' && o.path.format === 'json')
+        // each by its key; the name both were made under is no output of its own
+        expect(tables.map(o => o.path.entityName).sort()).toEqual(['budget', 'offer'])
+        expect(tables.find(o => o.path.entityName === 'budget')!.footer).toHaveLength(1)
+        expect(tables.find(o => o.path.entityName === 'offer')!.footer).toHaveLength(0)
+        const page = result.outputs!.find(o => o.path.format === 'html')?.output as string
+        expect(page).toContain('<title>offer</title>')
+    })
+
     it('does not run pipelines whose outputs and documents are not asked for', async () =>
     {
         await run(`
