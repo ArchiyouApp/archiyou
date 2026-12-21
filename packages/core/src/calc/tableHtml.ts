@@ -184,23 +184,64 @@ export function interactiveTableHtml(table:Table, title?:string):string
     const fns:Array<string> = [];
     const fn = (f:Formula) => { fns.push(formulaToJs(f)); return fns.length - 1 };
 
-    // per row, per column: the formula it is worked out with (its index), or none
-    const rowFns = rows.map(row => Object.fromEntries(ctx.cols.flatMap(c =>
+    /*  The rows of the page: the table's, and after a row with alternatives the alternatives not
+        chosen, hidden. Each is a row of its own in the page's data, worked out like the others;
+        only those shown count in the totals. Picking another alternative shows its row instead. */
+    const entries = rows.flatMap((row, i) =>
     {
-        const f = table._formulaOf(row, c);
+        const alt = table._alternativesOf(row);
+        const own = { row, at: i, on: true, group: alt ? -1 : undefined as number|undefined, alt };
+        return [own, ...(alt?.rows ?? []).filter(r => r !== row).map(r => ({ row: r, at: i, on: false, group: -1, alt }))];
+    });
+    const groupOf = new Map<NonNullable<ReturnType<Table['_alternativesOf']>>, number>();
+    entries.filter(e => e.alt).forEach(e =>
+    {
+        if(!groupOf.has(e.alt!)){ groupOf.set(e.alt!, groupOf.size) }
+        e.group = groupOf.get(e.alt!);
+    });
+    // in the page's data the table's rows come first, in their order; the hidden alternatives after them
+    const order = [...entries.filter(e => e.on), ...entries.filter(e => !e.on)];
+    const indexOf = new Map(order.map((e, r) => [e, r]));
+    const groups = [...groupOf.keys()].map(alt => ({
+        rows: alt.rows.map(r => indexOf.get(entries.find(e => e.row === r)!)!),
+        labels: alt.labels,
+        chosen: alt.chosen,
+        compare: alt.compare ?? null,
+        column: alt.column ?? ctx.cols[0],
+    }));
+
+    // per row, per column: the formula it is worked out with (its index), or none
+    const rowFns = order.map(e => Object.fromEntries(ctx.cols.flatMap(c =>
+    {
+        const f = table._formulaOf(e.row, c);
         return f ? [[c, fn(f)]] : [];
     })));
     const input = (attrs:string, v:number, c?:string) =>
         `<input type="text" inputmode="decimal" ${attrs} value="${escape(applyNumberSpec(v, (c && ctx.specs[c]) || PLAIN_NUMBER_SPEC, ctx.locale))}">`;
-    const body = rows.map((row, r) => `<tr>${ctx.cols.map(c =>
+    // the choice: a select of the alternatives, after the cell's own text when that is no label
+    const choice = (e:typeof entries[number], inner:string) =>
     {
-        const cell = table.cellStyle(r, c);
-        const v = row[c];
-        const at = `data-r="${r}" data-c="${escape(c)}"`;
-        if(c in rowFns[r]!){ return `<td${classAttr('n f', ctx.classes.get(cell, true))} ${at}>${shown(ctx, v, cell.format)}</td>` }
-        if(typeof v === 'number' && Number.isFinite(v)){ return `<td${classAttr('n', ctx.classes.get(cell, true))}>${input(at, v, c)}</td>` }
-        return `<td${classAttr(ctx.classes.get(cell, false))}>${cellInner(ctx, row, c, cell)}</td>`;
-    }).join('')}</tr>`).join('\n');
+        const alt = e.alt!;
+        const value = e.row[alt.column ?? ''];
+        const chosen = alt.rows.indexOf(e.row);
+        const select = `<select data-g="${e.group}" aria-label="${escape(value ?? '')}">${alt.labels.map((label, i) =>
+            `<option value="${i}"${i === chosen ? ' selected' : ''}>${escape(label)}</option>`).join('')}</select>`;
+        return alt.labels.includes(String(value ?? '')) ? select : `${inner} ${select}`;
+    };
+    const body = entries.map(e =>
+    {
+        const r = indexOf.get(e)!;
+        return `<tr${e.alt ? ` data-row="${r}"` : ''}${e.on ? '' : ' hidden'}>${ctx.cols.map(c =>
+        {
+            const cell = table.cellStyle(e.at, c);
+            const v = e.row[c];
+            const at = `data-r="${r}" data-c="${escape(c)}"`;
+            if(c in rowFns[r]!){ return `<td${classAttr('n f', ctx.classes.get(cell, true))} ${at}>${shown(ctx, v, cell.format)}</td>` }
+            if(typeof v === 'number' && Number.isFinite(v)){ return `<td${classAttr('n', ctx.classes.get(cell, true))}>${input(at, v, c)}</td>` }
+            const inner = cellInner(ctx, e.row, c, cell);
+            return `<td${classAttr(ctx.classes.get(cell, false))}>${e.alt && c === (e.alt.column ?? ctx.cols[0]) ? choice(e, inner) : inner}</td>`;
+        }).join('')}</tr>`;
+    }).join('\n');
 
     // the footers: totals and formulas are worked out on the page too (not per group)
     const footFns:Array<{ at:number, c:string, fn:number }> = [];
@@ -228,7 +269,8 @@ export function interactiveTableHtml(table:Table, title?:string):string
         : '';
 
     // the data the page works with; '<' written <, as it sits in a <script>
-    const data = JSON.stringify({ cols: ctx.cols, all: table.columns(), rows: rows.map(row => table.columns().map(c => row[c] ?? null)), rowFns, footFns,
+    const data = JSON.stringify({ cols: ctx.cols, all: table.columns(), rows: order.map(e => table.columns().map(c => e.row[c] ?? null)),
+        on: order.map(e => e.on), groups, rowFns, footFns,
         vars: Object.fromEntries(used), specs: ctx.specs, plain: PLAIN_NUMBER_SPEC, locale: ctx.locale ?? null }).replace(/</g, '\\u003c');
     const script = `(()=>{const D=${data};const F=[${fns.join(',')}];
 const fmt=(${applyNumberSpec.toString()});
@@ -241,14 +283,23 @@ const ci=c=>D.all.indexOf(c);
 function run(){const done={};
 const cell=(r,c)=>{const i=D.rowFns[r][c];if(i===undefined)return num(D.rows[r][ci(c)]);const k=r+':'+c;if(k in done)return done[k];done[k]=NaN;
 return done[k]=F[i](p=>ci(p[0])>=0?cell(r,p[0]):num(D.vars[p.join('.')]),s)};
-const s=c=>D.rows.reduce((t,_,r)=>{const v=+cell(r,c);return t+(isNaN(v)?0:v)},0);
+const s=c=>D.rows.reduce((t,_,r)=>{if(!D.on[r])return t;const v=+cell(r,c);return t+(isNaN(v)?0:v)},0);
 document.querySelectorAll('td[data-r]').forEach(td=>{td.textContent=show(cell(+td.dataset.r,td.dataset.c),td.dataset.c)});
 D.footFns.forEach(f=>{const td=document.querySelector('td[data-fr="'+f.at+'"][data-c="'+CSS.escape(f.c)+'"]');
-if(td)td.textContent=show(F[f.fn](p=>ci(p[0])>=0?s(p[0]):num(D.vars[p.join('.')]),s),f.c)})}
+if(td)td.textContent=show(F[f.fn](p=>ci(p[0])>=0?s(p[0]):num(D.vars[p.join('.')]),s),f.c)});
+D.groups.forEach((g,gi)=>{const at=g.rows[g.chosen];document.querySelectorAll('select[data-g="'+gi+'"]').forEach(sel=>{sel.value=String(g.chosen);
+[...sel.options].forEach((o,i)=>{let t=g.labels[i];if(g.compare&&i!==g.chosen){const d=(+cell(g.rows[i],g.compare))-(+cell(at,g.compare));
+if(isFinite(d)&&Math.abs(d)>=0.005)t+=' ('+(d>0?'+ ':'− ')+show(Math.abs(d),g.compare)+')'}o.textContent=t})})});
+if(window.parent!==window)window.parent.postMessage({type:'archiyou-table-choices',title:document.title,
+choices:D.groups.map(g=>({row:String(D.rows[g.rows[g.chosen]][ci(g.column)]??''),label:g.labels[g.chosen]})),
+totals:D.footFns.map(f=>{const td=document.querySelector('td[data-fr="'+f.at+'"][data-c="'+CSS.escape(f.c)+'"]');
+const row=td&&td.parentElement?[...td.parentElement.children].map(x=>x.textContent.trim()).filter(Boolean):[];return{label:row.slice(0,-1).join(' '),value:td?td.textContent:''}})},'*')}
 document.addEventListener('input',e=>{const t=e.target;if(!(t instanceof HTMLInputElement))return;
 if(t.dataset.v!==undefined)D.vars[t.dataset.v]=t.value;else if(t.dataset.r!==undefined)D.rows[+t.dataset.r][ci(t.dataset.c)]=t.value;run()});
-document.addEventListener('change',e=>{const t=e.target;if(!(t instanceof HTMLInputElement))return;const v=num(t.value);
-if(typeof v==='number')t.value=show(v,t.dataset.v!==undefined?undefined:t.dataset.c)});})();`;
+document.addEventListener('change',e=>{const t=e.target;if(t instanceof HTMLSelectElement&&t.dataset.g!==undefined){const g=D.groups[+t.dataset.g];
+g.chosen=+t.value;g.rows.forEach((r,i)=>{D.on[r]=i===g.chosen;const tr=document.querySelector('tr[data-row="'+r+'"]');if(tr)tr.hidden=i!==g.chosen});run();return}
+if(!(t instanceof HTMLInputElement))return;const v=num(t.value);
+if(typeof v==='number')t.value=show(v,t.dataset.v!==undefined?undefined:t.dataset.c)});run();})();`;
 
     const html = `<table><thead>${headRow(ctx)}</thead><tbody>\n${body}\n</tbody>${foot ? `<tfoot>\n${foot}\n</tfoot>` : ''}</table>`;
     return frame(ctx, style.title ?? title ?? table.name() as string, html, values, script);

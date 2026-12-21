@@ -12,7 +12,7 @@ import { Db } from './Db';
 import { STANDARD_SCHEMAS } from './schemas';
 import type { DataRowColumnValue, DataRows, DataRowsColumnValue,
     FooterSpec, FooterOptions, FooterColumnSpec, FooterAggKeyword, ComputedFooterRow,
-    TableStyle, CellStyle } from './types'
+    TableStyle, CellStyle, AlternativesOptions, TableAlternatives } from './types'
 import { isDataRowsValues, isDataRowsColumnValue, isTableStyle } from './typeguards';
 import { cellStyleOf } from './style';
 import { formatNumber } from './numfmt';
@@ -33,6 +33,21 @@ export function cellText(v:any):any
 
 /** The formulas of single cells ('=area * pricem2' in a row), by row: they move with their row */
 const cellFormulas = new WeakMap<object, Record<string, Formula>>();
+
+/** The alternatives of a row (see Table.addAlternatives()), by each of its rows: the row in the
+ *  table is always the chosen one, so it moves with its row when the rows are sorted */
+interface RowAlternatives
+{
+    labels:Array<string>;
+    rows:DataRowsColumnValue;
+    chosen:number;
+    /** The column that shows the choice (the page's select) */
+    column?:string;
+    /** The column whose difference each alternative shows: what it costs more or less */
+    compare?:string;
+}
+const rowAlternatives = new WeakMap<object, RowAlternatives>();
+
 
 /** A sheet's name as Excel takes it: at most 31 characters, none of []:*?/\ */
 function excelSheetName(name:string):string
@@ -345,6 +360,108 @@ export class Table
         }
 
         return this._recompute();
+    }
+
+    //// ALTERNATIVES ////
+
+    /**
+     *  Add a row that has alternatives: the first (or `chosen`) is the row of the table, and
+     *  what it works out and adds up; the others can be picked instead where the table ends up:
+     *  a choice on its HTML page (with what each costs more or less, given `compare`), a sheet
+     *  'alternatives' in the workbook, a list in its data. Each row is given as to addRow(),
+     *  formulas ('=...') too.
+     *
+     *      offer.addAlternatives([
+     *          { group: 'Facade', description: 'Larch', material: 4200, installation: 2900 },
+     *          { group: 'Facade', description: 'Thermowood', material: 3100, installation: 2900 },
+     *      ], { labels: ['Larch', 'Thermowood'], column: 'group', compare: 'price (EUR)' })
+     */
+    addAlternatives(rows:Array<DataRowColumnValue>, options:AlternativesOptions = {}):this
+    {
+        if(!Array.isArray(rows) || rows.length === 0 || rows.some(r => !r || typeof r !== 'object' || Array.isArray(r)))
+        {
+            throw new Error(`Table::addAlternatives(rows): give the alternatives as rows by column, like [{ item: 'Larch', price: 10 }, { item: 'Thermowood', price: 8 }]`);
+        }
+        const full = rows.map(row => ({ ...this._zip(this.columns(), []), ...row }));
+        this._takeFormulas(full);
+        full.forEach(row => this._validateRow(row));
+        this._dataRows.push(full[0]!);
+        this._setAlternatives(this._dataRows.length - 1, full, options);
+        return this._recompute();
+    }
+
+    /** The rows that have alternatives: where they are, their labels, the chosen one and each
+     *  alternative's values */
+    alternatives():Array<TableAlternatives>
+    {
+        return this._dataRows.flatMap((row, i) =>
+        {
+            const alt = rowAlternatives.get(row);
+            return alt ? [{ row: i, labels: [...alt.labels], chosen: alt.chosen, column: alt.column ?? this.columns()[0]!,
+                ...(alt.compare ? { compare: alt.compare } : {}), rows: alt.rows }] : [];
+        });
+    }
+
+    /**
+     *  Pick another alternative of a row: the row by its number (from 0) or by its value in
+     *  the choice's column or one of its labels; the alternative by its number or label.
+     *
+     *      offer.choose('Facade', 'Thermowood')
+     */
+    choose(row:number|string, alternative:number|string):this
+    {
+        const at = typeof row === 'number' ? row : this._dataRows.findIndex(r =>
+        {
+            const alt = rowAlternatives.get(r);
+            return alt && (r[alt.column ?? this.columns()[0]!] === row || alt.labels.includes(row));
+        });
+        const alt = at >= 0 ? rowAlternatives.get(this._dataRows[at]) : undefined;
+        if(!alt)
+        {
+            const rows = this.alternatives().map(a => `${a.row} (${a.labels.join(' / ')})`);
+            throw new Error(`Table::choose(): no row with alternatives at ${JSON.stringify(row)}. ${rows.length ? `Rows with alternatives: ${rows.join(', ')}` : 'No row has alternatives: see addAlternatives()'}`);
+        }
+        const index = typeof alternative === 'number' ? alternative : alt.labels.indexOf(alternative);
+        if(!(index >= 0 && index < alt.rows.length))
+        {
+            throw new Error(`Table::choose(): no alternative ${JSON.stringify(alternative)}. There are: ${alt.labels.join(', ')}`);
+        }
+        alt.chosen = index;
+        this._dataRows[at] = alt.rows[index]!;
+        return this._recompute();
+    }
+
+    /** Give the row at `index` its alternatives: `rows` (the row there is replaced by the chosen) */
+    _setAlternatives(index:number, rows:DataRowsColumnValue, options:AlternativesOptions = {}):void
+    {
+        const column = options.column ?? this.columns()[0]!;
+        if(options.column !== undefined && !this.columns().includes(options.column))
+        {
+            throw new Error(`Table::addAlternatives(): no column '${options.column}' to show the choice in. Columns: ${this.columns().join(', ')}`);
+        }
+        if(options.compare !== undefined && !this.columns().includes(options.compare))
+        {
+            throw new Error(`Table::addAlternatives(): no column '${options.compare}' to compare. Columns: ${this.columns().join(', ')}`);
+        }
+        if(options.labels !== undefined && (!Array.isArray(options.labels) || options.labels.length !== rows.length))
+        {
+            throw new Error(`Table::addAlternatives(): give a label for each of the ${rows.length} alternatives, got ${JSON.stringify(options.labels)}`);
+        }
+        const labels = rows.map((row, i) => String(options.labels?.[i] ?? (typeof row[column] === 'string' && row[column] !== '' ? row[column] : `Alternative ${i + 1}`)));
+        const chosen = typeof options.chosen === 'string' ? labels.indexOf(options.chosen) : (options.chosen ?? 0);
+        if(!(chosen >= 0 && chosen < rows.length))
+        {
+            throw new Error(`Table::addAlternatives(): no alternative ${JSON.stringify(options.chosen)} to choose. There are: ${labels.join(', ')}`);
+        }
+        const alt:RowAlternatives = { labels, rows, chosen, column, ...(options.compare ? { compare: options.compare } : {}) };
+        rows.forEach(row => rowAlternatives.set(row, alt));
+        this._dataRows[index] = rows[chosen]!;
+    }
+
+    /** The alternatives of a row in the table, if it has any */
+    _alternativesOf(row:DataRowColumnValue):RowAlternatives|undefined
+    {
+        return rowAlternatives.get(row);
     }
 
     //// FOOTERS ////
@@ -673,7 +790,7 @@ export class Table
     hasFormulas():boolean
     {
         return Object.keys(this._formulas).length > 0
-            || this._dataRows.some(row => cellFormulas.has(row))
+            || this._dataRows.some(row => cellFormulas.has(row) || rowAlternatives.has(row))
             || this._footers.some(({ spec }) => Object.values(spec).some(isFormulaText));
     }
 
@@ -683,7 +800,7 @@ export class Table
     {
         const formulas = [
             ...Object.values(this._formulas),
-            ...this._dataRows.flatMap(row => Object.values(cellFormulas.get(row) ?? {})),
+            ...this._dataRows.flatMap(row => (rowAlternatives.get(row)?.rows ?? [row]).flatMap(r => Object.values(cellFormulas.get(r) ?? {}))),
             ...this._footers.flatMap(({ spec }) => Object.values(spec).filter(isFormulaText).map(v => parseFormula(v as string))),
         ];
         const cols = this.columns();
@@ -736,7 +853,9 @@ export class Table
     _recompute(strict = true):this
     {
         const rows = this._dataRows;
-        if(!Object.keys(this._formulas).length && !rows.some(row => cellFormulas.has(row))){ return this }
+        // the alternatives not chosen are worked out too, with the table's rows for its columns
+        const others = rows.flatMap(row => (rowAlternatives.get(row)?.rows ?? []).filter(r => r !== row));
+        if(!Object.keys(this._formulas).length && ![...rows, ...others].some(row => cellFormulas.has(row))){ return this }
         const cols = new Set(this.columns());
         const done = new Map<object, Set<string>>();
         const busy = new Set<string>();
@@ -768,6 +887,14 @@ export class Table
             catch(e:any)
             {
                 if(strict){ throw new Error(`Table${this._name ? ` '${this._name}'` : ''}, row ${i + 1}, column '${col}': ${e?.message ?? e}`) }
+            }
+        }));
+        others.forEach(row => [...cols].forEach(col =>
+        {
+            try { cell(row, col) }
+            catch(e:any)
+            {
+                if(strict){ throw new Error(`Table${this._name ? ` '${this._name}'` : ''}, alternative '${rowAlternatives.get(row)!.labels[rowAlternatives.get(row)!.rows.indexOf(row)]}', column '${col}': ${e?.message ?? e}`) }
             }
         }));
         return this;
@@ -940,12 +1067,52 @@ export class Table
             : undefined;
 
         const sheet = [headerRow, ...dataRows, ...footerRows];
-        const blob = used.length
-            ? await writeXlsxFile([sheet, [
+        const mainSheet = excelSheetName(this._name);
+        const sheets:Array<{ name:string, rows:Array<any>, columns?:Array<any> }> = [{ name: mainSheet, rows: sheet, ...(columns ? { columns } : {}) }];
+
+        /*  Every alternative of a row, on a sheet of its own: the row it is of, its name, whether
+            it is the one in the table, and its cells, formulas as formulas (its own row's cells,
+            the table's totals on the first sheet) */
+        const alternatives = this.alternatives();
+        if(alternatives.length)
+        {
+            const first = 3; // its cells after the row, the alternative and whether it is chosen
+            const quoted = `'${mainSheet.replace(/'/g, "''")}'`;
+            let at = 1;
+            const altRows = alternatives.flatMap(a => a.rows.map((row, i) =>
+            {
+                at++;
+                const refs = {
+                    ref: (path:Array<string>) => cols.includes(path[0]!) ? `${letter(first + cols.indexOf(path[0]!))}${at}` : varRef(path),
+                    range: (name:string) => `${quoted}!${range(name)}`,
+                };
+                const of = this._dataRows[a.row]![a.column];
+                return [
+                    { value: cellText(of) ?? null }, { value: a.labels[i] }, { value: i === a.chosen ? '✓' : null },
+                    ...cols.map(c =>
+                    {
+                        const f = this._formulaOf(row, c);
+                        const props = excelCellProps(this.cellStyle(a.row, c));
+                        return f ? { type: 'Formula', value: formulaToExcel(f, refs), ...props } : valueCell(cellText(row[c]), props);
+                    }),
+                ];
+            }));
+            sheets.push({ name: 'alternatives', rows: [
+                [this.headerOf(alternatives[0]!.column), 'alternative', 'chosen', ...cols.map(c => this.headerOf(c))].map(v => ({ value: v, fontWeight: 'bold' })),
+                ...altRows,
+            ], columns: [{ width: 18 }, { width: 18 }, { width: 8 }, ...(columns ?? cols.map(() => ({})))] });
+        }
+        if(used.length)
+        {
+            sheets.push({ name: valuesSheet, rows: [
                 [{ value: 'value', fontWeight: 'bold' }, { value: 'amount', fontWeight: 'bold' }],
-                ...used.map(([k, v]) => [{ value: k }, { value: cellText(v) }]),
-              ]] as any, { sheets: [excelSheetName(this._name), valuesSheet], ...(columns ? { columns: [columns, [{ width: 24 }, { width: 12 }]] } : {}) } as any)
-            : await writeXlsxFile(sheet as any, columns ? { columns } : {}); // see options: https://gitlab.com/catamphetamine/write-excel-file
+                ...used.map(([k, v]) => [{ value: this._style?.vars?.[k]?.label ?? k }, { value: cellText(v) }]),
+            ], columns: [{ width: 24 }, { width: 12 }] });
+        }
+        // see options: https://gitlab.com/catamphetamine/write-excel-file
+        const blob = sheets.length > 1
+            ? await writeXlsxFile(sheets.map(sh => sh.rows) as any, { sheets: sheets.map(sh => sh.name), columns: sheets.map(sh => sh.columns ?? []) } as any)
+            : await writeXlsxFile(sheet as any, columns ? { columns } : {});
         return blob.arrayBuffer();
     }
 

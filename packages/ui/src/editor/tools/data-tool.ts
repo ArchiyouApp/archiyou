@@ -9,13 +9,13 @@ import '@awesome.me/webawesome/dist/components/button/button.js';
 
 import { executionResult, runOutputs } from '@archiyou/editor/src/state/workspace';
 import { getOutput } from '@archiyou/core/src/runner/worker/output';
-import type { ComputedFooterRow, CellStyle, TableStyle } from '@archiyou/core/src/calc/types';
+import type { ComputedFooterRow, CellStyle, TableStyle, TableAlternatives } from '@archiyou/core/src/calc/types';
 import { formatNumber } from '@archiyou/core/src/calc/numfmt';
 import { cellStyleOf, StyleClasses, validLocale } from '@archiyou/core/src/calc/style';
 
 type DataRow = Record<string, any>;
 /** A table of the run: the model's ('default') or the picked pipeline's */
-type TableData = { pipeline: string; name: string; rows: DataRow[]; footer: ComputedFooterRow[]; style?: TableStyle };
+type TableData = { pipeline: string; name: string; rows: DataRow[]; footer: ComputedFooterRow[]; style?: TableStyle; alternatives?: TableAlternatives[] };
 type TableMap = Record<string, TableData>;
 
 @customElement('editor-data-tool')
@@ -43,17 +43,19 @@ export class EditorDataTool extends SignalWatcher(LitElement)
       ? this._selectedTable
       : tableNames[0];
 
-    const { rows, footer, style } = tableMap[selected] ?? { rows: [], footer: [] };
+    const { rows, footer, style, alternatives } = tableMap[selected] ?? { rows: [], footer: [] };
+    // a row with alternatives: a marker in the cell of its choice, the alternatives as its title
+    const altAt = new Map((alternatives ?? []).map(a => [a.row, a]));
     const label = (key: string) => (tableMap[key].pipeline === 'default') ? tableMap[key].name : `${tableMap[key].name} (${tableMap[key].pipeline})`;
     const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
     // a table with a style (from a sheet or Table.style()) shows that look instead of the striping
     const classes = new StyleClasses();
     this._tableCss = classes;
-    const cell = (value: any, cellStyle: CellStyle | undefined, extra = '') =>
+    const cell = (value: any, cellStyle: CellStyle | undefined, extra = '', title?: string) =>
     {
       const formatted = (cellStyle?.format) ? formatNumber(value, cellStyle.format, validLocale(style?.locale)) : null;
       const cls = [classes.get(cellStyle, !!style && typeof value === 'number'), extra].filter(Boolean).join(' ');
-      return html`<td class=${cls} title=${String(value ?? '')}>${formatted ?? value ?? ''}</td>`;
+      return html`<td class=${cls} title=${title ?? String(value ?? '')}>${formatted ?? value ?? ''}</td>`;
     };
 
     return html`
@@ -94,7 +96,9 @@ export class EditorDataTool extends SignalWatcher(LitElement)
               <tbody>
                 ${rows.map((row, i) => html`
                   <tr>
-                    ${columns.map(col => cell(row[col], style ? cellStyleOf(style, i, col) : undefined))}
+                    ${columns.map(col => (altAt.get(i)?.column === col)
+                      ? this._altCell(row[col], altAt.get(i)!, style ? cellStyleOf(style, i, col) : undefined, cell)
+                      : cell(row[col], style ? cellStyleOf(style, i, col) : undefined))}
                   </tr>
                 `)}
               </tbody>
@@ -180,9 +184,19 @@ export class EditorDataTool extends SignalWatcher(LitElement)
           rows: o.output as DataRow[],
           footer: (o.footer ?? []) as ComputedFooterRow[],
           style: o.style,
+          alternatives: o.alternatives,
         };
         return map;
       }, {});
+  }
+
+  /** The cell that shows a row's choice: its value and a marker of how many alternatives it has */
+  private _altCell(value: any, alt: TableAlternatives, cellStyle: CellStyle | undefined,
+    cell: (value: any, cellStyle: CellStyle | undefined, extra?: string, title?: string) => unknown)
+  {
+    const chosen = alt.labels[alt.chosen] ?? '';
+    const shown = (value === chosen || value === undefined || value === null || value === '') ? chosen : `${value}: ${chosen}`;
+    return cell(shown, cellStyle, 'has-alternatives', `Alternatives: ${alt.labels.join(', ')} (the HTML page lets you pick)`);
   }
 
   /** The table's HTML page (`<pipeline>/tables/<name>/html`: the generated one, or the page
@@ -378,6 +392,11 @@ export class EditorDataTool extends SignalWatcher(LitElement)
     }
 
     tfoot td.footer-bold { font-weight: 600; }
+
+    td.has-alternatives::after {
+      content: ' ▾';
+      color: var(--wa-color-brand-60, #3b82f6);
+    }
   `;
 }
 

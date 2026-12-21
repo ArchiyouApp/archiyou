@@ -232,4 +232,57 @@ describe('a table with formulas', () =>
         area.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
         expect(text('td[data-r="0"][data-c="price"]')).toBe('4.975,00')
     })
+
+    it('keeps alternatives of a row: the chosen one is the row, the others can be picked', async () =>
+    {
+        const t = offer()
+        t.addAlternatives([
+            { item: 'facade', area: 40, pricem2: 100, price: '=area * pricem2' },
+            { item: 'facade', area: 40, pricem2: 70, price: '=area * pricem2' },
+        ], { labels: ['Larch', 'Thermowood'], column: 'item', compare: 'price' })
+        t.footer({ item: 'Total', price: 'sum' })
+        // the chosen alternative is the row: worked out and in the totals
+        expect(t.toData().map((r: any) => r.price)).toEqual([5000, 5200, 4000])
+        expect(t.computeFooterRows()[0]!.values.price).toBe(14200)
+        const alts = t.alternatives()
+        expect(alts).toHaveLength(1)
+        expect(alts[0]).toMatchObject({ row: 2, labels: ['Larch', 'Thermowood'], chosen: 0, column: 'item', compare: 'price' })
+        // the others are worked out too
+        expect(alts[0]!.rows.map((r: any) => r.price)).toEqual([4000, 2800])
+        t.choose('facade', 'Thermowood')
+        expect(t.computeFooterRows()[0]!.values.price).toBe(13000)
+        expect(t.alternatives()[0]!.chosen).toBe(1)
+        expect(() => t.choose('facade', 'Brick')).toThrow(/There are: Larch, Thermowood/)
+        expect(() => t.choose('roof', 0)).toThrow(/no row with alternatives/)
+        // sorting takes them along
+        t.sort('item')
+        expect(t.alternatives()[0]!.row).toBe(0)
+
+        // on its page: a select, what each costs more or less, and the totals follow the choice
+        const u = offer().addAlternatives([{ item: 'facade', area: 40, pricem2: 100, price: '=area * pricem2' }, { item: 'facade', area: 40, pricem2: 70, price: '=area * pricem2' }],
+            { labels: ['Larch', 'Thermowood'], column: 'item', compare: 'price' }).footer({ item: 'Total', price: 'sum' })
+        const dom = new JSDOM(u.toHtml('Offer'), { runScripts: 'dangerously' })
+        const doc = dom.window.document
+        const total = () => doc.querySelector('td[data-fr="0"][data-c="price"]')!.textContent
+        const select = () => doc.querySelector('tr:not([hidden]) select') as HTMLSelectElement
+        expect(doc.querySelectorAll('tr[hidden]').length).toBe(1)
+        expect([...select().options].map(o => o.textContent)).toEqual(['Larch', 'Thermowood (− 1200)'])
+        expect(total()).toBe('14200')
+        select().value = '1'
+        select().dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+        expect(total()).toBe('13000')
+        expect([...select().options].map(o => o.textContent)).toEqual(['Larch (+ 1200)', 'Thermowood'])
+        expect(doc.querySelectorAll('tr[hidden]').length).toBe(1)
+        // the hidden alternative keeps working: change its row and pick it back
+        select().value = '0'
+        select().dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+        expect(total()).toBe('14200')
+
+        // in the workbook: a sheet with every alternative, its price a formula of its own row
+        const files = unzipText(await u.toExcel())
+        expect(files['xl/workbook.xml']).toMatch(/<sheet name="alternatives"/)
+        expect(files['xl/worksheets/sheet2.xml']).toContain('<f>E2*F2</f>')
+        expect(files['xl/worksheets/sheet2.xml']).toContain('<f>E3*F3</f>')
+        expect(files['xl/sharedStrings.xml']).toContain('Thermowood')
+    })
 })

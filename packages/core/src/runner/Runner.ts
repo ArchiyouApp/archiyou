@@ -3362,11 +3362,14 @@ ${context}
                     // computed footer rows (aggregations) for this table, kept separate from the data rows
                     const footerRows = scope.calc?.db?.table(outputPathTable.entityName)?.computeFooterRows?.() ?? [];
                     const tableStyle = scope.calc?.db?.table(outputPathTable.entityName)?.style?.() ?? undefined;
+                    // rows with alternatives: the row in the table is the chosen one, the others besides
+                    const tableAlternatives = scope.calc?.db?.table(outputPathTable.entityName)?.alternatives?.() ?? [];
                     outputs.push({
                         path: outputPathTable.toData(),
                         output: (typeof tableData === 'object') ? Object.values(tableData)[0] : null, // force only one table without name key
                         footer: footerRows,
-                        ...(tableStyle ? { style: tableStyle } : {})
+                        ...(tableStyle ? { style: tableStyle } : {}),
+                        ...(tableAlternatives.length ? { alternatives: tableAlternatives } : {}),
                     } as ScriptOutputData);
                     break;
                 case 'xlsx':

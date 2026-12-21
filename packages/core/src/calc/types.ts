@@ -111,3 +111,31 @@ export interface CalcData
     metrics: Object // { name : Metric, name2: Metric }
 }
 
+//// ALTERNATIVES ////
+
+/** Options of Table.addAlternatives() */
+export interface AlternativesOptions
+{
+    /** The name of each alternative. Default: its value in `column`, else 'Alternative 1', ... */
+    labels?:Array<string>;
+    /** The alternative in the table, by number (from 0) or label. Default the first */
+    chosen?:number|string;
+    /** The column that shows the choice. Default the first column */
+    column?:string;
+    /** A column whose difference to the chosen each alternative shows ('price (EUR)') */
+    compare?:string;
+}
+
+/** The alternatives of a row as they leave the run (JSON, the data panel) */
+export interface TableAlternatives
+{
+    /** Its place in the rows */
+    row:number;
+    labels:Array<string>;
+    chosen:number;
+    column:string;
+    compare?:string;
+    /** Each alternative's values, worked out */
+    rows:DataRowsColumnValue;
+}
+
