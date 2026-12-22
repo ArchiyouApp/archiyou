@@ -20,6 +20,7 @@ import { parseHelpDoc, codeAt, hasCode, resolveHelpPath, type HelpDoc } from '@a
 import { indexApi, lookupAt, type ApiIndex, type ApiLookup, type ApiEntry } from '@archiyou/ui/editor/help/help-reference.js';
 import { createNewScript, updateScriptName, openScript, scripts } from './core';
 import { scriptParams, deleteParam } from './editor';
+import { userSettings, onSettingsChange } from './settings';
 
 //// SETTINGS ////
 
@@ -361,7 +362,17 @@ export function runHelpCode(code: string): void
 
 function detectLocale(): string
 {
-  const wanted = (typeof navigator === 'undefined' ? [] : navigator.languages ?? [navigator.language])
+  const browser = typeof navigator === 'undefined' ? [] : navigator.languages ?? [navigator.language];
+  const wanted = [userSettings.get().locale, ...browser]
+    .filter((tag): tag is string => !!tag)
     .flatMap(tag => [tag, tag.split('-')[0]]);
   return wanted.find(tag => helpLocales.includes(tag)) ?? DEFAULT_LOCALE;
 }
+
+// The language of the settings changed: the help follows when it has content in it
+onSettingsChange((next, previous) =>
+{
+  if (next.locale === previous.locale) return;
+  const locale = detectLocale();
+  if (locale !== helpLocale.get()) void setHelpLocale(locale);
+});

@@ -12,7 +12,7 @@ import '../configurator/configurator.js';
 
 import { userState } from '@archiyou/editor/src/state/workspace';
 
-type MenuItem = 'info' | 'code' | 'history' | 'files' | 'help' | 'settings';
+type MenuItem = 'info' | 'code' | 'history' | 'files' | 'help';
 
 @customElement('editor-main-menu')
 export class MainMenu extends SignalWatcher(LitElement)
@@ -81,7 +81,7 @@ export class MainMenu extends SignalWatcher(LitElement)
           : ''}
       </wa-dialog>
 
-      <!-- bottom: admin (operators only), settings. Help is the first tool in the right-hand toolbar. -->
+      <!-- bottom: admin (operators only), the settings page. Help is the first tool in the right-hand toolbar. -->
       <div class="bottom">
         ${userState.get().isAdmin
           ? html`
@@ -96,8 +96,7 @@ export class MainMenu extends SignalWatcher(LitElement)
         <wa-button
           id="btn-settings"
           appearance="plain"
-          class=${'dimmed ' + (this._active === 'settings' ? 'active' : '')}
-          @click=${() => this._select('settings')}
+          @click=${() => Router.go('/settings')}
         ><wa-icon library="lucide" name="settings" label="Settings"></wa-icon></wa-button>
         <wa-tooltip for="btn-settings" placement=${this._tipPlacement()}>${msg('Settings')}</wa-tooltip>
       </div>
@@ -225,10 +224,6 @@ export class MainMenu extends SignalWatcher(LitElement)
     :host([horizontal]) .bottom   { margin-left: auto; }
 
     /* Not built yet: present, but kept in the background. */
-    wa-button.dimmed {
-      opacity: 0.2;
-    }
-
     wa-button.active::part(base) {
       background-color: var(--color-primary-subtle, color-mix(in srgb, var(--color-primary) 15%, transparent));
       color: var(--color-primary);

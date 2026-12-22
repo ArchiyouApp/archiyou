@@ -11,7 +11,8 @@
  *   - docUnitSystem          the document tool's switch: what documents are written
  *                            in. Unset follows the model. Never persisted.
  *   - configuratorUnitSystem the end-user's LOCAL pick in the configurator, for the
- *                            whole output, documents included. Never persisted.
+ *                            whole output, documents included. Never persisted; until
+ *                            they pick, the units of their settings (state/settings.ts).
  *
  * A user's switch snaps the param widgets' stored values to nice numbers in the new
  * system (25mm ⇄ 1") — see param-item-number. A run reporting other model units does not.
@@ -24,6 +25,7 @@ import { baseUnitForSystem, systemOfUnit } from '@archiyou/core/src/units/UnitCo
 import type { ModelUnits } from '@archiyou/core/src/modeler/types';
 
 import { editorScript, saveActive } from './core';
+import { userSettings } from './settings';
 import { executionResult } from './core';
 
 export type { UnitSystem };
@@ -92,14 +94,15 @@ export function setDocUnitSystem(system: UnitSystem): void
 
 const _configuratorUnitSystem = signal<UnitSystem | undefined>(undefined);
 
-/** The end-user's pick, undefined until they make one. It goes out as both
- *  request.unitSystem and request.docUnitSystem. */
-export const configuratorUnitSystemPick = computed<UnitSystem | undefined>(() => _configuratorUnitSystem.get());
+/** The end-user's pick, else the units of their settings (state/settings.ts), undefined
+ *  while neither says. It goes out as both request.unitSystem and request.docUnitSystem. */
+export const configuratorUnitSystemPick = computed<UnitSystem | undefined>(() =>
+    _configuratorUnitSystem.get() ?? userSettings.get().unitSystem);
 
 /** The configurator's display system: the end-user's pick, else the script's. */
 export const configuratorUnitSystem = computed<UnitSystem>(() =>
 {
-    return _configuratorUnitSystem.get() ?? scriptUnitSystem.get();
+    return configuratorUnitSystemPick.get() ?? scriptUnitSystem.get();
 });
 
 export function setConfiguratorUnitSystem(system: UnitSystem): void

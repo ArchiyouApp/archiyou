@@ -9,7 +9,8 @@ import bcrypt from 'bcryptjs';
 import { and, eq, ilike, ne, or, sql } from 'drizzle-orm';
 
 import { uuid4 } from '@archiyou/core/src/utils';
-import type { PublicUser } from '@archiyou/types';
+import { UserSettingsSchema, type PublicUser, type UserSettings, type UserSettingsPatch } from '@archiyou/types';
+import { Check } from 'typebox/value';
 
 import { db } from '../db/client';
 import { users, type UserRow } from '../db/schema';
@@ -49,7 +50,13 @@ export function toPublicUser(u: UserRow): PublicUser {
     // Lets the editor show the Admin entry. Not the authority — requireAdmin
     // re-reads the column on every admin request.
     isAdmin: u.isAdmin === true,
+    settings: readSettings(u.settings),
   };
+}
+
+/** The stored settings, or none when the column holds something else (a hand edit) */
+function readSettings(value: unknown): UserSettings {
+  return Check(UserSettingsSchema, value) ? value : {};
 }
 
 /**
@@ -58,13 +65,15 @@ export function toPublicUser(u: UserRow): PublicUser {
  * `toPublicUser` is the view of yourself (login, /auth/me) and legitimately carries
  * your address and entitlements. Handing that same shape to a directory search meant
  * any account could enumerate every user's email, so this drops both: the address,
- * and the module entitlements, which are nobody else's business either.
+ * and the module entitlements, which are nobody else's business either. Nor are the
+ * settings.
  *
  * `email` stays in the shape as null rather than being removed, so PublicUser stays
  * one type and the picker's `u.email ? … : nothing` branch simply does not render.
  */
 export function toDirectoryUser(u: UserRow): PublicUser {
-  return { ...toPublicUser(u), email: null, modules: [] };
+  const { settings: _settings, ...user } = toPublicUser(u);
+  return { ...user, email: null, modules: [] };
 }
 
 /** Tolerate a legacy or hand-edited row: the column is JSON, so it can hold
@@ -168,6 +177,8 @@ export class UserService {
       // Never on registration — an operator is made only with `pnpm admin:users`,
       // which needs a shell on the box.
       isAdmin: false,
+      // None yet: the editor sends this browser's at the first sign-in (state/settings.ts)
+      settings: {},
     };
     await db.insert(users).values(row);
     return row;
@@ -275,6 +286,18 @@ export class UserService {
     if (!current) return null;
     const drop = new Set(moduleIds);
     return this.setModules(username, normalizeModuleIds(current.modules).filter((m) => !drop.has(m)));
+  }
+
+  /** Change some of an account's settings: a key with a value sets it, null takes it back
+   *  to its default, a missing key stays. Returns the stored settings, or null for an
+   *  unknown handle. */
+  async updateSettings(username: string, patch: UserSettingsPatch): Promise<UserSettings | null> {
+    const user = await this.findByUsername(username);
+    if (!user) return null;
+    const merged = { ...readSettings(user.settings), ...patch };
+    const next = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== null && value !== undefined)) as UserSettings;
+    await db.update(users).set({ settings: next }).where(eq(users.id, user.id));
+    return next;
   }
 
   /** Is this account an operator? Returns false for an unknown handle, so a stale

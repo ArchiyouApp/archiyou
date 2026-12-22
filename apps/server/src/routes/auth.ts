@@ -14,6 +14,7 @@ import {
   ForgotPasswordRequestSchema,
   ResetPasswordRequestSchema,
   VerifyEmailRequestSchema,
+  UserSettingsPatchSchema,
   type AuthResponse,
   type AuthTokenClaims,
   type ResetTokenClaims,
@@ -170,6 +171,15 @@ export async function registerAuthRoutes(fastify: FastifyInstance): Promise<void
     const user = await userService.findByUsername(request.user.sub);
     if (!user) return reply.code(404).send({ success: false, error: 'User not found' });
     return toPublicUser(user);
+  });
+
+  // Settings of the signed-in account (state/settings.ts in the editor): the keys sent
+  // change, null takes one back to its default. Answers with all of them.
+  fastify.patch('/auth/me/settings', { preHandler: fastify.authenticate }, async (request, reply) => {
+    const patch = parse(UserSettingsPatchSchema, request.body);
+    const settings = await userService.updateSettings(request.user.sub, patch);
+    if (!settings) return reply.code(404).send({ success: false, error: 'User not found' });
+    return { success: true, settings };
   });
 
   // Google OAuth is not configured in this build. Bounce gracefully so the

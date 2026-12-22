@@ -13,7 +13,7 @@
  * last clicked here, so it follows browser back/forward and deep links too.
  */
 
-import { LitElement, html, css } from 'lit';
+import { LitElement, html, css, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { msg } from '@lit/localize';
 import { Router } from '@vaadin/router';
@@ -37,7 +37,7 @@ export class BrowserMenuSection extends LitElement
   override render()
   {
     return html`
-      <div class="label">${this.section}</div>
+      ${this.section ? html`<div class="label">${this.section}</div>` : nothing}
       <nav>
         ${this.items.map(item => html`
           <button

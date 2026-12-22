@@ -1,16 +1,14 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
-import { msg } from '@lit/localize';
+import { localized, msg } from '@lit/localize';
 import { Router } from '@vaadin/router';
 import { SignalWatcher } from '@lit-labs/signals';
 
 import { userState } from '@archiyou/editor/src/state/workspace';
 import { authService } from '@archiyou/editor/src/services/auth-service.js';
-import {
-  isDarkTheme,
-  getThemePreference, setThemePreference,
-} from '@archiyou/editor/src/styles/dark-theme.js';
+import { isDarkTheme } from '@archiyou/editor/src/styles/dark-theme.js';
 import type { ThemePreference } from '@archiyou/editor/src/styles/dark-theme.js';
+import { userSettings, setUserSetting } from '@archiyou/editor/src/state/settings';
 
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import '@awesome.me/webawesome/dist/components/button/button.js';
@@ -37,6 +35,8 @@ function initialsOf(name: string | null, email: string | null): string {
   return letters.toUpperCase();
 }
 
+// Localized: a language picked in the settings shows in the bar at once
+@localized()
 @customElement('nav-bar')
 export class NavBar extends SignalWatcher(LitElement)
 {
@@ -89,7 +89,7 @@ export class NavBar extends SignalWatcher(LitElement)
     initials: string,
   )
   {
-    const preference = getThemePreference();
+    const preference = userSettings.get().theme ?? 'system';
 
     return html`
       <div class="panel" role="menu" @click=${(e: Event) => e.stopPropagation()}>
@@ -116,6 +116,11 @@ export class NavBar extends SignalWatcher(LitElement)
         <button class="item" role="menuitem" @click=${() => this._go('/connections')}>
           <wa-icon library="lucide" name="plug"></wa-icon>
           ${msg('Connected apps')}
+        </button>
+
+        <button class="item" role="menuitem" @click=${() => this._go('/settings')}>
+          <wa-icon library="lucide" name="settings"></wa-icon>
+          ${msg('Settings')}
         </button>
 
         <div class="theme-seg" role="group" aria-label=${msg('Theme')}>
@@ -148,7 +153,8 @@ export class NavBar extends SignalWatcher(LitElement)
   }
 
   /** Anonymous: a warning icon (with tooltip), a Sign-in button, and — since
-   *  the theme control lives in the signed-in panel — a plain theme toggle. */
+   *  the theme control and the settings live in the signed-in panel — a plain theme
+   *  toggle and a way to the settings. */
   private _renderSignedOut()
   {
     const dark = isDarkTheme();
@@ -161,6 +167,10 @@ export class NavBar extends SignalWatcher(LitElement)
         </span>
       </wa-button>
       <wa-tooltip for="nav-not-signed-in" placement="bottom">${NOT_SIGNED_IN_MESSAGE}</wa-tooltip>
+
+      <wa-button appearance="plain" class="settings-link" @click=${() => Router.go('/settings')}>
+        <wa-icon library="lucide" name="settings" label=${msg('Settings')}></wa-icon>
+      </wa-button>
 
       <wa-button appearance="plain" class="theme-toggle" @click=${this._toggleTheme}>
         <wa-icon
@@ -212,8 +222,8 @@ export class NavBar extends SignalWatcher(LitElement)
 
   private _setTheme(preference: ThemePreference)
   {
-    setThemePreference(preference);
-    this.requestUpdate();
+    // A setting like the others (state/settings.ts): on the account too when signed in
+    setUserSetting('theme', preference === 'system' ? undefined : preference);
   }
 
   private _go(path: string)
@@ -224,8 +234,8 @@ export class NavBar extends SignalWatcher(LitElement)
 
   private _toggleTheme()
   {
-    // Signed-out fallback: a plain flip, stored so it survives a reload.
-    setThemePreference(isDarkTheme() ? 'light' : 'dark');
+    // Signed-out fallback: a plain flip, kept in the settings so it survives a reload.
+    setUserSetting('theme', isDarkTheme() ? 'light' : 'dark');
     this.requestUpdate();
   }
 
@@ -528,6 +538,10 @@ export class NavBar extends SignalWatcher(LitElement)
     .theme-toggle {
       color: var(--color-text-muted);
       padding-right: var(--space-md);
+    }
+
+    .settings-link {
+      color: var(--color-text-muted);
     }
   `;
 }

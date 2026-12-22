@@ -30,7 +30,7 @@ import { pgTable, text, boolean, integer, serial, timestamp, date, json, jsonb, 
 
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
 import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
-import type { DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType } from '@archiyou/types';
+import type { DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType, UserSettings } from '@archiyou/types';
 
 /**
  * Accounts. Kept minimal — the script model stays in the single script_versions
@@ -64,6 +64,9 @@ export const users = pgTable('users', {
    *  matters more here: a stale admin claim in a week-long token is a far worse thing
    *  to be unable to revoke than a stale module grant. */
   isAdmin: boolean('is_admin').notNull().default(false),
+  /** The person's settings (language, units, theme), the same the editor keeps in the
+   *  browser; read with the account, changed with PATCH /auth/me/settings. */
+  settings: jsonb('settings').$type<UserSettings>().notNull().default(sql`'{}'::jsonb`),
 }, (t) => [
   uniqueIndex('users_username_unique').on(t.username),
   uniqueIndex('users_email_unique').on(t.email),

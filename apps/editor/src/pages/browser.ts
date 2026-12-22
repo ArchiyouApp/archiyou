@@ -48,7 +48,6 @@ import type { BrowserAsset, BrowserAssetKind, BrowserSection, BrowserSort } from
 import { publicConfiguratorUrl } from '@archiyou/ui/editor/publish-constants.js';
 
 import { assetUrl } from '../services/api.js';
-import { APP_VERSION } from '../settings';
 import { authService } from '../services/auth-service.js';
 import { fetchPublicShared, fetchSharedWithMe, fetchSharedByAuthor } from '../services/sharing.js';
 import { fetchPublishedConfigurators } from '../services/publishing.js';
@@ -117,8 +116,10 @@ export class PageBrowser extends SignalWatcher(LitElement)
                 .items=${[{ name: msg('Admin'), icon: 'shield-check', route: '/admin' } satisfies BrowserMenuItem]}
               ></browser-menu-section>`
             : nothing}
-          <!-- which editor this is: what a bug report needs first -->
-          <div class="version">v${APP_VERSION}</div>
+          <browser-menu-section
+            active=${section.route}
+            .items=${[{ name: msg('Settings'), icon: 'settings', route: '/settings' } satisfies BrowserMenuItem]}
+          ></browser-menu-section>
         </div>
       </aside>
 
@@ -628,19 +629,14 @@ export class PageBrowser extends SignalWatcher(LitElement)
       border-right: 1px solid var(--color-border);
     }
 
-    /* Pinned to the bottom of the sidebar: the operator's menu, and the editor's version under it. */
+    /* Pinned to the bottom of the sidebar: the operator's menu, and the settings under it.
+       The editor's version is in the editor's main menu. */
     .sidebar .bottom {
       margin-top: auto;
       padding-top: var(--space-lg);
       display: flex;
       flex-direction: column;
       gap: var(--space-md);
-    }
-
-    .version {
-      font-size: var(--text-xs);
-      color: var(--color-text-muted);
-      font-variant-numeric: tabular-nums;
     }
 
     .content {

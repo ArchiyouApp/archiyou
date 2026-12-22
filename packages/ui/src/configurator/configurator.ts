@@ -17,7 +17,7 @@ import type { ViewerMenuPlacement } from '@archiyou/editor/src/state/configurato
 import { isPresetKind } from '@archiyou/core/src/animator/standard';
 import { refreshPreviewTranslations, clearPreviewTranslations, configuratorLocale, previewTranslationsVersion } from '@archiyou/editor/src/state/locale';
 import { setChromeLocale } from '@archiyou/editor/src/i18n/locale-config';
-import { sourceLocale } from '@archiyou/editor/src/i18n/locale-codes';
+import { applyInterfaceLocale } from '@archiyou/editor/src/state/settings';
 import type { RunnerScriptExecutionRequest, RunnerScriptExecutionResult } from '@archiyou/core/src/runner/types';
 import { BREAKPOINT_COMPACT } from '@archiyou/editor/src/styles/design-tokens';
 
@@ -217,9 +217,10 @@ export class PageConfigurator extends SignalWatcher(LitElement)
     if (!this.preview) bakeAnimations.set(null);
     if (this._paramExecTimeout !== null) clearTimeout(this._paramExecTimeout);
     if (this.preview) clearPreviewTranslations();
-    // The editor around the preview, and any page after this one, is not translated.
+    // The editor around the preview, and any page after this one, in the language of the
+    // settings (English when none is set).
     this._lastLocale = null;
-    void setChromeLocale(sourceLocale);
+    void applyInterfaceLocale();
   }
 
   // ── 4. Behaviour & Methods ──

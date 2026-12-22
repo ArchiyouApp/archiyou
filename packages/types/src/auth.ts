@@ -46,6 +46,34 @@ export const VerifyEmailRequestSchema = Type.Object({
 });
 export type VerifyEmailRequest = Static<typeof VerifyEmailRequestSchema>;
 
+//// SETTINGS ////
+
+/** A language as the settings keep it: a base code ('nl', 'pt'), never a region. */
+const SettingsLocaleSchema = Type.String({ pattern: '^[a-z]{2,3}$' });
+
+/**
+ * A person's settings (apps/editor/src/state/settings.ts). Kept in the browser for
+ * everyone, and on the account when signed in, so they follow the person to another
+ * browser. A missing key is the default: the browser's language, the units the script
+ * was written in, the system's theme.
+ */
+export const UserSettingsSchema = Type.Object({
+  /** Language of Archiyou and the default of configurators, help and documents */
+  locale: Type.Optional(SettingsLocaleSchema),
+  /** Units a configurator shows its model in, whatever its script uses */
+  unitSystem: Type.Optional(Type.Union([Type.Literal('metric'), Type.Literal('imperial')])),
+  theme: Type.Optional(Type.Union([Type.Literal('light'), Type.Literal('dark'), Type.Literal('system')])),
+}, { additionalProperties: false });
+export type UserSettings = Static<typeof UserSettingsSchema>;
+
+/** PATCH /auth/me/settings: the keys to change; null takes a key back to its default */
+export const UserSettingsPatchSchema = Type.Object({
+  locale: Type.Optional(Type.Union([SettingsLocaleSchema, Type.Null()])),
+  unitSystem: Type.Optional(Type.Union([Type.Literal('metric'), Type.Literal('imperial'), Type.Null()])),
+  theme: Type.Optional(Type.Union([Type.Literal('light'), Type.Literal('dark'), Type.Literal('system'), Type.Null()])),
+}, { additionalProperties: false });
+export type UserSettingsPatch = Static<typeof UserSettingsPatchSchema>;
+
 //// RESPONSES ////
 
 /** The safe, client-facing view of a user (never includes passwordHash). */
@@ -63,6 +91,9 @@ export const PublicUserSchema = Type.Object({
    *  Presentation only — every admin route re-reads the column (routes/admin.ts),
    *  so a stale value here buys nothing. */
   isAdmin: Type.Boolean(),
+  /** The account's settings. Only in the view of yourself (login, /auth/me); optional so
+   *  a user shape from elsewhere (the people picker) needs none. */
+  settings: Type.Optional(UserSettingsSchema),
 });
 export type PublicUser = Static<typeof PublicUserSchema>;
 

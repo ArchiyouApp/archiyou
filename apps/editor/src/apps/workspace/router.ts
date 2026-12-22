@@ -124,6 +124,12 @@ export const routes: Route[] = [
         action: async () => { await import('../../pages/connections.js'); },
       },
       {
+        // Language, units and theme, for everyone; on the account when signed in (pages/settings.ts)
+        path: 'settings',
+        component: 'page-settings',
+        action: async () => { await import('../../pages/settings.js'); },
+      },
+      {
         // /admin/{section}; /admin shows the first section (pages/admin.ts)
         path: 'admin/:section?',
         component: 'page-admin',

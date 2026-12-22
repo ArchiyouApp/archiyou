@@ -28,6 +28,7 @@ import {
 import type { ScriptData, ScriptTranslationsData } from '@archiyou/core/src/ScriptSchema';
 
 import { editorScript } from './core';
+import { userSettings } from './settings';
 import { fetchPublishedScriptVersion } from '../services/publishing.js';
 
 export type { TranslatorFn };
@@ -157,9 +158,11 @@ export function applyLocaleFromQuery(search: string): void
 /**
  * Best locale for this viewer, chosen ONLY from what the script actually offers.
  *
- * Order: stored choice → the browser's language list, most-preferred first → the
- * script's own source language. That last fallback is the point: for a Dutch-authored
- * configurator a viewer with no match sees Dutch, not English.
+ * Order: the language of the settings (state/settings.ts) → the language last picked in
+ * a configurator → the browser's language list, most-preferred first → the script's own
+ * source language. That last fallback is the point: for a Dutch-authored configurator a
+ * viewer with no match sees Dutch, not English. Reads the settings as a signal, so a
+ * configurator follows a change of them.
  */
 export function detectPreferredLocale(available: string[]): string
 {
@@ -170,14 +173,14 @@ export function detectPreferredLocale(available: string[]): string
   const browser = navigator.languages?.length ? [...navigator.languages] : [navigator.language];
   // The precedence rule itself lives in core (and is tested there); this function only
   // gathers the platform inputs.
-  return pickPreferredLocale(available, [stored, ...browser]);
+  return pickPreferredLocale(available, [userSettings.get().locale ?? null, stored, ...browser]);
 }
 
 //// OUTPUT LANGUAGE (editor, local, not persisted) ////
 
 /** The language the editor's runs show their output in: make's tables and the documents
  *  (request.locale, see core's i18n/output.ts). Null shows everything as written. Picked in
- *  the Documents tool, to see a script's output as a reader of that language sees it; the
+ *  the Documents or Data tool, to see a script's output as a reader of that language sees it; the
  *  configurator sends its visitor's language instead. */
 const _outputLocale = signal<string | null>(null);
 

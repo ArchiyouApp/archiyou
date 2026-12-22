@@ -97,6 +97,9 @@ export const api = {
   put<T>(path: string, body: unknown): Promise<T> {
     return request<T>('PUT', path, body);
   },
+  patch<T>(path: string, body: unknown): Promise<T> {
+    return request<T>('PATCH', path, body);
+  },
   /** PUT raw bytes (a thumbnail PNG) under their own content type — no base64, no JSON. */
   putBinary<T>(path: string, body: BinaryBody, bodyType: string): Promise<T> {
     return request<T>('PUT', path, body, bodyType);
