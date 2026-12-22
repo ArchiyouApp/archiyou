@@ -1,26 +1,22 @@
 // urbuild_builders
-// The builders' dashboard of URBUILD: what the parts of an URHOUSE (ur_house_sketch) cost with
-// one builder's prices.
+// The builders' dashboard of URBUILD: what one component of an URHOUSE (ur_house_sketch) costs,
+// with one builder's prices.
 //
-//  - Builder: URBUILD (the make database's own prices, with make.settings()), a builder who
-//    published their prices (the dataset archiyou/builders), or 'Own prices': a builder's hourly
-//    rate, margins, surcharges and speed per phase, entered here.
-//  - The metrics: the price excl. VAT per unit of every part an URHOUSE is made of. The
-//    components (foundation, walls, upper floor, roof) per m2 of the element their script
-//    published (the walls and the roof as insulated as asked), the products per piece or per m2,
-//    as ur_house_sketch counts them; and an example house, a preset of ur_house_sketch, whole.
-//  - The model: one component at a time (Show), or the example house.
-//  - Downloads: the pipeline 'overview' makes the tables prices, details, house, builders and
-//    pricing, each as xlsx or html (overview/tables/<name>/xlsx).
+//  - Component: walls, roof (both by the preset asked: its insulation), foundation or upper floor, the element
+//    its script published. Its material (excl. margins) and its hours per phase start at
+//    URBUILD's, from the make database; change them to price the component your way. Choosing
+//    another component (or insulation) puts URBUILD's back.
+//  - Builder: URBUILD (make.settings()), a builder who published their prices (the dataset
+//    archiyou/builders), or 'Own prices': an hourly rate, margins and surcharges entered here.
+//  - The metrics: the component's price excl. VAT in whole euros, in total and per m2 (wall:price,
+//    wall:price/m2), its time in total (wall:time) and its hours per phase.
+//  - The tables 'material cost' (a line per product) and 'labour cost' (a line per operation), each
+//    cost excl. margins and price incl. them; and 'total', down to the price incl. VAT.
+//  - Downloads: the pipeline 'overview' makes the tables component, details, prices, builders
+//    and pricing, each as xlsx or html (overview/tables/<name>/xlsx).
 //
-// A builder publishes their own prices with a fulfillment of the type Record (dataset 'builders',
-// no key) on the tables `settings` and `phases`, with Builder at 'Own prices'. A setting left at
-// the default is not in the record: the make database's then holds, also when it changes later.
-// The speed is a factor per phase, so it stays relative to the norm times when those change.
-//
-// The example house gets the builder's prices through the argument PRICING of ur_house_sketch's
-// pipeline 'offer'. A version of ur_house_sketch without it prices the house at URBUILD's, and
-// says so in the metric.
+// With 'Own prices' the speed per phase is the hours given on the component against URBUILD's,
+// as a factor: it holds for every other part in the overview too.
 //
 // Replaces the scripts builder and builder_prices.
 
@@ -38,65 +34,100 @@ OWN = 'Own prices';
 publishedBuilders = $records('archiyou/builders').toData();
 BUILDERS = [...new Set(publishedBuilders.map(row => row.owner))].filter(owner => owner && owner !== URBUILD && owner !== OWN);
 
-// the presets of ur_house_sketch, as its script has them; and its insulation levels with the preset
-// of the walls and the roof
-HOUSE_PRESETS = $component('ur_house_sketch').presets();
+// the insulation levels of ur_house_sketch, with the preset of the walls and the roof
 INSULATION_PRESETS = { 'None': 'none', 'Light (Rc 3)': 'rc3', 'Medium (Rc 5/6)': 'rc5', 'Heavy (Rc 8)': 'rc8' };
+COMPONENTS = ['Walls', 'Roof', 'Foundation', 'Upper floor'];
+INSULATED = ['Walls', 'Roof'];
 
-//// PARAMS ////
+round = (v, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
+capital = (word) => `${word[0].toUpperCase()}${word.slice(1)}`;
+
+/** The parts of a component as its script published them; the walls and the roof by a preset */
+function partsOf(component, preset)
+{
+    if (component === 'Walls') { return $component('timberwall').preset(preset).parts(); }
+    if (component === 'Roof') { return $component('ur_roof').preset(preset).parts(); }
+    if (component === 'Foundation') { return $component('ur_floor_foundation').parts(); }
+    return $component('ur_floor').parts();
+}
+
+/** Material (excl. margins) and paid hours per phase of parts, by a pricing */
+function workOf(parts, prices)
+{
+    const c = parts.cost(prices);
+    const rate = prices.settings().rate;
+    const phases = Object.keys(c.phases).filter(phase => phase !== 'material');
+    return { material: c.material, hours: Object.fromEntries(phases.map(phase => [phase, rate ? c.phases[phase] / rate : 0])) };
+}
+
+//// PARAMS: THE COMPONENT ////
+
+$PARAMS.define('SHOW', 'options', { label: 'Component', group: 'component', order: 0, default: 'Walls', options: COMPONENTS });
+$PARAMS.define('PRESET', 'options', { label: 'Preset', group: 'component', order: 1, default: 'Medium (Rc 5/6)',
+    options: Object.keys(INSULATION_PRESETS) });
+$PARAMS.PRESET.visibleIf(INSULATED.includes($SHOW));
+
+COMPONENT_PRESET = INSULATED.includes($SHOW) ? (INSULATION_PRESETS[$PRESET] ?? 'rc5') : '';
+PARTS = partsOf($SHOW, COMPONENT_PRESET);
+MEASURES = PARTS.info().measures;
+AREA = MEASURES.area;
+norm = make.pricing();
+NORM = workOf(PARTS, norm);
+normHours = (phase) => NORM.hours[phase] ?? 0;
+
+// what the component takes, URBUILD's to start with: for the element as published
+$PARAMS.define('MATERIAL', 'number', { label: `Material, excl. margins (${defaults.currency}, element of ${round(AREA)} m2)`, group: 'component', order: 2,
+    default: round(NORM.material), minimum: 0, maximum: 100000, multipleOf: 0.01 });
+PHASES.forEach((phase, i) =>
+{
+    $PARAMS.define(`HOURS_${phase.toUpperCase()}`, 'number', { label: capital(phase), units: 'h', group: 'component', order: 3 + i,
+        default: round(normHours(phase)), minimum: 0, maximum: 1000, multipleOf: 0.01 });
+});
+// which component and insulation the values above are for: another one starts at URBUILD's again
+$PARAMS.define('PRICED_FOR', 'text', { label: 'Priced for', group: 'component', order: 99, default: '' });
+$PARAMS.PRICED_FOR.hide();
+PRICED_FOR = [$SHOW, COMPONENT_PRESET].filter(Boolean).join(' ');
+if ($PRICED_FOR !== PRICED_FOR)
+{
+    $PARAMS.MATERIAL.set(round(NORM.material), { rerun: false });
+    PHASES.forEach(phase => $PARAMS[`HOURS_${phase.toUpperCase()}`].set(round(normHours(phase)), { rerun: false }));
+    $PARAMS.PRICED_FOR.set(PRICED_FOR, { rerun: false });
+}
+GIVEN = { material: $MATERIAL, hours: { onsite: $HOURS_ONSITE, preparation: $HOURS_PREPARATION, assembly: $HOURS_ASSEMBLY, installation: $HOURS_INSTALLATION, finishing: $HOURS_FINISHING } };
+
+//// PARAMS: THE BUILDER ////
 
 $PARAMS.define('BUILDER', 'options', { label: 'Builder', group: 'builder', order: 0, default: URBUILD, options: [URBUILD, ...BUILDERS, OWN] });
-$PARAMS.define('SHOW', 'options', { label: 'Show', group: 'view', order: 0, default: 'Walls',
-    options: ['Walls', 'Roof', 'Foundation', 'Upper floor', 'House'] });
-$PARAMS.define('INSULATION', 'options', { label: 'Insulation of walls and roof', group: 'view', order: 1, default: 'Medium (Rc 5/6)',
-    options: Object.keys(INSULATION_PRESETS) });
-$PARAMS.define('HOUSE', 'options', { label: 'Example house (URHOUSE preset)', group: 'view', order: 2, default: HOUSE_PRESETS.includes('Starter') ? 'Starter' : HOUSE_PRESETS[0], options: HOUSE_PRESETS });
-
 // a builder's own prices: shown with 'Own prices'
-$PARAMS.define('RATE', 'number', { label: `Hourly rate (${defaults.currency}, excl. VAT)`, group: 'own prices', order: 0,
+$PARAMS.define('RATE', 'number', { label: `Hourly rate (${defaults.currency}, excl. VAT)`, group: 'builder', order: 1,
     default: defaults.rate, minimum: 0, maximum: 250, multipleOf: 0.5 });
 OWN_PARAMS = ['RATE'];
 [['MARGIN_MATERIAL', 'Margin on material', defaults.margins.material], ['MARGIN_LABOR', 'Margin on labour', defaults.margins.labor],
     ['MARGIN_GENERAL', 'Margin on both', defaults.margins.general]]
     .forEach(([name, label, value], i) =>
     {
-        $PARAMS.define(name, 'number', { label: `${label} (%)`, group: 'own margins', order: i, default: value, minimum: 0, maximum: 100, multipleOf: 0.5 });
+        $PARAMS.define(name, 'number', { label: `${label} (%)`, group: 'builder', order: 2 + i, default: value, minimum: 0, maximum: 100, multipleOf: 0.5 });
         OWN_PARAMS.push(name);
     });
 Object.entries(defaults.surcharges).forEach(([key, value], i) =>
 {
-    $PARAMS.define(`SURCHARGE_${key.toUpperCase()}`, 'number', { label: `${key[0].toUpperCase()}${key.slice(1)} (% of the subtotal)`,
+    $PARAMS.define(`SURCHARGE_${key.toUpperCase()}`, 'number', { label: `${capital(key)} (% of the subtotal)`,
         group: 'own surcharges', order: i, default: value, minimum: 0, maximum: 100, multipleOf: 0.5 });
     OWN_PARAMS.push(`SURCHARGE_${key.toUpperCase()}`);
 });
-// how fast: 100 % is the norm time of the make database, 120 % takes a fifth longer
-PHASES.forEach((phase, i) =>
-{
-    $PARAMS.define(`TIME_${phase.toUpperCase()}`, 'number', { label: `${phase[0].toUpperCase()}${phase.slice(1)}: time against the norm (%)`,
-        group: 'own times', order: i, default: 100, minimum: 25, maximum: 400, multipleOf: 5 });
-    OWN_PARAMS.push(`TIME_${phase.toUpperCase()}`);
-});
 OWN_PARAMS.forEach(name => $PARAMS[name].visibleIf($BUILDER === OWN));
 
-//// THE BUILDER'S OWN PRICES: WHAT THEY PUBLISH ////
+//// THE BUILDER'S OWN PRICES ////
 
 own = {
     rate: $RATE,
     margins: { material: $MARGIN_MATERIAL, labor: $MARGIN_LABOR, general: $MARGIN_GENERAL },
     surcharges: { overhead: $SURCHARGE_OVERHEAD, profit: $SURCHARGE_PROFIT, project: $SURCHARGE_PROJECT, risk: $SURCHARGE_RISK, site: $SURCHARGE_SITE },
 };
-// only what differs from the defaults
-settingsRows = [
-    ['rate', own.rate, defaults.rate],
-    ...Object.entries(own.margins).map(([k, v]) => [`margins.${k}`, v, defaults.margins[k]]),
-    ...Object.entries(own.surcharges).map(([k, v]) => [`surcharges.${k}`, v, defaults.surcharges[k]]),
-].filter(([, v, d]) => v !== d).map(([setting, value]) => ({ setting, value }));
-// the time against the norm per phase, as a factor: every phase, so the table is never empty
-speed = { onsite: $TIME_ONSITE, preparation: $TIME_PREPARATION, assembly: $TIME_ASSEMBLY, installation: $TIME_INSTALLATION, finishing: $TIME_FINISHING };
-phaseRows = PHASES.map(phase => ({ phase, factor: speed[phase] / 100 }));
+// the speed per phase: the hours given against URBUILD's on this component, as a factor (1 for a
+// phase without work on it)
+phaseRows = PHASES.map(phase => ({ phase, factor: normHours(phase) > 0 ? round(GIVEN.hours[phase] / normHours(phase), 4) : 1 }));
 
-calc.table('settings', settingsRows.length ? settingsRows : [{ setting: '', value: '' }]);
-calc.table('phases', phaseRows);
 
 //// THE PRICES: URBUILD'S, AND THE BUILDER'S OVER THEM ////
 
@@ -108,20 +139,141 @@ function layerOf(builder, records, ownLayer)
 }
 ownLayer = { label: OWN.toLowerCase(), settings: { rate: own.rate, margins: own.margins, surcharges: own.surcharges }, phases: phaseRows };
 builderLayer = layerOf($BUILDER, publishedBuilders, ownLayer);
-norm = make.pricing();
 pricing = builderLayer ? make.pricing(builderLayer) : norm;
 
-//// WHAT AN URHOUSE IS MADE OF ////
+/** The component's price from its material and hours (URBUILD's speed), by a pricing: a published
+ *  builder works at their own speed per phase (their hours on these parts against URBUILD's); the
+ *  own prices at the hours given */
+function componentPrice(given, prices, speedOf)
+{
+    const s = prices.settings();
+    const hours = Object.fromEntries(Object.entries(given.hours).map(([phase, h]) => [phase, h * speedOf(phase)]));
+    const labor = Object.values(hours).reduce((sum, h) => sum + h, 0) * s.rate;
+    const general = 1 + s.margins.general / 100;
+    const subtotal = given.material * (1 + s.margins.material / 100) * general + labor * (1 + s.margins.labor / 100) * general;
+    const excl_vat = subtotal * (1 + Object.values(s.surcharges).reduce((sum, perc) => sum + perc, 0) / 100);
+    return { material: given.material, hours, labor, subtotal, excl_vat, total: excl_vat * (1 + s.vat / 100) };
+}
 
-WALL_PRESET = INSULATION_PRESETS[$INSULATION] ?? 'rc5';
-// the components: their parts as their scripts published them, for the element they were made
-// at; priced per m2 of it. Upper floor: on a house of two storeys
-COMPONENTS = [
-    { item: 'Foundation', per: 'm2', parts: $component('ur_floor_foundation').parts(), preset: '' },
-    { item: 'Walls', per: 'm2', parts: $component('timberwall').preset(WALL_PRESET).parts(), preset: WALL_PRESET },
-    { item: 'Upper floor', per: 'm2', parts: $component('ur_floor').parts(), preset: '' },
-    { item: 'Roof', per: 'm2', parts: $component('ur_roof').preset(WALL_PRESET).parts(), preset: WALL_PRESET },
-];
+/** A published builder's speed on a phase of these parts, against URBUILD's */
+function speedOf(parts, prices, builder)
+{
+    if (!builder || builder === OWN) { return () => 1; }
+    const theirs = workOf(parts, prices).hours;
+    return (phase) => normHours(phase) > 0 ? (theirs[phase] ?? 0) / normHours(phase) : 1;
+}
+
+// the phases the make database has besides these (none, today) stay at URBUILD's hours
+EXTRA = Object.fromEntries(Object.entries(NORM.hours).filter(([phase]) => !PHASES.includes(phase)));
+given = { material: GIVEN.material, hours: { ...EXTRA, ...GIVEN.hours } };
+SPEED = speedOf(PARTS, pricing, builderLayer ? $BUILDER : null);
+price = componentPrice(given, pricing, SPEED);
+priceUrbuild = componentPrice({ material: NORM.material, hours: NORM.hours }, norm, () => 1);
+
+//// THE CALCULATION: MATERIAL, LABOUR, AND THE TOTAL ////
+
+/** The component's lines as the make database has them (URBUILD's quantities and norm times),
+ *  priced like componentPrice(): the material given spread over the products by their cost, the
+ *  hours given of each phase (at the builder's speed) over its operations by their hours, at the
+ *  builder's rate and margins. So the lines add up to the price of the metrics.
+ *  A line's kind and phase are words in the user's language: its phase is found instead by a
+ *  pricing that slows every phase by another power of ten */
+function calculationRows(parts, prices, given, speed)
+{
+    const s = prices.settings();
+    const general = 1 + s.margins.general / 100;
+    const onMaterial = (1 + s.margins.material / 100) * general;
+    const onLabor = (1 + s.margins.labor / 100) * general;
+    // prices() leaves its table in the run: moved onto 'material cost', which is then filled
+    const linesOf = (p) =>
+    {
+        const table = parts.prices(p);
+        calc.db.renameTable(table, MATERIAL_COST);
+        return table.toData();
+    };
+    const lines = linesOf(norm);
+    const probe = linesOf(make.pricing({ label: 'phases', phases: PHASES.map((phase, i) => ({ phase, factor: 10 ** (i + 1) })) }));
+    const costColumn = Object.keys(lines[0] ?? {}).find(column => column.startsWith('cost')) ?? 'cost';
+    const sorted = lines.map((line, i) =>
+    {
+        const slow = probe[i]?.hours ?? 0;
+        const step = slow > 0 && line.hours > 0 ? Math.round(Math.log10(slow / line.hours)) : 0;
+        const phase = step >= 1 && step <= PHASES.length ? PHASES[step - 1] : null;
+        // the hours more precisely: the slowed ones, back by their factor
+        return { line, work: slow > 0 || line.hours > 0, phase, hours: phase ? slow / 10 ** step : line.hours };
+    });
+    const materialTotal = sorted.filter(l => !l.work).reduce((sum, l) => sum + (l.line[costColumn] || 0), 0);
+    const phaseTotal = (phase) => sorted.filter(l => l.phase === phase).reduce((sum, l) => sum + l.hours, 0);
+    return sorted.map(({ line, work, phase, hours }) =>
+    {
+        const h = !work ? 0 : (phase ? (phaseTotal(phase) > 0 ? hours / phaseTotal(phase) * (given.hours[phase] ?? 0) * speed(phase) : 0) : hours);
+        const cost = work ? h * s.rate : (materialTotal > 0 ? (line[costColumn] || 0) / materialTotal * given.material : 0);
+        // where the numbers come from: the hours and the material as given, or the make database's
+        const asGiven = (value, norm) => Math.abs(value - norm) > 0.005;
+        const time = !phase ? 'catalog'
+            : asGiven(given.hours[phase] ?? 0, normHours(phase)) ? 'as given'
+            : Math.abs(speed(phase) - 1) > 0.0005 ? `${prices.sourceOf('rate')}'s speed` : 'catalog';
+        const source = work
+            ? `time: ${time}, rate: ${prices.sourceOf('rate')}`
+            : `${line.source}${asGiven(given.material, NORM.material) ? ', scaled to the material given' : ''}`;
+        return { work, id: line.id, phase: line.phase, quantity: line.quantity, unit: line.unit, hours: round(h),
+            cost: round(cost), price: round(cost * (work ? onLabor : onMaterial)), source };
+    });
+}
+
+MATERIAL_COST = 'material cost';
+LABOR_COST = 'labour cost';
+LINES = calculationRows(PARTS, pricing, given, SPEED);
+// the material: a line per product, its cost excl. margins and its price incl. them
+MATERIAL_TABLE = calc.table(MATERIAL_COST, LINES.filter(l => !l.work).map(l => ({ product: l.id, quantity: l.quantity, unit: l.unit, cost: l.cost, price: l.price, source: l.source })),
+    ['product', 'quantity', 'unit', 'cost', 'price', 'source'], { replace: true });
+MATERIAL_TABLE.footer({ product: 'total', cost: 'sum', price: 'sum' }, { line: true, bold: true });
+// the labour: a line per operation, its hours at the builder's rate; the hours per phase under it
+LABOR_TABLE = calc.table(LABOR_COST, LINES.filter(l => l.work).map(l => ({ operation: l.id, phase: l.phase, quantity: l.quantity, unit: l.unit, hours: l.hours,
+    rate: pricing.settings().rate, cost: l.cost, price: l.price, source: l.source })),
+    ['operation', 'phase', 'quantity', 'unit', 'hours', 'rate', 'cost', 'price', 'source'], { replace: true });
+LABOR_TABLE.footer({ operation: 'total', hours: 'sum', cost: 'sum', price: 'sum' }, { line: true, bold: true });
+
+/** From material and labour to the price incl. VAT: a row each */
+function totalRows(p, prices)
+{
+    const s = prices.settings();
+    const row = (item, hours, cost, value) => ({ item, hours: hours === null ? null : round(hours), cost: cost === null ? null : round(cost), price: round(value) });
+    const hours = Object.values(p.hours).reduce((sum, h) => sum + h, 0);
+    return [
+        row(`material (margin ${s.margins.material} %${s.margins.general ? ` + ${s.margins.general} %` : ''})`, null, p.material, p.subtotal - p.labor * (1 + s.margins.labor / 100) * (1 + s.margins.general / 100)),
+        row(`labour (margin ${s.margins.labor} %${s.margins.general ? ` + ${s.margins.general} %` : ''})`, hours, p.labor, p.labor * (1 + s.margins.labor / 100) * (1 + s.margins.general / 100)),
+        row('subtotal', hours, p.material + p.labor, p.subtotal),
+        ...Object.entries(s.surcharges).map(([key, perc]) => row(`${key} ${perc} %`, null, null, p.subtotal * perc / 100)),
+        row('excl. VAT', null, null, p.excl_vat),
+        row(`VAT ${s.vat} %`, null, null, p.total - p.excl_vat),
+        row('incl. VAT', null, null, p.total),
+        row(`excl. VAT per m2 (${round(AREA)} m2)`, null, null, p.excl_vat / AREA),
+    ];
+}
+calc.table('total', totalRows(price, pricing), ['item', 'hours', 'cost', 'price'], { replace: true });
+
+//// METRICS: THE COMPONENT ////
+
+NAME = `${$SHOW}${COMPONENT_PRESET ? ` (${$PRESET})` : ''}`;
+// by the component's short name: wall:price, wall:price/m2 (a / in the name itself would split
+// its output path)
+SHORT = { 'Walls': 'wall', 'Roof': 'roof', 'Foundation': 'foundation', 'Upper floor': 'floor' }[$SHOW];
+calc.metric(`${SHORT}:price`, Math.round(price.excl_vat), { label: `${SHORT}:price`, pre: CURRENCY });
+calc.metric(`${SHORT}:price per m2`, Math.round(price.excl_vat / AREA), { label: `${SHORT}:price/m2`, pre: CURRENCY });
+calc.metric(`${SHORT}:time`, round(Object.values(price.hours).reduce((sum, h) => sum + h, 0), 1), { label: `${SHORT}:time`, unit: 'h' });
+PHASES.forEach(phase => calc.metric(`${phase} hours`, round(price.hours[phase], 1), { label: capital(phase), unit: 'h' }));
+
+//// THE MODEL: THE COMPONENT ////
+
+layer('shown');
+if ($SHOW === 'Walls') { shown = $component('timberwall').preset(COMPONENT_PRESET).model(); }
+else if ($SHOW === 'Roof') { shown = $component('ur_roof').preset(COMPONENT_PRESET).model(); }
+else if ($SHOW === 'Foundation') { shown = $component('ur_floor_foundation').model(); }
+else { shown = $component('ur_floor').model(); }
+
+//// EVERY PART OF AN URHOUSE: FOR THE OVERVIEW ////
+
 // the products, as ur_house_sketch counts them: windows by their area, the others by the piece
 // or by the floor area
 PRODUCTS = [
@@ -142,8 +294,6 @@ PRODUCTS = [
 // margins), on which a builder's margins and surcharges come; its labour is no hours
 FACADE = { item: 'Facade', per: 'm2', description: 'Larch cladding, battens, trims', material: 64.37 / 1.1, labor: 42.24 / 1.1, phase: 'installation' };
 
-round = (v, digits = 2) => Math.round(v * 10 ** digits) / 10 ** digits;
-
 /** The facade's cost per m2 as cost() gives it, by a pricing's margins and surcharges */
 function facadeCost(facade, prices)
 {
@@ -154,15 +304,19 @@ function facadeCost(facade, prices)
     return { material: facade.material, labor: facade.labor, hours: 0, excl_vat, total: excl_vat * (1 + s.vat / 100) };
 }
 
-/** Every item of the house with its parts and how many units they are: a component's parts are
- *  the element it was published at (so many m2), a product's one unit; the facade has none */
-function itemsOf(components, products, facade)
+/** Every part of an URHOUSE with its parts and how many units they are: a component's parts are
+ *  the element it was published at (so many m2), a product's one unit; the facade has none.
+ *  The walls and the roof as insulated as asked */
+function itemsOf(products, facade)
 {
+    const insulation = INSULATION_PRESETS[$PRESET] ?? 'rc5';
     return [
-        ...components.map(c =>
+        ...COMPONENTS.map(component =>
         {
-            const m = c.parts.info().measures;
-            return { ...c, description: `element of ${round(m.length)} x ${round(m.height)} m (${round(m.area)} m2) as published`, units: m.area };
+            const parts = partsOf(component, insulation);
+            const m = parts.info().measures;
+            return { item: component, per: 'm2', parts, preset: INSULATED.includes(component) ? insulation : '',
+                description: `element of ${round(m.length)} x ${round(m.height)} m (${round(m.area)} m2) as published`, units: m.area };
         }),
         ...products.map(p => ({ ...p, preset: '', parts: make.parts(p.rows), units: 1 })),
         { ...facade, preset: '', parts: null, units: 1 },
@@ -178,69 +332,25 @@ function unitCost(item, prices)
     return { material: per(c.material), labor: per(c.labor), hours: per(item.parts.hours(prices)), excl_vat: per(c.excl_vat), total: per(c.total) };
 }
 
-ITEMS = itemsOf(COMPONENTS, PRODUCTS, FACADE);
-
-//// THE EXAMPLE HOUSE ////
-
-/** The offer of ur_house_sketch's preset by a layer of prices (null: URBUILD's): its rows, its
- *  vars (margins, surcharges, VAT, the floor area) and its totals; `priced` says by whom, as
- *  the house had them (URBUILD when ur_house_sketch takes no PRICING yet). */
-function houseOffer(preset, layer)
-{
-    const offerOf = (args) =>
-    {
-        const tables = $component('ur_house_sketch').preset(preset).pipeline('offer', args).get('offer/tables');
-        const name = tables.tables().find(n => /offer/.test(n));
-        if (!name) { throw new Error(`ur_house_sketch made no offer table (tables: ${tables.tables().join(', ')})`); }
-        return tables.table(name);
-    };
-    let table = null;
-    let priced = layer ? 'builder' : URBUILD;
-    if (layer)
-    {
-        try { table = offerOf({ PRICING: JSON.stringify(layer) }); }
-        catch (e)
-        {
-            if (!/no argument PRICING/.test(String(e?.message ?? e))) { throw e; }
-            print(`The example house is at URBUILD's prices: this version of ur_house_sketch takes no PRICING in its pipeline 'offer'`);
-            priced = URBUILD;
-        }
-    }
-    table = table ?? offerOf({});
-    const vars = table.vars();
-    const price = table.columns().find(column => column.startsWith('price'));
-    const subtotal = table.toData().reduce((sum, row) => sum + (Number(row[price]) || 0), 0);
-    const excl_vat = subtotal * (1 + Object.values(vars.surcharges ?? {}).reduce((sum, perc) => sum + perc, 0) / 100);
-    const total = excl_vat * (1 + (vars.vat ?? 0) / 100);
-    return { table, price, area: vars.area, subtotal, excl_vat, total, priced };
-}
-
-house = houseOffer($HOUSE, builderLayer);
-
-//// METRICS ////
-
-// a price excl. VAT per unit of every item, with the builder's prices; then the example house incl. VAT
-ITEMS.forEach(item =>
-{
-    const cost = unitCost(item, pricing);
-    calc.metric(item.item, round(cost.excl_vat), { label: `${item.item}${item.preset ? ` (${$INSULATION})` : ''}, per ${item.per} excl. VAT`, pre: CURRENCY });
-});
-houseBy = house.priced === URBUILD ? `${URBUILD}'s prices` : ($BUILDER === OWN ? 'your own prices' : `${$BUILDER}'s prices`);
-calc.metric('house', Math.round(house.total), { label: `${$HOUSE} (${house.area} m2), incl. VAT, at ${houseBy}`, pre: CURRENCY, icon: 'house' });
-calc.metric('house per m2', Math.round(house.total / house.area), { label: `${$HOUSE} per m2 floor area (net), incl. VAT`, pre: CURRENCY });
-
-//// THE MODEL: ONE COMPONENT, OR THE EXAMPLE HOUSE ////
-
-layer('shown');
-if ($SHOW === 'Walls') { shown = $component('timberwall').preset(WALL_PRESET).model(); }
-else if ($SHOW === 'Roof') { shown = $component('ur_roof').preset(WALL_PRESET).model(); }
-else if ($SHOW === 'Foundation') { shown = $component('ur_floor_foundation').model(); }
-else if ($SHOW === 'Upper floor') { shown = $component('ur_floor').model(); }
-else { shown = $component('ur_house_sketch').preset($HOUSE).model(); }
-
 //// THE OVERVIEW: TABLES TO DOWNLOAD ////
 
-/** The price per unit of every item: the builder's and URBUILD's, and the difference */
+/** The component as priced: what was given (material, hours per phase) and what it comes to,
+ *  beside URBUILD's */
+function componentRows(mine, base)
+{
+    const row = (what, unit, value, urbuild) => ({ what, unit, [NAME]: round(value), [`${URBUILD}`]: round(urbuild) });
+    return [
+        row('material, excl. margins', CURRENCY, mine.material, base.material),
+        ...PHASES.map(phase => row(phase, 'h', mine.hours[phase] ?? 0, base.hours[phase] ?? 0)),
+        row('labour, excl. margins', CURRENCY, mine.labor, base.labor),
+        row('subtotal, incl. margins', CURRENCY, mine.subtotal, base.subtotal),
+        row('excl. VAT', CURRENCY, mine.excl_vat, base.excl_vat),
+        row('incl. VAT', CURRENCY, mine.total, base.total),
+        row('excl. VAT per m2', CURRENCY, mine.excl_vat / AREA, base.excl_vat / AREA),
+    ];
+}
+
+/** The price per unit of every part of an URHOUSE: the builder's and URBUILD's, and the difference */
 function pricesRows(items, prices, base, builder)
 {
     return items.map(item =>
@@ -258,45 +368,17 @@ function pricesRows(items, prices, base, builder)
     });
 }
 
-/** A line per product and per operation of every item (a component: the element as published,
- *  `units` m2 of it), by the builder's prices: excl. surcharges and VAT */
-function detailRows(items, prices)
+/** A line per product and per operation of the component's parts (the element as published), by
+ *  the builder's prices and the make database's quantities and norm times: excl. surcharges and VAT */
+function detailRows(parts, prices)
 {
-    return items.flatMap(item =>
-    {
-        const head = { item: item.item, 'for': `${round(item.units)} ${item.per}` };
-        if (!item.parts)
-        {
-            // as prices() has its lines: the cost excl. margins, the price incl. margins
-            const s = prices.settings();
-            const general = 1 + s.margins.general / 100;
-            const line = (kind, phase, cost, margin) => ({ ...head, kind, id: 'facade', phase, quantity: 1, unit: item.per, hours: 0,
-                [`cost (${s.currency})`]: round(cost), [`price (${s.currency})`]: round(cost * (1 + margin / 100) * general), source: 'ur_house_sketch (fixed price per m2)' });
-            return [line('product', 'material', item.material, s.margins.material), line('operation', item.phase, item.labor, s.margins.labor)];
-        }
-        // prices() leaves its table in the run: moved onto 'details', which the overview then fills
-        const lines = item.parts.prices(prices);
-        calc.db.renameTable(lines, 'details');
-        return lines.toData().map(line => ({ ...head, ...line }));
-    });
+    // prices() leaves its table in the run: moved onto 'details', which the overview then fills
+    const lines = parts.prices(prices);
+    calc.db.renameTable(lines, 'details');
+    return lines.toData().map(line => ({ component: NAME, ...line }));
 }
 
-/** The house offer of ur_house_sketch (a table of its run) as a table of this one, by `name`:
- *  its rows and the footers of the offer itself (subtotal to price per m2; not the added costs
- *  of its budget, the footers with a group), numbers rounded to cents. Its number formats stay
- *  behind: a text in a number column ('DIY') would not go to xlsx */
-function copyOf(name, source)
-{
-    const cents = (v) => typeof v === 'number' ? round(v) : v;
-    const rows = source.toData().map(row => Object.fromEntries(Object.entries(row).map(([column, v]) => [column, cents(v)])));
-    const table = calc.table(name, rows, source.columns(), { replace: true });
-    source.computeFooterRows().filter(f => !f.values.group).forEach(f => table.footer(
-        Object.fromEntries(Object.entries(f.values).filter(([, v]) => v !== '' && v !== null && v !== undefined).map(([column, v]) => [column, () => cents(v)])),
-        { line: f.line !== false, bold: f.bold !== false }));
-    return table;
-}
-
-/** The price per unit excl. VAT of every item by every builder who published, URBUILD first */
+/** The price per unit excl. VAT of every part by every builder who published, URBUILD first */
 function buildersRows(items, base, records, extra)
 {
     const all = [[URBUILD, base], ...records.map(row => [row.owner, make.pricing(row)]), ...(extra ? [extra] : [])];
@@ -325,9 +407,11 @@ $pipeline('overview', function()
 {
     const builder = $BUILDER;
     const extra = builder === OWN ? [OWN, pricing] : null;
-    const prices = calc.table('prices', pricesRows(ITEMS, pricing, norm, builder));
-    const details = calc.table('details', detailRows(ITEMS, pricing), undefined, { replace: true });
-    const builders = calc.table('builders', buildersRows(ITEMS, norm, publishedBuilders, extra));
+    const items = itemsOf(PRODUCTS, FACADE);
+    const component = calc.table('component', componentRows(price, priceUrbuild));
+    const details = calc.table('details', detailRows(PARTS, pricing), undefined, { replace: true });
+    const prices = calc.table('prices', pricesRows(items, pricing, norm, builder));
+    const builders = calc.table('builders', buildersRows(items, norm, publishedBuilders, extra));
     const settings = calc.table('pricing', pricingRows(pricing, norm));
-    return { prices, details, house: copyOf('house', house.table), builders, pricing: settings };
+    return { component, details, prices, builders, pricing: settings };
 });
