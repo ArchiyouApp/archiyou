@@ -683,7 +683,7 @@ export class PageEditor extends SignalWatcher(LitElement)
       // the overrides only: unset, the run follows the script's units()
       unitSystem: scriptUnitSystemOverride.get(),
       docUnitSystem: docUnitSystemOverride.get(),
-      // the language the output is shown in (Documents tool), unset: as written
+      // the language the output is shown in (Documents and Data tools), unset: as written
       ...(outputLocale.get() ? { locale: outputLocale.get()! } : {}),
       // per-statement mode: partial model on error + profiling (toggled next to Run)
       perStatement: perStatement.get(),

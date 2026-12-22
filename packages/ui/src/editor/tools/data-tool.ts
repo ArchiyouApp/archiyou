@@ -6,6 +6,9 @@ import '@awesome.me/webawesome/dist/components/select/select.js';
 import '@awesome.me/webawesome/dist/components/option/option.js';
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import '@awesome.me/webawesome/dist/components/button/button.js';
+import '@awesome.me/webawesome/dist/components/dropdown/dropdown.js';
+import '@awesome.me/webawesome/dist/components/dropdown-item/dropdown-item.js';
+import './output-locale-picker.js';
 
 import { executionResult, runOutputs } from '@archiyou/editor/src/state/workspace';
 import { getOutput } from '@archiyou/core/src/runner/worker/output';
@@ -17,6 +20,8 @@ type DataRow = Record<string, any>;
 /** A table of the run: the model's ('default') or the picked pipeline's */
 type TableData = { pipeline: string; name: string; rows: DataRow[]; footer: ComputedFooterRow[]; style?: TableStyle; alternatives?: TableAlternatives[] };
 type TableMap = Record<string, TableData>;
+/** What the output menu makes of a table: its HTML page (in a new tab) or an Excel workbook */
+type TableOutputFormat = 'html' | 'xlsx';
 
 @customElement('editor-data-tool')
 export class EditorDataTool extends SignalWatcher(LitElement)
@@ -62,6 +67,7 @@ export class EditorDataTool extends SignalWatcher(LitElement)
       <div class="toolbar">
         <wa-select
           class="table-select"
+          size="small"
           .value=${selected}
           @change=${(e: Event) =>
           {
@@ -71,18 +77,31 @@ export class EditorDataTool extends SignalWatcher(LitElement)
           ${tableNames.map(name => html`<wa-option value=${name}>${label(name)}</wa-option>`)}
         </wa-select>
         <span class="row-count">${rows.length} row${rows.length !== 1 ? 's' : ''}</span>
-        <wa-button
-          size="small"
-          appearance="plain"
-          title="Open the table as its HTML page, in a new tab"
-          ?loading=${this._htmlBusy}
-          @click=${() => this._openHtml(tableMap[selected])}
+        <span class="spacer"></span>
+        <editor-output-locale-picker></editor-output-locale-picker>
+        <wa-dropdown
+          class="output-dropdown"
+          placement="bottom-end"
+          hoist
+          @wa-select=${(e: CustomEvent) => this._handleOutput(tableMap[selected], (e.detail.item as { value: string }).value as TableOutputFormat)}
         >
-          <wa-icon slot="start" library="lucide" name="external-link"></wa-icon>
-          HTML
-        </wa-button>
+          <wa-button
+            slot="trigger"
+            class="output-btn"
+            size="small"
+            appearance="plain"
+            with-caret
+            ?loading=${this._outputBusy}
+            ?disabled=${this._outputBusy}
+            title="Output the table"
+          >
+            <wa-icon library="lucide" name="file-down" label="Output the table"></wa-icon>
+          </wa-button>
+          <wa-dropdown-item value="html">HTML (new tab)</wa-dropdown-item>
+          <wa-dropdown-item value="xlsx">Excel</wa-dropdown-item>
+        </wa-dropdown>
       </div>
-      ${this._htmlError ? html`<p class="html-error">${this._htmlError}</p>` : ''}
+      ${this._outputError ? html`<p class="output-error">${this._outputError}</p>` : ''}
       <div class="table-wrapper">
         ${columns.length === 0
           ? html`<p class="empty-msg">Table is empty</p>`
@@ -127,8 +146,8 @@ export class EditorDataTool extends SignalWatcher(LitElement)
 
   // ── 2. State ──
   @state() private _selectedTable: string | null = null;
-  @state() private _htmlBusy = false;
-  @state() private _htmlError = '';
+  @state() private _outputBusy = false;
+  @state() private _outputError = '';
   @query('.table-select') private _select!: HTMLElement & { value: string };
 
   // ── 3. Lifecycle ──
@@ -199,32 +218,32 @@ export class EditorDataTool extends SignalWatcher(LitElement)
     return cell(shown, cellStyle, 'has-alternatives', `Alternatives: ${alt.labels.join(', ')} (the HTML page lets you pick)`);
   }
 
-  /** The table's HTML page (`<pipeline>/tables/<name>/html`: the generated one, or the page
-   *  the script gave it with Table.html(), like an offer) made by a run of its own, opened
-   *  in a new tab. The tab is opened right away, on the click, so no popup blocker stops it */
-  private async _openHtml(table: TableData | undefined)
+  /** Make the table in the picked format, by a run of its own (in the output language):
+   *  its HTML page in a new tab, or an Excel workbook as a download */
+  private async _handleOutput(table: TableData | undefined, format: TableOutputFormat)
   {
-    if (!table || this._htmlBusy) return;
-    const path = `${table.pipeline}/tables/${table.name}/html`;
+    if (!table || this._outputBusy) return;
+    if (format === 'html') await this._openHtml(table);
+    else await this._saveXlsx(table);
+  }
+
+  /** The table's HTML page (`<pipeline>/tables/<name>/html`: the generated one, or the page
+   *  the script gave it with Table.html(), like an offer), opened in a new tab. The tab is
+   *  opened right away, on the click, so no popup blocker stops it */
+  private async _openHtml(table: TableData)
+  {
     const tab = window.open('', '_blank');
     if (!tab)
     {
-      this._htmlError = 'The browser blocked the new tab. Allow pop-ups for the editor and try again.';
+      this._outputError = 'The browser blocked the new tab. Allow pop-ups for the editor and try again.';
       return;
     }
     tab.document.title = `${table.name}.html`;
     tab.document.body.textContent = `Making ${table.name}.html …`;
-    this._htmlBusy = true;
-    this._htmlError = '';
     try
     {
-      const result = await runOutputs([path]);
-      const page = result ? getOutput(result, path) : undefined;
-      if (typeof page !== 'string')
-      {
-        const why = result?.errors?.[0]?.message ?? 'the run gave no page';
-        throw new Error(why);
-      }
+      const page = await this._makeOutput(table, 'html');
+      if (typeof page !== 'string') throw new Error('the run gave no page');
       const url = URL.createObjectURL(new Blob([page], { type: 'text/html' }));
       tab.location.href = url;
       // the tab has loaded it by then; it keeps the page when the address is revoked
@@ -233,11 +252,50 @@ export class EditorDataTool extends SignalWatcher(LitElement)
     catch (err)
     {
       tab.close();
-      this._htmlError = `No HTML page for ${table.name}: ${(err as Error).message}`;
+      this._outputError = `No HTML page for ${table.name}: ${(err as Error).message}`;
+    }
+  }
+
+  /** The table as an Excel workbook (`<pipeline>/tables/<name>/xlsx`: the generated one, or
+   *  the workbook the script gave it with Table.xlsx()), as a download */
+  private async _saveXlsx(table: TableData)
+  {
+    try
+    {
+      const workbook = await this._makeOutput(table, 'xlsx');
+      if (!(workbook instanceof ArrayBuffer) && !ArrayBuffer.isView(workbook)) throw new Error('the run gave no workbook');
+      const url = URL.createObjectURL(new Blob([workbook as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${table.name}.xlsx`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    }
+    catch (err)
+    {
+      this._outputError = `No Excel file for ${table.name}: ${(err as Error).message}`;
+    }
+  }
+
+  /** One output of the table, made by a run of its own */
+  private async _makeOutput(table: TableData, format: TableOutputFormat): Promise<unknown>
+  {
+    const path = `${table.pipeline}/tables/${table.name}/${format}`;
+    this._outputBusy = true;
+    this._outputError = '';
+    try
+    {
+      const result = await runOutputs([path]);
+      const output = result ? getOutput(result, path) : undefined;
+      if (output === undefined || output === null)
+      {
+        throw new Error(result?.errors?.[0]?.message ?? 'the run gave nothing');
+      }
+      return output;
     }
     finally
     {
-      this._htmlBusy = false;
+      this._outputBusy = false;
     }
   }
 
@@ -301,9 +359,47 @@ export class EditorDataTool extends SignalWatcher(LitElement)
       flex-shrink: 0;
     }
 
-    .table-select { flex: 1; min-width: 0; font-size: var(--text-xs); --wa-font-size-medium: var(--text-xs); }
+    .table-select
+    {
+      flex: 0 1 auto;
+      min-width: 80px;
+      max-width: 180px;
+      font-size: var(--text-xs);
+    }
 
-    .html-error
+    .table-select::part(combobox),
+    .table-select::part(display-input),
+    .table-select::part(listbox)
+    {
+      font-size: var(--text-xs);
+    }
+
+    .spacer { flex: 1; }
+
+    /* The output menu: small text on a white panel, like the Documents tool's save menu */
+    .output-dropdown { flex-shrink: 0; }
+
+    .output-dropdown::part(menu)
+    {
+      background-color: var(--color-bg-elevated);
+    }
+
+    .output-dropdown wa-dropdown-item
+    {
+      font-size: var(--text-xs);
+    }
+
+    .output-btn::part(caret)
+    {
+      margin-inline-start: calc(var(--space-xs) / 2);
+    }
+
+    .output-btn::part(base)
+    {
+      padding-inline: var(--space-xs);
+    }
+
+    .output-error
     {
       margin: 0;
       padding: var(--space-xs) var(--space-sm);
