@@ -12,7 +12,7 @@
 
 import type { Table } from './Table';
 import type { CellStyle, ColumnStyle, ComputedFooterRow, DataRowColumnValue } from './types';
-import { cellText } from './Table';
+import { cellText, isFooterVar } from './Table';
 import { StyleClasses, validLocale } from './style';
 import { formatNumber, numberFormatSpec, applyNumberSpec, PLAIN_NUMBER_SPEC, type NumberSpec } from './numfmt';
 import { parseFormula, isFormulaText, formulaToJs, type Formula } from './formula';
@@ -28,6 +28,13 @@ function escape(v:any):string
 function langOf(locale?:string):string
 {
     return (locale && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(locale)) ? locale : 'en';
+}
+
+/** Nested values by their paths: { a: { b: 1 } } → { 'a.b': 1 } */
+function flatten(values:Record<string, any>, prefix = ''):Record<string, any>
+{
+    return Object.entries(values).reduce((all, [k, v]) => (v && typeof v === 'object' && !Array.isArray(v))
+        ? { ...all, ...flatten(v, `${prefix}${k}.`) } : { ...all, [`${prefix}${k}`]: v }, {} as Record<string, any>);
 }
 
 /** What a page needs to know of a table to show it */
@@ -64,7 +71,7 @@ function contextOf(table:Table):PageContext
         const spec = numberFormatSpec(columnStyle(c).format);
         return spec ? [[c, spec]] : [];
     })) as Record<string, NumberSpec>;
-    return { table, locale: validLocale(style.locale), cols: all.filter(c => !hidden.has(c)), under, numeric, specs, classes: new StyleClasses() };
+    return { table, locale: validLocale(style.locale), cols: all.filter(c => !hidden.has(c) && !columnStyle(c).hidden), under, numeric, specs, classes: new StyleClasses() };
 }
 
 /** A value as the page shows it: a number by its format (else at most 2 decimals) in the locale */
@@ -131,11 +138,12 @@ const BASE_CSS = [
     '.caption{color:#6e6e73;font-size:13px;margin-top:8px}.wrap{overflow-x:auto}',
     'input{font:inherit;width:7em;text-align:right;border:1px solid #ccc;border-radius:4px;padding:2px 4px;background:#fffbe6}',
     'table.values{width:auto}',
+    '.options{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0 0 12px}.options label{font-weight:600}.options select{font:inherit;margin-left:6px}.option{margin:0 0 8px}',
     '@media print{body{margin:0}.wrap{overflow:visible}tr{break-inside:avoid}input,select{border:0;background:none;padding:0;appearance:none}td.f{background:none}}',
 ].join('\n');
 
 /** The page around a table: title, the table, its caption and what comes after it */
-function frame(ctx:PageContext, title:string, table:string, after = '', script = ''):string
+function frame(ctx:PageContext, title:string, table:string, after = '', script = '', before = ''):string
 {
     const style = ctx.table.style() ?? {};
     const caption = style.caption ? `<p class="caption">${escape(style.caption)}</p>` : '';
@@ -146,6 +154,7 @@ function frame(ctx:PageContext, title:string, table:string, after = '', script =
         `<title>${escape(title)}</title>`,
         `<style>${BASE_CSS}\n${ctx.classes.css()}</style></head><body>`,
         `<h1>${escape(title)}</h1>`,
+        before,
         `<div class="wrap">${table}</div>`,
         caption,
         after,
@@ -165,14 +174,16 @@ export function staticTableHtml(table:Table, title?:string):string
         const numeric = typeof row[c] === 'number';
         return `<td${classAttr(numeric ? 'n' : '', ctx.classes.get(style, numeric))}>${cellInner(ctx, row, c, style)}</td>`;
     }).join('')}</tr>`).join('\n');
-    const foot = table.computeFooterRows().map(f => `<tr${classAttr(footerClass(f))}>${ctx.cols.map(c =>
+    const foot = table._footers.flatMap(({ spec, options }) => table._footerBlock(spec, options).map(f => `<tr${classAttr(footerClass(f))}>${ctx.cols.map(c =>
     {
-        const style = footerStyle(ctx, c, f);
+        const own = spec[c];
+        const style = { ...footerStyle(ctx, c, f), ...(isFooterVar(own) && own.format ? { format: own.format } : {}) };
         const numeric = typeof f.values[c] === 'number';
         return `<td${classAttr(numeric ? 'n' : '', ctx.classes.get(style, numeric))}>${shown(ctx, f.values[c], style.format)}</td>`;
-    }).join('')}</tr>`).join('\n');
+    }).join('')}</tr>`)).join('\n');
     const html = `<table><thead>${headRow(ctx)}</thead><tbody>\n${body}\n</tbody>${foot ? `<tfoot>\n${foot}\n</tfoot>` : ''}</table>`;
-    return frame(ctx, table.style()?.title ?? title ?? table.name() as string, html);
+    const options = table.options().map(o => `<p class="option">${escape(o.label)}: <strong>${escape(o.chosen)}</strong></p>`).join('');
+    return frame(ctx, table.style()?.title ?? title ?? table.name() as string, html, '', '', options);
 }
 
 /** A table that works things out as a page that keeps doing so (see the top of this file) */
@@ -245,6 +256,7 @@ export function interactiveTableHtml(table:Table, title?:string):string
 
     // the footers: totals and formulas are worked out on the page too (not per group)
     const footFns:Array<{ at:number, c:string, fn:number }> = [];
+    const varSpecs:Record<string, NumberSpec> = {};
     let at = 0;
     const foot = table._footers.flatMap(({ spec, options }) => table._footerBlock(spec, options).map(f =>
     {
@@ -252,8 +264,15 @@ export function interactiveTableHtml(table:Table, title?:string):string
         return `<tr${classAttr(footerClass(f))}>${ctx.cols.map(c =>
         {
             const own = spec[c];
-            const look = footerStyle(ctx, c, f);
+            const look = { ...footerStyle(ctx, c, f), ...(isFooterVar(own) && own.format ? { format: own.format } : {}) };
             const numeric = typeof f.values[c] === 'number';
+            // a value the formulas read, shown here: its field
+            if(isFooterVar(own) && options.groupBy === undefined && typeof f.values[c] === 'number')
+            {
+                const spec = numberFormatSpec(look.format) ?? PLAIN_NUMBER_SPEC;
+                varSpecs[own.var] = spec;
+                return `<td${classAttr('n', ctx.classes.get(look, true))}><input type="text" inputmode="decimal" data-v="${escape(own.var)}" value="${escape(applyNumberSpec(f.values[c], spec, ctx.locale))}"></td>`;
+            }
             const live = options.groupBy === undefined && (own === 'sum' || isFormulaText(own));
             if(!live){ return `<td${classAttr(numeric ? 'n' : '', ctx.classes.get(look, numeric))}>${shown(ctx, f.values[c], look.format)}</td>` }
             footFns.push({ at: row, c, fn: fn(parseFormula(own === 'sum' ? `sum(${JSON.stringify(c)})` : own as string)) });
@@ -262,15 +281,24 @@ export function interactiveTableHtml(table:Table, title?:string):string
     })).join('\n');
 
     const used = [...table.usedVars().entries()];
-    const values = used.length
-        ? `<h2>${escape(style.texts?.values ?? 'Values')}</h2><div class="wrap"><table class="values"><tbody>${used.map(([k, v]) =>
+    // under the table the values not in it (a footer's field) and not hidden by the style
+    const listed = used.filter(([k]) => !table._footerVars().has(k) && !style.vars?.[k]?.hidden);
+    const values = listed.length
+        ? `<h2>${escape(style.texts?.values ?? 'Values')}</h2><div class="wrap"><table class="values"><tbody>${listed.map(([k, v]) =>
             `<tr><td>${escape(style.vars?.[k]?.label ?? k)}</td><td class="n">${typeof v === 'number'
                 ? input(`data-v="${escape(k)}"`, v) : escape(v)}</td></tr>`).join('')}</tbody></table></div>`
         : '';
 
+    // the options: a select each over the table, its choice setting the values they hold
+    const opts = table.options();
+    const optionHtml = opts.length ? `<div class="options">${opts.map((o, i) => `<label>${escape(o.label)} <select data-o="${i}">${Object.keys(o.choices).map(label =>
+        `<option${label === o.chosen ? ' selected' : ''}>${escape(label)}</option>`).join('')}</select></label>`).join('')}</div>` : '';
+    const optionData = opts.map(o => ({ name: o.name, label: o.label, chosen: o.chosen,
+        choices: Object.entries(o.choices).map(([label, values]) => [label, Object.entries(flatten(values)).map(([k, v]) => [`${o.name}.${k}`, v])]) }));
+
     // the data the page works with; '<' written <, as it sits in a <script>
     const data = JSON.stringify({ cols: ctx.cols, all: table.columns(), rows: order.map(e => table.columns().map(c => e.row[c] ?? null)),
-        on: order.map(e => e.on), groups, rowFns, footFns,
+        on: order.map(e => e.on), groups, rowFns, footFns, options: optionData, varSpecs,
         vars: Object.fromEntries(used), specs: ctx.specs, plain: PLAIN_NUMBER_SPEC, locale: ctx.locale ?? null }).replace(/</g, '\\u003c');
     const script = `(()=>{const D=${data};const F=[${fns.join(',')}];
 const fmt=(${applyNumberSpec.toString()});
@@ -291,16 +319,18 @@ D.groups.forEach((g,gi)=>{const at=g.rows[g.chosen];document.querySelectorAll('s
 [...sel.options].forEach((o,i)=>{let t=g.labels[i];if(g.compare&&i!==g.chosen){const d=(+cell(g.rows[i],g.compare))-(+cell(at,g.compare));
 if(isFinite(d)&&Math.abs(d)>=0.005)t+=' ('+(d>0?'+ ':'− ')+show(Math.abs(d),g.compare)+')'}o.textContent=t})})});
 if(window.parent!==window)window.parent.postMessage({type:'archiyou-table-choices',title:document.title,height:document.documentElement.scrollHeight,
-choices:D.groups.map(g=>({row:String(D.rows[g.rows[g.chosen]][ci(g.column)]??''),label:g.labels[g.chosen]})),
+choices:[...D.options.map(o=>({row:o.label,label:o.chosen})),...D.groups.map(g=>({row:String(D.rows[g.rows[g.chosen]][ci(g.column)]??''),label:g.labels[g.chosen]}))],
 totals:D.footFns.map(f=>{const td=document.querySelector('td[data-fr="'+f.at+'"][data-c="'+CSS.escape(f.c)+'"]');
 const row=td&&td.parentElement?[...td.parentElement.children].map(x=>x.textContent.trim()).filter(Boolean):[];return{label:row.slice(0,-1).join(' '),value:td?td.textContent:''}})},'*')}
 document.addEventListener('input',e=>{const t=e.target;if(!(t instanceof HTMLInputElement))return;
 if(t.dataset.v!==undefined)D.vars[t.dataset.v]=t.value;else if(t.dataset.r!==undefined)D.rows[+t.dataset.r][ci(t.dataset.c)]=t.value;run()});
-document.addEventListener('change',e=>{const t=e.target;if(t instanceof HTMLSelectElement&&t.dataset.g!==undefined){const g=D.groups[+t.dataset.g];
+document.addEventListener('change',e=>{const t=e.target;if(t instanceof HTMLSelectElement&&t.dataset.o!==undefined){const o=D.options[+t.dataset.o];
+o.chosen=t.value;const c=o.choices.find(x=>x[0]===t.value);if(c)c[1].forEach(([k,v])=>{D.vars[k]=v});run();return}
+if(t instanceof HTMLSelectElement&&t.dataset.g!==undefined){const g=D.groups[+t.dataset.g];
 g.chosen=+t.value;g.rows.forEach((r,i)=>{D.on[r]=i===g.chosen;const tr=document.querySelector('tr[data-row="'+r+'"]');if(tr)tr.hidden=i!==g.chosen});run();return}
 if(!(t instanceof HTMLInputElement))return;const v=num(t.value);
-if(typeof v==='number')t.value=show(v,t.dataset.v!==undefined?undefined:t.dataset.c)});run();})();`;
+if(typeof v==='number')t.value=t.dataset.v!==undefined?fmt(v,D.varSpecs[t.dataset.v]||D.plain,D.locale||undefined):show(v,t.dataset.c)});run();})();`;
 
     const html = `<table><thead>${headRow(ctx)}</thead><tbody>\n${body}\n</tbody>${foot ? `<tfoot>\n${foot}\n</tfoot>` : ''}</table>`;
-    return frame(ctx, style.title ?? title ?? table.name() as string, html, values, script);
+    return frame(ctx, style.title ?? title ?? table.name() as string, html, values, script, optionHtml);
 }

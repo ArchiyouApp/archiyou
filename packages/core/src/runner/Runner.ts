@@ -3504,6 +3504,7 @@ ${context}
                         footer: footerRows,
                         ...(tableStyle ? { style: tableStyle } : {}),
                         ...(tableAlternatives.length ? { alternatives: tableAlternatives } : {}),
+                        ...((scope.calc?.db?.table(outputPathTable.entityName)?.options?.() ?? []).length ? { options: scope.calc.db.table(outputPathTable.entityName).options() } : {}),
                     } as ScriptOutputData);
                     break;
                 case 'xlsx':

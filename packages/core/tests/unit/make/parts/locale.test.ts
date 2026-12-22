@@ -95,7 +95,8 @@ describe('make in the user\'s language', () =>
         const foot = O.computeFooterRows().map((f: any) => f.values.description)
         expect(foot).toContain('Subtotaal')
         expect(foot).toContain('Totaal excl. btw')
-        expect(foot.some((d: string) => /^Btw \(\d+ %\)$/.test(d))).toBe(true)
+        expect(foot).toContain('Btw')
+        expect(O.computeFooterRows().find((f: any) => f.values.description === 'Btw').values.unit).toBe('%')
         // the Excel and HTML outputs show the labels too
         expect(O.toHtml()).toMatch(/<th[^>]*>montage<\/th>/)
     })

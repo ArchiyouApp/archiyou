@@ -1,5 +1,5 @@
 import type { ModelUnits } from "../modeler/types";
-import type { ComputedFooterRow, TableStyle, TableAlternatives } from "../calc/types";
+import type { ComputedFooterRow, TableStyle, TableAlternatives, TableOption } from "../calc/types";
 import { type Static } from 'typebox';
 
 import { ScriptParamSchema } from './schemas';
@@ -190,6 +190,7 @@ export interface ScriptOutputData
     footer?: Array<ComputedFooterRow> // optional computed table footer rows (aggregations), kept separate from output rows
     style?: TableStyle // optional table look (header, columns, cells), see Table.style()
     alternatives?: Array<TableAlternatives> // rows of a table that have alternatives, see Table.addAlternatives()
+    options?: Array<TableOption> // a table's options (named choices setting its values), see Table.option()
 }
 
 

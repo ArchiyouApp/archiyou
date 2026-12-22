@@ -321,7 +321,8 @@ describe('prices of parts', () =>
         `)
         expect(result.errors ?? []).toEqual([])
         const last = scope.FOOT[scope.FOOT.length - 1]
-        expect(last.description).toBe('Price per m2 (12.5 m2)')
+        // the area in the row's quantity, a field where the offer ends up
+        expect([last.description, last.quantity, last.unit]).toEqual(['Price per m2', 12.5, 'm2'])
         expect(close(last['price (EUR)'])).toBe(close(scope.C.total / 12.5))
         expect(scope.O.vars().area).toBe(12.5)
         scope.O.vars({ vat: 0 })
@@ -347,18 +348,23 @@ describe('prices of parts', () =>
         expect(close(scope.GROUPS.reduce((a: number, b: number) => a + b, 0))).toBe(close(scope.C.subtotal))
         const foot = Object.fromEntries(scope.FOOT.map((v: any) => [v.description, v['price (EUR)']]))
         expect(close(foot['Subtotal'])).toBe(close(scope.C.subtotal))
-        expect(close(foot['Overhead (5 %)'])).toBe(close(scope.C.surcharges.overhead))
-        expect(close(foot['VAT (21 %)'])).toBe(close(scope.C.vat))
+        expect(close(foot['Overhead'])).toBe(close(scope.C.surcharges.overhead))
+        expect(close(foot['VAT'])).toBe(close(scope.C.vat))
+        // the percentages in the rows: quantity and unit
+        expect(scope.FOOT.filter((v: any) => v.unit === '%').map((v: any) => [v.description, v.quantity])).toContainEqual(['VAT', 21])
         expect(close(foot['Total incl. VAT'])).toBe(close(scope.C.total))
         // for the client: what, how much and the prices; no hours, no price per unit
-        expect(scope.O.columns().slice(-6)).toEqual(['description', 'quantity', 'unit', 'material', 'labor', 'price (EUR)'])
+        const shown = scope.O.columns().filter((c: string) => !scope.O.style().columns[c]?.hidden)
+        expect(shown.slice(-6)).toEqual(['description', 'quantity', 'unit', 'material', 'labor', 'price (EUR)'])
+        // per unit of the quantity, hidden: the amounts are the quantity times these
+        expect(scope.O.columns().filter((c: string) => !shown.includes(c))).toEqual(['material per unit', 'labor per unit'])
         expect(close(scope.ROWS.reduce((t: number, r: any) => t + r.labor, 0))).toBe(close(scope.C.labor))
         expect(scope.O.vars().rate).toBeUndefined() // the labour is the hours at the rate: no column a formula could reach
 
         // phases: the labour per phase of the work, in building order, together the labour of the
         // parts, and the same prices
         const PHASES = ['onsite', 'preparation', 'assembly', 'installation', 'finishing']
-        expect(scope.OP.columns().slice(-7)).toEqual(['material', ...PHASES, 'price (EUR)'])
+        expect(scope.OP.columns().filter((c: string) => !scope.OP.style().columns[c]?.hidden).slice(-7)).toEqual(['material', ...PHASES, 'price (EUR)'])
         const labor = (rows: Array<any>) => rows.reduce((t: number, r: any) => t + PHASES.reduce((u, ph) => u + r[ph], 0), 0)
         expect(close(labor(scope.PROWS))).toBe(close(scope.C.labor))
         expect(close(scope.PROWS.reduce((t: number, r: any) => t + r.installation, 0))).toBe(close(scope.C.phases.installation ?? 0))
@@ -877,5 +883,53 @@ describe('make.alternatives()', () =>
         expect(scope.ALTS).toEqual([])
         expect(scope.WARN.some((m: string) => m.includes('2 sets of alternatives in one line'))).toBe(true)
         expect(scope.DEEP).toBe(2)
+    })
+})
+
+describe('an offer to play with', () =>
+{
+    it('works a line out from its quantity, and switches phases off by an option', async () =>
+    {
+        const { scope, result } = await run(WALL + `
+            house = make.parts();
+            O = house.by('group').offer({ phases: true });
+            ROWS = O.toData().map(r => ({ ...r }));
+            O.option('phases', { label: 'Scenario', choices: {
+                'Full service': { onsite: 1, preparation: 1, assembly: 1, installation: 1, finishing: 1 },
+                'Material only': { onsite: 0, preparation: 0, assembly: 0, installation: 0, finishing: 0 },
+            } });
+            O.option('phases', 'Material only');
+            DIY = O.toData().map(r => ({ ...r }));
+            O.option('phases', 'Full service');
+            PAGE = O.toHtml('Offer');
+        `)
+        expect(result.errors ?? []).toEqual([])
+        // a line with a quantity: its amounts are the quantity times their amount per unit
+        const line = scope.ROWS.find((r: any) => typeof r.quantity === 'number' && r.quantity > 0)
+        expect(line).toBeDefined()
+        expect(close(line.material)).toBe(close(line.quantity * line['material per unit']))
+        // phases off: 'DIY', and the price is the material with its margins
+        const diy = scope.DIY.find((r: any) => r.group === line.group)
+        expect(diy.assembly).toBe('DIY')
+        expect(close(diy['price (EUR)'])).toBe(close(line.material * 1.1))
+        // on the page: double the quantity, double the material; the option switches the phases
+        const { JSDOM } = await import('jsdom')
+        const dom = new JSDOM(scope.PAGE, { runScripts: 'dangerously' })
+        const doc = dom.window.document
+        const r = scope.ROWS.indexOf(line)
+        const field = doc.querySelector(`input[data-r="${r}"][data-c="quantity"]`) as HTMLInputElement
+        field.value = String(line.quantity * 2)
+        field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        const cell = (c: string) => doc.querySelector(`td[data-r="${r}"][data-c="${c}"]`)!.textContent
+        expect(cell('material')).toBe((line.material * 2).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+        const select = doc.querySelector('select[data-o="0"]') as HTMLSelectElement
+        select.value = 'Material only'
+        select.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+        expect(cell('assembly')).toBe('DIY')
+        // the surcharges and VAT are fields in their rows; the margins are not on the page
+        expect(doc.querySelector('tfoot input[data-v="vat"]')).not.toBeNull()
+        expect(doc.querySelector('tfoot input[data-v="surcharges.overhead"]')).not.toBeNull()
+        expect(scope.PAGE).not.toContain('data-v="margins.')
+        expect(doc.querySelector('h2')).toBeNull()
     })
 })

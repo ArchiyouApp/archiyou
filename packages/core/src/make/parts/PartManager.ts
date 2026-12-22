@@ -875,10 +875,20 @@ export class PartManager
      *      house.by('group').offer(make.pricing($records('archiyou/builders/vera')), { phases: true })
      *      house.by('group').offer({ phases: true, area: floorAreaNet })   // and the price per m2
      *
-     *  The price is worked out by a formula, so the offer can be played with where it ends up: in
-     *  the workbook and on its page the margins, surcharges and VAT can be changed, and the prices
-     *  and totals follow. The labour is the hours at the pricing's rate: the hours are no column,
-     *  so a formula cannot reach them.
+     *  Its numbers are worked out by formulas, so the offer can be played with where it ends up
+     *  (its page, the workbook): a line's material and labour are its quantity times their amount
+     *  per unit (hidden columns 'material per unit', ...), so a quantity changed changes them; the
+     *  surcharges, VAT and the area are fields in their rows. The margins are in the prices, not
+     *  on its page. With `phases` each phase is on or off by the value phases.<phase> (1 or 0):
+     *  off, its cells read 'DIY' and it is not in the price. An option sets them by choice:
+     *
+     *      offer.option('phases', { label: 'Build scenario', choices: {
+     *          'Full service': { onsite: 1, preparation: 1, assembly: 1, installation: 1, finishing: 1 },
+     *          'Kit': { onsite: 1, preparation: 1, assembly: 1, installation: 0, finishing: 0 },
+     *      }, chosen: 'Kit' })
+     *
+     *  The labour is the hours at the pricing's rate: the hours are no column, so a formula cannot
+     *  reach them.
      *
      *  @param options.phases - The labour per phase instead of one column (default false)
      *  @param options.area - An area (m2), the floor area: the price per m2 under the total
@@ -938,14 +948,25 @@ export class PartManager
         const phases = !given.phases ? [] : [...PHASES, ...new Set([...costs.map(({ line }) => line), ...variants.flatMap(v => v?.lines ?? [])]
             .flatMap(({ c }) => Object.keys(c.phases)).filter(k => k !== 'material' && !PHASES.includes(k)))];
         const laborColumns = given.phases ? phases : ['labor'];
-        const rowOf = (keys: Record<string, string>, { lines, c, q }: Line) => ({
-            ...keys, ...(keys.group !== undefined ? { group: this._groupName(keys.group) } : {}),
-            description: this._madeOf(lines), quantity: q ? r(q.value, 2) : '', unit: q ? t.word(q.unit) : '',
-            material: clean(c.material), ...(given.phases ? {} : { labor: clean(c.labor) }),
-            ...Object.fromEntries(phases.map(phase => [phase, clean(c.phases[phase] ?? 0)])),
-        });
+        // a line's material and labour per unit of its quantity (hidden columns): the shown amounts
+        // are the quantity times these, so a quantity changed where the offer ends up changes them.
+        // A line without one quantity has its amounts there as a whole
+        const perUnit = (column: string) => `${column} per unit`;
+        const amountColumns = ['material', ...laborColumns];
+        const rowOf = (keys: Record<string, string>, { lines, c, q }: Line) =>
+        {
+            const quantity = q ? r(q.value, 2) : '';
+            const amounts: Record<string, number> = { material: c.material, ...(given.phases ? {} : { labor: c.labor }),
+                ...Object.fromEntries(phases.map(phase => [phase, c.phases[phase] ?? 0])) };
+            return {
+                ...keys, ...(keys.group !== undefined ? { group: this._groupName(keys.group) } : {}),
+                description: this._madeOf(lines), quantity, unit: q ? t.word(q.unit) : '',
+                ...Object.fromEntries(amountColumns.map(column => [column, clean(amounts[column] ?? 0)])),
+                ...Object.fromEntries(amountColumns.map(column => [perUnit(column), clean(typeof quantity === 'number' && quantity > 0 ? (amounts[column] ?? 0) / quantity : (amounts[column] ?? 0))])),
+            };
+        };
         const rows = costs.map(({ g, line }) => rowOf(g.keys, line));
-        const columns = [...this._keyColumns(), 'description', 'quantity', 'unit', 'material', ...laborColumns, price];
+        const columns = [...this._keyColumns(), 'description', 'quantity', 'unit', ...amountColumns, price, ...amountColumns.map(perUnit)];
         const table = this._table('offer', rows, columns);
         // the alternatives of a line: one row with a choice, its parts' line chosen
         variants.forEach((v, i) =>
@@ -957,34 +978,44 @@ export class PartManager
             table._setAlternatives(i, altRows, { labels: v.labels.map(label => t.text(label)), chosen: v.chosen, column: columns[this._keyColumns().length - 1] ?? columns[0], compare: price });
         });
         const money = { format: '#,##0.00', align: 'right' as const };
-        const labor = laborColumns.map(column => `col(${JSON.stringify(column)})`).join(' + ');
-        table.vars({ margins: s.margins, surcharges: s.surcharges, vat: s.vat, ...(given.area ? { area: given.area } : {}) });
+        const q = (column: string) => `col(${JSON.stringify(column)})`;
+        // with phases each is on or off by phases.<phase> (1 or 0; all on, see option()): off, the
+        // client does that work, its cell reads 'DIY' and it is not in the price
+        const DIY = JSON.stringify(t.word('DIY'));
+        const amount = (column: string) => `if(quantity === "", ${q(perUnit(column))}, quantity * ${q(perUnit(column))})`;
+        const labor = laborColumns.map(column => given.phases ? `if(phases.${column}, ${q(column)}, 0)` : q(column)).join(' + ');
+        table.vars({ margins: s.margins, surcharges: s.surcharges, vat: s.vat, ...(given.area ? { area: given.area } : {}),
+            ...(given.phases ? { phases: Object.fromEntries(laborColumns.map(phase => [phase, 1])) } : {}) });
+        table.formula('material', `=${amount('material')}`);
+        laborColumns.forEach(column => table.formula(column, given.phases ? `=if(phases.${column}, ${amount(column)}, ${DIY})` : `=${amount(column)}`));
         table.formula(price, `=material * (1 + margins.material / 100) * (1 + margins.general / 100) + (${labor}) * (1 + margins.labor / 100) * (1 + margins.general / 100)`)
             .style({ ...(table.style() ?? {}), columns: { ...(table.style()?.columns ?? {}), description: { wrap: true }, quantity: { format: '#,##0.0#', align: 'right' },
-                material: money, ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money },
-                // the values under the offer on its page, by name in the user's language
+                material: money, ...Object.fromEntries(laborColumns.map(column => [column, money])), [price]: money,
+                ...Object.fromEntries(amountColumns.map(column => [perUnit(column), { ...money, hidden: true }])) },
+                // the values the client changes are in the offer (the surcharges, VAT, the area); the
+                // margins are in the prices, not on its page; the phases are set by an option
                 texts: { values: t.word('Values') },
                 vars: {
-                    'margins.material': { label: `${t.word('Margin on material')} (%)` },
-                    'margins.labor': { label: `${t.word('Margin on labour')} (%)` },
-                    'margins.general': { label: `${t.word('General margin')} (%)` },
+                    'margins.material': { label: `${t.word('Margin on material')} (%)`, hidden: true },
+                    'margins.labor': { label: `${t.word('Margin on labour')} (%)`, hidden: true },
+                    'margins.general': { label: `${t.word('General margin')} (%)`, hidden: true },
                     ...Object.fromEntries(Object.keys(s.surcharges).map(k => [`surcharges.${k}`, { label: `${t.word(words(k))} (%)` }])),
                     vat: { label: `${t.word('VAT')} (%)` },
                     ...(given.area ? { area: { label: `${t.word('Floor area')} (m2)` } } : {}),
+                    ...Object.fromEntries((given.phases ? laborColumns : []).map(phase => [`phases.${phase}`, { label: t.word(phase), hidden: true }])),
                 } });
         const surcharges = Object.keys(s.surcharges).map(k => `surcharges.${k}`).join(' + ');
         const exclVat = `${P} * (1 + (${surcharges || 0}) / 100)`;
+        const percent = (path: string) => ({ quantity: { var: path, format: '0.##' }, unit: '%' });
         table.footer({ description: t.word('Subtotal'), material: 'sum', ...Object.fromEntries(laborColumns.map(column => [column, 'sum'])), [price]: 'sum' });
-        Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k, v]) =>
-            table.footer({ description: `${t.word(words(k))} (${v} %)`, [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
+        Object.entries(s.surcharges).filter(([, v]) => v > 0).forEach(([k]) =>
+            table.footer({ description: t.word(words(k)), ...percent(`surcharges.${k}`), [price]: `=${P} * surcharges.${k} / 100` }, { line: false, bold: false }));
         table.footer({ description: t.word('Total excl. VAT'), [price]: `=${exclVat}` });
-        table.footer({ description: `${t.word('VAT')} (${s.vat} %)`, [price]: `=${exclVat} * vat / 100` }, { line: false, bold: false });
+        table.footer({ description: t.word('VAT'), ...percent('vat'), [price]: `=${exclVat} * vat / 100` }, { line: false, bold: false });
         table.footer({ description: t.word('Total incl. VAT'), [price]: `=${exclVat} * (1 + vat / 100)` });
         if (given.area)
         {
-            const locale = t.numberLocale();
-            const area = r(given.area, 2);
-            table.footer({ description: `${t.word('Price per m2')} (${locale ? area.toLocaleString(locale) : area} m2)`, [price]: `=${exclVat} * (1 + vat / 100) / area` },
+            table.footer({ description: t.word('Price per m2'), quantity: { var: 'area', format: '#,##0.##' }, unit: 'm2', [price]: `=${exclVat} * (1 + vat / 100) / area` },
                 { line: false, bold: false });
         }
         return this._shown(table);

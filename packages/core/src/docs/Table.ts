@@ -574,9 +574,10 @@ export class Table extends Container
     {
         const o = this._options;
         const keys = Object.keys(rows[0] ?? {});
-        const picked = Array.isArray(o.columns) ? o.columns.filter(c => keys.includes(c)) : keys;
-        const own = (Array.isArray(o.columns) ? {} : (o.columns ?? {})) as Record<string, DocTableColumn>;
         const calc = this._tableStyle?.columns ?? {};
+        // a column the Calc table hides (its values only there for formulas) is drawn when listed only
+        const picked = Array.isArray(o.columns) ? o.columns.filter(c => keys.includes(c)) : keys.filter(k => !calc[k]?.hidden);
+        const own = (Array.isArray(o.columns) ? {} : (o.columns ?? {})) as Record<string, DocTableColumn>;
         const color = colorOf(o.font?.color ?? o.fontcolor) ?? this.DEFAULT_FONT_COLOR;
         const numeric = (key:string) => rows.every(r => r[key] === '' || r[key] === null || r[key] === undefined || typeof r[key] === 'number');
         // a column written under another is drawn there, also when the list did not pick it

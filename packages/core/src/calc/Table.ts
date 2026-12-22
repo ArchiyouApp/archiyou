@@ -12,7 +12,7 @@ import { Db } from './Db';
 import { STANDARD_SCHEMAS } from './schemas';
 import type { DataRowColumnValue, DataRows, DataRowsColumnValue,
     FooterSpec, FooterOptions, FooterColumnSpec, FooterAggKeyword, ComputedFooterRow,
-    TableStyle, CellStyle, AlternativesOptions, TableAlternatives } from './types'
+    TableStyle, CellStyle, AlternativesOptions, TableAlternatives, FooterVarSpec, TableOption } from './types'
 import { isDataRowsValues, isDataRowsColumnValue, isTableStyle } from './typeguards';
 import { cellStyleOf } from './style';
 import { formatNumber } from './numfmt';
@@ -29,6 +29,12 @@ export function cellText(v:any):any
     if(!v || typeof v !== 'object'){ return v; }
     if(Object.prototype.hasOwnProperty.call(v, 'toString')){ return String(v); }
     try { return JSON.stringify(v); } catch { return String(v); }
+}
+
+/** A footer cell that is a value of vars(): { var: 'vat' } */
+export function isFooterVar(v:any):v is FooterVarSpec
+{
+    return !!v && typeof v === 'object' && !Array.isArray(v) && typeof v.var === 'string';
 }
 
 /** The formulas of single cells ('=area * pricem2' in a row), by row: they move with their row */
@@ -81,6 +87,7 @@ export class Table
     _style:TableStyle = null; // the look of header, columns and cells, like a spreadsheet has it — see style()
     _formulas:Record<string, Formula> = {}; // a formula per column, for every row: see formula()
     _vars:Record<string, any> = {}; // values the formulas read besides the row: see vars()
+    _options:Array<TableOption> = []; // named choices that set vars(): see option()
 
     KNOWN_AGG_KEYWORDS:Array<FooterAggKeyword> = ['sum','average','avg','mean'];
 
@@ -375,6 +382,12 @@ export class Table
      *          { group: 'Facade', description: 'Larch', material: 4200, installation: 2900 },
      *          { group: 'Facade', description: 'Thermowood', material: 3100, installation: 2900 },
      *      ], { labels: ['Larch', 'Thermowood'], column: 'group', compare: 'price (EUR)' })
+     *
+     *  With `row` a row already in the table gets them: it is the first alternative, the rows
+     *  given the others:
+     *
+     *      offer.addAlternatives([{ group: 'Foundation', description: 'Concrete slab', ... }],
+     *          { row: 'Foundation', labels: ['Ground screws', 'Concrete slab'], column: 'group' })
      */
     addAlternatives(rows:Array<DataRowColumnValue>, options:AlternativesOptions = {}):this
     {
@@ -385,6 +398,21 @@ export class Table
         const full = rows.map(row => ({ ...this._zip(this.columns(), []), ...row }));
         this._takeFormulas(full);
         full.forEach(row => this._validateRow(row));
+        if(options.row !== undefined)
+        {
+            const column = options.column ?? this.columns()[0]!;
+            const at = typeof options.row === 'number' ? options.row : this._dataRows.findIndex(r => r[column] === options.row);
+            if(!(at >= 0 && at < this._dataRows.length))
+            {
+                throw new Error(`Table::addAlternatives(): no row ${JSON.stringify(options.row)}${typeof options.row === 'string' ? ` in column '${column}'` : ''} to give alternatives`);
+            }
+            if(rowAlternatives.has(this._dataRows[at]!))
+            {
+                throw new Error(`Table::addAlternatives(): row ${JSON.stringify(options.row)} has alternatives already`);
+            }
+            this._setAlternatives(at, [this._dataRows[at]!, ...full], options);
+            return this._recompute();
+        }
         this._dataRows.push(full[0]!);
         this._setAlternatives(this._dataRows.length - 1, full, options);
         return this._recompute();
@@ -464,6 +492,62 @@ export class Table
         return rowAlternatives.get(row);
     }
 
+    //// OPTIONS ////
+
+    /**
+     *  An option of the table: named choices, each setting values the formulas read (vars()
+     *  under the option's name). Where the table ends up the choice can be changed: a select
+     *  over its HTML page, the values sheet of its workbook. With a label as the second
+     *  argument it picks that choice; with the name alone it gives the chosen one.
+     *
+     *      offer.option('phases', {
+     *          label: 'Build scenario',
+     *          choices: { 'Full service': { onsite: 1, assembly: 1 }, 'DIY': { onsite: 0, assembly: 0 } },
+     *          chosen: 'Full service',
+     *      })                                           // formulas read phases.onsite, phases.assembly
+     *      offer.option('phases', 'DIY')
+     *      offer.option('phases')                       // 'DIY'
+     */
+    option(name:string):string|null;
+    option(name:string, choice:string):this;
+    option(name:string, spec:{ label?:string, choices:Record<string, Record<string, any>>, chosen?:string }):this;
+    option(name:string, spec?:string|{ label?:string, choices:Record<string, Record<string, any>>, chosen?:string }):string|null|this
+    {
+        const own = this._options.find(o => o.name === name);
+        if(spec === undefined){ return own?.chosen ?? null }
+        if(typeof spec === 'string')
+        {
+            if(!own){ throw new Error(`Table::option('${name}'): no such option. ${this._options.length ? `Options: ${this._options.map(o => o.name).join(', ')}` : 'Give its choices first: option(name, { choices })'}`) }
+            if(!(spec in own.choices)){ throw new Error(`Table::option('${name}'): no choice '${spec}'. There are: ${Object.keys(own.choices).join(', ')}`) }
+            own.chosen = spec;
+            return this.vars({ [name]: { ...(this._vars[name] ?? {}), ...own.choices[spec] } });
+        }
+        const choices = spec?.choices;
+        if(!name || typeof name !== 'string' || !choices || typeof choices !== 'object' || !Object.keys(choices).length
+            || Object.values(choices).some(c => !c || typeof c !== 'object' || Array.isArray(c)))
+        {
+            throw new Error(`Table::option(name, { choices }): give the choices by label, each the values it sets, like { 'Full service': { onsite: 1 }, 'DIY': { onsite: 0 } }`);
+        }
+        const chosen = spec.chosen ?? Object.keys(choices)[0]!;
+        if(!(chosen in choices)){ throw new Error(`Table::option('${name}'): no choice '${chosen}' to choose. There are: ${Object.keys(choices).join(', ')}`) }
+        const option:TableOption = { name, label: spec.label ?? name, choices, chosen };
+        this._options = [...this._options.filter(o => o.name !== name), option];
+        return this.vars({ [name]: { ...(this._vars[name] ?? {}), ...choices[chosen] } });
+    }
+
+    /** The options of the table (see option()) */
+    options():Array<TableOption>
+    {
+        return this._options.map(o => ({ ...o, choices: { ...o.choices } }));
+    }
+
+    /** The values the footers show in their cells ({ var: ... }), by path: where they can be changed */
+    _footerVars():Set<string>
+    {
+        return new Set(this._footers.filter(({ options }) => options.groupBy === undefined)
+            .flatMap(({ spec }) => Object.values(spec).filter(isFooterVar).map(v => v.var)));
+    }
+
     //// FOOTERS ////
 
     /** Declare a footer block: per-column aggregations rendered as summary row(s) below the table.
@@ -480,6 +564,10 @@ export class Table
         }
         // a formula in it is read now, so a mistake stops at the call that has it
         Object.values(spec).filter(isFormulaText).forEach(v => parseFormula(v as string));
+        Object.entries(spec).filter(([, v]) => v && typeof v === 'object' && !isFooterVar(v)).forEach(([c]) =>
+        {
+            throw new Error(`Table::footer(): '${c}' is no footer cell. A cell is 'sum', a label, a formula ('=...'), a function, or a value the formulas read: { var: 'vat' }`);
+        });
         this._footers.push({ spec, options });
         return this;
     }
@@ -560,6 +648,10 @@ export class Table
         if(typeof colSpec === 'function')
         {
             return colSpec(values, rows);
+        }
+        if(isFooterVar(colSpec))
+        {
+            return this._var(colSpec.var.split('.'), { source: colSpec.var } as Formula);
         }
         if(typeof colSpec === 'string' && this.KNOWN_AGG_KEYWORDS.includes(colSpec as FooterAggKeyword))
         {
@@ -1005,7 +1097,7 @@ export class Table
     toHtml(title?:string):string
     {
         if(this._html !== null){ return this._html; }
-        return this.hasFormulas() ? interactiveTableHtml(this, title) : staticTableHtml(this, title);
+        return (this.hasFormulas() || this._options.length) ? interactiveTableHtml(this, title) : staticTableHtml(this, title);
     }
 
     /** Export this Table to Excel format in ArrayBuffer
@@ -1017,7 +1109,8 @@ export class Table
     {
         if(this._xlsx){ return this._xlsx; }
 
-        const cols = this.columns();
+        // a hidden column (style) goes last: its values are there for the formulas
+        const cols = [...this.columns().filter(c => !this._style?.columns?.[c]?.hidden), ...this.columns().filter(c => this._style?.columns?.[c]?.hidden)];
         // header row: bold unless the style says otherwise
         const headerRow = cols.map( colName => ({ value: this.headerOf(colName), ...excelCellProps({ bold: true, ...(this._style?.header ?? {}) }) }) );
 
@@ -1027,9 +1120,19 @@ export class Table
         const letter = (i:number):string => (i >= 26 ? letter(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + (i % 26));
         const last = this._dataRows.length + 1;
         const range = (name:string) => { const L = letter(cols.indexOf(name)); return `${L}$2:${L}$${last}` };
-        const used = this.hasFormulas() ? [...this.usedVars().entries()] : [];
+        // a value a footer shows in its cell ({ var }) is that cell, where it is changed; the other
+        // values the formulas read are on a sheet of their own, under the options
+        const blocks = this._footers.map(({ spec, options }) => ({ spec, options, rows: this._footerBlock(spec, options) }));
+        const boundAt = new Map<string, string>();
+        blocks.reduce((at, { spec, options, rows }) =>
+        {
+            if(options.groupBy === undefined){ Object.entries(spec).forEach(([c, v]) => { if(isFooterVar(v)){ boundAt.set(v.var, `$${letter(cols.indexOf(c))}$${at}`) } }) }
+            return at + rows.length;
+        }, last + 1);
+        const used = (this.hasFormulas() || this._options.length) ? [...this.usedVars().entries()].filter(([k]) => !boundAt.has(k)) : [];
         const valuesSheet = 'values';
-        const varRef = (path:Array<string>) => `${valuesSheet}!$B$${used.findIndex(([k]) => k === path.join('.')) + 2}`;
+        const optionRows = this._options.length + (this._options.length ? 1 : 0);
+        const varRef = (path:Array<string>) => boundAt.get(path.join('.')) ?? `${valuesSheet}!$B$${used.findIndex(([k]) => k === path.join('.')) + 2 + optionRows}`;
         const rowRefs = (r:number) => ({
             ref: (path:Array<string>) => cols.includes(path[0]!) ? `${letter(cols.indexOf(path[0]!))}${r}` : varRef(path),
             range,
@@ -1050,11 +1153,11 @@ export class Table
         );
 
         // the footers under them: totals as SUM(), formulas as formulas, the rest as values
-        const footerRows = this._footers.flatMap(({ spec, options }) => this._footerBlock(spec, options).map(f =>
+        const footerRows = blocks.flatMap(({ spec, options, rows }) => rows.map(f =>
             cols.map(c =>
             {
                 const own = spec[c];
-                const style = excelCellProps({ ...(this._style?.columns?.[c] ?? {}), bold: f.bold });
+                const style = excelCellProps({ ...(this._style?.columns?.[c] ?? {}), ...(isFooterVar(own) && own.format ? { format: own.format } : {}), bold: f.bold });
                 const grouped = options.groupBy !== undefined;
                 if(!grouped && own === 'sum'){ return { type: 'Formula', value: `SUM(${range(c)})`, ...style } }
                 if(!grouped && isFormulaText(own)){ return { type: 'Formula', value: formulaToExcel(parseFormula(own), footRefs), ...style } }
@@ -1102,12 +1205,17 @@ export class Table
                 ...altRows,
             ], columns: [{ width: 18 }, { width: 18 }, { width: 8 }, ...(columns ?? cols.map(() => ({})))] });
         }
-        if(used.length)
+        if(used.length || this._options.length)
         {
             sheets.push({ name: valuesSheet, rows: [
+                // the options: the chosen one, and the others to pick from (their values set below)
+                ...(this._options.length ? [
+                    ...this._options.map(o => [{ value: o.label, fontWeight: 'bold' }, { value: o.chosen }, { value: Object.keys(o.choices).join(' / ') }]),
+                    [{ value: null }],
+                ] : []),
                 [{ value: 'value', fontWeight: 'bold' }, { value: 'amount', fontWeight: 'bold' }],
                 ...used.map(([k, v]) => [{ value: this._style?.vars?.[k]?.label ?? k }, { value: cellText(v) }]),
-            ], columns: [{ width: 24 }, { width: 12 }] });
+            ], columns: [{ width: 24 }, { width: 14 }, { width: 40 }] });
         }
         // see options: https://gitlab.com/catamphetamine/write-excel-file
         const blob = sheets.length > 1

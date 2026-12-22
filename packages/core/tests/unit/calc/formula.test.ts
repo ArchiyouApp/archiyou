@@ -254,6 +254,14 @@ describe('a table with formulas', () =>
         expect(t.alternatives()[0]!.chosen).toBe(1)
         expect(() => t.choose('facade', 'Brick')).toThrow(/There are: Larch, Thermowood/)
         expect(() => t.choose('roof', 0)).toThrow(/no row with alternatives/)
+        // a row already in the table can get them: it is the first alternative
+        const w = offer().addAlternatives([{ item: 'walls', area: 100, pricem2: 30, price: '=area * pricem2' }],
+            { row: 'walls', column: 'item', labels: ['Timber frame', 'Straw'], compare: 'price' })
+        expect(w.toData().map((r: any) => r.item)).toEqual(['walls', 'roof'])
+        expect(w.alternatives()[0]).toMatchObject({ row: 0, labels: ['Timber frame', 'Straw'], chosen: 0 })
+        expect((w.alternatives()[0]!.rows[1] as any).price).toBe(3000)
+        expect(() => w.addAlternatives([{ item: 'x' }], { row: 'walls', column: 'item' })).toThrow(/has alternatives already/)
+        expect(() => w.addAlternatives([{ item: 'x' }], { row: 'floor', column: 'item' })).toThrow(/no row "floor"/)
         // sorting takes them along
         t.sort('item')
         expect(t.alternatives()[0]!.row).toBe(0)
@@ -284,5 +292,59 @@ describe('a table with formulas', () =>
         expect(files['xl/worksheets/sheet2.xml']).toContain('<f>E2*F2</f>')
         expect(files['xl/worksheets/sheet2.xml']).toContain('<f>E3*F3</f>')
         expect(files['xl/sharedStrings.xml']).toContain('Thermowood')
+    })
+
+    it('shows a value the formulas read in a footer row, where it is changed', async () =>
+    {
+        const t = offer().vars({ vat: 21, margin: 10 }).style({ vars: { margin: { hidden: true } } })
+            .formula('price', '=area * pricem2 * (1 + margin / 100)')
+        t.footer({ item: 'Total', price: 'sum' }).footer({ item: 'VAT', area: { var: 'vat', format: '0' }, pricem2: '%', price: '=price * vat / 100' })
+        expect(t.computeFooterRows()[1]!.values).toMatchObject({ item: 'VAT', area: 21, pricem2: '%' })
+        const dom = new JSDOM(t.toHtml('Offer'), { runScripts: 'dangerously' })
+        const doc = dom.window.document
+        const field = doc.querySelector('tfoot input[data-v="vat"]') as HTMLInputElement
+        expect(field.value).toBe('21')
+        // under the table only what is not in it and not hidden: nothing here
+        expect(doc.querySelector('h2')).toBeNull()
+        field.value = '9'
+        field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        // the rows' own formulas: 10200 at 9 %
+        expect(doc.querySelector('td[data-fr="1"][data-c="price"]')!.textContent).toBe('918')
+        // the workbook's formulas refer to that cell, not to the values sheet
+        const files = unzipText(await t.toExcel())
+        expect(files['xl/worksheets/sheet1.xml']).toContain('<f>SUM(D$2:D$3)*$B$5/100</f>')
+    })
+
+    it('has options: named choices that set the values its formulas read', async () =>
+    {
+        const t = new Table([{ item: 'walls', work: 100, own: 30, price: '=own + if(scenario.work, work, 0)' }])
+        t.option('scenario', { label: 'Scenario', choices: { 'Full service': { work: 1 }, 'DIY': { work: 0 } } })
+        expect(t.option('scenario')).toBe('Full service')
+        expect((t.toData()[0] as any).price).toBe(130)
+        t.option('scenario', 'DIY')
+        expect((t.toData()[0] as any).price).toBe(30)
+        expect(() => t.option('scenario', 'Half')).toThrow(/There are: Full service, DIY/)
+        t.option('scenario', 'Full service')
+        const dom = new JSDOM(t.toHtml('Offer'), { runScripts: 'dangerously' })
+        const doc = dom.window.document
+        const select = doc.querySelector('select[data-o="0"]') as HTMLSelectElement
+        expect(select.closest('label')!.textContent).toContain('Scenario')
+        select.value = 'DIY'
+        select.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+        expect(doc.querySelector('td[data-r="0"][data-c="price"]')!.textContent).toBe('30')
+        // the workbook names the chosen one and the others
+        expect(unzipText(await t.toExcel())['xl/sharedStrings.xml']).toContain('Full service / DIY')
+    })
+
+    it('keeps a hidden column for its formulas, off its page and last in the workbook', async () =>
+    {
+        const t = new Table([{ item: 'wall', 'price per m2': 50, area: 10, price: '=area * col("price per m2")' }])
+            .style({ columns: { 'price per m2': { hidden: true } } })
+        const doc = new JSDOM(t.toHtml('x')).window.document
+        expect([...doc.querySelectorAll('th')].map(th => th.textContent)).toEqual(['item', 'area', 'price'])
+        expect(doc.querySelector('td[data-c="price"]')!.textContent).toBe('500')
+        const sheet = unzipText(await t.toExcel())['xl/worksheets/sheet1.xml']
+        // item, area, price, then the hidden one: the formula refers to it there
+        expect(sheet).toContain('<f>B2*D2</f>')
     })
 })

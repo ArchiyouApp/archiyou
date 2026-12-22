@@ -9,8 +9,18 @@ export type DataRows = DataRowsColumnValue | DataRowsValues
 
 export type FooterAggKeyword = 'sum' | 'average' | 'avg' | 'mean';
 export type FooterAggFn      = (values:Array<any>, rows:DataRowsColumnValue) => any;
-/** Per-column footer spec: an aggregation keyword, a custom function, or a literal label string */
-export type FooterColumnSpec = FooterAggKeyword | string | FooterAggFn;
+/** A footer cell that is a value the formulas read (vars()): shown in the table, and where it
+ *  can be changed (a field on the HTML page, the cell the workbook's formulas refer to):
+ *  { quantity: { var: 'surcharges.overhead', format: '0.##' }, unit: '%' } */
+export interface FooterVarSpec
+{
+    var:string;
+    /** Its number format, else the column's */
+    format?:string;
+}
+/** Per-column footer spec: an aggregation keyword, a custom function, a literal label string,
+ *  a formula ('=...') or a value of vars() ({ var: 'vat' }) */
+export type FooterColumnSpec = FooterAggKeyword | string | FooterAggFn | FooterVarSpec;
 export type FooterSpec       = Record<string, FooterColumnSpec>;
 
 export interface FooterOptions
@@ -52,6 +62,7 @@ export interface ColumnStyle extends CellStyle
     under?: string;                    // a column written under this one, smaller and grey: { part: { under: 'product' } }
     small?: boolean;                   // its text smaller: sizes in a part list
     wrap?: boolean | 'words';          // on more lines where it does not fit: true after its commas (a list of sizes), 'words' between words
+    hidden?: boolean;                  // in the data and the formulas, not shown (HTML page, documents; the workbook puts it last)
 }
 
 /** The look of a table: header, columns and the cells that differ from their column */
@@ -63,7 +74,7 @@ export interface TableStyle
     locale?: string;                   // shows formatted numbers with this locale's separators, like 'nl-NL' (default: the viewer's)
     title?: string;                    // shown above it (a document's table, the HTML page)
     caption?: string;                  // shown under it: '7 parts, 16 pieces'
-    vars?: Record<string, { label?: string }>; // the values the formulas read (vars()), as the HTML page names them: { 'margins.labor': { label: 'Margin on labour (%)' } }
+    vars?: Record<string, { label?: string, hidden?: boolean }>; // the values the formulas read (vars()), as the HTML page names them: { 'margins.labor': { label: 'Margin on labour (%)' } }; hidden: not on the page
     texts?: { values?: string };       // words of the HTML page: the heading over the values (default 'Values')
 }
 
@@ -124,6 +135,9 @@ export interface AlternativesOptions
     column?:string;
     /** A column whose difference to the chosen each alternative shows ('price (EUR)') */
     compare?:string;
+    /** A row already in the table to give alternatives: by number (from 0) or its value in
+     *  `column`. It is the first alternative, the rows given the others */
+    row?:number|string;
 }
 
 /** The alternatives of a row as they leave the run (JSON, the data panel) */
@@ -137,5 +151,18 @@ export interface TableAlternatives
     compare?:string;
     /** Each alternative's values, worked out */
     rows:DataRowsColumnValue;
+}
+
+//// OPTIONS ////
+
+/** An option of a table (Table.option()): named choices, each setting values the formulas read */
+export interface TableOption
+{
+    /** The values it sets: vars() under this name ('phases' → phases.onsite, ...) */
+    name:string;
+    label:string;
+    /** Each choice by label: the values it sets */
+    choices:Record<string, Record<string, any>>;
+    chosen:string;
 }
 
