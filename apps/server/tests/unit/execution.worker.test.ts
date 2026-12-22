@@ -88,6 +88,62 @@ describe('execution request — surviving the queue', () => {
     });
 });
 
+describe('the Runner is used by one run at a time', () => {
+    const request = { script: { name: 'house', code: 'box(10);' }, params: {}, outputs: ['default/docs/spec/svg'] };
+    const task = { id: 't1', timestamp: Date.now(), payload: request };
+
+    /** A worker on a Runner that takes a moment, and counts the runs it has going at once */
+    function workerWithSlowRunner()
+    {
+        const seen = { now: 0, most: 0, runs: [] as string[] };
+        const worker = new ExecutionWorker() as any;
+        worker.runner = {
+            execute: async (r: any) =>
+            {
+                seen.now += 1;
+                seen.most = Math.max(seen.most, seen.now);
+                seen.runs.push(r.script.name ?? 'health check');
+                await new Promise(resolve => setTimeout(resolve, 30));
+                seen.now -= 1;
+                return { status: 'success', outputs: [{ path: { format: 'glb' }, output: glb(2804) }] };
+            },
+        };
+        return { worker, seen };
+    }
+
+    it('skips the health check while a job runs (it reset the scope of that job)', async () => {
+        const { worker, seen } = workerWithSlowRunner();
+        const job = worker.processTask(task);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(await worker.checkHealth()).toBe(true);
+        expect((await job).success).toBe(true);
+        expect(seen).toMatchObject({ most: 1, runs: ['house'] });
+
+        // and checks again once the Runner is free
+        await worker.checkHealth();
+        expect(seen.runs).toEqual(['house', 'health check']);
+    });
+
+    it('lets a job wait for a health check that has started', async () => {
+        const { worker, seen } = workerWithSlowRunner();
+        const check = worker.checkHealth();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect((await worker.processTask(task)).success).toBe(true);
+        expect(await check).toBe(true);
+        expect(seen).toMatchObject({ most: 1, runs: ['health check', 'house'] });
+    });
+
+    it('is free again after a run that failed', async () => {
+        const { worker, seen } = workerWithSlowRunner();
+        const execute = worker.runner.execute;
+        worker.runner.execute = async () => { throw new Error('broken script'); };
+        expect((await worker.processTask(task)).success).toBe(false);
+        worker.runner.execute = execute;
+        expect((await worker.processTask(task)).success).toBe(true);
+        expect(seen.runs).toEqual(['house']);
+    });
+});
+
 describe('Google Sheets a server-side run reads', () => {
     const URL_A = 'https://docs.google.com/spreadsheets/d/1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/edit';
     const item = (id: string) => ({ kind: 'google-sheet', id, bytes: new ArrayBuffer(0), version: 'v', via: 'public' });

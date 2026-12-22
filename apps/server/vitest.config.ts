@@ -14,5 +14,12 @@ export default defineConfig({
      * not to let a genuinely hung hook sit there forever.
      */
     hookTimeout: 60_000,
+
+    /**
+     * No test may send real mail. db/migrate loads the root .env, and with it a developer's
+     * real Mailgun key; a variable that is already set wins over that file, also when it is
+     * empty. Without a key EmailService prints the mail to the console.
+     */
+    env: { SERVER_MAILGUN_KEY: '' },
   },
 });

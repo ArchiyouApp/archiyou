@@ -292,9 +292,10 @@ export class EditorFileInfo extends SignalWatcher(LitElement)
             size="small"
             @click=${this._handleCancel}
           >Cancel</wa-button>
+          <!-- in the alert color: what is typed here is only kept after Save, which is easy to miss -->
           <wa-button
-            variant="brand"
-            appearance="filled"
+            variant="danger"
+            appearance="accent"
             size="small"
             @click=${this._handleSave}
           >Save</wa-button>

@@ -117,6 +117,10 @@ export class ExecutionWorker
 
     private healthCheckInterval: NodeJS.Timeout | null = null;
 
+    /** What uses the Runner now, or last did; `runnerBusy` while it does (see withRunner) */
+    private runnerTurn: Promise<unknown> = Promise.resolve();
+    private runnerBusy = false;
+
     constructor(redisConfig?: RedisConfig) 
     {
         // Initialize Redis connection
@@ -222,6 +226,21 @@ export class ExecutionWorker
                 duration: duration,
             };
         }
+    }
+
+    /** Use the Runner, one at a time. A run starts by resetting the Runner's scope, so one that
+     *  starts while another is awaiting something takes its pipelines and shapes away: the health
+     *  check did, every minute, and a document then failed on a view that "resolved to undefined" */
+    private withRunner<T>(use: () => Promise<T>): Promise<T>
+    {
+        const turn = this.runnerTurn.then(async () =>
+        {
+            this.runnerBusy = true;
+            try { return await use(); }
+            finally { this.runnerBusy = false; }
+        });
+        this.runnerTurn = turn.catch(() => undefined);
+        return turn;
     }
 
     /**
@@ -354,7 +373,7 @@ export class ExecutionWorker
         else if(isRunnerScriptExecutionRequest(payload))
         {
             const executionRequest = payload as RunnerScriptExecutionRequest;
-            const RunnerScriptExecutionResult = await this.executeWithTimeout(executionRequest);
+            const RunnerScriptExecutionResult = await this.withRunner(() => this.executeWithTimeout(executionRequest));
 
             // We need to prepare the result for JSON serialization - all binary data is converted to base64 strings
             const RunnerScriptExecutionResultBase64 = convertBinaryToBase64(RunnerScriptExecutionResult);
@@ -414,10 +433,13 @@ export class ExecutionWorker
     /**
      * Health check that executes a test script and verifies GLB output.
      * If the check fails, the worker process exits with code 1.
-     * @returns Promise<boolean> - true if health check passes
+     * Skipped while a job runs: that uses the Runner, and shows that it works.
+     * @returns Promise<boolean> - true if health check passes, or was skipped
      */
     async checkHealth(): Promise<boolean>
     {
+        if (this.runnerBusy) return true;
+
         console.info(`ExecutionWorker::checkHealth(): ✅ Running health check...`);
         
         try 
@@ -440,14 +462,14 @@ export class ExecutionWorker
 
             // Execute a simple test script that creates a box with timeout
             const result = await Promise.race([
-                this.runner.execute({
+                this.withRunner(() => this.runner.execute({
                     kernel: 'mesh',
                     script: {
                         code: `box(10, 10, 10);`,
                     },
                     params: {},
                     outputs: ['default/model/glb']
-                }),
+                })),
                 timeoutPromise
             ]);
 
