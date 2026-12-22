@@ -4,6 +4,7 @@ import { localized, msg } from '@lit/localize';
 
 import '@awesome.me/webawesome/dist/components/icon/icon.js';
 import '@awesome.me/webawesome/dist/components/spinner/spinner.js';
+import '@awesome.me/webawesome/dist/components/popup/popup.js';
 
 import type { ParamUIMode } from './param-item.js';
 import type { ScriptParam } from '@archiyou/editor/src/state/workspace';
@@ -33,32 +34,52 @@ export class ParamItemSearch extends LitElement
         const config = searchSuggestConfig(this._schema());
         return html`
             <div class="wrap">
-                <div class="field ${this._open ? 'open' : ''}">
-                    <wa-icon library="lucide" name="search" class="lead"></wa-icon>
-                    <input
-                        type="text"
-                        class="input"
-                        role="combobox"
-                        aria-autocomplete="list"
-                        aria-expanded=${this._open ? 'true' : 'false'}
-                        .value=${this._editing ? this._typed : (picked?.label ?? picked?.id ?? '')}
-                        placeholder=${config ? msg('Type to search…') : msg('No suggestion source')}
-                        ?disabled=${!config}
-                        @input=${this._onInput}
-                        @keydown=${this._onKeyDown}
-                        @focus=${this._onFocus}
-                        @blur=${this._onBlur}
-                    />
-                    ${this._loading ? html`<wa-spinner class="spin"></wa-spinner>` : nothing}
-                    ${picked && !this._editing ? html`
-                        <button class="clear-btn" title=${msg('Clear')} @mousedown=${this._clear}>
-                            <wa-icon library="lucide" name="x"></wa-icon>
-                        </button>` : nothing}
-                </div>
-                ${this._open ? this._renderList() : nothing}
+                <!-- The suggestions in a popup over the page (its top layer), anchored to the box:
+                     in the flow they sat inside the param list, behind the rows below and inside
+                     its scroll area. Below the box, above it when there is no room. -->
+                <wa-popup
+                    placement="bottom-start"
+                    distance="2"
+                    sync="width"
+                    flip
+                    shift
+                    auto-size="vertical"
+                    auto-size-padding="8"
+                    ?active=${this._open && this._hasList()}
+                >
+                    <div slot="anchor" class="field ${this._open ? 'open' : ''}">
+                        <wa-icon library="lucide" name="search" class="lead"></wa-icon>
+                        <input
+                            type="text"
+                            class="input"
+                            role="combobox"
+                            aria-autocomplete="list"
+                            aria-expanded=${this._open ? 'true' : 'false'}
+                            .value=${this._editing ? this._typed : (picked?.label ?? picked?.id ?? '')}
+                            placeholder=${config ? msg('Type to search…') : msg('No suggestion source')}
+                            ?disabled=${!config}
+                            @input=${this._onInput}
+                            @keydown=${this._onKeyDown}
+                            @focus=${this._onFocus}
+                            @blur=${this._onBlur}
+                        />
+                        ${this._loading ? html`<wa-spinner class="spin"></wa-spinner>` : nothing}
+                        ${picked && !this._editing ? html`
+                            <button class="clear-btn" title=${msg('Clear')} @mousedown=${this._clear}>
+                                <wa-icon library="lucide" name="x"></wa-icon>
+                            </button>` : nothing}
+                    </div>
+                    ${this._open ? this._renderList() : nothing}
+                </wa-popup>
                 ${this._error ? html`<span class="error">${this._error}</span>` : nothing}
             </div>
         `;
+    }
+
+    /** There is something to show under the box: suggestions, or that none were found */
+    private _hasList(): boolean
+    {
+        return this._suggestions.length > 0 || !this._loading;
     }
 
     private _renderList()
@@ -111,6 +132,15 @@ export class ParamItemSearch extends LitElement
         super.disconnectedCallback();
         clearTimeout(this._timer);
         this._abort?.abort();
+    }
+
+    override updated(changed: Map<string, unknown>)
+    {
+        // Arrowing through a long list: the active suggestion stays in sight
+        if (changed.has('_active') && this._open)
+        {
+            this.renderRoot.querySelector('.item.active')?.scrollIntoView({ block: 'nearest' });
+        }
     }
 
     // ── 4. Behaviour ──
@@ -331,16 +361,24 @@ export class ParamItemSearch extends LitElement
 
         .clear-btn:hover { color: var(--color-alert); }
 
-        /* In the flow, under the box: no parent can clip it, and the rows below make room */
+        /* In the popup: at most 16rem high, less when the screen has less room
+           (--auto-size-available-height, set by wa-popup); scrolls only up and down */
         .list
         {
             display:        flex;
             flex-direction: column;
-            max-height:     16rem;
+            box-sizing:     border-box;
+            width:          100%;
+            max-height:     min(16rem, var(--auto-size-available-height, 16rem));
+            overflow-x:     hidden;
             overflow-y:     auto;
+            overscroll-behavior: contain;
+            scrollbar-width: thin;
+            font-family:    var(--font-sans);
             background:     var(--color-bg-elevated);
             border:         1px solid var(--color-border);
             border-radius:  var(--radius-sm, 3px);
+            box-shadow:     var(--wa-shadow-m, 0 4px 12px rgb(0 0 0 / 0.15));
         }
 
         .item

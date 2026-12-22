@@ -183,4 +183,7 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-14 | [Docs, help, autoDim levels and the browser: a day of improvements](./records/2026-12-14-docs-help-browser.md) | Claude Opus 5.5 | develop, meshup | 13 + record |
 | 2026-12-14 | [Syntax errors: the line to look at, and what is wrong](./records/2026-12-14-syntax-errors.md) | Claude Fable 5.2 | develop | 1 |
 | 2026-12-19 | [Environment values for components, and design tables for pipelines](./records/2026-12-19-env-and-design-tables.md) | Claude Opus 5.5 | env | 1 + record |
+| 2026-12-18 | [Three fixes: one run at a time in the worker, a clearer Save button, no mail from tests](./records/2026-12-18-worker-save-button-mail.md) | Claude Opus 5.5 | develop | 1 |
+| 2026-12-21 | [Data tool: the output language, and a table as HTML or Excel](./records/2026-12-21-data-tool-output.md) | Claude Opus 5.5 | develop | 1 |
+| 2026-12-21 | [Search param: the suggestions over the page](./records/2026-12-21-search-param-popup.md) | Claude Opus 5.5 | develop | 1 |
 | 2026-12-22 | [Callout leaders keep off the labels in the viewer](./records/2026-12-22-callout-leaders.md) | Claude Opus 5.6 | develop | 1 |
