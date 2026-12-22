@@ -279,6 +279,10 @@ export interface AyModuleWarmContext {
     /** The content the app fetched for this run, keyed by contentKey(kind, id).
      *  Absent when there is none. See AyContentItem. */
     content?: Record<string, AyContentItem>;
+    /** The script's code with that of its components: to warm up only what it uses (a module
+     *  that preloads from the network can skip it when the code never asks). Present in runs
+     *  from core 0.10 on. */
+    code?: string;
 }
 
 //// CONTENT ////

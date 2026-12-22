@@ -2077,7 +2077,8 @@ ${context}
             publishedScript: req.publishedScript,
         });
 
-        await this._moduleRegistry.prepare([code, ...componentCode].join('\n'), catalog);
+        const allCode = [code, ...componentCode].join('\n');
+        await this._moduleRegistry.prepare(allCode, catalog);
 
         // Then let each module pull in whatever the script should be able to
         // reach synchronously. Separate from prepare() because a warm-up needs
@@ -2086,7 +2087,7 @@ ${context}
         // async moment before the scope is built.
         // The content the app fetched for this run goes the same way: a module reads it
         // synchronously during the script, so it has to be in hand before the script starts.
-        await this._moduleRegistry.warmModules({ assetProxyUrl: req.assetProxyUrl, content: req.content });
+        await this._moduleRegistry.warmModules({ assetProxyUrl: req.assetProxyUrl, content: req.content, code: allCode });
     }
 
     //// $import ASSETS ////
