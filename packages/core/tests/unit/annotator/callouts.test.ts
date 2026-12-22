@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
 import { Modeler } from '../../../src/modeler/Modeler'
 import { Annotator } from '../../../src/annotator/Annotator'
 import { Callout } from '../../../src/annotator/AnnotatorCallout'
-import { layoutAnnotations, calloutPass, convexHull, exitDistance, clusterAlong, spanStart } from '../../../src/annotator/layout'
+import { layoutAnnotations, calloutPass, crossesBox, convexHull, exitDistance, clusterAlong, spanStart } from '../../../src/annotator/layout'
 import type { Placeable, Placement, LayoutContext, LayoutPass, CalloutSide } from '../../../src/annotator/layout'
 import { annotationLayer, annotationPlacements } from '../../../src/annotator/annotationLayer'
 import type { ArchiyouModules } from '../../../src/types'
@@ -171,6 +171,77 @@ describe('callout pass', () =>
         const placed = layoutAnnotations([placeable], { outline: SQUARE }, [rows, calloutPass])
 
         expect(placed.get('a')!.x).toBeGreaterThanOrEqual(130 + SPACING.gap - 1e-6)
+    })
+})
+
+describe('callout pass: leaders and texts', () =>
+{
+    /** A label that stays on its anchor (line: false), as the viewer hands it over */
+    const label = (id:string, x:number, y:number, width = 80, height = 14):Placeable => ({
+        id, anchor: { x, y }, width, height, freedom: { kind: 'orbit', radius: 0, angle: 90, fixed: false, pad: 4 },
+    })
+    const callout = (id:string, x:number, y:number, width = 60, height = 14, side:CalloutSide = 'auto'):Placeable => ({
+        id, anchor: { x, y }, width, height, freedom: { kind: 'outside', layout: 'radial', side, ...SPACING },
+    })
+    const through = (p:Placement, box:Placement) => crossesBox(p.leader[0]!, p.leader[1]!, box)
+
+    it('swings a callout around its anchor when its leader would run through a label', () =>
+    {
+        // straight up from the anchor is where the text goes, and where the label is
+        const alone = layoutAnnotations([callout('c', 0, -20)], { outline: SQUARE }).get('c')!
+        const placed = layoutAnnotations([label('l', 0, -60), callout('c', 0, -20)], { outline: SQUARE })
+        const [l, c] = [placed.get('l')!, placed.get('c')!]
+
+        expect(through(alone, l)).toBe(true)
+        expect(through(c, l)).toBe(false)
+        expect(overlap(c, l)).toBe(false)
+        expect(insideSquare(c)).toBe(false)
+    })
+
+    it('leaves a callout where it is when its leader is clear', () =>
+    {
+        const alone = layoutAnnotations([callout('c', 0, -20)], { outline: SQUARE }).get('c')!
+        const placed = layoutAnnotations([label('l', 0, 60), callout('c', 0, -20)], { outline: SQUARE }).get('c')!
+        expect(placed).toEqual(alone)
+    })
+
+    it('keeps a leader off the text of another callout', () =>
+    {
+        // too wide to go beside the model: both go below it, one under the other
+        const bounds = { minX: -160, minY: -300, maxX: 160, maxY: 300 }
+        const placed = layoutAnnotations([callout('a', 0, 60, 120, 30), callout('b', 10, 30, 200, 30)], { outline: SQUARE, bounds })
+        const [a, b] = [placed.get('a')!, placed.get('b')!]
+
+        expect(through(a, b) || through(b, a)).toBe(false)
+        expect(overlap(a, b)).toBe(false)
+    })
+
+    it('keeps the side the script asks for while it swings', () =>
+    {
+        const placed = layoutAnnotations([label('l', 50, 0, 40), callout('c', 0, 0, 60, 14, 'right')], { outline: SQUARE })
+        expect(placed.get('c')!.side).toBe('right')
+    })
+
+    it('moves nothing for a label that lies on the anchor itself', () =>
+    {
+        const alone = layoutAnnotations([callout('c', 50, 0)], { outline: SQUARE }).get('c')!
+        const placed = layoutAnnotations([label('l', 50, 0, 40), callout('c', 50, 0)], { outline: SQUARE }).get('c')!
+        expect(placed.leader).toEqual(alone.leader)
+    })
+
+    it('stays where it swung to between frames, and goes back once the label is gone', () =>
+    {
+        const memory:LayoutContext['memory'] = { sides: new Map(), hysteresis: 0 }
+        const run = (items:Array<Placeable>) => layoutAnnotations(items, { outline: SQUARE, memory }).get('c')!
+        const blocked = [label('l', 0, -60), callout('c', 0, -20)]
+
+        const first = run(blocked)
+        expect(run(blocked)).toEqual(first)
+        expect(memory.swings!.get('c')).toBeGreaterThan(0)
+
+        const alone = layoutAnnotations([callout('c', 0, -20)], { outline: SQUARE }).get('c')!
+        run([callout('c', 0, -20)])
+        expect(run([callout('c', 0, -20)])).toEqual(alone)
     })
 })
 

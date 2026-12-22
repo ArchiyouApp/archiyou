@@ -365,10 +365,11 @@ export class ModelViewer extends SignalWatcher(LitElement)
 
     return html`
       <canvas></canvas>
+      <!-- the labels over the callouts: a leader that cannot avoid a label goes behind it -->
+      <viewer-callouts-overlay></viewer-callouts-overlay>
       <viewer-labels-overlay
         @dim-param-change=${this._onDimParamChange}
       ></viewer-labels-overlay>
-      <viewer-callouts-overlay></viewer-callouts-overlay>
       <viewer-handles-overlay
         ?hidden=${this._pendingPipeline !== 'default'}
         .activeId=${this._activeHandleIdFor(this._pendingActiveEntry)}

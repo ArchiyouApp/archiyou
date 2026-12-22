@@ -155,6 +155,8 @@ export interface LayoutMemory
     hysteresis:number
     /** Steps each label was turned from the angle it wants (see layout/labels) */
     turns?:Map<string, number>
+    /** Which place each callout swung to, to keep its leader off a text (see layout/callouts) */
+    swings?:Map<string, number>
 }
 
 /** One kind of annotation placed: given the ones placed before it, which are in its way */

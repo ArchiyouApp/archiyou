@@ -129,6 +129,8 @@ export function crossesBox(a:XY, b:XY, box:Rect, inset:number = 0):boolean
     const [x0, x1] = [box.x + inset, box.x + box.width - inset];
     const [y0, y1] = [box.y + inset, box.y + box.height - inset];
     if(x0 >= x1 || y0 >= y1){ return false }
+    // wholly to one side of it, as most are
+    if(Math.max(a.x, b.x) < x0 || Math.min(a.x, b.x) > x1 || Math.max(a.y, b.y) < y0 || Math.min(a.y, b.y) > y1){ return false }
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     // each side as p * t <= q; the part of the segment inside all four is [t0, t1]
