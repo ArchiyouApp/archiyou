@@ -219,6 +219,10 @@ the `energy.analysis()` call. Saved to the shared database as a new version; val
 - 2026-12-21: approved the plan; the workbook and data outputs general (any pipeline); keep the `suggestions`
   box in the resident report. Heat pump size not answered: taken from the design heat loss at −10 °C, marked
   as indicative, with the simulated peak beside it.
+- During the work: the module commit made plain, without a disclosure block (module repo convention). The workbook
+  and data outputs became one output category `data` (`<pipeline>/data/json`, `<pipeline>/data/xlsx`) instead of
+  `workbook/xlsx` plus `data/json`. Shading: NTA 8800 takes per window the minimal-obstruction factor times the
+  ray-traced share the real roof lets through per month; the simulation gets the roof's undersides as shading surfaces.
 - Before the plan: the advice is passive first with one installation (air/air heat pump that also cools);
   English; labels in two lines; the main label metrics only, as a white rounded label; the energy model in
   the place of the concept model, the concept model left out; heatmap see-through and without lines; the
@@ -228,3 +232,11 @@ the `energy.analysis()` call. Saved to the shared database as a new version; val
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 55d1aef | Modules: back to the script's scope after a component ran | "cant we make a basic advise very fast? …" |
+| c0a77a2 | Callouts: line breaks, and above or below the model if no room beside it | "fix the two line labels. …" |
+| e6223dd | Pipelines from script modules, a pipeline's data as JSON and a workbook | plan approval (core 1-2) |
+| defd8a5 | Documents: an image by name takes the SVG its pipeline returns | plan approval (the module's reports) |
+| meshup bff6972 | GLTFBuilder: a stroke width of 0 draws no edges | "for the heatmap i dont like the lines …" |
+| archiyou-modules 7920a7a | energy: energy.analysis(), with the resident, BENG and expert reports | plain commit, no disclosure block, at the human's decision (module repo) |
+| archiyou-modules 82342fe | energy: the house with its roof and its sun in the reports, and faster runs | plain commit, at the human's decision (2026-12-22) |
+| 703a0bd | Modules: warm() gets the script's code | plain commit, at the human's decision (2026-12-22) |
