@@ -315,6 +315,22 @@ export async function syncSaveNow(script: Script, opts: { checkpoint?: boolean }
   return enqueue(fileId, () => saveOne(user, script, opts));
 }
 
+/** Send the manifest of the script's last run (Script.meta), in the background: a run is no edit,
+ *  so nothing else would. After a save that is under way; one that still waits carries it itself.
+ *  The server keeps it only when it has the same code, and it never conflicts. */
+export function syncManifest(script: Script): void
+{
+  const user = handle();
+  const manifest = script.manifest();
+  if (!user || !manifest || !script.fileId || script.author !== user) return;
+  if (saveTimers.has(script.fileId) || keptLocal.has(script.fileId)) return;
+  void enqueue(script.fileId, async () =>
+  {
+    try { await api.put(`/scripts/${user}/${script.fileId}/manifest`, manifest); }
+    catch { /* offline, or not on the server yet: a later save brings it */ }
+  });
+}
+
 async function saveOne(user: string, script: Script, opts: { checkpoint?: boolean }): Promise<void>
 {
   const fileId = script.fileId;

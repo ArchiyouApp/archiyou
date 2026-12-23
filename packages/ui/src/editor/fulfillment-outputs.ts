@@ -108,7 +108,7 @@ export class FulfillmentOutputs extends LitElement
   // ── 2. Properties ──
   @property({ attribute: false }) rows: OutputRow[] = [];
   /** What the script has (pipelines, tables, docs), from a run; null while unknown. */
-  @property({ attribute: false }) meta: ScriptMeta | null = null;
+  @property({ attribute: false }) meta: Pick<ScriptMeta, 'pipelines' | 'tables' | 'docs' | 'metrics'> | null = null;
 
   // ── 4. Behaviour & Methods ──
   private _entityNames(group: PublishEntityGroup): string[]

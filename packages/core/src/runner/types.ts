@@ -94,6 +94,10 @@ export interface RunnerScriptExecutionRequest
     script:Script|ScriptData // script to execute
     component?:string // name of component if any
     params?:Record<string,any> // param values
+    /** false: $component() may not run a component, only read what is known of it (parts(),
+     *  summary(), presets(), lookup()): for a list or dashboard over many components. What is not
+     *  known is null where a call can give that, else an error. Default true. */
+    componentRuns?:boolean
     /** Values for the arguments of the script's pipelines ($pipeline().arg()), by pipeline name:
      *  { struct: { HOUSE_HEIGHT: 10000 } }. An argument left out has its default. */
     pipelineArgs?:Record<string, Record<string, PipelineArgPrimitive>>

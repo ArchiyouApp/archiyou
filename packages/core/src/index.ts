@@ -59,6 +59,9 @@ export { ARCHIYOU_CORE_VERSION } from './constants';
 // The Google Sheets a script's code names, for an app to fetch before the run (request.content)
 export { scanContentNeeds, makeDbNeeds } from './modules/contentNeeds';
 export { isMeshSolid } from './modeler/typeguards';
+// Named places a part is put by, and place()
+export { Anchor } from './modeler/anchors';
+export type { AnchorInfo, AnchorOptions, PlaceOptions, PlaceTarget } from './modeler/anchors';
 
 // The make database: a versioned snapshot of the product sheet (make/db/snapshot.ts). The server
 // keeps them, the CLI makes them; both check them with the same schema.
@@ -66,8 +69,8 @@ export { MakeDb, validateSnapshot, snapshotFromTables, nextVersion, compareVersi
 export type { MakeDbSnapshot, MakeDbIssue, MakeDbTableName } from './make/db';
 // What a component script publishes per preset (make.componentData()), and how a run hands it over:
 // the server's publishing job and `archiyou components` run a script with componentDataCode()
-export { componentDataCode, readComponentData, COMPONENT_DATA_OUTPUT, COMPONENT_DATA_TABLE } from './make/parts/component';
-export type { ComponentData, ComponentMeasures, ComponentUnit } from './make/parts/component';
+export { componentDataCode, readComponentData, presetSnapshotCode, readPresetSnapshot, COMPONENT_DATA_OUTPUT, COMPONENT_DATA_TABLE, SNAPSHOT_OUTPUTS } from './make/parts/component';
+export type { ComponentData, ComponentMeasures, ComponentSummary, ComponentUnit, PublishedPreset, SnapshotStatus } from './make/parts/component';
 
 // Key public types
 export type {
@@ -87,6 +90,9 @@ export type {
 } from './execution/types';
 // The environment of a run ($env): what scripts know about the site and the building
 export { Env, ENV_KEYS, envKey } from './execution/Env';
+// What is known of a script without running it (Script.meta)
+export { currentManifest, makeManifest, readManifest, sameManifest } from './execution/manifest';
+export type { ScriptManifest } from './execution/manifest';
 export { DesignTable, designTableError, designGrid, designCodeMark } from './execution/DesignTable';
 export type { DesignTableData, DesignAxis, DesignRow, DesignLookup, DesignValue } from './execution/DesignTable';
 export { makeDesignTables, readDesignRow } from './execution/designTables';

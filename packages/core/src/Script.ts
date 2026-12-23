@@ -13,10 +13,11 @@
 import { Check, Errors } from 'typebox/value'
 import semver from 'semver'; // for version validation
 
-import type { ScriptData, ScriptParamData, ScriptMeta } from './execution/types';
+import type { ScriptData, ScriptParamData } from './execution/types';
 import { ScriptParamType } from './execution/types';
 import type { ScriptPublishedData, ScriptSharedData } from './ScriptSchema';
 import { ScriptParam } from './execution/ScriptParam';
+import { currentManifest, readManifest, type ScriptManifest } from './execution/manifest';
 import { ScriptSchema, ScriptPublishedSchema } from './ScriptSchema'
 import { hash, uuid4, dataToModuleString } from './utils' // utils
 
@@ -31,7 +32,6 @@ export interface Script extends RawScript {}
 export class Script
 {
     // ── runtime-only fields (not part of the schema) ──
-    declare _meta: ScriptMeta|null;  // To be filled in by client or server after execution
     _valid:boolean = false; // internal validation flag
     _inline:boolean = false; // if script was created inline (used in handling inline component code)
     _component:string|undefined; // keep track how this component was referenced (NOTE: can be inline code!)
@@ -112,6 +112,14 @@ export class Script
     // presets are plain data (no ScriptParam instances) — pass-through.
     get presets(): Record<string, Record<string, ScriptParamData>> { return this._presets ?? (this._presets = {}); }
     set presets(v: Record<string, Record<string, ScriptParamData>>) { this._presets = v; }
+
+    /** What a run of it reported that is the same for every run (execution/manifest.ts). It can be
+     *  of older code: read it with manifest() */
+    get meta(): ScriptManifest|null { return (this._meta ?? null) as ScriptManifest|null; }
+    set meta(v: ScriptManifest|null|undefined) { this._meta = (v ?? null) as ScriptData['meta']; }
+
+    /** The manifest when it is of the code as it is now, else null: then only a run can tell */
+    manifest(): ScriptManifest|null { return currentManifest(this); }
 
     // params are ScriptParam instances — lazily built from raw + cached.
     get params(): Record<string, ScriptParam> { return (this._paramsCache ??= this._buildParams(this._params)); }
@@ -508,6 +516,7 @@ export class Script
         // params/presets stay raw here; params instances are built lazily by the getter
         script._params = (data.params && typeof data.params === 'object') ? data.params : {};
         script._presets = data.presets || {};
+        script._meta = readManifest((data as any).meta) as ScriptData['meta']; // one that is none is left out, not refused
         script._published = data.published || null; // will be validated in validate()
         script._shared = (data as any).shared || null;
         script._thumbnail = (data as any).thumbnail || null;
@@ -548,6 +557,7 @@ export class Script
             code: this.code,
             params: this._paramsToData(),
             presets: this.presets,
+            meta: this.meta as ScriptData['meta'],
             published: this.published,
             shared: this.shared,
             thumbnail: this.thumbnail,

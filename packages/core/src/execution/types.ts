@@ -1,4 +1,5 @@
 import type { ModelUnits } from "../modeler/types";
+import type { AnchorInfo, AnchorPlace } from "../modeler/anchors";
 import type { ComputedFooterRow, TableStyle, TableAlternatives, TableOption } from "../calc/types";
 import { type Static } from 'typebox';
 
@@ -166,7 +167,12 @@ export interface ScriptMeta
     tables: Array<string>, // table names that are part of the script
     docs: Array<string>, // names of docs that are part of the script
     animations?: Array<string>, // names of the animations the script declared (animator)
+    params?: Array<string>, // names of all its params, also those defined in code
+    presets?: Record<string, { values: Record<string, any>, options: Record<string, any> }>, // the presets its code declares ($PARAMS.preset())
+    component?: { id: string | null, unit: string } | null, // what make.component() said; null: it is no component
+    anchors?: Record<string, AnchorInfo>, // the places it is put by (anchor()), and what each has
     numShapes?: number
+    anchorsAt?: Record<string, AnchorPlace>, // where those are in this run
     bbox?: Array<number|number|number|number|number|number>, // bbox of scene [minX, minY, minZ, maxX, maxY, maxZ]
 }
 

@@ -65,6 +65,9 @@ import { gridCounts, moveUntilTouching } from '@archiyou/meshup'
 import { checkInput } from './decorators'
 import { hostModeler, hostUnits, hostAnnotator, nextName } from './host'
 import { tagIs, tagCollectionIs } from '../ifcTag'
+import { addAnchorMethods, copyMarks, type Anchor, type AnchorOptions, type PlaceOptions, type PlaceTarget } from '../anchors'
+import { alignPartByPoints } from '../placing'
+import { addHelperMethod } from '../helper'
 import { getKernel } from "./index"
 import type { Kernel, KShape } from "./kernel"
 
@@ -807,18 +810,17 @@ import type { Kernel, KShape } from "./kernel"
          return this;
       }
 
-      /** Shape API - */
-      alignByPoints(...args):AnyShapeCollection
+      /** Shape API - Move and turn the collection as one, so its points go to those given: see Shape.alignByPoints() */
+      alignByPoints(fromPoints:Array<PointLike|string>, toPoints:Array<PointLike>, withScale:boolean=false):this
       {
-         console.warn('ShapeCollection.alignByPoint: **** TO BE IMPLEMENTED ****');
+         alignPartByPoints(this, fromPoints, toPoints, withScale);
          return this;
       }
 
-      /** Shape API - */
-      alignedByPoints(...args):AnyShapeCollection
+      /** Shape API - Same as alignByPoints() but returns a copy */
+      alignedByPoints(fromPoints:Array<PointLike|string>, toPoints:Array<PointLike>, withScale:boolean=false):ShapeCollection
       {
-         console.warn('ShapeCollection.alignedByPoint: **** TO BE IMPLEMENTED ****');
-         return this;
+         return this.copy().alignByPoints(fromPoints, toPoints, withScale);
       }
 
       /** Shape API - */
@@ -1009,6 +1011,7 @@ import type { Kernel, KShape } from "./kernel"
          })
          newShapeCollection.setName( nextName( 'CopyOf' + this.getName() ));
          newShapeCollection._setFakeArrayKeys();
+         copyMarks(this, newShapeCollection);
 
          return newShapeCollection;
       }
@@ -3026,3 +3029,19 @@ import type { Kernel, KShape } from "./kernel"
 
 
  
+
+/** Anchors (../anchors.ts): the same methods as on the mesh kernel's shapes */
+export interface ShapeCollection
+{
+    /** Name a place this is put by, or read one: `bracket.anchor('seat')`. See the mesh kernel's Shape.anchor() */
+    anchor(name:string):Anchor
+    anchor(name:string, at:string|Record<string, any>|Array<number>, where?:string|Array<number>|AnchorOptions, options?:AnchorOptions):this
+    /** The anchors it has, as they are now */
+    anchors():Array<Anchor>
+    /** Make every shape in it a helper: to build with, no part of the model */
+    helper(on?:boolean):this
+    /** Put it somewhere by an anchor, moved and turned: on a face, an anchor, a point or { at, axis } */
+    place(target:any, anchor?:string|Array<string>|PlaceOptions, options?:PlaceOptions):this
+}
+addAnchorMethods(ShapeCollection.prototype)
+addHelperMethod(Shape.prototype, ShapeCollection.prototype)

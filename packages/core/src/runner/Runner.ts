@@ -77,10 +77,12 @@ import { Animator } from '../animator/Animator';
 import { Styler } from '../docs/styler/Styler';
 import { ParamManager } from '../execution/ParamManager';
 import { loadBinPackerModule, loadPack3dModule, type Make } from '../make/Make';
+import type { PublishedPreset } from '../make/parts/component';
 import type { Handle } from '../interaction/Handle';
 import type { ShapeCollection } from '@archiyou/meshup';
 import type { Table } from '../calc/Table';
 import * as meshup from '@archiyou/meshup';
+import { anchorPlaces, anchorsInfo } from '../modeler/anchors';
 
 /**
  * What a script can use besides the modeling functions (`box()`, `sketch()`, …, see
@@ -248,6 +250,8 @@ export interface ScriptGlobals
  *  ceiling on growth over a long editor session rather than a performance knob. A process
  *  that serves many runs keeps fewer: see Runner.maxComponentResults. */
 const MAX_COMPONENT_RESULT_CACHE = 64;
+/** Runs of one execute() that may end in loading what the run asked for and running again */
+const MAX_RUNS_TO_LOAD = 4;
 
 /** JSON with object keys sorted at every level, so two param objects that differ only in
  *  key order hash the same. Plain JSON.stringify would make { w:1, h:2 } and { h:2, w:1 }
@@ -285,8 +289,13 @@ export class Runner
      *  cause four fetches — and a miss must be remembered as a miss. */
     private _sharedComponentFetches: Record<string, Promise<Script|null>> = {};
     /** What authored components published per preset ($component('@a/n').preset(p).parts()), by
-     *  the reference the script gives: fetched with the component's script, for the version it is */
-    private _publishedParts: Record<string, Array<any>|null> = {};
+     *  the reference the script gives: fetched when a run asks for it (_loadMissedPublishedParts()),
+     *  for the version it is */
+    private _publishedParts: Record<string, Array<PublishedPreset>|null> = {};
+    /** The components of this run whose published data it asked for and was not in hand yet */
+    private _missedPublishedParts: Set<string> = new Set();
+    /** Every reference to a component in this run's script and in its components */
+    private _componentRefs: Set<string> = new Set();
     private _designTables: Record<string, Array<DesignTableData>> = {}; // per component, see setDesignTables()
     /** Which version each of those is of ('archiyou/timberwall:0.31'): fetched again when it changes */
     private _publishedPartsOf: Record<string, string> = {};
@@ -1006,13 +1015,19 @@ export class Runner
         const run = () => (request as RunnerScriptExecutionRequest).perStatement
             ? this.executeInScriptStatements(request as RunnerScriptExecutionRequest)
             : this._execute(request, true, true);
-        let result = await run();
-
-        // A search param whose data was not loaded before the run (defined in code for the first
-        // time, so not in script.params yet): load it and run once more
-        if (await this._loadMissedSearchData(request)) result = await run();
+        const result = await this._runUntilLoaded(run, request);
 
         return this._withoutContentBytes(result);
+    }
+
+    /** Run, and run once more with what the run asked for and was not loaded before it: the data of
+     *  a search param defined in code for the first time (so not in script.params yet), and what
+     *  its components published. A second run gets further than the first, so it can ask again. */
+    private async _runUntilLoaded(run:() => Promise<RunnerScriptExecutionResult>, request:RunnerScriptExecutionRequest, tries:number = MAX_RUNS_TO_LOAD):Promise<RunnerScriptExecutionResult>
+    {
+        const result = await run();
+        const loaded = [await this._loadMissedSearchData(request), await this._loadMissedPublishedParts()].some(Boolean);
+        return (loaded && tries > 1) ? await this._runUntilLoaded(run, request, tries - 1) : result;
     }
 
     /** The result echoes its request, which may carry the run's content (whole workbooks).
@@ -1329,6 +1344,12 @@ export class Runner
 
     _handleExecutionError(scope: RunnerScriptScope, request:RunnerScriptExecutionRequest,code:string, e:Error):RunnerScriptExecutionResult
     {
+        // it stopped for what a component published, and starts again with it: no error to report
+        if(this.hasMissedPublishedParts())
+        {
+            return { status: 'error', errors: [{ status: 'error', code: '', message: this._describeThrown(e) }], messages: [], request } as unknown as RunnerScriptExecutionResult;
+        }
+
         // NOTE: code can be just a small part of the request.script.code
         // A syntax error has no stack to read a line from: it is found by parsing the code again.
         // Any other error: get its context by parsing the stack trace
@@ -1527,6 +1548,9 @@ ${description === '***** CODE ****\nUnexpected end of input' ? code : ''}
             catch(e)
             {
                 const duration = performance.now() - stmtStartTime;
+
+                // it starts again with what its components published: no partial result to collect
+                if(this.hasMissedPublishedParts()){ return this._handleExecutionError(scope, request, stmt.code, e as Error); }
 
                 // exit() halts the loop like an error does, but the run stays successful:
                 // the statement itself counts as executed and no error is attached.
@@ -1946,6 +1970,8 @@ ${context}
         if(level === 0)
         {
             this._componentLibrary = this._getComponentLibraryFromRequest(request);
+            this._componentRefs = visited;
+            this._missedPublishedParts = new Set();
             // Latest script versions (own stored ones, others' ':dev' copies) change between runs
             this._renamedComponentFetches = {};
             Object.keys(this._sharedComponentFetches)
@@ -2009,9 +2035,6 @@ ${context}
 
             // Add component to cache (_componentScripts)
             this.addComponentScriptToCache(name, componentScript);
-
-            // the parts it published for that version, when this script asks for parts
-            if(/\.parts\(/.test(scriptCode)){ await this._fetchPublishedParts(visitKey, componentScript); }
         };
 
         // Now walk into what those components reference themselves.
@@ -2512,22 +2535,63 @@ ${context}
         return fetching;
     }
 
-    /** Fetch what an authored component ('@author/name[:version]') published per preset, for the
-     *  version of it this run has (GET /components/...). Nothing for others: a local or linked
-     *  script and ':dev' have no published parts, $component(...).parts() runs them instead. */
-    async _fetchPublishedParts(ref:string, script:Script):Promise<void>
+    /** The version of an authored component ('@author/name[:version]') this run has, that can have
+     *  published something: 'author/name:1.2.0'. Null for others: a local or linked script and
+     *  ':dev' published nothing, nor did a script that is no component by its manifest. */
+    _publishedVersionOf(ref:string):{ author:string, name:string, version:string, key:string }|null
     {
         const authored = parseAuthoredComponentRef(ref);
+        const script = this.getComponentScriptFromCache(ref);
+        if(!authored || authored.version === DEV_COMPONENT_VERSION || !this._componentLibrary || !script?.version){ return null; }
+        if(script.manifest()?.component === null){ return null; }
+        const name = script.name ?? authored.name;
+        return { author: authored.author, name, version: script.version, key: `${authored.author}/${name}:${script.version}` };
+    }
+
+    /** Asked by $component(...).parts() and summary(): whether what the component published still
+     *  has to be fetched. A run cannot wait, so it stops there and starts again with it
+     *  (_loadMissedPublishedParts()). */
+    missesPublishedParts(ref:string):boolean
+    {
+        const key = ref.replaceAll(/\\/g,'');
+        const version = this._publishedVersionOf(key);
+        if(!version || this._publishedPartsOf[key] === version.key){ return false; }
+        this._missedPublishedParts.add(key);
+        return true;
+    }
+
+    /** Whether this run asked for published data it did not have: it starts again, so what it
+     *  gives now is not kept or reported */
+    hasMissedPublishedParts():boolean
+    {
+        return this._missedPublishedParts.size > 0;
+    }
+
+    /** After a run: fetch the published data it missed, true when it has to run again. That of all
+     *  its components at once, so it starts again only once. Kept by version: a next run has it. */
+    private async _loadMissedPublishedParts():Promise<boolean>
+    {
+        if(!this.hasMissedPublishedParts()){ return false; }
+        const refs = [...new Set([...this._missedPublishedParts, ...this._componentRefs])];
+        this._missedPublishedParts = new Set();
+        await Promise.all(refs.map(ref => this._fetchPublishedParts(ref)));
+        return true;
+    }
+
+    /** Fetch what an authored component published per preset, for the version of it this run has
+     *  (GET /snapshots/...) */
+    async _fetchPublishedParts(ref:string):Promise<void>
+    {
+        const version = this._publishedVersionOf(ref);
         const lib = this._componentLibrary;
-        if(!authored || authored.version === DEV_COMPONENT_VERSION || !lib || !script.version){ return; }
-        const key = `${authored.author}/${script.name}:${script.version}`;
-        if(this._publishedParts[ref] !== undefined && this._publishedPartsOf[ref] === key){ return; }
+        if(!version || !lib || this._publishedPartsOf[ref] === version.key){ return; }
+        const { key } = version;
         this._publishedPartsOf[ref] = key;
         this._publishedParts[ref] = await (async () =>
         {
             try
             {
-                const url = `${lib.url}/components/${encodeURIComponent(authored.author)}/${encodeURIComponent(script.name ?? authored.name)}:${encodeURIComponent(script.version!)}`;
+                const url = `${lib.url}/snapshots/${encodeURIComponent(version.author)}/${encodeURIComponent(version.name)}:${encodeURIComponent(version.version)}`;
                 const res = await fetch(url, lib.authToken ? { headers: { Authorization: `Bearer ${lib.authToken}` } } : undefined);
                 if(!res.ok){ return null; }
                 const body = await res.json();
@@ -2566,7 +2630,7 @@ ${context}
     }
 
     /** What an authored component published per preset (see _fetchPublishedParts()), or null */
-    getPublishedParts(ref:string):Array<any>|null
+    getPublishedParts(ref:string):Array<PublishedPreset>|null
     {
         return this._publishedParts[ref.replaceAll(/\\/g,'')] ?? null;
     }
@@ -2854,11 +2918,28 @@ ${context}
             ...this._designsMeta(scope),
             tables: scope.calc.getTableNames(), // names of available tables
             metrics : scope.calc.getMetricNames(),
+            ...this._declaredMeta(scope),
+            anchorsAt: anchorPlaces(scope.modeler?._anchorSet ?? []),
             bbox : bboxArr, 
             numShapes: shapes.length,
         } as ScriptMeta;
 
         return result;
+    }
+
+    /** meta.params, presets and component: what the script says it is, for its manifest
+     *  (execution/manifest.ts) */
+    _declaredMeta(scope:RunnerScriptScope):Pick<ScriptMeta, 'params'|'presets'|'component'|'anchors'>
+    {
+        const manager = (scope as any)._paramManager;
+        const presets = Object.fromEntries(Object.keys(manager?.getDefinedPresets?.() ?? {})
+            .map(name => [name, { values: manager.presetValues(name) ?? {}, options: { ...manager.presetOptions(name) } }]));
+        return {
+            params: (manager?.getParams?.() ?? []).map((p:any) => p.name).filter(Boolean),
+            presets,
+            component: scope.make?.declaredComponent?.(Object.values(presets).some(p => !!p.options.component)) ?? null,
+            anchors: anchorsInfo(scope.modeler?._anchorSet ?? []),
+        };
     }
 
     /** meta.designs: the tables pipelines ask to be worked out over a range (Pipeline.tabulate()) */
@@ -3707,7 +3788,8 @@ ${context}
                 // Shapes still carry their _modeler from the component scope;
                 // RunnerComponentImporter rebinds them when reconstructing the
                 // tree under the parent scope's modeler.
-                output: (root ?? scope.modeler.scene()).toComponentGraph(request.component)
+                // Its anchors go with it, for place() there.
+                output: { ...(root ?? scope.modeler.scene()).toComponentGraph(request.component), anchors: scope.modeler._anchorSet }
             })
         }
 

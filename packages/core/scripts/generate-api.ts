@@ -52,6 +52,9 @@ const ENTRY_POINTS = [
     'src/docs/styler/Styler.ts',
     'src/execution/Pipeline.ts',
     'src/execution/Env.ts',
+    'src/modeler/anchors.ts', // Anchor, and the options of anchor() and place()
+    'src/modeler/placing.ts', // alignByPoints()
+    'src/modeler/helper.ts',
     'src/annotator/types.ts', // the options of annotations (the levels of autoDim())
     '../meshup/src/index.ts',
 ].map(p => join(ROOT, p))
@@ -59,7 +62,7 @@ const ENTRY_POINTS = [
 /** Classes (and interfaces) documented with their members, in reference order */
 const CLASSES = [
     'Solid', 'Curve', 'Polygon', 'ShapeCollection', 'SceneNode', 'Sketch',
-    'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox',
+    'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox', 'Anchor',
     'Docs', 'Document', 'Calc', 'Make', 'PartManager', 'Pricing', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
     'Animator', 'Animation', 'Styler', 'Pipeline', 'Env',

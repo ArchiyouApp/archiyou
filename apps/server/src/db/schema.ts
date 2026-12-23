@@ -30,6 +30,8 @@ import { pgTable, text, boolean, integer, serial, timestamp, date, json, jsonb, 
 
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
 import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
+import type { SnapshotStatus } from '@archiyou/core/src/make/parts/component';
+import type { AnchorPlace } from '@archiyou/core/src/modeler/anchors';
 import type { DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType, UserSettings } from '@archiyou/types';
 
 /**
@@ -92,6 +94,10 @@ export const scriptVersions = pgTable('script_versions', {
   // file header.
   params: json('params').$type<ScriptData['params']>(),
   presets: json('presets').$type<ScriptData['presets']>(),
+  // The manifest: what is the same for every run (pipelines, tables, preset options, ...), of
+  // this row's code (core's execution/manifest.ts). Null: not known, a run has to tell.
+  // `json` for the order of its presets.
+  meta: json('meta').$type<ScriptData['meta']>(),
   // JSON blob; null ⇒ this version is not published.
   published: jsonb('published').$type<ScriptData['published']>(),
   // JSON blob; null ⇒ this version is not shared. Otherwise the ScriptShared metadata.
@@ -412,15 +418,16 @@ export const records = pgTable('records', {
 export type RecordRow = typeof records.$inferSelect;
 
 /**
- * Components (services/ComponentStore): what a component script publishes per preset when a
- * version of it is published or shared — its parts (core's PartsData), the measures of the
- * element they make, its unit and its label — made by running each preset once on the server
- * (services/ComponentParts). One row per (`version_id`, `preset`); `preset` '' when the script
- * runs as none. Read by runs through $component('@author/name').preset(p).parts()
- * (GET /components/:user/:scriptAndVersion). The make database the products were found in
- * is `make_db`: prices are always reckoned with the run's own.
+ * Preset snapshots (services/PresetSnapshotStore): what a script version gave at each of its
+ * presets, by one run of each on the server after it was published or shared
+ * (services/PresetSnapshots). One row per (`version_id`, `preset`); `preset` '' is the script
+ * at its defaults. No rows: not made (yet). A component (make.component()) has its parts
+ * (core's PartsData), the measures of the element they make and its unit; other scripts have
+ * those null. `make_db` is the make database the products were found in: prices are always
+ * reckoned with the run's own. Read by runs through $component('@author/name').preset(p)
+ * .parts() and .summary() (GET /snapshots/:user/:scriptAndVersion).
  */
-export const components = pgTable('components', {
+export const scriptPresetSnapshots = pgTable('script_preset_snapshots', {
   id: text('id').primaryKey(),
   author: text('author').notNull(),
   fileId: text('file_id').notNull(),
@@ -430,23 +437,34 @@ export const components = pgTable('components', {
   /** The script's name */
   script: text('script').notNull(),
   preset: text('preset').notNull().default(''),
-  /** The component id ('timber_frame_wall_esb') */
-  component: text('component').notNull(),
+  /** 'made', 'failed' (its run gave `error`) or 'skipped' (not run; `error` says why) */
+  status: text('status').$type<SnapshotStatus>().notNull().default('made'),
+  error: text('error'),
+  /** The component id ('timber_frame_wall_esb'); null: the script is no component */
+  component: text('component'),
   label: text('label').notNull().default(''),
   variantOf: text('variant_of').notNull().default(''),
-  unit: text('unit').notNull(),
-  measures: jsonb('measures').$type<Record<string, number>>().notNull(),
-  parts: jsonb('parts').$type<Record<string, unknown>>().notNull(),
-  summary: jsonb('summary').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
-  makeDb: text('make_db').notNull(),
+  unit: text('unit'),
+  measures: jsonb('measures').$type<Record<string, number>>(),
+  parts: jsonb('parts').$type<Record<string, unknown>>(),
+  summary: jsonb('summary').$type<Record<string, unknown>>(),
+  /** The box of the model: [minX, minY, minZ, maxX, maxY, maxZ], in the script's units */
+  bbox: jsonb('bbox').$type<number[]>(),
+  /** The values of its metrics, by name */
+  metrics: jsonb('metrics').$type<Record<string, string | number>>(),
+  /** Where its anchors are (anchor()), by name: { at, axis, turn, default }, in the script's units */
+  anchors: jsonb('anchors').$type<Record<string, AnchorPlace>>(),
+  makeDb: text('make_db'),
+  /** Mark of the code that ran (core's designCodeMark()); null for rows of before it was kept */
+  code: text('code'),
   created: at('created').notNull().defaultNow(),
 }, (t) => [
-  uniqueIndex('components_version_preset').on(t.versionId, t.preset),
-  index('components_by_author').on(t.author, t.script),
-  index('components_by_component').on(t.component),
+  uniqueIndex('sps_version_preset').on(t.versionId, t.preset),
+  index('sps_by_author').on(t.author, t.script),
+  index('sps_by_component').on(t.component),
 ]);
 
-export type ComponentRow = typeof components.$inferSelect;
+export type PresetSnapshotRow = typeof scriptPresetSnapshots.$inferSelect;
 
 /** Bytes. node-postgres hands back a Buffer, PGlite a Uint8Array. */
 const bytea = customType<{ data: Uint8Array }>({ dataType: () => 'bytea' });

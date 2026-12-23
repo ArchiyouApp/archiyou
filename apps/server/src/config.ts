@@ -651,7 +651,7 @@ export function isAllowedOrigin(origin: string): boolean {
  *  other authors' components and script modules from (routes/library.ts, routes/components.ts,
  *  routes/modules.ts: their GET routes, public or with a token the caller sends itself; not
  *  the server runs of /execute or a module's server calls). */
-const OPEN_PATHS = /^\/(mcp(\/|\?|$)|mcp-app\/|oauth\/(token|register|revoke)|\.well-known\/(oauth-|openid-configuration)|scripts\/(published|shared)(?!\/execute)(\/|\?|$)|components\/|modules(\?|$|\/[^/]+\/(docs|[^/]+\/bundle\.js)(\?|$)))/;
+const OPEN_PATHS = /^\/(mcp(\/|\?|$)|mcp-app\/|oauth\/(token|register|revoke)|\.well-known\/(oauth-|openid-configuration)|scripts\/(published|shared)(?!\/execute)(\/|\?|$)|(components|snapshots)\/|modules(\?|$|\/[^/]+\/(docs|[^/]+\/bundle\.js)(\?|$)))/;
 
 /**
  * Whether a route answers every browser origin (see plugin.ts). Only the ones an AI client

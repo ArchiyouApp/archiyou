@@ -10,6 +10,7 @@
 
 import { measurePart } from '../../modeler/parts';
 import type { PartsData } from './types';
+import type { AnchorPlace } from '../../modeler/anchors';
 
 /** The unit a component is counted in */
 export type ComponentUnit = 'pcs' | 'm' | 'm2' | 'm3';
@@ -74,8 +75,58 @@ export function componentDataCodeQuiet(code: string): string
 /** The output path to ask for it */
 export const COMPONENT_DATA_OUTPUT = `default/tables/${COMPONENT_DATA_TABLE}/json`;
 
-/** The component's data from a run's outputs, or null */
-export function readComponentData(outputs: Array<{ path?: any, output?: any }> | undefined): ComponentData | null
+/** Whether a script's preset was run for its snapshot at a publish or share: `skipped` when the
+ *  server did not run it */
+export type SnapshotStatus = 'made' | 'failed' | 'skipped';
+
+/** What the server keeps of a script version at one preset, as a run reads it (GET /snapshots).
+ *  `component` and what follows from it are null for a script that is no component. */
+export interface PublishedPreset
+{
+    preset: string;
+    status?: SnapshotStatus;
+    error?: string | null;
+    component: string | null;
+    label: string;
+    variantOf: string;
+    unit: ComponentUnit | null;
+    measures: ComponentMeasures | null;
+    makeDb: string | null;
+    parts: PartsData | null;
+    summary: ComponentData['summary'] | null;
+    /** Where its anchors are at this preset */
+    anchors?: Record<string, AnchorPlace> | null;
+}
+
+/** The numbers of a component at a preset, see $component(...).summary() */
+export type ComponentSummary = ComponentData['summary'] & Pick<ComponentData, 'component' | 'preset' | 'label' | 'unit' | 'measures' | 'makeDb'>
+    & { source: 'published' | 'run', why?: string };
+
+/** A script's code with what makes its run hand over its snapshot: its component's data, or that
+ *  it is none, so a script without parts needs no make database */
+export function presetSnapshotCode(code: string): string
+{
+    return `${code}\n;calc.table('${COMPONENT_DATA_TABLE}', [{ data: JSON.stringify(make.component() ? make.componentData() : null) }], ['data']);\n`;
+}
+
+/** The output paths to ask for it */
+export const SNAPSHOT_OUTPUTS = [COMPONENT_DATA_OUTPUT, 'default/metrics/*/json'];
+
+/** The snapshot from a run's outputs: `component` null for a script that is none. Null when the
+ *  run did not hand it over */
+export function readPresetSnapshot(outputs: Array<{ path?: any, output?: any }> | undefined): { component: ComponentData | null, metrics: Record<string, string | number> } | null
+{
+    const cell = componentDataCell(outputs);
+    if (cell === null) { return null; }
+    const given = (outputs ?? []).filter(o => o.path?.category === 'metrics').map(o => o.output ?? {});
+    const metrics = Object.entries(Object.assign({}, ...given) as Record<string, any>)
+        .map(([name, metric]) => [name, metric?.data])
+        .filter(([, value]) => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)));
+    return { component: JSON.parse(cell) as ComponentData | null, metrics: Object.fromEntries(metrics) };
+}
+
+/** The JSON a run handed over in its table of one cell, or null */
+function componentDataCell(outputs: Array<{ path?: any, output?: any }> | undefined): string | null
 {
     const found = (outputs ?? []).find(o =>
     {
@@ -84,7 +135,14 @@ export function readComponentData(outputs: Array<{ path?: any, output?: any }> |
     });
     const rows = found?.output;
     const cell = Array.isArray(rows) ? rows[0]?.data : null;
-    if (typeof cell !== 'string') { return null; }
+    return typeof cell === 'string' ? cell : null;
+}
+
+/** The component's data from a run's outputs, or null */
+export function readComponentData(outputs: Array<{ path?: any, output?: any }> | undefined): ComponentData | null
+{
+    const cell = componentDataCell(outputs);
+    if (cell === null) { return null; }
     const data = JSON.parse(cell) as ComponentData;
     return data?.format === 1 ? data : null;
 }

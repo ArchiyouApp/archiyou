@@ -13,6 +13,7 @@ import semver from 'semver'
 import { Type, type Static, type TLiteral } from 'typebox'
 
 import { ScriptParamSchema, ParamRecordSchema, ParamPresetsSchema } from './execution/schemas'
+import { ScriptManifestSchema } from './execution/manifest'
 
 /**
  * Turn a `readonly [...]` of string literals into the *tuple* of `TLiteral`
@@ -239,6 +240,10 @@ export const ScriptSchema = Type.Object(
     // params are record { <<name>> : ScriptParam }
     params:      Type.Optional(ParamRecordSchema),
     presets:     Type.Optional(ParamPresetsSchema),
+
+    // what is the same for every run of it (pipelines, tables, preset options, ...), from the
+    // last run its author saved: see execution/manifest.ts. Only of the code it names
+    meta:        Type.Optional(Type.Union([Type.Null(), ScriptManifestSchema])),
 
     // null or published as
     published:   Type.Optional(Type.Union([Type.Null(), ScriptPublishedSchema])),

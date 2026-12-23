@@ -17,6 +17,7 @@ import { eq, and, desc, inArray, isNotNull, sql, type AnyColumn, type SQL } from
 import semver from 'semver';
 
 import { Script } from '@archiyou/core/src/Script';
+import { currentManifest, sameManifest, type ScriptManifest } from '@archiyou/core/src/execution/manifest';
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
 import type { ScriptPublishedFulfillmentData } from '@archiyou/core/src/ScriptSchema';
 import { uuid4 } from '@archiyou/core/src/utils';
@@ -196,12 +197,18 @@ export class ScriptStore {
       code: row.code,
       params: (row.params ?? {}) as ScriptData['params'],
       presets: (row.presets ?? {}) as ScriptData['presets'],
+      meta: row.meta ?? null,
       published: this.publishedWithCurrentUrl(row),
       shared: (row.shared ?? null) as ScriptData['shared'],
       thumbnail: row.thumbnail ?? null,
       created: row.created.toISOString(),
       updated: row.updated.toISOString(),
     };
+  }
+
+  /** A row for a list of many scripts: without its manifest, which only who opens or runs one needs */
+  private rowToListed(row: ScriptVersionRow): ScriptData {
+    return { ...this.rowToData(row), meta: null };
   }
 
   private toRow(
@@ -222,6 +229,8 @@ export class ScriptStore {
       code: data.code,
       params: (data.params ?? null) as ScriptData['params'],
       presets: (data.presets ?? null) as ScriptData['presets'],
+      // one of older code says nothing about this row
+      meta: currentManifest(data) as ScriptData['meta'],
       // `validated` is admin-only state and is forced off here, on the one funnel every
       // INSERT goes through (save/share/publish) — so a client cannot publish itself into
       // server-side execution. That is also the right semantics: an insert is a new
@@ -332,7 +341,7 @@ export class ScriptStore {
     const cond = author
       ? and(eq(scriptVersions.author, author.toLowerCase()), isNotNull(col))
       : isNotNull(col);
-    return (await this.latestRowsWhere(cond)).map((r) => this.rowToData(r));
+    return (await this.latestRowsWhere(cond)).map((r) => this.rowToListed(r));
   }
 
   /**
@@ -462,7 +471,7 @@ export class ScriptStore {
       .from(scriptVersions)
       .where(and(eq(scriptVersions.author, author.toLowerCase()), isNotNull(scriptVersions.published)));
     return rows
-      .map((r) => this.rowToData(r))
+      .map((r) => this.rowToListed(r))
       .sort((a, b) => this.compareNewestVersionFirst(a, b));
   }
 
@@ -534,7 +543,7 @@ export class ScriptStore {
       .select()
       .from(scriptVersions)
       .where(and(where, inArray(scriptVersions.fileId, page)))
-    ).forEach((r) => byFile.get(r.fileId)?.push(this.rowToData(r)));
+    ).forEach((r) => byFile.get(r.fileId)?.push(this.rowToListed(r)));
 
     const configurators = page.map((fileId) => {
       const versions = (byFile.get(fileId) ?? []).sort((a, b) => this.compareNewestVersionFirst(a, b));
@@ -712,7 +721,7 @@ export class ScriptStore {
         const only = (r.shared as ScriptShared | null)?.onlyUsers;
         return !only || only.length === 0;
       })
-      .map((r) => this.rowToData(r));
+      .map((r) => this.rowToListed(r));
   }
 
   /** Scripts shared specifically with `username` (present in `onlyUsers`). */
@@ -723,7 +732,7 @@ export class ScriptStore {
         const only = (r.shared as ScriptShared | null)?.onlyUsers;
         return !!only && only.some((id) => id.toLowerCase() === u);
       })
-      .map((r) => this.rowToData(r));
+      .map((r) => this.rowToListed(r));
   }
 
   /** Whether `username` (null = anonymous) may read a shared script. Public
@@ -855,7 +864,10 @@ export class ScriptStore {
 
     // Nothing changed (the editor re-saves on load, and after a run that leaves the code
     // alone): no row, not even a merged one — the history only moves with the content.
-    if (!opts.checkpoint && this.sameContent(latest, data)) return this.rowToData(latest);
+    // A manifest is not content: a newer one goes on the row that is there.
+    if (!opts.checkpoint && this.sameContent(latest, data)) return this.rowToData(await this.withManifest(latest, currentManifest(data)));
+    // the same code without its manifest (an older editor, a script): the one there still holds
+    if (!currentManifest(data) && latest.code === data.code) data.meta = latest.meta ?? null;
 
     const merge = !opts.checkpoint
       && latest.version == null
@@ -957,6 +969,31 @@ export class ScriptStore {
     const latest = await this.latestRow(author, fileId);
     await this.setThumbnail(author, latest.id, thumbnail);
     return this.rowToData({ ...latest, thumbnail });
+  }
+
+  /** Keep a manifest on a row when it is of the row's code and says something new. `updated`
+   *  stays, as for a thumbnail: it is no edit, and saves are checked against it (isBase). */
+  private async withManifest(row: ScriptVersionRow, manifest: ScriptManifest | null): Promise<ScriptVersionRow> {
+    if (!manifest || !currentManifest({ code: row.code, meta: manifest }) || sameManifest(manifest, currentManifest(row as Pick<ScriptData, 'code' | 'meta'>))) return row;
+    const meta = manifest as ScriptData['meta'];
+    await db.update(scriptVersions).set({ meta }).where(eq(scriptVersions.id, row.id));
+    return { ...row, meta: meta ?? null };
+  }
+
+  /** Keep the manifest a run made of the file's working copy (ownership-checked). False when the
+   *  latest row has other code by now: the save of that code brings its own. */
+  async setFileManifest(author: string, fileId: string, manifest: ScriptManifest): Promise<boolean> {
+    const latest = await this.latestRow(author, fileId);
+    if (!currentManifest({ code: latest.code, meta: manifest })) return false;
+    await this.withManifest(latest, manifest);
+    return true;
+  }
+
+  /** Keep the manifest a run on the server made of a version (services/PresetSnapshots) */
+  async setVersionManifest(author: string, versionId: string, manifest: ScriptManifest): Promise<void> {
+    const [row] = await db.select().from(scriptVersions)
+      .where(and(eq(scriptVersions.id, versionId), eq(scriptVersions.author, author.toLowerCase()))).limit(1);
+    if (row) await this.withManifest(row, manifest);
   }
 
   /** Set/clear sharing metadata on all versions of a file (ownership-checked). */

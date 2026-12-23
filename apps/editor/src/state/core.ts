@@ -15,6 +15,7 @@
 import { signal, computed } from '@lit-labs/signals';
 
 import { Script } from '@archiyou/core/src/Script';
+import { makeManifest, sameManifest } from '@archiyou/core/src/execution/manifest';
 import type { RunnerScriptExecutionResult } from '@archiyou/core/src/runner/types';
 import type { ModelMode } from '@archiyou/core/src/modeler/types';
 import type { ScriptData } from '@archiyou/core/src/execution/types';
@@ -25,7 +26,7 @@ import type { UserState, WorkspaceCoreState } from './types';
 import { scenegraph, reconcileScenegraph, setInteractiveShapes, applyManagedParamsAndPresets, applyManagedValues, clearSceneState } from './editor';
 import { applyManagedBehaviours, evaluateParamBehaviours } from './param-behaviours';
 import { currentUser, authService, onAccountChange } from '../services/auth-service.js';
-import { syncCreate, syncSaveActive, syncSaveNow, syncDelete, flushPendingSave, cancelPendingSaves } from '../services/scripts-sync.js';
+import { syncCreate, syncSaveActive, syncSaveNow, syncDelete, syncManifest, flushPendingSave, cancelPendingSaves } from '../services/scripts-sync.js';
 import { splitStoredCopy, setBaseOfCopy, storedCopy } from './sync-base.js';
 
 //// LOCAL STORAGE ////
@@ -761,6 +762,7 @@ export async function restoreScriptVersion(data: ScriptData): Promise<void>
   script.code = data.code;
   script.params = script._buildParams(data.params);
   script.presets = data.presets ?? {};
+  script.meta = data.meta as typeof script.meta;
   script.updated = new Date();
   saveActive();
   saveCollection();
@@ -794,6 +796,21 @@ export function updateScriptMeta(
   editorScript.set(script);
 }
 
+/** Keep what a run reported of the active script that is the same for every run: its manifest
+ *  (core's execution/manifest.ts). Not of a run that failed, and not on another user's script. */
+function _keepManifest(result: RunnerScriptExecutionResult): void
+{
+  const script = editorScript.get();
+  const ran = result.request?.script as { code?: string } | undefined;
+  // the code can have been edited while it ran
+  if (!script || result.status === 'error' || !ran?.code || ran.code !== script.code || _scriptIsForeign(script)) return;
+  const manifest = makeManifest(result.meta, ran.code, 'editor');
+  if (!manifest || sameManifest(manifest, script.meta)) return;
+  script.meta = manifest;
+  saveCore({ sync: false });
+  syncManifest(script);
+}
+
 /** Store the result of the latest execution. Also reconciles the app-owned
  *  scenegraph against the new one from `result.state` so user-toggled
  *  visibility on still-existing paths survives the re-run. We update the
@@ -808,6 +825,7 @@ export function setExecutionResult(result: RunnerScriptExecutionResult): void
   // into the active script so the param menu reflects them. Diff-gated + deterministic
   // so it cannot trigger a re-run loop. (Code is the source of truth.)
   applyManagedParamsAndPresets(result.state?.managedParams, result.state?.managedPresets);
+  _keepManifest(result);
   // Values the script wrote with $PARAMS.NAME.set()/push(): kept as the params' values, may
   // schedule a re-run. After the definitions, so a param defined and set in one run exists.
   applyManagedValues(result.state?.managedValues);

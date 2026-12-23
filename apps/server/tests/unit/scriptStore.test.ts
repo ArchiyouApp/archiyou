@@ -594,3 +594,50 @@ describe('ScriptStore saves that must say what they were made from', () => {
     await expect(store.saveVersion(AUTHOR, fileId, payload({ name: 'needs-base', code: 'const a = 3;' }))).resolves.toBeTruthy();
   });
 });
+
+describe('ScriptStore manifests (what a run reported, core execution/manifest.ts)', () => {
+  const CODE = 'const a = 1;';
+  /** As core's makeManifest() gives it; `tables` tells two apart */
+  const manifestOf = async (code: string, tables: string[] = []) => {
+    const { makeManifest } = await import('@archiyou/core/src/execution/manifest');
+    return makeManifest({ units: 'mm', pipelines: ['offer'], metrics: [], tables, docs: [], params: [], component: null,
+      presets: { wide: { values: { W: 2 }, options: {} }, 2: { values: { W: 1 }, options: {} }, a: { values: { W: 3 }, options: {} } } } as never, code, 'editor')!;
+  };
+
+  it('goes with a save, only when it is of the saved code', async () => {
+    const meta = await manifestOf(CODE);
+    const fileId = (await store.create(AUTHOR, payload({ name: 'manifested', meta }))).fileId as string;
+    expect((await store.getFile(AUTHOR, fileId)).meta).toEqual(meta);
+
+    // other code with the old manifest: none
+    await store.saveVersion(AUTHOR, fileId, payload({ name: 'manifested', code: 'const a = 2;', meta }));
+    expect((await store.getFile(AUTHOR, fileId)).meta).toBeNull();
+
+    // the same code from a caller that knows no manifests keeps the one there
+    await store.saveVersion(AUTHOR, fileId, payload({ name: 'manifested', meta }));
+    await store.saveVersion(AUTHOR, fileId, payload({ name: 'manifested', description: 'new' }));
+    expect((await store.getFile(AUTHOR, fileId)).meta).toEqual(meta);
+  });
+
+  it('is no edit: no new row, and `updated` stays, so a save made from that row still goes through', async () => {
+    const fileId = await newFile('quiet-manifest');
+    const before = await store.getFile(AUTHOR, fileId);
+    expect(await store.setFileManifest(AUTHOR, fileId, await manifestOf(CODE, ['first']))).toBe(true);
+    // the editor re-saving the same content with a newer one
+    await store.saveVersion(AUTHOR, fileId, payload({ name: 'quiet-manifest', meta: await manifestOf(CODE, ['second']) }));
+    const after = await store.getFile(AUTHOR, fileId);
+    expect(after.meta?.tables).toEqual(['second']);
+    expect([after.id, after.updated]).toEqual([before.id, before.updated]);
+    expect(await store.listVersions(AUTHOR, fileId)).toHaveLength(1);
+    // of code the file does not have (any more)
+    expect(await store.setFileManifest(AUTHOR, fileId, await manifestOf('const a = 9;'))).toBe(false);
+    await expect(store.setFileManifest('someone-else', fileId, await manifestOf(CODE))).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('goes with a published version when it is read, not in the lists', async () => {
+    const fileId = await newFile('listed-manifest');
+    await store.publish(AUTHOR, fileId, payload({ name: 'listed-manifest', version: '1.0', meta: await manifestOf(CODE), published: { public: true } } as never));
+    expect((await store.getPublished(AUTHOR, 'listed-manifest'))?.meta?.pipelines).toEqual(['offer']);
+    expect((await store.listPublished()).find((s) => s.name === 'listed-manifest')?.meta).toBeNull();
+  });
+});

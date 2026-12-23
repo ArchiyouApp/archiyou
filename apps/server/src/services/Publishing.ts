@@ -4,8 +4,8 @@
  *
  * One place for what has to happen around the write, because two callers do it: the editor
  * through routes/scripts.ts, and an AI client through the MCP tools (mcp/tools). Either way
- * the version gets its public address, its texts are queued for translation, and a component
- * gets its parts made. Nothing that follows the write can fail it: the row is committed first.
+ * the version gets its public address, its texts are queued for translation, and it is
+ * run once per preset for its snapshots. Nothing that follows the write can fail it: the row is committed first.
  */
 
 import type { FastifyInstance } from 'fastify';
@@ -17,7 +17,7 @@ import type { CCLicence } from '@archiyou/core/src/ScriptSchema';
 import { configuratorUrl } from '../routes/scriptUrl';
 import { translationQueue } from '../translation/TranslationQueue';
 
-import { queueComponentParts } from './ComponentParts';
+import { queuePresetSnapshots } from './PresetSnapshots';
 import { scriptStore, ScriptStoreError } from './ScriptStore';
 
 /**
@@ -37,8 +37,8 @@ export async function publishFile(fastify: FastifyInstance, author: string, file
   // publish. The author is not told this is happening and never waits for it — the
   // translations simply appear on the configurator a little later.
   void translationQueue.enqueue({ author, versionId: stored.id as string, fileId }).catch(() => undefined);
-  // And a component script its parts per preset, the same way (services/ComponentParts)
-  queueComponentParts(fastify, stored);
+  // And run once per preset for its snapshots, the same way (services/PresetSnapshots)
+  queuePresetSnapshots(fastify, stored);
   return stored;
 }
 
@@ -49,8 +49,8 @@ export async function publishFile(fastify: FastifyInstance, author: string, file
 export async function shareFile(fastify: FastifyInstance, author: string, fileId: string, body: unknown): Promise<ScriptData>
 {
   const stored = await scriptStore.share(author, fileId, body);
-  // A component script publishes its parts per preset, after the share (services/ComponentParts)
-  queueComponentParts(fastify, stored);
+  // Run once per preset for its snapshots, after the share (services/PresetSnapshots)
+  queuePresetSnapshots(fastify, stored);
   return stored;
 }
 

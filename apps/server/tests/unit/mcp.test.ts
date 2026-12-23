@@ -432,6 +432,7 @@ describe('the app in the conversation', () =>
     expect(isOpenToAnyOrigin('/scripts/shared/alice/wall:0.2')).toBe(true);
     expect(isOpenToAnyOrigin('/scripts/published/alice/house')).toBe(true);
     expect(isOpenToAnyOrigin('/components/alice/wall:0.2')).toBe(true);
+    expect(isOpenToAnyOrigin('/snapshots/alice/wall:0.2')).toBe(true);
     expect(isOpenToAnyOrigin('/scripts/published/execute/alice/house:0.1')).toBe(false);
     expect(isOpenToAnyOrigin('/scripts/alice/some-file-id')).toBe(false);
     expect(isOpenToAnyOrigin('/modules')).toBe(true);

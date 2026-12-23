@@ -56,6 +56,14 @@ print('seat area', seat.area());               // shows in the run summary
   `other`, so a bar under a tilted seat or behind a leaning board needs no angles worked out:
   `crossbar(...).moveUntil(seat, 'up')`, `topBar.moveUntil(back, 'front')`. Prefer it over
   computing positions with sin/cos; it throws when the part would never touch `other`.
+- **Put fasteners and fittings where they go with anchors**: `part.anchor('seat', 'bottom', { axis: '-z',
+  turn: 'x' })` names a point, the way it points (out of the part) and, for what is not round, a second
+  direction; `part.place(post.select('F||front'))` moves and turns the part onto a face, another part's
+  anchor or `{ at, axis }`. In a component's script `anchor('entry', [0, 0, 0], { axis: '-z' })` goes
+  with its `model()`; `$component('./screw').anchors()` lists them.
+- **Let a component bring what has to be cut out**: put it in a layer of its own of
+  helpers, `layer('hole').helper()`. It is hidden and no part of the model, and in the model
+  that uses it `beam.subtract(bolt.hole)` takes it out: every top layer is a group of `model()`.
 - Shapes you only cut or merge with stay in the model: `a.subtract(b)` and `a.union(b)` change `a` and
   leave `b`. Make `b` with `.tmp()`, as in
   `plate.subtract(cylinder(5, 40).move(15, 15, -10).tmp())` (a hole through a 20 mm plate at z 0–20).

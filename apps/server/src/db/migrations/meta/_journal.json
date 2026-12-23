@@ -92,6 +92,27 @@
       "when": 1797861614040,
       "tag": "0012_user_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798027312668,
+      "tag": "0013_script_meta",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798029977321,
+      "tag": "0014_script_preset_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798034667974,
+      "tag": "0015_snapshot_anchors",
+      "breakpoints": true
     }
   ]
 }

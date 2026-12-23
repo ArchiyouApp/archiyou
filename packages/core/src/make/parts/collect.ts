@@ -15,6 +15,7 @@ import type { MakeExtras } from '../Make';
 import type { MakeTables } from './tables';
 import { PART_PERS, type LiveRow, type PartIssue, type PartPer, type PartQuantities } from './types';
 import { noQuantities } from './order';
+import { isHelper } from '../../modeler/helper';
 
 export interface CollectContext
 {
@@ -51,7 +52,8 @@ function shapesOf(sources: Array<any>, hidden: boolean): Array<{ shape: any, gro
         if (Array.isArray(s)) { s.forEach(x => visit(x, group)); return; }
         if (typeof s.toArray === 'function' && (s.isShapeCollection?.() === true || typeof s.forEachGroup === 'function'))
         {
-            const names: Array<string> = typeof s.groupNames === 'function' ? (s.groupNames() ?? []) : [];
+            // the groups a component's model has by its layers say nothing new: the shapes are in those layers
+            const names: Array<string> = (typeof s.groupNames === 'function' ? (s.groupNames() ?? []) : []).filter((n: string) => !s._layerGroups?.has(n));
             const groups = names.map(n => ({ n, shapes: new Set<any>(s.getGroup?.(n)?.toArray?.() ?? []) }));
             s.toArray().forEach((shape: any) => visit(shape, groups.find(g => g.shapes.has(shape))?.n ?? group));
             return;
@@ -65,7 +67,7 @@ function shapesOf(sources: Array<any>, hidden: boolean): Array<{ shape: any, gro
         }
         if (seen.has(s)) { return; }
         seen.add(s);
-        if (!hidden && s?.style?.visible === false) { return; }
+        if (isHelper(s) || (!hidden && s?.style?.visible === false)) { return; }
         found.push({ shape: s, group });
     };
     sources.forEach(s => visit(s, ''));
@@ -266,6 +268,7 @@ function fastenings(sources: Array<any>, ctx: CollectContext, add: (id: string, 
         if (s == null || seen.has(s)) { return; }
         seen.add(s);
         if (Array.isArray(s)) { s.forEach(walk); return; }
+        if (isHelper(s)) { return; }
         const f = s._fastening;
         // a screw hidden with make.fasten(.., { show: false }) is built all the same; hidden later, it is not
         if (f?.head && f.product && (ctx.hidden === true || f.shown === false || s?.style?.visible !== false))

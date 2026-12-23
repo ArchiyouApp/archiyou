@@ -9,10 +9,12 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 
 import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/types';
+import { readManifest } from '@archiyou/core/src/execution/manifest';
 
 import { eventStore } from '../services/EventStore';
 import { cardPictures } from '../services/CardPictures';
 import { scriptStore } from '../services/ScriptStore';
+import { presetSnapshotStore } from '../services/PresetSnapshotStore';
 import { publishFile, shareFile, updatePublished } from '../services/Publishing';
 import { thumbnailStore } from '../services/ThumbnailStore';
 
@@ -146,6 +148,7 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
     // survives and may still be shared, which would leave that listing without an image.)
     await thumbnailStore.remove(request.user.sub, request.params.fileId);
     await cardPictures.remove(request.user.sub, request.params.fileId);
+    await presetSnapshotStore.remove(request.user.sub, request.params.fileId);
     reply.code(204);
   });
 
@@ -253,6 +256,24 @@ export async function registerScriptRoutes(fastify: FastifyInstance): Promise<vo
       }
       await scriptStore.setFileThumbnail(request.user.sub, fileId, url);
       return { success: true, thumbnail: url };
+    },
+  );
+
+  /**
+   * The WORKING copy's manifest (core's execution/manifest.ts): what the editor's last run
+   * reported. Sent in the background after a run, as a run is no edit and saves nothing by
+   * itself. `kept` false: the latest row has other code by now, whose save brings its own.
+   */
+  fastify.put<{ Params: { user: string; fileId: string } }>(
+    '/scripts/:user/:fileId/manifest',
+    auth,
+    async (request, reply) => {
+      const manifest = readManifest(request.body);
+      if (!manifest) {
+        reply.code(422);
+        return { success: false, error: 'Not a manifest' };
+      }
+      return { success: true, kept: await scriptStore.setFileManifest(request.user.sub, request.params.fileId, manifest) };
     },
   );
 

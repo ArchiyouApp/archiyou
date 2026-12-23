@@ -69,6 +69,8 @@ const PROJECTION_TOLERANCE = 0.01;
 import { checkInput, protectKernel, flatSceneUpdate } from './decorators'
 import { hostModeler, hostAnnotator } from './host'
 import { tagIs, tagCollectionIs } from '../ifcTag'
+import { addAnchorMethods, copyMarks, moveAnchors, type Anchor, type AnchorOptions, type PlaceOptions, type PlaceTarget } from '../anchors'
+import { alignPartByPoints } from '../placing'
 
 
 // this can disable TS errors when subclasses are not initialized yet
@@ -994,6 +996,7 @@ get type(): ShapeType
         newShape._scene = this._node?.root() ?? this._scene;
         newShape._material = this._material;
         newShape._product = this._product;
+        copyMarks(this, newShape);
         newShape._name = this._name;
         newShape._nameInherited = true;
 
@@ -1042,6 +1045,7 @@ get type(): ShapeType
     {
         const from = (this._placed && this._placed.now === this._kShape) ? this._placed : { base: this._kShape, trsf: trsfIdentity() };
         this._kShape = this._kShape.transformed(trsf);
+        moveAnchors(this, trsf);
         this._placed = (rigid) ? { base: from.base, now: this._kShape, trsf: trsfMultiply(trsf, from.trsf) } : null;
 this._kId = this._hashcode();
         this._subtypeCache = null; // a Box is only one when axis-aligned
@@ -1603,78 +1607,23 @@ this._updateAnnotations(); // bring annotation along
             .join('|');
     }
 
-    /** 
-     *   Move, rotate and (later) scale a Shape based on given points on the Shape and destination points
-     *   NOTE: you need two points for 2D alignment, 3 points for 3D alignment with rotation
-     *   TODO: Add scaling
+    /** Move and turn this Shape so its points go to those given: the first lands, the second gives
+     *  the direction (what is up stays as upright as it can), a third the turn around that line.
+     *  See ../placing.ts, the same for both kernels.
+     *  @param fromPoints   One, two or three points on the Shape, or places on it like 'topleft'
+     *  @param toPoints     As many points to put them on
+     *  @param withScale    Also scale it, so the first two points both land
      */
-    // TODO: @inputCheck - but its a bit tricky with the Alignment strings
-    alignByPoints(fromPoints:Array<Vector|Vertex|Point|Array<number>|string>, toPoints:Array<Vector|Vertex|Point|Array<number>>):this
+    alignByPoints(fromPoints:Array<PointLike|string>, toPoints:Array<PointLike>, withScale:boolean=false):this
     {
-        // TODO: test if we can align - we have/can get 3 vertices?
-
-        if (!(fromPoints instanceof Array) || !(toPoints instanceof Array))
-        {
-            console.error(`Shape::alignByPoints: Please supply Array of PointLikes`)
-            return this;
-        }
-
-        let fp1 = (typeof fromPoints[0] == 'string') ? this.pointAtAlignment(fromPoints[0]) : (fromPoints[0]) ? new Vector().fromAll(fromPoints[0]) : null;
-        let fp2 = (typeof fromPoints[1] == 'string') ? this.pointAtAlignment(fromPoints[1]) : (fromPoints[1]) ? new Vector().fromAll(fromPoints[1]) : null;  // can be null
-        let fp3 = (typeof fromPoints[2] == 'string') ? this.pointAtAlignment(fromPoints[2]) : (fromPoints[2]) ? new Vector().fromAll(fromPoints[2]) : null; // can be null
-
-        let tp1 = (toPoints[0]) ? new Vector().fromAll(toPoints[0]) : null;
-        let tp2 = (toPoints[1]) ? new Vector().fromAll(toPoints[1]) : null; 
-        let tp3 = (toPoints[2]) ? new Vector().fromAll(toPoints[2]) : null; 
-
-        if(!fp1 && !fp1)
-        {
-            console.error(`Shape::alignByPoints: Please supply at least a destination and target Point! Shape unchanged!`);
-            return this;
-        }
-
-        // keep track of operations (mainly for last step)
-        let gizmo = (fp2 && tp2 && fp3 && tp3) ? new Face().fromVertices([fp1,fp2,fp3]) : null;
-        
-        // move shape from point to target point
-        let moveVec = tp1.subtracted(fp1);
-        this.move(moveVec);
-        // update gizmo if 3D
-        if (gizmo) gizmo.move(moveVec);
-
-        // rotate using first and second points ( if any )
-        if (fp2 && tp2)
-        {
-            let fv = fp2.toVector().subtracted(fp1);
-            let tv = tp2.toVector().subtracted(tp1);
-
-            this.rotateVecToVec(fv,tv,tp1);
-            if (gizmo) gizmo.rotateVecToVec(fv, tv, tp1);
-        }
-
-        // With 2x2 points we can never really align Solids in 3D (only in 2D on a given workplane )- a third set is needed
-        // !!!! STILL A BUG HERE !!!! - skip previous steps and directly align to normals?
-        if (fp3 && tp3)
-        {
-            // in the previous steps we aligned the two Vectors (fv and tv): we now need to align [fp2,fp3] with [tp2, tp3] ...
-            // NOTE1: previous step might change orientation of original Shape so we transform the gizmo with it and get the last Vector from that
-            // NOTE2: We need to have the difference in the normals between the gizmo and the 'target Face'
-
-            let gn = gizmo.normal();
-            let tn = new Face().fromVertices([tp1,tp2,tp3]).normal();
-            let rv = tp2.subtracted(tp1);  // by rotating around [fp1,fp2] (or [tp2, tp3])
-
-            let angle = gn.angleRef(tn, rv.reverse()); // angleRef works right-handed - we need to make this left-handed
-            this.rotateAround(angle, rv, tp1); // rotatingAround is left-handed
-        }
-
+        alignPartByPoints(this, fromPoints, toPoints, withScale);
         return this;
-    }   
+    }
 
-    /** Same as alignByPoint but returns a copy and does not affect original */
-    alignedByPoints(fromPoints:Array<Vector|Vertex|Point|Array<number>>, toPoints:Array<Vector|Vertex|Point|Array<number>>):this
+    /** Same as alignByPoints() but returns a copy and does not affect the original */
+    alignedByPoints(fromPoints:Array<PointLike|string>, toPoints:Array<PointLike>, withScale:boolean=false):this
     {
-        return this.copy().alignByPoints(fromPoints, toPoints)
+        return this.copy().alignByPoints(fromPoints, toPoints, withScale) as this;
     }
 
     /** Rotate this Shape by a Quaternion made by two Vectors */
@@ -1720,10 +1669,12 @@ this._updateAnnotations(); // bring annotation along
         let mirrorPlaneNormal = (normal as Vector).normalize(); // auto converted
         let mirrorPlaneOrigin = (origin as Vector);
 
-        const newShape = this._likeThis(
-            this._kShape.transformed(trsfMirror(mirrorPlaneOrigin.toArray(), mirrorPlaneNormal.toArray())));
+        const trsf = trsfMirror(mirrorPlaneOrigin.toArray(), mirrorPlaneNormal.toArray());
+        const newShape = this._likeThis(this._kShape.transformed(trsf));
 
         newShape._copyAttributes(this); // copy attributes over
+        copyMarks(this, newShape);
+        moveAnchors(newShape, trsf);
 
         return newShape as this;
     }
@@ -1738,6 +1689,7 @@ this._updateAnnotations(); // bring annotation along
         const mirroredShape = this._mirroredX(x); 
         // Mirroring always remains the same Shape type: just update _kShape
         this._kShape = mirroredShape._kShape;
+        copyMarks(mirroredShape, this);
         this.cancelCloning(); // BUG with cloning and mirror
         return this;
     }
@@ -1764,6 +1716,7 @@ this._updateAnnotations(); // bring annotation along
         const mirroredShape = this._mirroredY(y); 
         // Mirroring always remains the same Shape type: just update _kShape
         this._kShape = mirroredShape._kShape;
+        copyMarks(mirroredShape, this);
         this.cancelCloning(); // BUG with cloning and mirror
 
         return this;
@@ -1791,6 +1744,7 @@ this._updateAnnotations(); // bring annotation along
         const mirroredShape = this._mirroredZ(z); 
         // Mirroring always remains the same Shape type: just update _kShape
         this._kShape = mirroredShape._kShape;
+        copyMarks(mirroredShape, this);
         this.cancelCloning(); // BUG with cloning and mirror
         return this;
     }
@@ -5766,3 +5720,18 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
     
 
 }
+
+/** Anchors (../anchors.ts): the same methods as on the mesh kernel's shapes */
+export interface Shape
+{
+    /** Name a place this is put by, or read one: `bracket.anchor('seat')`. See the mesh kernel's Shape.anchor() */
+    anchor(name:string):Anchor
+    anchor(name:string, at:string|Record<string, any>|Array<number>, where?:string|Array<number>|AnchorOptions, options?:AnchorOptions):this
+    /** The anchors it has, as they are now */
+    anchors():Array<Anchor>
+    /** Make it a helper: to build with, no part of the model. See the mesh kernel's Shape.helper() */
+    helper(on?:boolean):this
+    /** Put it somewhere by an anchor, moved and turned: on a face, an anchor, a point or { at, axis } */
+    place(target:any, anchor?:string|Array<string>|PlaceOptions, options?:PlaceOptions):this
+}
+addAnchorMethods(Shape.prototype)

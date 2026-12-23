@@ -56,6 +56,7 @@ vi.mock('../src/services/api.js', () =>
     },
     async put(path: string, data: any)
     {
+      if (path.endsWith('/manifest')) { calls.push(`MANIFEST ${path} ${data.tables}`); return { success: true, kept: true }; }
       calls.push(`PUT ${data.code}`);
       // Like ScriptStore.saveVersion(): a save made from another version than the latest is refused
       const query = new URLSearchParams(path.split('?')[1] ?? '');
@@ -395,5 +396,37 @@ describe('scripts: local copies vs the server', () =>
     await sync.syncSaveNow(core.editorScript.get()!);
     expect(calls).toEqual([]);
     expect(sync.saveConflict.get()).toBeNull();
+  });
+
+  it('12. the manifest of a run goes to the server by itself, without a save, and once', async () =>
+  {
+    server.save(stored('v1', 0));
+    const { core } = await loadEditor();
+    core.openScript('F1');
+    await vi.advanceTimersByTimeAsync(1000);
+    calls.length = 0;
+    const result = (tables: string[], over: Record<string, unknown> = {}) => ({
+      status: 'success', state: {}, request: { script: { code: 'v1' } }, outputs: [],
+      meta: { units: 'mm', pipelines: [], metrics: [], tables, docs: [], params: [], presets: {}, component: null }, ...over,
+    }) as any;
+
+    core.setExecutionResult(result(['sizes']));
+    core.setExecutionResult(result(['sizes'])); // the next run says the same
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(core.editorScript.get()?.manifest()?.tables).toEqual(['sizes']);
+    expect(calls).toEqual([`MANIFEST /scripts/${USER}/F1/manifest sizes`]);
+
+    // a run that failed, or of code that was edited since, says nothing
+    core.setExecutionResult(result([], { status: 'error' }));
+    core.setExecutionResult(result([], { request: { script: { code: 'older' } } }));
+    expect(core.editorScript.get()?.manifest()?.tables).toEqual(['sizes']);
+
+    // after an edit it is of older code; the save that waits carries the new run's
+    core.updateScriptCode('v2');
+    expect(core.editorScript.get()?.manifest()).toBeNull();
+    core.setExecutionResult(result(['other'], { request: { script: { code: 'v2' } } }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toEqual([`MANIFEST /scripts/${USER}/F1/manifest sizes`, 'PUT v2']);
+    expect(server.latest('F1')?.meta?.tables).toEqual(['other']);
   });
 });

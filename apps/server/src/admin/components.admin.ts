@@ -1,13 +1,13 @@
 /**
- * components — a component script of the library: its versions, a version as a file, and the
- * parts it publishes per preset.
+ * components — a script of the library: its versions, a version as a file, and what it gives
+ * per preset (its snapshots, a component's parts among them).
  *
  * `export` writes a version as a file (its code, params and presets, and which version it is), for
  * `archiyou components <script.json> --makedb <snapshot>`, which shows what it publishes per preset.
  *
- * `parts` makes the parts a version of a component script publishes per preset again (what a
- * publish or share does on the worker, services/ComponentParts.ts), here in this process with the
- * make database snapshots of this server: for a version published before there were parts, or
+ * `parts` makes the snapshots of a version again, one per preset (what a publish or share does on
+ * the worker, services/PresetSnapshots.ts), here in this process with the
+ * make database snapshots of this server: for a version published before there were snapshots, or
  * when the server could not run it then. It reads and writes the database SERVER_DATABASE_URL names.
  *
  * Usage (from apps/server):
@@ -65,19 +65,23 @@ if (command === 'parts')
   const { Runner } = await import('@archiyou/core/src/runner/Runner');
   const { scanContentNeeds } = await import('@archiyou/core/src/modules/contentNeeds');
   const { makeDbStore } = await import('../services/MakeDbStore');
-  const { publishComponentParts } = await import('../services/ComponentParts');
+  const { publishPresetSnapshots } = await import('../services/PresetSnapshots');
   const { closeDb } = await import('../db/client');
-  const { COMPONENT_DATA_OUTPUT } = await import('@archiyou/core/src/make/parts/component');
+  const { SNAPSHOT_OUTPUTS } = await import('@archiyou/core/src/make/parts/component');
+  const say = console.log.bind(console); // a run has a console of its own, which stays
   const runner = await new Runner().load();
-  const count = await publishComponentParts(data, async (script, preset, params) =>
+  const made = await publishPresetSnapshots(data, async (script, preset, params) =>
   {
     const { content, problems } = makeDbStore.resolve(scanContentNeeds(script.code ?? ''));
-    if (problems.length) throw new Error(problems.join('; '));
-    return await runner.execute({ script, params, preset, content, outputs: [COMPONENT_DATA_OUTPUT] } as never);
+    const result = await runner.execute({ script, params, preset, content, outputs: SNAPSHOT_OUTPUTS } as never);
+    // as on the worker: a make database that is not there matters only to a run that stopped for it
+    if (result.needs && problems.length) throw new Error(problems.join('; '));
+    return result;
   });
-  console.log(`${author}/${name}@${chosen.version ?? 'unversioned'}: ${count} preset(s) published`);
+  say(`${author}/${name}@${chosen.version ?? 'unversioned'}: ${made.length} preset(s)`);
+  made.forEach((s) => say(`  ${(s.preset || '(defaults)').padEnd(24)} ${s.status.padEnd(8)} ${s.data?.component ?? '-'}${s.error ? `  ${s.error.trim().split('\n').find((l) => l.includes('error:')) ?? s.error.trim()}` : ''}`));
   await closeDb();
-  process.exit(0);
+  process.exit(made.some((s) => s.status === 'failed') ? 1 : 0);
 }
 const day = new Date(chosen.updated).toISOString().slice(0, 10);
 const source = `${author}/${name}@${chosen.version ?? `unversioned, ${day}`}`;

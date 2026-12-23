@@ -325,7 +325,7 @@ export class DeliveryMenu extends LitElement
   /** Internal: the outputs to make, as in a fulfillment. */
   @state() private _rows: OutputRow[] = [];
   /** Internal: what the design has (tables, docs), for the outputs' entity names. */
-  @state() private _meta: ScriptMeta | null = null;
+  @state() private _meta: Pick<ScriptMeta, 'pipelines' | 'tables' | 'docs' | 'metrics'> | null = null;
   @state() private _metaLoading = false;
   /** The configuration `_meta` is of. */
   private _metaOf = '';
@@ -492,7 +492,7 @@ export class DeliveryMenu extends LitElement
   }
 
   /** The pipelines whose tables go as pages by default: an offer's */
-  private _offerPipelines(meta: ScriptMeta | null): string[]
+  private _offerPipelines(meta: Pick<ScriptMeta, 'pipelines'> | null): string[]
   {
     return this._allowed.pages ? (meta?.pipelines ?? []).filter(p => /offer/i.test(p)) : [];
   }

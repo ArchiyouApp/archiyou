@@ -129,8 +129,10 @@ import { ScriptData, ScriptParamData } from '../execution/types';
 import { ImportComponentResult, ImportComponentResultPipelines } from './types';
 import { SceneNode } from '@archiyou/meshup';
 import type { ComponentGraphNode } from '@archiyou/meshup';
+import { isHelper, setGroups } from '../modeler/helper';
+import { dropAnchors, setAnchors, type AnchorInfo, type AnchorSet } from '../modeler/anchors';
 import type { Document } from '../docs/Document';
-import { COMPONENT_DATA_TABLE, componentDataCode, componentDataCodeQuiet, type ComponentData } from '../make/parts/component';
+import { COMPONENT_DATA_TABLE, componentDataCode, componentDataCodeQuiet, type ComponentData, type ComponentSummary, type PublishedPreset } from '../make/parts/component';
 
 
 /** What `$component()` returns: another script, used as a part of this one. Set its
@@ -195,7 +197,8 @@ export class RunnerComponentImporter
      *      long = $component('timberwall').preset('esb').params({ WIDTH: 4200 }).model()
      *
      *  The presets are the script's stored ones, else those its code declares ($PARAMS.preset()):
-     *  for those the component runs once at its defaults first (cached, like any activation).
+     *  those come from its manifest, or without one the component runs once at its defaults first
+     *  (cached, like any activation).
      *
      *  @param name Name of the preset
      */
@@ -214,9 +217,10 @@ export class RunnerComponentImporter
      *      $component('ur_house_sketch').presets()   // ['Schuurtje', 'Cabin', ...]
      *      prices = $component('ur_house_sketch').presets().map(name => ...)
      *
-     *  The presets stored with the script are read and nothing runs. A script without them
-     *  declares its presets in its code ($PARAMS.preset()): it runs once at its defaults to
-     *  learn them (cached, like any activation). */
+     *  The presets stored with the script are read, or those its code declares
+     *  ($PARAMS.preset()) from its manifest, and nothing runs. Only a script without either (not
+     *  run since its code changed) runs once at its defaults to learn them (cached, like any
+     *  activation). */
     presets(): Array<string>
     {
         const script = this._getComponentScript();
@@ -228,10 +232,12 @@ export class RunnerComponentImporter
         return (stored.length > 0) ? stored : Object.keys(this._declaredPresets(script));
     }
 
-    /** The presets the component's code declares ($PARAMS.preset()), by name: it runs once at
-     *  its defaults, whatever params() and preset() say */
+    /** The presets the component's code declares ($PARAMS.preset()), by name, as values by param
+     *  name: from its manifest, else it runs once at its defaults, whatever params() and preset() say */
     _declaredPresets(script:Script):Record<string, any>
     {
+        const manifest = script.manifest();
+        if(manifest){ return Object.fromEntries(Object.entries(manifest.presets).map(([name, p]) => [name, p.values])); }
         const [preset, params] = [this._preset, this._params];
         this._preset = null; this._params = {};
         try { return (this._executeRaw(script, this.DEFAULT_OUTPUTS) as any)?.presets ?? {}; }
@@ -413,7 +419,15 @@ export class RunnerComponentImporter
         return this._getAndExecute();
     }
 
-    /** Run the component and get its shapes, to place in this model like any other shape. */
+    /** Run the component and get its shapes, to place in this model like any other shape.
+     *
+     *  Each of its top layers is a group. What is hidden stays behind, except helper(): the
+     *  hole a bolt needs comes along hidden, moves with it, and is there to subtract.
+     *
+     *      bolt = $component('bolt').model().place(beam.select('F||top'));
+     *      beam.subtract(bolt.hole);     // the layer 'hole' of its script
+     *      bolt.body.color('grey');
+     */
     model(): ImportComponentResult
     {
         return this.get(`${this._pipeline}/model/internal`);
@@ -450,25 +464,83 @@ export class RunnerComponentImporter
      *  A shape that stands for a component (shape.component($component(...))) brings its parts to
      *  make.parts(), scaled to the shape.
      *
-     *  An authored component ('@author/name[:version]') published them with its version: they are
-     *  read, nothing runs. Otherwise (a script of yours, ':dev', other params()) the component runs.
+     *  An authored component ('@author/name[:version]') was run once per preset when its version
+     *  was published or shared: its parts are read, nothing runs. Otherwise (a script of yours,
+     *  ':dev', other params()) the component runs. info().source says which it was.
+     *
+     *  @param options  `run: false`: never run the component, null when its parts are not known
      */
-    parts(): any
+    parts(options:{ run?:boolean } = {}): any
     {
         const make = (this._scope as any)?.make ?? (this._runner as any).getActiveScope?.()?.make;
         if(!make?.componentParts){ throw new Error(`$component("${this.label}")::parts(): needs the make module`); }
+        const found = this._componentData('parts', options);
+        if(!found){ return null; }
+        // a script of yours has nothing published: that it ran is no news
+        const note = found.why && this._isAuthored() ? `$component('${this.ref}') ${found.why}: they were made by running it` : undefined;
+        return make.componentParts(found.data, found.source, note);
+    }
+
+    /**
+     *  The numbers of the component as it is made, without its parts: its weight (kg), hours, Rc,
+     *  GWP and price (excl. and incl. surcharges and VAT, by the defaults of the make database it
+     *  was made with), its unit and the measures of the element. Read or run as parts() is, and
+     *  `source` says which.
+     *
+     *      wall = $component('@archiyou/timberwall').preset('esb').summary()
+     *      wall.rc                                  // 4.7
+     *      wall.subtotal / wall.measures.area       // price per m2
+     *
+     *  For prices by your own rates or make database, price the parts: parts().prices().
+     *
+     *  @param options  `run: false`: never run the component, null when its numbers are not known
+     */
+    summary(options:{ run?:boolean } = {}): ComponentSummary|null
+    {
+        const found = this._componentData('summary', options);
+        if(!found){ return null; }
+        const { component, preset, label, unit, measures, makeDb, summary } = found.data;
+        return { component, preset, label, unit, measures: { ...measures }, makeDb, ...summary, source: found.source, ...(found.why ? { why: found.why } : {}) };
+    }
+
+    /** Whether this names a version in the library ('@author/name[:version]'), which can have
+     *  something published */
+    _isAuthored():boolean
+    {
+        return this.ref.trim().startsWith('@') && !this.ref.includes(':dev');
+    }
+
+    /** Stop the run: it starts again with what its components published (Runner._loadMissedPublishedParts()) */
+    _stopForPublished():never
+    {
+        throw new Error(`$component("${this.label}"): what it published is fetched, and the run starts again`);
+    }
+
+    /** Whether the run allows running components (request.componentRuns) */
+    _mayRun():boolean
+    {
+        return this._runner.getActiveExecRequest()?.componentRuns !== false;
+    }
+
+    /** The component's data at its preset: what its version published, else by running it, with
+     *  `why` it ran. Null when it would have to run and may not. */
+    _componentData(asked:string, options:{ run?:boolean }): { data:ComponentData, source:'published'|'run', why?:string }|null
+    {
         const preset = this._preset ?? '';
-        const published = Object.keys(this._params).length ? null : this._runner.getPublishedParts(this.ref);
-        const row = published?.find((r:any) => (r.preset ?? '') === preset);
-        if(row)
+        // with other params it runs anyway: nothing to fetch
+        if(!Object.keys(this._params).length && this._runner.missesPublishedParts(this.ref)){ this._stopForPublished(); }
+        const published = this._runner.getPublishedParts(this.ref);
+        const row = published?.find(r => (r.preset ?? '') === preset);
+        const why = this._notPublished(published, row);
+        if(row && !why)
         {
-            const data:ComponentData = { format: 1, component: row.component, preset: row.preset || null, label: row.label ?? '', variantOf: row.variantOf ?? '',
-                unit: row.unit, measures: row.measures, makeDb: row.makeDb, parts: row.parts, summary: row.summary, presets: {} };
-            return make.componentParts(data, 'published');
+            return { source: 'published', data: { format: 1, component: row.component, preset: row.preset || null, label: row.label ?? '', variantOf: row.variantOf ?? '',
+                unit: row.unit!, measures: row.measures!, makeDb: row.makeDb!, parts: row.parts!, summary: row.summary!, presets: {} } };
         }
-        // not published (yet): run it, with what makes it hand over its parts
+        if(options.run === false || !this._mayRun()){ return null; }
+        // run it, with what makes it hand over its parts
         const script = this._getComponentScript();
-        if(!script){ throw new Error(`$component("${this.label}")::parts(): Cannot find the component script. Make sure it is loaded and available.`); }
+        if(!script){ throw new Error(`$component("${this.label}")::${asked}(): Cannot find the component script. Make sure it is loaded and available.`); }
         // made already, by the run for its documents (see _executeRaw())
         let cell = this._useCache ? this._runner.getComponentDataFromCache(this._runner._componentDataKey(script, this._componentRequest(script, []))) : null;
         if(cell === null)
@@ -476,9 +548,20 @@ export class RunnerComponentImporter
             const withData = Script.fromData({ ...script.toData(), code: componentDataCode(script.code ?? '') }) as Script;
             cell = this._componentDataCell(this._executeRaw(withData, [`default/tables/internal`], script));
         }
-        if(typeof cell !== 'string'){ throw new Error(`$component("${this.label}")::parts(): the component handed over no parts`); }
-        const note = published ? `published no parts for preset '${preset || '(none)'}'` : (this.ref.trim().startsWith('@') && !this.ref.includes(':dev') ? 'has no published parts' : '');
-        return make.componentParts(JSON.parse(cell) as ComponentData, 'run', note ? `$component('${this.ref}') ${note}: they were made by running it` : undefined);
+        if(typeof cell !== 'string'){ throw new Error(`$component("${this.label}")::${asked}(): the component handed over no parts`); }
+        return { source: 'run', data: JSON.parse(cell) as ComponentData, why: why! };
+    }
+
+    /** Why what its version published does not answer for this component, in words; null: it does */
+    _notPublished(published:Array<PublishedPreset>|null, row?:PublishedPreset):string|null
+    {
+        if(Object.keys(this._params).length){ return 'was given other params than its preset'; }
+        if(!published?.length){ return 'has no published parts'; }
+        const preset = `preset '${this._preset ?? '(none)'}'`;
+        if(!row){ return `published no parts for ${preset}`; }
+        if(row.status === 'failed'){ return `failed at ${preset} when it was published (${(row.error ?? '').trim().split('\n').find(l => l.includes('error:')) ?? row.error ?? 'no reason given'})`; }
+        if(row.status === 'skipped'){ return `was not run when it was published (${row.error ?? 'no reason given'})`; }
+        return (row.parts && row.summary && row.measures) ? null : `is no component at ${preset} (make.component())`;
     }
 
     /**
@@ -516,7 +599,7 @@ export class RunnerComponentImporter
             if(found){ return { values: found.values, from: found.from, at: found.at }; }
             why = why ?? designTable.why(inputs);
         }
-        if(options.run === false){ return null; }
+        if(options.run === false || !this._mayRun()){ return null; }
         // the real thing: run the pipeline and take the first row of its table
         const db:any = this.get(`${pipeline}/tables`);
         const row = db?.table?.(table)?.toData?.()?.[0];
@@ -585,6 +668,23 @@ export class RunnerComponentImporter
         // TODO: flatten results to { model, tables, docs, metrics }
     }
 
+    /** The places its model is put by (anchor() in its script), and what each has: an axis, a turn,
+     *  and which one place() goes by when none is named. Where they are follows from the params:
+     *  `model().anchors()`.
+     *
+     *      $component('screw').anchors()   // { entry: { axis: true, turn: false, default: true }, tip: ... }
+     *
+     *  Read from its manifest; without one the component runs. */
+    anchors(): Record<string, AnchorInfo>
+    {
+        const script = this._getComponentScript();
+        if(!script){ throw new Error(`$component("${this.label}")::anchors(): Cannot find component script in Runner.componentScripts cache. Make sure the component is loaded and available.`); }
+        const known = script.manifest()?.anchors;
+        if(known){ return known; }
+        const outputs = [new ScriptOutputPath(`${this._pipeline}/model/internal`).internalize().resolvedPath];
+        return this._executeRaw(script, outputs).meta?.anchors ?? {};
+    }
+
     /** Print information on the component to the console: its script info, param
      *  definitions (with the values this importer would run with) and outputs.
      *  Chainable, so it can sit anywhere in a $component() statement:
@@ -592,9 +692,10 @@ export class RunnerComponentImporter
      *      $component('./timberwall').info();
      *      wall = $component('./timberwall', { WIDTH: 3000 }).info().model();
      *
-     *  Params defined in code ($PARAMS.define) only exist while the component runs, so this
-     *  executes the component for its model. That result is memoised like any other
-     *  activation: a following .model() with the same params does not execute again. */
+     *  Read from the script and its manifest. Only a component without one (not run since its
+     *  code changed), or with params the script does not have stored, is executed for its model:
+     *  params defined in code ($PARAMS.define) only exist while it runs. That result is memoised
+     *  like any other activation. */
     info(): this
     {
         const script = this._getComponentScript();
@@ -603,8 +704,10 @@ export class RunnerComponentImporter
             throw new Error(`$component("${this.label}")::info(): Cannot find component script in Runner.componentScripts cache. Make sure the component is loaded and available.`);
         }
 
+        const manifest = script.manifest();
+        const known = !!manifest && manifest.params.every(name => !!script.params?.[name.toUpperCase()]);
         const outputs = [new ScriptOutputPath(`${this._pipeline}/model/internal`).internalize().resolvedPath];
-        const r = this._executeRaw(script, outputs);
+        const r:Partial<RunnerScriptExecutionResult> = known ? {} : this._executeRaw(script, outputs);
 
         const params = (r.params ?? Object.values(script.params ?? {}).map(p => p.toData()))
             .slice()
@@ -649,7 +752,7 @@ export class RunnerComponentImporter
             lines.push(`  WARNING: given params not defined by component (ignored): ${unknown.join(', ')}`);
         }
 
-        const meta = r.meta;
+        const meta = r.meta ?? manifest;
         if(meta)
         {
             if(meta.pipelines?.length){ lines.push(`  pipelines: ${meta.pipelines.join(', ')}`); }
@@ -660,6 +763,9 @@ export class RunnerComponentImporter
             if(meta.tables?.length){ lines.push(`  tables: ${meta.tables.join(', ')}`); }
             if(meta.docs?.length){ lines.push(`  docs: ${meta.docs.join(', ')}`); }
             if(meta.metrics?.length){ lines.push(`  metrics: ${meta.metrics.join(', ')}`); }
+            const anchors = Object.entries(meta.anchors ?? {}).map(([name, a]) =>
+                `${name} (${[a.axis ? 'axis' : 'point', a.turn && 'turn', a.default && 'default'].filter(Boolean).join(', ')})`);
+            if(anchors.length){ lines.push(`  anchors, for place(): ${anchors.join(', ')}`); }
         }
 
         const msg = lines.join('\n');
@@ -785,6 +891,10 @@ export class RunnerComponentImporter
                     const col = recreatedNode.shapes();
                     // Attach the root node so that .name() on the collection renames the scene node
                     col._layer = recreatedNode;
+                    // the places it is put by: anchor() in its script
+                    const { anchors } = outPathObj._output as { anchors?: AnchorSet };
+                    if(anchors?.length){ setAnchors(col, anchors); }
+                    this._groupByLayers(col, recreatedNode);
                     pipelineResult['model'] = col;
                 }
             });
@@ -890,7 +1000,10 @@ export class RunnerComponentImporter
 
         if(!r)
         {
+            if(!this._mayRun()){ throw new Error(`$component("${this.label}"): this would run the component, and this run may only read what is known of its components (componentRuns: false)`); }
             r = this._runner._executeComponentScript(request);
+            // also when the component's own code caught it: what it made without is not kept
+            if(this._runner.hasMissedPublishedParts()){ this._stopForPublished(); }
 
             // Check for errors. Before caching: a component that threw gets another chance.
             if(r.status === 'error')
@@ -945,8 +1058,11 @@ export class RunnerComponentImporter
     {
         if (onlyVisible && tree.style?.visible === false)
         {
-            // Skip hidden subtrees entirely; mirrors the old onlyVisible filter.
-            return parentNode ?? new SceneNode(tree.name);
+            // Of what is hidden only helpers come along (the hole a bolt needs)
+            const helpers = this._onlyHelpers(tree);
+            if (!helpers){ return parentNode ?? new SceneNode(tree.name); }
+            tree = helpers;
+            onlyVisible = false;
         }
 
         const mainModeler = this._scope._archiyou.modeler;
@@ -985,6 +1101,8 @@ export class RunnerComponentImporter
             // this a moved (uncached) shape would keep a component-scope sid while a copied
             // (cached) one got a caller sid — the cache would be observable.
             if (shape._sid) { shape._sidFrom = shape._sid; shape._sid = 0; }
+            // those of the parts it is made of itself are its own affair: it names again what it hands on
+            dropAnchors(shape);
             newNode.setShape(shape);
         }
 
@@ -994,6 +1112,27 @@ export class RunnerComponentImporter
         });
 
         return newNode;
+    }
+
+    /** The part of a tree with helper shapes, or null when it has none */
+    _onlyHelpers(tree: ComponentGraphNode): ComponentGraphNode|null
+    {
+        const children = tree.children.map(child => this._onlyHelpers(child)).filter(child => child !== null);
+        const shape = isHelper(tree.shape) ? tree.shape : null;
+        return (shape || children.length) ? { ...tree, shape, children } : null;
+    }
+
+    /** Each top layer of the component is a group of its model: bolt.body, bolt.hole */
+    _groupByLayers(col: any, root: SceneNode): void
+    {
+        // toComponentGraph() put the component's name before those of its layers
+        const prefix = `${root.name}_`;
+        const groups = root.children().filter(node => node.isLayer()).map(node => ({
+            name: node.name.startsWith(prefix) ? node.name.slice(prefix.length) : node.name,
+            shapes: node.shapes().toArray(),
+        }));
+        setGroups(col, groups);
+        col._layerGroups = new Set(groups.map(group => group.name));
     }
 
     /** Clone one shape out of a cached component tree.

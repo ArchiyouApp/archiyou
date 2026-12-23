@@ -14,6 +14,7 @@ import type {
 import type { ScriptData, ScriptMeta } from '@archiyou/core/src/execution/types';
 import type { RunnerScriptExecutionRequest } from '@archiyou/core/src/runner/types';
 import { Script } from '@archiyou/core/src/Script';
+import { currentManifest } from '@archiyou/core/src/execution/manifest';
 
 import { configuratorUrl } from '@archiyou/ui/editor/publish-constants.js';
 
@@ -353,11 +354,14 @@ export async function generateDeliveryFiles(
 }
 
 /** What a configuration's script has (its pipelines, tables and docs), for choosing
- *  outputs: one run of its snapshot at its values. Null when the run fails. */
-export async function configurationMeta(projectId: string, configuration: ConfigurationData): Promise<ScriptMeta | null>
+ *  outputs: from the manifest kept with it, else one run of its snapshot at its values.
+ *  Null when that run fails. */
+export async function configurationMeta(projectId: string, configuration: ConfigurationData): Promise<Pick<ScriptMeta, 'pipelines' | 'tables' | 'docs' | 'metrics'> | null>
 {
   const snapshot = await fetchConfiguration(projectId, configuration.id);
   const script = snapshot.script as unknown as ScriptData;
+  const manifest = currentManifest(script);
+  if (manifest) return manifest;
   const unitSystem = snapshot.unitSystem ?? script.units ?? undefined;
   const result = await runScript({
     outputs: ['default/model/glb'],

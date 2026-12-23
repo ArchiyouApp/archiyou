@@ -298,7 +298,7 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerSignalRoutes);   // POST /signals (public, rate limited)
   await fastify.register(registerRecordRoutes);   // /records (signed in), /datasets/:keeper/:dataset (public)
   await fastify.register(registerAssetRoutes);   // /assets (signed in), /assets/:author/:file (public)
-  await fastify.register(registerComponentRoutes); // /components/:user/:scriptAndVersion (as the script is read)
+  await fastify.register(registerComponentRoutes); // /snapshots/:user/:scriptAndVersion and /components (as the script is read)
   await fastify.register(registerOAuthRoutes);    // /oauth/*, /.well-known/oauth-* (connected apps)
   await fastify.register(registerMcpRoutes);      // /mcp (the tools a connected app calls)
   await fastify.register(registerMcpAppRoutes);   // /mcp-app/* (files of the pages shown in a conversation)

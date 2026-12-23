@@ -3,6 +3,8 @@ import { snapshotFromTables, type MakeDbSnapshot } from '../../../../src/make/db
 import { Script } from '../../../../src/Script'
 import { Runner } from '../../../../src/runner/Runner'
 import { componentDataCode, readComponentData, COMPONENT_DATA_OUTPUT } from '../../../../src/make/parts'
+import { makeManifest } from '../../../../src/execution/manifest'
+import { presetSnapshotCode, readPresetSnapshot, SNAPSHOT_OUTPUTS } from '../../../../src/make/parts/component'
 
 /**
  *  make.parts(): the parts of a model as a table, and its views. A small make database: studs,
@@ -604,28 +606,164 @@ describe('published parts', () =>
 {
     afterEach(() => { vi.unstubAllGlobals() })
 
-    it('are read for the version of an authored component the run has: nothing runs', async () =>
+    /** Run `code` against a library that has the component wallscript, shared at 1.0.0, with these
+     *  snapshots; its own code throws unless `runs` */
+    const withLibrary = async (code: string, snapshots: (data: any) => Array<any>, { runs = false, request = {}, meta }: { runs?: boolean, request?: any, meta?: (code: string) => any } = {}) =>
     {
-        // what the server has: the script shared at 1.0.0, and its parts per preset
         const r0 = await new Runner().load()
         const made: any = await r0.execute({ script: { code: componentDataCode(COMPONENT) }, content: { 'make-db:latest': item(snapshot()) }, outputs: [COMPONENT_DATA_OUTPUT] } as any)
         const data = readComponentData(made.outputs)!
+        const own = runs ? COMPONENT : 'throw new Error("ran")'
         const calls: Array<string> = []
         vi.stubGlobal('fetch', async (url: string) =>
         {
             calls.push(url)
             const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body })
-            if (url.includes('/scripts/shared/maker/wallscript')) { return json({ success: true, data: { name: 'wallscript', author: 'maker', version: '1.0.0', code: 'throw new Error("ran")' } }) }
-            if (url.includes('/components/maker/wallscript:1.0.0')) { return json({ success: true, data: [{ preset: '', component: 'test_wall', label: 'Test wall', variantOf: '', unit: 'm2', measures: data.measures, makeDb: data.makeDb, parts: data.parts, summary: data.summary }] }) }
+            if (url.includes('/scripts/shared/maker/wallscript')) { return json({ success: true, data: { name: 'wallscript', author: 'maker', version: '1.0.0', code: own, ...(meta ? { meta: meta(own) } : {}) } }) }
+            if (url.includes('/snapshots/maker/wallscript:1.0.0')) { return json({ success: true, data: snapshots(data) }) }
             return { ok: false, status: 404, json: async () => ({}) }
         })
         const r = await new Runner().load()
-        const result: any = await r.execute({ script: { code: `wall = $component('@maker/wallscript').parts(); INFO = wall.info(); N = wall.rows().length;`, author: 'maker' },
-            componentLibraryUrl: 'http://lib', content: { 'make-db:latest': item(snapshot()) }, outputs: [] } as any)
-        const scope: any = r.getScope('default')
+        const whole = { script: { code, author: 'maker' }, componentLibraryUrl: 'http://lib', content: { 'make-db:latest': item(snapshot()) }, outputs: [], ...request } as any
+        const result: any = await r.execute(whole)
+        return { result, scope: r.getScope('default') as any, data, calls, runner: r, request: whole }
+    }
+    const made = (data: any) => ({ preset: '', status: 'made', error: null, component: 'test_wall', label: 'Test wall', variantOf: '', unit: 'm2', measures: data.measures, makeDb: data.makeDb, parts: data.parts, summary: data.summary })
+    const snapshotCalls = (calls: Array<string>) => calls.filter(c => c.includes('/snapshots/'))
+    const none = { component: null, label: '', variantOf: '', unit: null, measures: null, makeDb: null, parts: null, summary: null }
+
+    it('are read for the version of an authored component the run has: nothing runs', async () =>
+    {
+        const { result, scope, data, calls } = await withLibrary(`wall = $component('@maker/wallscript').parts(); INFO = wall.info(); N = wall.rows().length;`, d => [made(d)])
         expect(result.errors ?? []).toEqual([])
         expect([scope.INFO.source, scope.INFO.label, scope.N]).toEqual(['published', 'Test wall', data.parts.rows.length])
-        expect(calls.some(c => c.includes('/components/maker/wallscript:1.0.0'))).toBe(true)
+        expect(calls.some(c => c.includes('/snapshots/maker/wallscript:1.0.0'))).toBe(true)
+    })
+
+    it('summary() gives the numbers without the parts, also when only that is asked', async () =>
+    {
+        const { result, scope, data } = await withLibrary(`S = $component('@maker/wallscript').summary();`, d => [made(d)])
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.S).toEqual({ component: 'test_wall', preset: null, label: 'Test wall', unit: 'm2', measures: data.measures, makeDb: data.makeDb, ...data.summary, source: 'published' })
+    })
+
+    it('summary() of a script of yours runs it, and says so', async () =>
+    {
+        const { result, scope } = await run(`S = $component('wallscript').summary();`, { wallscript: COMPONENT })
+        expect(result.errors ?? []).toEqual([])
+        expect([scope.S.component, scope.S.unit, scope.S.source, scope.S.why]).toEqual(['test_wall', 'm2', 'run', 'has no published parts'])
+        expect(scope.S.weight).toBeGreaterThan(0)
+    })
+
+    it('are fetched when the run asks for them, wherever it does: a helper, a shape, a pipeline, a statement', async () =>
+    {
+        const asks = {
+            helper: `read = (c, how) => c[how](); R = read($component('@maker/wallscript'), 'parts').info().source;`,
+            shape: `box(4800, 140, 2000).component($component('@maker/wallscript')); R = make.parts().rows().length > 0 ? 'published' : 'none';`,
+            caught: `try { R = $component('@maker/wallscript').parts().info().source } catch(e) { R = 'caught' }`,
+            component: `R = $component("box(10); try { S = $component('@maker/wallscript').summary().source } catch(e) { S = 'caught' }; calc.table('t', [{ s: S }])").get('default/tables').table('t').toData()[0].s;`,
+        }
+        const atOutput = `$pipeline('offer', () => { calc.table('t', [{ s: $component('@maker/wallscript').parts().info().source }]) });`
+        const offer = await withLibrary(atOutput, d => [made(d)], { request: { outputs: ['offer/tables/t/json'] } })
+        expect([offer.result.errors ?? [], offer.result.outputs[0].output, snapshotCalls(offer.calls).length]).toEqual([[], [{ s: 'published' }], 1])
+        const got = await Object.entries(asks).reduce(async (done, [name, code]) =>
+        {
+            const all = await done
+            const each = await [false, true].reduce(async (before, perStatement) =>
+            {
+                const runs = await before
+                const { result, scope, calls } = await withLibrary(code, d => [made(d)], { request: { perStatement } })
+                return [...runs, [result.errors ?? [], scope.R, snapshotCalls(calls).length]]
+            }, Promise.resolve([] as Array<any>))
+            return { ...all, [name]: each }
+        }, Promise.resolve({} as Record<string, any>))
+        const right = [[[], 'published', 1], [[], 'published', 1]]
+        expect(got).toEqual({ helper: right, shape: right, caught: right, component: right })
+    })
+
+    it('are asked for once: the run starts again without an error said, a next run has them', async () =>
+    {
+        const errors = vi.spyOn(console, 'error')
+        const { result, runner, request, calls } = await withLibrary(`print('once'); R = $component('@maker/wallscript').summary().source;`, d => [made(d)], { request: { messages: ['user', 'error'] } })
+        expect(result.status).toBe('success')
+        expect(errors.mock.calls.flat().join()).not.toContain('starts again')
+        errors.mockRestore()
+        expect(result.messages.filter((m: any) => JSON.stringify(m).includes('once'))).toHaveLength(1)
+        await runner.execute(request)
+        expect((runner.getScope('default') as any).R).toBe('published')
+        expect(snapshotCalls(calls)).toHaveLength(1)
+    })
+
+    it('are not fetched when nothing asks: no parts read, other params, or a script that is no component', async () =>
+    {
+        const { calls } = await withLibrary(`// $component('@maker/wallscript').parts()\nR = $component('@maker/wallscript').info(); make.component();`, d => [made(d)])
+        expect(snapshotCalls(calls)).toEqual([])
+        const other = await withLibrary(`R = $component('@maker/wallscript', { WIDTH: 3000 }).summary().source;`, d => [made(d)], { runs: true })
+        expect([other.scope.R, snapshotCalls(other.calls)]).toEqual(['run', []])
+        const no = await withLibrary(`R = $component('@maker/wallscript').summary({ run: false });`, d => [made(d)],
+            { meta: code => makeManifest({ units: 'mm', pipelines: [], metrics: [], tables: [], docs: [], params: [], presets: {}, component: null } as any, code, 'server') })
+        expect([no.result.errors ?? [], no.scope.R, snapshotCalls(no.calls)]).toEqual([[], null, []])
+    })
+
+    it('that failed at the publish are made by running it, with why', async () =>
+    {
+        const { result, scope } = await withLibrary(`w = $component('@maker/wallscript'); INFO = w.parts().info(); WHY = w.summary().why; CHECK = make.check().map(i => i.message);`,
+            () => [{ ...none, preset: '', status: 'failed', error: 'no product found' }], { runs: true })
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.INFO.source).toBe('run')
+        expect(scope.WHY).toContain('failed at preset \'(none)\' when it was published (no product found)')
+        expect(scope.CHECK.join()).toContain('no product found')
+    })
+
+    it('with { run: false } nothing runs: null when they are not known', async () =>
+    {
+        const { result, scope } = await withLibrary(`
+            w = $component('@maker/wallscript');
+            KNOWN = w.summary({ run: false }).source;
+            OTHER = [$component('@maker/wallscript', { WIDTH: 3000 }).parts({ run: false }), $component('@maker/wallscript').preset('none').summary({ run: false })];
+        `, d => [made(d)])
+        expect(result.errors ?? []).toEqual([])
+        expect(scope.KNOWN).toBe('published')
+        expect(scope.OTHER).toEqual([null, null])
+    })
+
+    it('a run that may not run components reads what is known, and is told when a call needs more', async () =>
+    {
+        const { result, scope } = await withLibrary(`
+            w = $component('@maker/wallscript');
+            KNOWN = w.parts().info().source;
+            OTHER = $component('@maker/wallscript', { WIDTH: 3000 }).summary();
+            try { w.model() } catch(e) { MODEL = e.message }
+        `, d => [made(d)], { runs: true, request: { componentRuns: false } })
+        expect(result.errors ?? []).toEqual([])
+        expect([scope.KNOWN, scope.OTHER]).toEqual(['published', null])
+        expect(scope.MODEL).toContain('componentRuns: false')
+    })
+})
+
+describe('the snapshot of a preset', () =>
+{
+    const snap = async (code: string, content: any) =>
+    {
+        const r = await new Runner().load()
+        const result: any = await r.execute({ script: { code: presetSnapshotCode(code) }, content, outputs: SNAPSHOT_OUTPUTS } as any)
+        return { result, given: readPresetSnapshot(result.outputs) }
+    }
+
+    it('of a component has its data and the values of its metrics', async () =>
+    {
+        const { result, given } = await snap(`${COMPONENT}\ncalc.metric('Weight', 42, { unit: 'kg' }); calc.metric('Name', 'wall');`, { 'make-db:latest': item(snapshot()) })
+        expect(result.errors ?? []).toEqual([])
+        expect(given!.component).toMatchObject({ component: 'test_wall', unit: 'm2' })
+        expect(given!.metrics).toEqual({ Weight: 42, Name: 'wall' })
+    })
+
+    it('of a script that is none needs no make database', async () =>
+    {
+        const { result, given } = await snap(`box(400, 500, 450);`, {})
+        expect(result.errors ?? []).toEqual([])
+        expect(given).toEqual({ component: null, metrics: {} })
+        expect(result.meta.bbox).toHaveLength(6)
     })
 })
 

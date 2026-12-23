@@ -3245,6 +3245,13 @@ export class Make
         return this._resolveComponent();
     }
 
+    /** What the script itself is as a component, whatever preset it runs: its id (null when only
+     *  its presets have one, `byPreset`) and unit; null when it is none. For its manifest. */
+    declaredComponent(byPreset: boolean = false): { id: string | null, unit: ComponentUnit } | null
+    {
+        return (this._component || byPreset) ? { id: this._component, unit: this._componentUnit ?? 'pcs' } : null;
+    }
+
     private _resolveComponent(): string | null
     {
         const scope: any = (this._modules as any)?.runner?.getActiveScope?.();
