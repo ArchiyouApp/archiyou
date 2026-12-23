@@ -42,6 +42,7 @@ describe.each(['mesh', 'brep'] as const)('anchors on %s', kernel =>
         'rotateQuaternion': s => s.rotateQuaternion(0.5, 0.5, -0.5, 0.5),
         'scale': s => s.scale(2),
         'scale about a point': s => s.scale(0.5, [10, 10, 10]),
+        'scale per axis': s => s.scale([2, 0.5, 3], [10, 10, 10]),
         'mirrorX, mirrorY, mirrorZ': s => { s.mirrorX(12); s.mirrorY(-3); s.mirrorZ(8); return s },
         'mirror': s => s.mirror('x', 40),
         'mirror about its own middle': s => s.mirror('y'),
@@ -67,7 +68,7 @@ describe.each(['mesh', 'brep'] as const)('anchors on %s', kernel =>
         same(moved, moved)
     })
 
-    it.each(['move', 'rotateAround a pivot', 'rotateQuaternion', 'scale', 'mirrorX, mirrorY, mirrorZ', 'mirror', 'copy'])('of a face follow %s', name =>
+    it.each(['move', 'rotateAround a pivot', 'rotateQuaternion', 'scale', 'scale per axis', 'mirrorX, mirrorY, mirrorZ', 'mirror', 'copy'])('of a face follow %s', name =>
     {
         const face = wedge().select('F||bottom').copy()
         const moved = MOVES[name]!(marked(face))

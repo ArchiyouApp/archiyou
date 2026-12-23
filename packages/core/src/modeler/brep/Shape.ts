@@ -4502,7 +4502,9 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
     {
         const { origin, normal } = this._mirrorPlane(dir, pos);
         // in place, as mirrorX() and the mesh kernel: a mirrored Shape stays the same type
-        this._kShape = this._mirrored(origin, normal)._kShape;
+        const mirrored = this._mirrored(origin, normal);
+        this._kShape = mirrored._kShape;
+        copyMarks(mirrored, this);
         this._cloned = undefined; // no longer a placement of the Shape it was copied from
         return this;
     }
