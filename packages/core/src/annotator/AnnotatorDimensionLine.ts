@@ -21,7 +21,7 @@ import { BaseAnnotation } from './AnnotatorBaseAnnotation'
 import { commonPlaneNormal } from '../modeler/utils'
 import type { Vec3 } from '../modeler/utils'
 
-import { isPointLike } from '../modeler/typeguards'
+import { isPointLike, isKernelShapeCollection } from '../modeler/typeguards'
 
 import { validate, optional } from '../decorators'
 import { detachFunction } from '../execution/CodeParser'
@@ -342,7 +342,7 @@ export class DimensionLine extends BaseAnnotation
     {
         this.linkedTo = (this.classes.Shape.isShape(to)) 
                             ? this._getParentShape(to)
-                            : (this.classes.ShapeCollection.isShapeCollection(to) ? to as AnyShapeCollection : null); // Make sure we always got the top Shape
+                            : (isKernelShapeCollection(to) ? to : null); // Make sure we always got the top Shape. A collection() is meshup's on both kernels
 
         if(!this.linkedTo)
         {
@@ -614,7 +614,7 @@ export class DimensionLine extends BaseAnnotation
         if(this._planeNormalFixed){ return this._planeNormalFixed }
         if(this._planeNormalCache){ return this._planeNormalCache }
 
-        const shapesOf = (s:any):Array<any> => this.classes.ShapeCollection.isShapeCollection(s) ? s.toArray() : [s];
+        const shapesOf = (s:any):Array<any> => isKernelShapeCollection(s) ? (s as any).toArray() : [s];
         const measured = this._ancestry(this.targetShape).concat(this.linkedTo ? [this.linkedTo] : []);
         const normal = measured.reduce((found:Vec3|null, s) => found ?? commonPlaneNormal(shapesOf(s)), null)
                         ?? commonPlaneNormal(this._archiyou?.modeler?.all?.()?.toArray?.() ?? []);

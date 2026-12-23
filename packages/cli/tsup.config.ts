@@ -34,7 +34,8 @@ export default defineConfig({
         await cp('../ui/src/editor/help/api.generated.json', 'dist/data/api.json');
         await markdownOnly('../../help/guide/en', 'dist/data/guide');
         await markdownOnly('../../help/tutorials/en', 'dist/data/tutorials');
-        await cp('../core/tests/cadscripts/scripts', 'dist/data/examples', { recursive: true, filter: f => !f.includes('/_') });
+        await Promise.all(['designs', 'components', 'fixtures/scripts'].map(dir =>
+            cp(`../core/tests/${dir}`, 'dist/data/examples', { recursive: true, filter: f => !f.includes('/_') })));
         await cp('skill/SKILL.md', 'dist/data/skill/SKILL.md');
         await cp('assets/PlusJakartaSans-Regular.ttf', 'dist/data/fonts/PlusJakartaSans-Regular.ttf');
         await cp('assets/OFL-PlusJakartaSans.txt', 'dist/data/fonts/OFL-PlusJakartaSans.txt');

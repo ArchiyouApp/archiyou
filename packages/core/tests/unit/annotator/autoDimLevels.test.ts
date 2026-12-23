@@ -287,6 +287,26 @@ describe('autoDim levels (brep kernel)', () =>
         expect(values()).toEqual([100, 100, 200])
     })
 
+    it('takes the collection() a script makes, which measures itself with meshup', () =>
+    {
+        const plan = (modeler as any).collection(rect(0, 0, 100, 500), rect(300, 0, 100, 500))
+        annotator.autoDim(plan, middle())
+        expect(values()).toEqual([100, 100, 200])
+        expect(plan.length).toBe(2)
+        expect(plan.annotations.length).toBe(3) // and knows its dimensions, for toSVG()
+    })
+
+    it('takes a level on the edge of the drawing, and solids', () =>
+    {
+        annotator.autoDim((modeler as any).collection(rect(0, 0, 100, 500), rect(300, 0, 100, 500)), { levels: [{ axis: 'y', at: 500, minDistance: 1 }] } as any)
+        expect(values()).toEqual([100, 100, 200])
+        annotator.reset()
+
+        const post = (x:number) => (modeler as any).box(100, 100, 500).move(x, 0, 250)
+        annotator.autoDim((modeler as any).collection(post(50), post(350)), { levels: [{ axis: 'z', at: 0.5, minDistance: 1 }] } as any)
+        expect(values()).toEqual([100, 100, 200])
+    })
+
     it('measures a span once when its edges run through the levels', () =>
     {
         annotator.autoDim(brep(rect(0, 0, 100, 500), rect(300, 0, 100, 500)), { levels: [

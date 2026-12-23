@@ -577,14 +577,15 @@ function sharedVolume(a: any, b: any): number
 {
     try
     {
-        // intersection() adds its result to the scene. A mesh result is detached with tmp(); brep's
-        // _intersection() is a variant that never adds it. Not for meshes: Solid._intersection()
-        // REPLACES the solid by the shared volume, and every later check would see that instead.
-        // A mesh solid by its class: its type is 'Solid', as a brep solid's is
-        const mesh = core.isMeshSolid(a);
-        const shared = mesh ? a.intersection(b) : a._intersection(b);
+        // A mesh solid by its class: its type is 'Solid', as a brep solid's is. brep's kernel is
+        // asked itself: it throws when it fails, where _intersection() says there is nothing
+        if (!core.isMeshSolid(a)) { return Math.abs(a._kCommon(a._kShape, b._kShape)?.volume() ?? 0); }
+
+        // intersection() adds its result to the scene: tmp() takes it out. Not _intersection():
+        // that REPLACES the solid by the shared volume, and every later check would see that.
+        const shared = a.intersection(b);
         const volume = Math.abs(shared?.volume?.() ?? 0);
-        if (mesh) { shared?.tmp?.(); }
+        shared?.tmp?.();
         return volume;
     }
     catch

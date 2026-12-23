@@ -77,7 +77,7 @@ export const DATA = existsSync(BUILT)
         api: join(BUILT, 'api.json'),
         guide: join(BUILT, 'guide'),
         tutorials: join(BUILT, 'tutorials'),
-        examples: join(BUILT, 'examples'),
+        examples: [join(BUILT, 'examples')],
         skill: join(BUILT, 'skill', 'SKILL.md'),
         font: join(BUILT, 'fonts', 'PlusJakartaSans-Regular.ttf'),
         // Greek and symbols Plus Jakarta Sans has not got; resvg falls back to it per glyph
@@ -89,7 +89,7 @@ export const DATA = existsSync(BUILT)
         api: join(HERE, '../../ui/src/editor/help/api.generated.json'),
         guide: join(HERE, '../../../help/guide/en'),
         tutorials: join(HERE, '../../../help/tutorials/en'),
-        examples: join(HERE, '../../core/tests/cadscripts/scripts'),
+        examples: ['designs', 'components', 'fixtures/scripts'].map(dir => join(HERE, '../../core/tests', dir)),
         skill: join(HERE, '../skill/SKILL.md'),
         font: join(HERE, '../assets/PlusJakartaSans-Regular.ttf'),
         symbols: join(HERE, '../assets/InterSymbols-Regular.ttf'),

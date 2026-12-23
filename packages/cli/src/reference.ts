@@ -16,7 +16,8 @@ export interface ReferencePaths
     api: string;
     guide: string;
     tutorials: string;
-    examples: string;
+    /** The folders with example scripts */
+    examples: Array<string>;
 }
 
 /** How this reader asks for each lookup, for the hints in an answer */
@@ -181,24 +182,26 @@ export function docsAnswer(paths: ReferencePaths, commands: ReferenceCommands, q
 /** The list of example scripts, or one script */
 export function exampleAnswer(paths: ReferencePaths, commands: ReferenceCommands, name: string | undefined): Answer
 {
-    const files = readdirSync(paths.examples).filter(f => f.endsWith('.js')).sort();
+    const files = paths.examples
+        .flatMap(dir => readdirSync(dir).filter(f => f.endsWith('.js')).map(f => join(dir, f)))
+        .sort((a, b) => basename(a) < basename(b) ? -1 : 1);
     if (!name)
     {
         return answer([
             `${commands.examples} <name>:`,
             ...files.map(f =>
             {
-                const description = readFileSync(join(paths.examples, f), 'utf8').split('\n')[1]?.replace(/^\/\/\s*/, '') ?? '';
-                return `  ${f.replace(/\.js$/, '').padEnd(22)} ${description}`;
+                const description = readFileSync(f, 'utf8').split('\n')[1]?.replace(/^\/\/\s*/, '') ?? '';
+                return `  ${basename(f, '.js').padEnd(22)} ${description}`;
             }),
         ]);
     }
-    const file = files.find(f => f === name || f === `${name}.js`) ?? files.find(f => f.includes(name));
+    const file = files.find(f => basename(f) === name || basename(f, '.js') === name) ?? files.find(f => basename(f).includes(name));
     if (!file)
     {
         return answer([`no example "${name}". ${commands.examples} lists them.`], false);
     }
-    return answer([readFileSync(join(paths.examples, file), 'utf8').trimEnd()]);
+    return answer([readFileSync(file, 'utf8').trimEnd()]);
 }
 
 //// SUGGESTIONS ////

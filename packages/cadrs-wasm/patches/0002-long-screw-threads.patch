@@ -1,0 +1,444 @@
+Booleans with a screw thread failed ("the boolean left an open shell", "edge 3 is used by 3
+faces"), or gave a wrong solid, from about 12 turns and at some whole numbers of turns below.
+The kernel samples or searches a fixed number of places, whatever the turns:
+
+- surface.rs, project_grid: the nearest point on a B-spline surface, from a grid of 24 x 24. Over
+  a thread of 14 turns that is 1.7 a turn: the point found can be on another turn, a pitch away,
+  and the boolean threw away crossings of the thread with the seam of its rod. A surface swept by
+  a screw (NurbsSurface::screw) now has at least 8 cells a turn along it.
+- unify.rs, planarize: the 9 samples along a helical strip of 8 turns lie straight above one
+  another, and it became a plane. The control points now have to lie in the plane too.
+- unify.rs, straighten: the same for a helix of 16 turns, which would become a line.
+- unify.rs, cylindrize: the 13 samples along a flank of 12 turns lie at one angle. The circle
+  through them has a huge radius, and the tolerance grew with it. It now stays within what the
+  size of the face allows.
+
+- uvdomain.rs, contains, and classify.rs, shifted_into: whether a point is on a face winding round
+  its axis was asked for two turns either way. The rod between the turns of a thread is one such
+  face, and in a drawing the back of the thread was seen through it. Now for all its turns.
+
+- hlr.rs: a smooth edge between two pieces of one curved surface is no longer a line of a drawing.
+  The rod between the turns of a thread is in pieces, and so are the flanks of a thread of more
+  than about 12 turns: a dashed line ran down the thread.
+
+Other surfaces are searched as before. To report to cadrs.
+
+diff --git a/crates/cadrs_kernel/src/native/classify.rs b/crates/cadrs_kernel/src/native/classify.rs
+index 46fedcb..a8c23ba 100644
+--- a/crates/cadrs_kernel/src/native/classify.rs
++++ b/crates/cadrs_kernel/src/native/classify.rs
+@@ -1637,7 +1637,9 @@ fn shifted_into(s: &Surface, uv: P2, (ulo, uhi): (f64, f64), (vlo, vhi): (f64, f
+         if !periodic || (x >= lo - tol::ROUNDOFF && x <= hi + tol::ROUNDOFF) {
+             return x;
+         }
+-        (-2..=2)
++        // (However many turns away: a face may wind round many times.)
++        let (k0, k1) = periods(x, (lo, hi));
++        (k0..=k1)
+             .map(|k| x + TAU * k as f64)
+             .find(|y| *y >= lo - tol::ROUNDOFF && *y <= hi + tol::ROUNDOFF)
+             .unwrap_or(x)
+@@ -1662,7 +1664,7 @@ fn uv_range(polys: &[Vec<P2>]) -> ((f64, f64), (f64, f64)) {
+ }
+ 
+ /// The whole periods k (at least −2 to 2) with x + 2πk in the range `b`, or about it.
+-fn periods(x: f64, b: (f64, f64)) -> (i64, i64) {
++pub(super) fn periods(x: f64, b: (f64, f64)) -> (i64, i64) {
+     if !(b.0.is_finite() && b.1.is_finite() && x.is_finite()) || b.1 - b.0 > 1e4 {
+         return (-2, 2);
+     }
+diff --git a/crates/cadrs_kernel/src/native/fillet.rs b/crates/cadrs_kernel/src/native/fillet.rs
+index c030329..4c35536 100644
+--- a/crates/cadrs_kernel/src/native/fillet.rs
++++ b/crates/cadrs_kernel/src/native/fillet.rs
+@@ -10589,7 +10589,7 @@ fn cliff_faces(
+ 
+ /// Whether two surfaces are the same (elementary ones by their parameters; B-splines by
+ /// identity).
+-fn same_surface(a: &Surface, c: &Surface) -> bool {
++pub(super) fn same_surface(a: &Surface, c: &Surface) -> bool {
+     let close = |p: &P3, q: &P3| (p - q).norm() < tol::REL * (1.0 + p.coords.abs().max());
+     let par = |u: &V3, v: &V3| u.cross(v).norm() < tol::ANGULAR;
+     match (a, c) {
+diff --git a/crates/cadrs_kernel/src/native/hlr.rs b/crates/cadrs_kernel/src/native/hlr.rs
+index 794e0c1..2f8d12f 100644
+--- a/crates/cadrs_kernel/src/native/hlr.rs
++++ b/crates/cadrs_kernel/src/native/hlr.rs
+@@ -1,9 +1,10 @@
+ //! Hidden-line removal for drawing views ([`crate::Kernel::project`], P3C.2), pure Rust.
+ //!
+ //! See [`crate::projection`] for the output types and the 2D frame. The lines of a view are:
+-//! - every edge of each body, except seams (an edge used twice by one face: not a drawing line)
+-//!   and degenerate edges. An edge between two faces whose outward normals agree along it
+-//!   (tangent faces, a fillet's boundary) is Smooth, any other edge Sharp;
++//! - every edge of each body, except seams (an edge used twice by one face, or a smooth one between
++//!   pieces of one curved surface: not a drawing line) and degenerate edges. An edge between two
++//!   faces whose outward normals agree along it (tangent faces, a fillet's boundary) is Smooth,
++//!   any other edge Sharp;
+ //! - the outlines (silhouettes) of curved faces, where the surface normal is square to the
+ //!   direction of sight, clipped to the face's trimmed domain ([`super::silhouette`]): exact
+ //!   generators on cylinders and cones, exact circles on spheres (and tori seen along their
+@@ -38,12 +39,13 @@ use rayon::prelude::*;
+ 
+ use super::classify::ray_surface;
+ use super::curve::Curve;
++use super::fillet::same_surface;
+ use super::math::*;
+ use super::silhouette::{Found, SilGeom, SilOptions, View, domain_silhouettes};
+ use super::surface::Surface;
+ use super::tess;
+ use super::tol;
+-use super::topo::Body;
++use super::topo::{Body, Edge};
+ use super::uvdomain::FaceDomain as Domain;
+ use crate::projection::{
+     ProjClass, ProjCurve, ProjEdge, ProjSource, ProjVisibility, ProjectOptions, Projection,
+@@ -270,6 +272,35 @@ fn make_src(
+     Some(s)
+ }
+ 
++/// Whether faces `f` and `g` are two pieces of one curved surface where edge `e` joins them, with
++/// nothing to see between them: of one cylinder, as the rod between the turns of a thread, or of
++/// one thread, which a sweep of many turns makes in parts, where the edge is a section of it (all
++/// at one angle; an edge along the thread is a line of its profile). A line dividing a flat face
++/// may be meant.
++fn one_surface(b: &Body, e: &Edge, f: usize, g: usize) -> bool {
++    match (&b.faces[f].surf, &b.faces[g].surf) {
++        (Surface::Plane { .. }, _) => false,
++        (Surface::Nurbs(x), Surface::Nurbs(y)) if !std::sync::Arc::ptr_eq(x, y) => {
++            let (Some(v), Some(w)) = (x.screw, y.screw) else {
++                return false;
++            };
++            let near = |a: f64, c: f64| (a - c).abs() < tol::REL * (1.0 + a.abs());
++            let radial = |s: f64| {
++                let q = e.point(e.t[0] + (e.t[1] - e.t[0]) * s) - v.o;
++                q - v.z * q.dot(&v.z)
++            };
++            let (r0, r1, r2) = (radial(0.1), radial(0.5), radial(0.9));
++            (v.z - w.z).norm() < tol::ANGULAR
++                && near(v.lift, w.lift)
++                && near(v.rate, w.rate)
++                && (w.o - v.o).cross(&v.z).norm() < tol::REL * (1.0 + v.o.coords.abs().max())
++                && r0.cross(&r1).norm() < 1e-6 * r0.norm() * r1.norm()
++                && r1.cross(&r2).norm() < 1e-6 * r1.norm() * r2.norm()
++        }
++        (x, y) => same_surface(x, y),
++    }
++}
++
+ /// The body's edges as lines of the view.
+ fn edge_srcs(frame: &ViewFrame, b: &Body, bi: usize, tol: f64) -> Vec<Src> {
+     let ef = b.edge_faces();
+@@ -295,6 +326,9 @@ fn edge_srcs(frame: &ViewFrame, b: &Body, bi: usize, tol: f64) -> Vec<Src> {
+                     n(faces[0]).dot(&n(faces[1])) > SMOOTH_COS
+                 })
+             };
++            if smooth && one_surface(b, e, faces[0], faces[1]) {
++                return None;
++            }
+             let class = if smooth {
+                 ProjClass::Smooth
+             } else {
+diff --git a/crates/cadrs_kernel/src/native/surface.rs b/crates/cadrs_kernel/src/native/surface.rs
+index cee3236..b22e0e7 100644
+--- a/crates/cadrs_kernel/src/native/surface.rs
++++ b/crates/cadrs_kernel/src/native/surface.rs
+@@ -480,8 +480,23 @@ impl Surface {
+         self.project_grid(p, hint, 24)
+     }
+ 
++    /// The cells along v of [`Self::project_grid`]'s grid, `n` along u: as many, but at least
++    /// eight a turn on a surface swept by a screw. (Twenty-four over a thread of fourteen turns
++    /// were under two a turn: the nearest of them lay on the wrong turn, a point on the thread
++    /// came out a pitch off it, and a boolean lost where the thread crosses its rod's seam.)
++    fn cells_along_screw(&self, n: usize) -> usize {
++        const TO_A_TURN: f64 = 8.0;
++        const MOST: f64 = 4096.0;
++        let Surface::Nurbs(ns) = self else { return n };
++        let Some(screw) = ns.screw else { return n };
++        let (_, (v0, v1)) = self.param_box();
++        let turns = (screw.rate * (v1 - v0) / TAU).abs();
++        n.max((turns * TO_A_TURN).min(MOST).ceil() as usize)
++    }
++
+     fn project_grid(&self, p: &P3, hint: Option<(f64, f64)>, n: usize) -> (f64, f64) {
+         let ((u0, u1), (v0, v1)) = self.param_box();
++        let (nu, nv) = (n, self.cells_along_screw(n));
+         // Unhinted: Newton from the nearest grid point, and when that stops short of `p` (in
+         // another basin of the distance: a surface curving back on itself between grid
+         // points), from the next nearest local minima of the grid too.
+@@ -489,11 +504,11 @@ impl Surface {
+         let mut grid_best: Option<(f64, (f64, f64))> = None;
+         let at = |i: usize, j: usize| {
+             (
+-                u0 + (u1 - u0) * i as f64 / n as f64,
+-                v0 + (v1 - v0) * j as f64 / n as f64,
++                u0 + (u1 - u0) * i as f64 / nu as f64,
++                v0 + (v1 - v0) * j as f64 / nv as f64,
+             )
+         };
+-        let w = n + 1;
++        let (rows, w) = (nu + 1, nv + 1);
+         let (u, v) = match hint {
+             Some(h) => h,
+             None => {
+@@ -501,8 +516,8 @@ impl Surface {
+                 // whose box is farther than the best point found is not looked into (branch
+                 // and bound; most points lie near one block or two of 25). The first of equal
+                 // points in row order, as a scan of them all would find.
+-                let grid = self.grid_points(n, &at);
+-                let (points, boxes) = grid.split_at(w * w);
++                let grid = self.grid_points((nu, nv), &at);
++                let (points, boxes) = grid.split_at(rows * w);
+                 let across = w.div_ceil(GRID_BLOCK);
+                 let bound = |k: usize| {
+                     let (lo, hi) = (boxes[2 * k], boxes[2 * k + 1]);
+@@ -513,7 +528,7 @@ impl Surface {
+                 let mut best = (f64::INFINITY, 0usize);
+                 let look = |k: usize, best: &mut (f64, usize)| {
+                     let (bi, bj) = (k / across * GRID_BLOCK, k % across * GRID_BLOCK);
+-                    for i in bi..(bi + GRID_BLOCK).min(w) {
++                    for i in bi..(bi + GRID_BLOCK).min(rows) {
+                         for j in bj..(bj + GRID_BLOCK).min(w) {
+                             let x = (points[i * w + j] - p).norm_squared();
+                             if x < best.0 || (x == best.0 && i * w + j < best.1) {
+@@ -550,18 +565,18 @@ impl Surface {
+             if hint.is_some() {
+                 return Vec::new();
+             }
+-            let grid = self.grid_points(n, &at);
+-            let d: Vec<f64> = grid[..w * w]
++            let grid = self.grid_points((nu, nv), &at);
++            let d: Vec<f64> = grid[..rows * w]
+                 .iter()
+                 .map(|g| (g - p).norm_squared())
+                 .collect();
+             let mut others = Vec::new();
+-            for i in 0..w {
+-                let rows = i.saturating_sub(1)..(i + 1).min(n) + 1;
++            for i in 0..rows {
++                let about = i.saturating_sub(1)..(i + 1).min(nu) + 1;
+                 for j in 0..w {
+                     let x = d[i * w + j];
+-                    let (b0, b1) = (j.saturating_sub(1), (j + 1).min(n) + 1);
+-                    let lowest = rows
++                    let (b0, b1) = (j.saturating_sub(1), (j + 1).min(nv) + 1);
++                    let lowest = about
+                         .clone()
+                         .all(|a| d[a * w + b0..a * w + b1].iter().all(|&y| y >= x));
+                     if lowest {
+@@ -682,7 +697,7 @@ impl Surface {
+         if (self.eval(u, v) - p).norm() > near_enough {
+             let d = self.d2(u, v);
+             let size = d[1].norm().max(d[2].norm()).max(tol::TINY);
+-            let (h_u, h_v) = ((u1 - u0) / n as f64, (v1 - v0) / n as f64);
++            let (h_u, h_v) = ((u1 - u0) / nu as f64, (v1 - v0) / nv as f64);
+             // (Nil there, or nearly: stopped a little short of the pole, where the derivative
+             // across the row is a sliver of the other.)
+             let starts: Vec<(f64, f64)> = if d[1].norm() < 1e-2 * size {
+@@ -691,7 +706,7 @@ impl Surface {
+                 } else {
+                     v - h_v
+                 };
+-                (0..n)
++                (0..nu)
+                     .map(|i| (u0 + h_u * i as f64, v_in.clamp(v0.min(v1), v0.max(v1))))
+                     .collect()
+             } else if d[2].norm() < 1e-2 * size {
+@@ -700,7 +715,7 @@ impl Surface {
+                 } else {
+                     u - h_u
+                 };
+-                (0..n)
++                (0..nv)
+                     .map(|j| (u_in.clamp(u0.min(u1), u0.max(u1)), v0 + h_v * j as f64))
+                     .collect()
+             } else {
+@@ -786,7 +801,7 @@ impl Surface {
+         (u, v)
+     }
+ 
+-    /// The points of [`Self::project_grid`]'s (n + 1)² grid, row by row (`at` gives a node's
++    /// The points of [`Self::project_grid`]'s (nu + 1) × (nv + 1) grid, row by row (`at` gives a node's
+     /// parameters). They don't depend on the point projected, and a B-spline surface (or an
+     /// extruded B-spline) is projected unhinted many times over (fitting p-curves, seeding
+     /// intersections, a fillet's balls against a wall): its grids are kept, per thread, for the
+@@ -794,26 +809,30 @@ impl Surface {
+     /// `Arc`; the `Weak` held keeps the allocation, so no other surface can come to share its
+     /// address). After the points, each block of [`GRID_BLOCK`]² of them's box (its least
+     /// corner, then its greatest), row by row.
+-    fn grid_points(&self, n: usize, at: &dyn Fn(usize, usize) -> (f64, f64)) -> Arc<[P3]> {
++    fn grid_points(
++        &self,
++        (nu, nv): (usize, usize),
++        at: &dyn Fn(usize, usize) -> (f64, f64),
++    ) -> Arc<[P3]> {
+         let points = || -> Arc<[P3]> {
+             // An extrusion's points of a row differ by v·d alone: its curve once per row, not
+             // per point (each point as `eval` makes it).
+             if let Surface::Extrusion { c, d } = self {
+-                return (0..=n)
++                return (0..=nu)
+                     .flat_map(|i| {
+                         let p = c.point(at(i, 0).0);
+-                        (0..=n).map(move |j| p + d * at(i, j).1)
++                        (0..=nv).map(move |j| p + d * at(i, j).1)
+                     })
+                     .collect();
+             }
+             // A B-spline surface's along u once per row and control column.
+             if let Surface::Nurbs(ns) = self {
+-                let us: Vec<f64> = (0..=n).map(|i| at(i, 0).0).collect();
+-                let vs: Vec<f64> = (0..=n).map(|j| at(0, j).1).collect();
++                let us: Vec<f64> = (0..=nu).map(|i| at(i, 0).0).collect();
++                let vs: Vec<f64> = (0..=nv).map(|j| at(0, j).1).collect();
+                 return ns.grid(&us, &vs).into();
+             }
+-            (0..=n)
+-                .flat_map(|i| (0..=n).map(move |j| (i, j)))
++            (0..=nu)
++                .flat_map(|i| (0..=nv).map(move |j| (i, j)))
+                 .map(|(i, j)| {
+                     let (a, b) = at(i, j);
+                     self.eval(a, b)
+@@ -822,12 +841,12 @@ impl Surface {
+         };
+         let compute = || -> Arc<[P3]> {
+             let mut points: Vec<P3> = points().to_vec();
+-            let w = n + 1;
++            let (rows, w) = (nu + 1, nv + 1);
+             let across = w.div_ceil(GRID_BLOCK);
+-            for k in 0..across * across {
++            for k in 0..rows.div_ceil(GRID_BLOCK) * across {
+                 let (bi, bj) = (k / across * GRID_BLOCK, k % across * GRID_BLOCK);
+                 let mut bb = Bbox::empty();
+-                for i in bi..(bi + GRID_BLOCK).min(w) {
++                for i in bi..(bi + GRID_BLOCK).min(rows) {
+                     for j in bj..(bj + GRID_BLOCK).min(w) {
+                         bb.add(&points[i * w + j]);
+                     }
+@@ -836,6 +855,7 @@ impl Surface {
+             }
+             points.into()
+         };
++        // (Kept by the cells along u: those along v follow from them and the surface.)
+         let key = match self {
+             Surface::Nurbs(ns) => GridOf::Nurbs(Arc::downgrade(ns)),
+             Surface::Extrusion {
+@@ -852,13 +872,13 @@ impl Surface {
+         }
+         if let Some(g) = GRIDS.with_borrow(|(kept, _)| {
+             kept.iter()
+-                .find(|(w, m, _)| *m == n && w.is(&key))
++                .find(|(w, m, _)| *m == nu && w.is(&key))
+                 .map(|k| k.2.clone())
+         }) {
+             return g;
+         }
+         // Behind a thread's few, those of all threads ([`SharedGrids`]).
+-        let shared_key = (key.address(), n);
++        let shared_key = (key.address(), nu);
+         let shared = SHARED_GRIDS
+             .lock()
+             .unwrap_or_else(|e| e.into_inner())
+@@ -872,7 +892,7 @@ impl Surface {
+             g
+         });
+         GRIDS.with_borrow_mut(|(kept, next)| {
+-            let entry = (key, n, g.clone());
++            let entry = (key, nu, g.clone());
+             if kept.len() < KEPT {
+                 kept.push(entry);
+             } else {
+diff --git a/crates/cadrs_kernel/src/native/unify.rs b/crates/cadrs_kernel/src/native/unify.rs
+index ec248a6..90d22be 100644
+--- a/crates/cadrs_kernel/src/native/unify.rs
++++ b/crates/cadrs_kernel/src/native/unify.rs
+@@ -1851,6 +1851,16 @@ pub fn straighten(b: &mut Body) -> bool {
+         let d = (p1 - p0) / (t1 - t0);
+         let o = p0 - d * t0;
+         let close = 1e-12 * (1.0 + len + p0.coords.norm());
++        // (The poles too, loosely: a helix of sixteen turns meets its axis's parallel at every
++        // one of the samples.)
++        let along = d.normalize();
++        let off = |p: P3| (p - p0).cross(&along).norm();
++        if n.cps
++            .iter()
++            .any(|h| off(super::nurbs::dehom(h)) > 1e-6 * (1.0 + len))
++        {
++            continue;
++        }
+         if (1..16).all(|i| {
+             let t = t0 + (t1 - t0) * i as f64 / 16.0;
+             (n.point(t) - (o + d * t)).norm() <= close
+@@ -1894,14 +1904,16 @@ pub fn planarize(b: &mut Body) -> bool {
+                 dev = dev.max((q - o).dot(&n).abs());
+             }
+         }
++        let net = pts
++            .iter()
++            .map(|p| (p - o).dot(&n).abs())
++            .fold(0.0, f64::max);
+         if crate::native::env_flag!("CADRS_BOOL_DEBUG") {
+-            let net = pts
+-                .iter()
+-                .map(|p| (p - o).dot(&n).abs())
+-                .fold(0.0, f64::max);
+             eprintln!("planarize face {fi}: deviation {dev:e} (net {net:e}, size {size})");
+         }
+-        if dev > 1e-10 * (1.0 + size) {
++        // (The net too, loosely, as its poles are solved for: the samples along a helical strip
++        // of eight turns all lie straight above one another, and it was taken for a plane.)
++        if dev > 1e-10 * (1.0 + size) || net > 1e-6 * (1.0 + size) {
+             continue;
+         }
+         let x = su.normalize();
+@@ -2032,6 +2044,13 @@ fn cylindrize_in(b: &mut Body, faces: &[usize], own_extent: bool) -> bool {
+             let w = p - axis_o;
+             (w - z * w.dot(&z)).norm()
+         };
++        // (Within a tolerance of the radius, but of no more than a thousand of the face's sizes:
++        // the samples above along a helical flank of twelve turns all lie at one angle, the
++        // circle through them was all but a line, and its radius made any distance pass.)
++        let mut bb = Bbox::empty();
++        pts.iter().for_each(|p| bb.add(p));
++        let size = bb.diagonal();
++        let within = tol::REL * (1.0 + r.min(1e3 * size));
+         let mut ok = true;
+         for i in 0..=40 {
+             for j in 0..=40 {
+@@ -2039,7 +2058,7 @@ fn cylindrize_in(b: &mut Body, faces: &[usize], own_extent: bool) -> bool {
+                     u0 + (u1 - u0) * i as f64 / 40.0,
+                     v0 + (v1 - v0) * j as f64 / 40.0,
+                 );
+-                if (dist(&p) - r).abs() > tol::REL * (1.0 + r) {
++                if (dist(&p) - r).abs() > within {
+                     ok = false;
+                 }
+             }
+diff --git a/crates/cadrs_kernel/src/native/uvdomain.rs b/crates/cadrs_kernel/src/native/uvdomain.rs
+index afc788f..8f3302b 100644
+--- a/crates/cadrs_kernel/src/native/uvdomain.rs
++++ b/crates/cadrs_kernel/src/native/uvdomain.rs
+@@ -65,13 +65,16 @@ impl<'a> FaceDomain<'a> {
+                 && inb(v, self.vb, self.surf.v_periodic());
+         }
+         let shifts = |x: f64, (lo, hi): (f64, f64), periodic: bool| -> Vec<f64> {
+-            let ks: &[f64] = if periodic {
+-                &[0.0, -1.0, 1.0, -2.0, 2.0]
++            // (Every period the face's box reaches: the rod between a thread's turns is one face
++            // winding round many times, and two turns either way left the rest of it open to
++            // see through.)
++            let (k0, k1) = if periodic {
++                super::classify::periods(x, (lo, hi))
+             } else {
+-                &[0.0]
++                (0, 0)
+             };
+-            ks.iter()
+-                .map(|k| x + TAU * k)
++            (k0..=k1)
++                .map(|k| x + TAU * k as f64)
+                 .filter(|y| *y >= lo - tol::ROUNDOFF && *y <= hi + tol::ROUNDOFF)
+                 .collect()
+         };

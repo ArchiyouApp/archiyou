@@ -50,7 +50,8 @@ the same module inlined as base64, a separate lazy chunk that is not downloaded 
 ## Building
 
 Needs rustup with the `wasm32-unknown-unknown` target, wasm-pack, and a C compiler for cargo's
-build scripts.
+build scripts. The kernel's sources use features of nightly Rust: when your default is stable, run
+`RUSTUP_TOOLCHAIN=nightly ./build.sh`.
 
 ```bash
 ./build.sh     # fetches the kernel when vendor/ is missing, then builds pkg/ and the base64

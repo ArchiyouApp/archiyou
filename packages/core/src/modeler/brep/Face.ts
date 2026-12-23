@@ -658,6 +658,7 @@ this._fromKFace(this._kShape.reversed());
         }
 
         this.replaceShape(extrudedFace, false); // not hidden with its outline (see Shape.extrude())
+        this._inheritName(extrudedFace);
         return extrudedFace;
     }
 

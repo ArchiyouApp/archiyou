@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 const CLI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = join(CLI_DIR, 'tests/fixtures');
-const EXAMPLES = resolve(CLI_DIR, '../core/tests/cadscripts/scripts');
+const EXAMPLES = resolve(CLI_DIR, '../core/tests/designs');
 const MESHUP_BUILT = existsSync(resolve(CLI_DIR, '../meshup/dist/index.js'));
 
 function cli(args: Array<string>, cwd: string = CLI_DIR): { stdout: string; stderr: string; status: number | null }
