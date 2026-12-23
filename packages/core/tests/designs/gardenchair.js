@@ -52,7 +52,7 @@ diagramSeatBaseLine = diagramSeatLines.edges()[0];
 diagramBackLine = diagramSeatLines.edges()[1];
 
 diagramBackSupportLine = line(
-                                diagramBackLine.middle(), 
+                                diagramBackLine.middle(),
                                 diagramBaseLine.edges().at(1).end()
                         );
 
@@ -90,12 +90,12 @@ sideSeatingBeamBottomHit = sideSeatingBeam.edges().toArray()
 
 sideSeatingCutoffLine = line(
                         sideSeatingBeam.select('E||front').center(),
-                        sideSeatingBeamBottomHit)
+                        sideSeatingBeamBottomHit).hide()
 
-sideSeatingBeam.cutoffBy(sideSeatingCutoffLine); 
+sideSeatingBeam.cutoffBy(sideSeatingCutoffLine);
         //.extrude(BEAM_THICKNESS) // wait for extrusion
 
-sideSeatingBeamLongitudinalBeamStart = sideSeatingBeam.select('E||back').select('V||top')
+sideSeatingBeamLongitudinalBeamStart = sideSeatingBeam.select('E||back').select('V||top').tmp()
 
 sideBackBeam = diagramBackLine.copy().extendTo(
                         sideSeatingBeam.select('E||bottom')
@@ -107,8 +107,8 @@ sideBackCutoffLine = line(
                         sideBackBeam.select('E||top').middle().copy().moveZ(50),
                         sideBackBeam.select('E||top').middle().copy().moveZ(-1000))
                         .hide();
-                        
-sideBackBeam.cutoffBy(sideBackCutoffLine);                  
+
+sideBackBeam.cutoffBy(sideBackCutoffLine);
 sideBackSupportBeam = diagramBackSupportLine
                         .copy().extend(400, 'start')
                         .extend(400, 'end')
@@ -116,9 +116,15 @@ sideBackSupportBeam = diagramBackSupportLine
                         .cutoffBy(diagramBackLine)
                         .cutoff('z',0)
 
-sideLegFront = diagramBaseFrontLine
-                .extrude(BEAM_WIDTH, [0,1,0])
-                .cutoffBy(diagramSeatLine)
+// up to the underside of the seat planks, which slopes down to the back
+sideLegFrontBack = BASE_HEIGHT - BEAM_WIDTH*Math.tan(toRad(SEATING_ANGLE));
+sideLegFront = polyline(
+                        [0, 0, 0],
+                        [0, BEAM_WIDTH, 0],
+                        [0, BEAM_WIDTH, sideLegFrontBack],
+                        [0, 0, BASE_HEIGHT],
+                        [0, 0, 0]
+                ).tmp().toFace()
 
 sideBeamDepth = planebetween(
                         [0,0,BEAM_DEPTH_FROM_FLOOR],
@@ -133,21 +139,14 @@ sideBeamDepth = planebetween(
                                                 .scaled(BEAM_WIDTH)
                                                 .rotateX(90)
                                 ).extend(100, 'end').hide()
-                        ) 
+                        )
 
-// Save 2D for later
-side2D = collection(sideSeatingBeam.edges(), 
-                        sideBackBeam.edges(), 
-                        sideBeamDepth.edges()).hide()
-                        // NOTE: keep sideLegFront and sideBackSupportBeam for layer because we need to cut off some things
-
-
-// extude all parts now
+// extrude all parts now
 sideSeatingBeam = sideSeatingBeam.hide().extrude(BEAM_THICKNESS, [1,0,0]) // update refs here too
 sideBackBeam = sideBackBeam.hide().extrude(BEAM_THICKNESS, [1,0,0])
 sideBackSupportBeam = sideBackSupportBeam.hide().extrude(BEAM_THICKNESS, [-1,0,0])
 sideBeamDepth = sideBeamDepth.extrude(BEAM_THICKNESS, [1,0,0]);
-sideLegFront = sideLegFront.extrude(BEAM_THICKNESS, [-1,0,0]);
+sideLegFront = sideLegFront.extrude(BEAM_THICKNESS, [-1,0,0]).addToScene();
 
 // intersection() is non-replacing: sideSeatingBeam stays as it is and the shared volume
 // comes back as a new Mesh
@@ -165,13 +164,14 @@ layer('longitudinal').color('red')
 longBeamFrontStart = sideSeatingCutoffLine.end()
                         .copy().tmp()
                         .moveZ(-FRONT_BEAM_START_FROM_SEAT_BOTTOM-BEAM_WIDTH)
-                        
+
 longBeamFront = planebetween(
         longBeamFrontStart,
         longBeamFrontStart.copy().move(0, BEAM_THICKNESS, BEAM_WIDTH)
 ).extrude(WIDTH-2*BEAM_THICKNESS, [-1,0,0])
 
-sideLegFront.subtract(longBeamFront);
+// moved a little sideways: it has to cut all the way through the side of the leg
+sideLegFront.subtract(longBeamFront.copy().tmp().moveX(1));
 
 longBeamBack = planebetween(
         sideSeatingBeamLongitudinalBeamStart,
@@ -183,16 +183,12 @@ longBeamBack = planebetween(
 ).extrude(-BEAM_THICKNESS)
 
 
-sideBackSupportBeam.subtract(longBeamBack);
-
-// Add to section2D for doc
-side2D.add(sideLegFront.copy().flatten('x').edges());
-side2D.add(sideBackSupportBeam.copy().flatten('x').edges());
+sideBackSupportBeam.subtract(longBeamBack.copy().tmp().moveX(1));
 
 //// SEAT ////
 layer('seat').color('blue');
 
-totalSeatDepth = SEAT_PLANK_OVERHANG 
+totalSeatDepth = SEAT_PLANK_OVERHANG
                         + SEATING_DEPTH;
 plankWithSpacing = BEAM_WIDTH+SEAT_PLANK_SPACING;
 
@@ -200,7 +196,7 @@ seatNumPlanks = Math.floor(totalSeatDepth/(plankWithSpacing));
 seatPlanks = collection()
 new Array(seatNumPlanks).fill()
         .forEach((v,i) => {
-                /* WARNING: Using variable without let/const makes it global, 
+                /* WARNING: Using variable without let/const makes it global,
                         so in ShapeCollection the reference is overwritten
                         Was causing bugs in some cases
                 */
@@ -209,7 +205,7 @@ new Array(seatNumPlanks).fill()
                                 box(WIDTH,BEAM_WIDTH,BEAM_THICKNESS)
                                 .moveY(i*plankWithSpacing)
                         )
-                        
+
         })
 
 mp = point(seatPlanks.bbox().maxX(),seatPlanks.bbox().minY(), seatPlanks.bbox().minZ())
@@ -228,7 +224,7 @@ backPlanks = collection();
 backNumPlanks = Math.ceil(BACK_SIZE/plankWithSpacing)
 new Array(backNumPlanks).fill()
         .forEach((v,i) => {
-                let plank = box(WIDTH,BEAM_WIDTH,BEAM_THICKNESS) 
+                let plank = box(WIDTH,BEAM_WIDTH,BEAM_THICKNESS)
                         .moveY(i*plankWithSpacing)
                 backPlanks.add(plank);
         })
@@ -249,94 +245,101 @@ backPlanks
 
 layer('assembly').color('green')
 
-side.copy().mirrorX((-WIDTH+2*BEAM_THICKNESS)/2)
+sideRight = side.copy().mirrorX((-WIDTH+2*BEAM_THICKNESS)/2)
         .color('green'); // color not automatically added (BUG)
 
-chair = all().solids().onlyVisible();
+//// NAMES ////
 
-//// CALC ////
+sideNames = ['seat beam', 'back beam', 'back support', 'depth beam', 'front leg'];
+[side, sideRight].forEach(s => s.toArray().forEach((beam, i) => beam.name(sideNames[i])));
+sideSeatingBeamPadding.name('seat beam connector');
+sideSeatingBeamPadding.copy().mirrorX((-WIDTH+2*BEAM_THICKNESS)/2).name('seat beam connector');
+longBeamFront.name('front beam');
+longBeamBack.name('back beam across');
+seatPlanks.forEach(p => p.name('seat plank'));
+backPlanks.forEach(p => p.name('back plank'));
 
-SECTION = `${BEAM_WIDTH}x${BEAM_THICKNESS}`
-PARTS_COLUMNS = ['#', 'main part', 'subpart', 'section', 'length', 'quantity']
-PART_ROWS = [
-        [1, 'side', 'seat beam', SECTION, Math.round(sideSeatingBeam.obbox().maxSize()), 2],
-        [2, 'side', 'back leg', SECTION, Math.round(sideBackBeam.obbox().maxSize()), 2],
-        [3, 'side', 'depth beam', SECTION, Math.round(sideBeamDepth.obbox().maxSize()), 2],
-        [4, 'side', 'front leg', SECTION, Math.round(sideLegFront.obbox().maxSize()), 2],
-        [5, 'side', 'back rest support', SECTION, Math.round(sideBackSupportBeam.obbox().maxSize()), 2],
-        [6, 'front', 'longitudinal beams', SECTION, Math.round(longBeamFront.bbox().width()), 2],
-        [7, 'seat and back rest', 'planks', SECTION, seatPlanks.first().bbox().width(), backNumPlanks+seatPlanks.length],
-        [8, 'seat', 'seat beam connector', SECTION, Math.round(sideSeatingBeamPadding.obbox().maxSize()), 2],
-]
+chair = all().onlyVisible().solids();
 
-calc.table('parts', PART_ROWS, PARTS_COLUMNS)
+//// SPEC DOCUMENT ////
 
-//// DOC PIPELINE ////
-
-function docPipeline()
+// The page every design has: the plan with its elevations folded out around it, an isometry with
+// the letters of the parts, the list of those parts, and a title block saying what it is
+$pipeline('spec', () =>
 {
-        iso = chair.iso([1,-1,1])
-                .rotateZ(-90-30)
-                .move(-1500, -1500)
+    const solids = chair;
+    parts = make.parts(solids);
+    parts.list(); // the table 'parts list', and the letters on the parts
 
-        sideSection = side2D
-                .show()
-                .rotateZ(90)
-                .rotateX(-90)
-                .rotateY(180)
-                .moveToZ(0)
-                .moveY(-1500);
+    // one of each part from its largest side, standing in a row with its sizes
+    const supportEnds = [diagramBackSupportLine.start(), diagramBackSupportLine.end()];
+    const supportAngle = toDeg(Math.atan(Math.abs((supportEnds[1].y - supportEnds[0].y) / (supportEnds[1].z - supportEnds[0].z))));
+    let x = 0;
+    const flat = collection(...[
+        [sideSeatingBeam, 'right', 90 + SEATING_ANGLE],
+        [sideBackBeam, 'right', SEATING_ANGLE + SEATING_ANGLE_BACK],
+        [sideBackSupportBeam, 'right', -supportAngle],
+        [sideBeamDepth, 'right', 90],
+        [sideLegFront, 'right'],
+        [longBeamFront, 'front', 90],
+        [sideSeatingBeamPadding, 'right', 90 + SEATING_ANGLE],
+        [seatPlanks.first().copy().tmp().rotateX(SEATING_ANGLE), 'top', 90],
+    ].flatMap(([part, side, turn = 0]) =>
+    {
+        const drawing = part.elevation(side, { dims: false, labels: false }).rotateZ(turn);
+        const box = drawing.bbox();
+        const [width, height] = [box.width(), box.depth()];
+        drawing.move(x - box.minX(), -box.minY());
+        const sizes = [line([x, 0, 0], [x + width, 0, 0]).hide(), line([x, 0, 0], [x, height, 0]).hide()];
+        sizes[0].dim({ offsetVec: [0, -1, 0] });
+        sizes[1].dim({ offsetVec: [-1, 0, 0], offset: 45 });
+        x += width + 150;
+        return [drawing, ...sizes];
+    }));
 
-        parts = sideSection.map((s,i) => s.copy().autoRotate());
-        
-        parts.add(
-                seatPlanks.first().copy().flatten().layflat().edges(),
-                longBeamFront.copy().flatten().layflat().edges(),
-                sideSeatingBeamPadding.copy().flatten().layflat().edges()
-        )
+    return {
+        views: make.foldoutView(solids, { views: ['front', 'right'] }),
+        iso: solids.iso([-1,-1,1], { dims: false }),
+        flat,
+    };
+});
 
-        parts.forEach((p,i) => {
-                p.moveToX(1000) // start at fixed x
-                        .moveToY(-1500) // on one line y-axis
-                        .move(i*(BEAM_WIDTH+250))
-                p.autoDim({ offset: 25 });
-        });
-}
-
-// docPipeline()
-
-//// DOC ////
-
-doc
-        .create('plan')
-        .page('spec')
-        .pipeline(docPipeline)
-        .titleblock( { 
-                title: 'Garden Chair',
-                designer: 'KAK', 
-                designLicense: 'unknown', 
-                })
-        .view('iso')
-        .shapes('iso')
-        .width(0.35)
-        .height(0.5)
-        .pivot(1,0)
-        .position(1,0.23)
-        .view('parts')
-        .shapes('parts')
-        .pivot(0,1)
-        .width(0.7)
-        .height(0.5)
-        .position(0,1)
-        .table('parts', { fontsize: 7 })
-        .width(0.35)
-        .height(0.4)
-        .position(0,0.24)
-        .view('side')
-        .shapes('sideSection')
-        .width(0.5)
-        .height(0.4)
-        .pivot(0,0)
-        .position(0.4,0 );
-
-
+docs.create('spec')
+    .pipeline('spec')
+    .page('spec')
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({
+        title: 'Garden chair',
+        description: 'A low chair of one size of plank, its sides built from triangles. By KAK.',
+        designer: 'KAK', designLicense: 'unknown',
+    })
+    .view('views')
+    .shapes('views')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(0.58)
+    .height(0.56)
+    .view('iso')
+    .shapes('iso')
+    .pivot('topright')
+    .position(1, 1)
+    .width(0.4)
+    .height(0.56)
+    .table('parts list', { title: 'Parts' })
+    .pivot('bottomleft')
+    .position(0, 0)
+    .width(0.74)
+    .height(0.41)
+    .page('parts')
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({ title: 'Garden chair', designer: 'KAK', designLicense: 'unknown' })
+    .view('flat')
+    .shapes('flat')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(1)
+    .height(0.65);

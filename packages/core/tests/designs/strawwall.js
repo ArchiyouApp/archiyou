@@ -16,7 +16,7 @@ $PARAMS.define('HIDE_BALES', 'boolean', { label: "Hide bales", order: 0, default
 
 /*
     Basic straw wall
-    
+
     based on load baring systems developed by:
     - rfcp.fr: double stud, single stud inside, single stud outside
     - fasba.de: full depth stud with double bale
@@ -74,7 +74,7 @@ if(BOARD_PLATES)
 {
 // We make the board the same length as the wall for easy layout on site
 bottomPlateBoard = boxbetween(
-        [0,0,0], 
+        [0,0,0],
         [WALL_LENGTH, STRAW_BALE_THICKNESS, BOARD_THICKNESS])
         .color('brown')
         .name('bottom board')
@@ -102,8 +102,12 @@ gridline = line([0,-500,0],[0,500,0]).moveY(STRAW_BALE_THICKNESS/2)
 
 studCTC = (SYSTEM.balesPerSegment*STRAW_BALE_WIDTH) - (SYSTEM.balesPerSegment*STRAW_BALE_TIGHTFIT_INSET_PER_BALE) + BEAM_SECTION_WIDTH;
 numFullStuds = Math.floor( (bottomPlateLength-BEAM_SECTION_WIDTH) / (studCTC)) + 1;
+// what is left after the last stud on the grid: with less than a stud there, the stud at the end takes its place
+restLength = bottomPlateLength - (numFullStuds-1)*studCTC - BEAM_SECTION_WIDTH;
+if(restLength > 0 && restLength < BEAM_SECTION_WIDTH){ numFullStuds--; }
 
 gridlines = gridline.array([numFullStuds+1,1,1],[studCTC,0,0])
+layer('studgrid').shapes().hide();
 
 layer('studs').color('blue');
 
@@ -125,17 +129,16 @@ if(SYSTEM.studAlign === 'back')
 {
     studFront.moveToY(STRAW_BALE_THICKNESS-BEAM_SECTION_WIDTH/2)
 }
-    
+
 studsFront = studFront.array([numFullStuds,1,1],[studCTC,0,0]);
 
 if(SYSTEM.doubleStuds)
 {
-    studBack = studFront.copy().moveY(studDistanceDepth);
     studsBack = studsFront.copy().moveY(studDistanceDepth);
 }
 
 // Make stud if gridlines don't exactly add up to length of wall
-if(numFullStuds*studCTC+BEAM_SECTION_WIDTH != bottomPlateLength)
+if(restLength > 0)
 {
     lastStudFront = studFront.copy().align(bottomPlateFront, 'frontrightbottom', 'frontrighttop').color('purple')
     studsFront.add(lastStudFront);
@@ -153,7 +156,7 @@ if(BOARD_SIDES)
     sideBoardLeft = boxbetween([0,0,0],[BOARD_THICKNESS, STRAW_BALE_THICKNESS, WALL_HEIGHT-2*BOARD_THICKNESS])
                         .moveZ(BOARD_THICKNESS)
                         .name('side board')
-    sideBoardRight = sideBoardLeft.copy().move(WALL_LENGTH-BOARD_THICKNESS)  
+    sideBoardRight = sideBoardLeft.copy().move(WALL_LENGTH-BOARD_THICKNESS)
                         .name('side board')
 }
 
@@ -206,7 +209,7 @@ brokeBale =  boxbetween([0,0,0],[realBaleWidth, STRAW_BALE_THICKNESS, studHeight
                 .align(wholeBales.last(), 'leftbottomfront', 'lefttopfront')
                 .name('bale cut')
 
-// Extra bale 
+// Extra bale
 if(SYSTEM.balesPerSegment > 1)
 {
     extraBale = bale.copy().move(bale.bbox().width())
@@ -219,11 +222,11 @@ if($HIDE_BALES)
 
 baseVolume = roundTo(STRAW_BALE_THICKNESS*STRAW_BALE_WIDTH*STRAW_BALE_LENGTH/1e9,2);
 calc.metric('bale volume', baseVolume, { unit: 'm3' })
-calc.metric('total bale volume', 
+calc.metric('total bale volume',
     roundTo((numFullStuds + 1) * ((realBaleWidth*studHeight*STRAW_BALE_THICKNESS)/1e9),2), { 'unit' : 'm3' } )
 calc.metric('num bales', (wholeBales.length * SYSTEM.balesPerSegment + 1)*numFullStuds )
 
-allTimberShapes = collection(layer('bottomplate').shapes(), layer('bottomplate').shapes(), 
+allTimberShapes = collection(layer('bottomplate').shapes(), layer('bottomplate').shapes(),
                     layer('studs').shapes(), layer('braces').shapes())
                     .filter(s => s.bbox().minSize() > BOARD_THICKNESS)
 
@@ -232,54 +235,81 @@ calc.metric('timber volume', TIMBER_VOLUME = roundTo(allTimberShapes.volume()/1e
 calc.metric('timber volume/length', roundTo(TIMBER_VOLUME/(WALL_LENGTH*1e-3),2), { unit: 'm3/m' })
 
 
-//// DOC
+//// SPEC DOCUMENT ////
 
-// The drawings. A pipeline runs after the model and keeps what it makes apart from it:
-// pick 'techdraw' next to the run button to see them, or export them as DXF
-$pipeline('techdraw', function()
+// The page every design has: the plan with its elevations folded out around it, an isometry with
+// the letters of the parts, the list of those parts, and a title block saying what it is
+$pipeline('spec', () =>
 {
-    visibleShapes = all().onlyVisible();
-    iso = visibleShapes.iso().move(WALL_LENGTH*2);
-    frontElevation = visibleShapes.elevation('front')
-                        .move(WALL_LENGTH*2, -WALL_HEIGHT*2)
-                        .autoDim({ 
-                            levels: [
-                                { axis: 'y', at: 0.5, offset: 200 },
-                                { axis: 'x', at: 0.1, offset: 200 }
-                            ]
-                        })
-    frontElevation.bbox().right().dim({ offset: 200 });
-    frontElevation.bbox().front().dim({ offset: 200 });
+    const solids = all().onlyVisible().solids();
+    parts = make.parts(solids);
+    parts.list(); // the table 'parts list', and the letters on the parts
 
-    return { iso, frontElevation };
+    // one of each part from its largest side, standing in a row with its sizes
+    const timber = collection(...solids.toArray().filter(s => !/^bale/.test(s.name() ?? '')));
+    let x = 0;
+    const flat = collection(...[
+        [timber, 'front'],
+        [timber, 'right'],
+    ].flatMap(([part, side, turn = 0]) =>
+    {
+        const drawing = part.elevation(side, { dims: false, labels: false }).rotateZ(turn);
+        const box = drawing.bbox();
+        const [width, height] = [box.width(), box.depth()];
+        drawing.move(x - box.minX(), -box.minY());
+        const sizes = [line([x, 0, 0], [x + width, 0, 0]).hide(), line([x, 0, 0], [x, height, 0]).hide()];
+        sizes[0].dim({ offsetVec: [0, -1, 0] });
+        sizes[1].dim({ offsetVec: [-1, 0, 0], offset: 180 });
+        x += width + 600;
+        return [drawing, ...sizes];
+    }));
+
+    return {
+        views: make.foldoutView(solids, { views: ['front', 'right'] }),
+        iso: solids.iso([-1,-1,1], { dims: false }),
+        flat,
+    };
 });
 
-
-// TODO: table 'parts' needs to be evaluated later
-make.partList(all().onlyVisible(), 'parts')
-
-
-doc
-    .create('spec')
+docs.create('spec')
+    .pipeline('spec')
     .page('spec')
-    .pipeline('techdraw')
-    .titleblock({ title: 'Straw Wall', designer: 'Archiyou' })
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({
+        title: 'Straw wall',
+        description: 'A load-bearing wall of straw bales between studs, after RFCP and FASBA.',
+        designer: 'Archiyou',
+    })
+    .view('views')
+    .shapes('views')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(0.58)
+    .height(0.56)
     .view('iso')
     .shapes('iso')
-    .height(0.6)
-    .width(0.6)
-    .view('elevation')
-    .shapes('frontElevation')
-    .width(0.6)
-    .height(0.6)
-    .pivot(0,1)
-    .position(0.4,1)
+    .pivot('topright')
+    .position(1, 1)
+    .width(0.4)
+    .height(0.56)
+    .table('parts list', { title: 'Parts' })
+    .pivot('bottomleft')
+    .position(0, 0)
+    .width(0.74)
+    .height(0.41)
+    .page('frame')
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({ title: 'Straw wall', designer: 'Archiyou' })
+    .view('flat')
+    .shapes('flat')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(1)
+    .height(0.62)
     .text(`System: ${$SYSTEM}`, { size: '5mm' })
-    .position(0.8,0.3)
-    .table('parts', { 'fontsize': 6 })
-    .width(0.6)
-    .position(0,0.35);
-
-
-    
-
+    .pivot('bottomleft')
+    .position(0, 0);

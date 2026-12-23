@@ -113,12 +113,20 @@ line([0,0,0],[$WIDTH,0,0])
     .dim( { offset: 600 })
         .bindParam('WIDTH');
 
-line([$WIDTH,0,0],[$WIDTH,0,EAVES_END])
-    .hide()
-    .dim( { offset: 600 })
-    .bindParam($EAVES_SAME ? 'HEIGHT' : 'EAVES_END_HEIGHT');
+// the eaves heights where the wall has eaves: a ridge at its start or its end (at 0 or 100 %, a
+// single slope) stands there instead, as high as the whole wall
+RIDGE_AT_START = $ROOF_HEIGHT > 0 && $ROOF_RIDGE_CENTER <= 0;
+RIDGE_AT_END = $ROOF_HEIGHT > 0 && $ROOF_RIDGE_CENTER >= 100;
 
-if(!$EAVES_SAME)
+if(!RIDGE_AT_END)
+{
+    line([$WIDTH,0,0],[$WIDTH,0,EAVES_END])
+        .hide()
+        .dim( { offset: 600 })
+        .bindParam($EAVES_SAME ? 'HEIGHT' : 'EAVES_END_HEIGHT');
+}
+
+if((!$EAVES_SAME || RIDGE_AT_END) && !RIDGE_AT_START)
 {
     line([0,0,0],[0,0,$HEIGHT])
         .hide()
@@ -219,6 +227,27 @@ function docPipeline()
         dimLevels.push( { axis: 'x', at: b.minX()+STUD_THICKNESS, align: false, offset: 0, minDistance: STUD_THICKNESS+2, showLine: false })
         dimLevels.push( { axis: 'y', at: (b.minZ()+b.maxZ())/2, align: false, offset: 0, minDistance:STUD_THICKNESS+2, showLine: false })
     });
+
+    // A sloped wall: a level up the wall measures to the top of the drawing, so above the slope it
+    // gives the air up to the ridge and a plate cut at an angle as a size; one across an opening
+    // runs on into the slope where the wall is lower than it. Its sizes as lines of their own
+    // instead: the eaves at the start (the end has its own, above), the whole wall to its top,
+    // and each opening its width, its height and its sill. The level along the bottom stays
+    if(SLOPED)
+    {
+        dimLevels = dimLevels.slice(0, 1);
+        const top = Math.round(wall.bbox().maxZ());
+        // the eaves at the start, when the params do not draw them there (see WALL FRAME)
+        if($EAVES_SAME && !RIDGE_AT_START && !RIDGE_AT_END){ line([0,0,0],[0,0,$HEIGHT]).hide().dim({ offset: -600 }); }
+        line([0,0,0],[0,0,top]).hide().dim({ offset: -1100 });
+        openingBoxes.forEach(b =>
+        {
+            const x = (b.minX() + b.maxX())/2;
+            line([b.minX(),0,(b.minZ() + b.maxZ())/2],[b.maxX(),0,(b.minZ() + b.maxZ())/2]).hide().dim({ offset: 0 });
+            line([x,0,b.minZ()],[x,0,b.maxZ()]).hide().dim({ offset: 0 });
+            if(b.minZ() > 3*STUD_THICKNESS){ line([x,0,0],[x,0,b.minZ()]).hide().dim({ offset: 0 }); }
+        });
+    }
     // every part of the wall once, lettered, the letters on the parts: the plan has the list,
     // and the elevation the letters of what it draws (made here: it reads the make database).
     // A part in more than one size (the studs and cripples under a slope) is one line, with its
@@ -232,7 +261,9 @@ function docPipeline()
     // the frame with its double top plate, which is not one of the wall's own shapes
     layout = collection(...[wall, topDouble].filter(Boolean)).elevation('front')
             .moveTo(0,0,0) // center on origin
-            .move($WIDTH/2, $HEIGHT/2) // align at x-axis
+            // align at x-axis: by the height it has (with a gable or slope above the eaves), so
+            // the levels through the openings cut them at their own height
+            .move($WIDTH/2, wall.bbox().maxZ()/2)
             .autoDim({ levels: dimLevels, });
 
     wall.insulation.hide();
@@ -251,13 +282,14 @@ spec = doc
     .padding('1cm')
     .titleblock(
       { title: 'Framed wall', designer: 'traditional',
+          description: 'A timber frame wall: studs, plates, insulation and boards.',
           designLicense: 'public', manualLicense: 'CC-BY-NC' })
     .view('elevation')
     .autoScale()
     .shapes('layout')
     .pivot('topleft')
     .position(0.0,1.0)
-    .width(0.7) // the isometry is to its right, above the titleblock
+    .width(0.7) // the isometry is to its right
     .height(0.62)
     .table('parts list', { title: 'Parts' })
     .position(0.05, 0)
@@ -267,10 +299,10 @@ spec = doc
     .view('iso')
     .shapes('iso')
     .width(0.25)
-    .height(0.3)
-    .pivot(1,0)
-    .position(1,0.3)
-    
+    .height(0.4)
+    .pivot('topright')
+    .position(1,1)
+
 
 //// PRODUCTS ////
 // What the parts are, as products of the make database (MAKE_DATABASE). A model using this wall

@@ -172,9 +172,10 @@ frontScrew.hide(); // the template of the front row: its first is the corner of 
 
 //// TOP BOARDS ////
 layer('boards').color('brown');
-boards = make.boarding({ width: $WIDTH, height: $DEPTH, 
+boards = make.boarding({ width: $DEPTH, height: $WIDTH, 
                   stockWidth: 2440, stockHeight: 1220, leftover: true })
-        .move(-$WIDTH/2, -$DEPTH/2, BEAM_SECTION_HEIGHT)
+        .rotateZ(-90, [0,0,0])
+        .move(-$WIDTH/2, $DEPTH/2, BEAM_SECTION_HEIGHT)
         .extrude(18);
 
 
@@ -209,35 +210,76 @@ all().move($WIDTH/2, $DEPTH/2, -BEAM_SECTION_HEIGHT)
 
 //// DOCS ////
 
+/** The sizes of the top view, as lines of their own (a level through it would cut every beam and
+ *  screw head): outside the floor the width and the depth, in front and on the left the ground
+ *  screws centre to centre, on the right the span beams from the front (a triple one at its centre) */
+function floorDims()
+{
+    const OUT = 350; // between a chain and the floor, and between two chains
+    const chain = (points, from, to, offset) => points.slice(1).forEach((p, i) =>
+        line(from(points[i]), to(p)).hide().dim({ offset }));
+    // the screws by their shafts' centres: the row in front and the one on the left
+    const centres = layer('foundation').shapes().onlyVisible().toArray()
+        .filter(s => /shaft/i.test(s.name() ?? ''))
+        .map(s => s.bbox().center());
+    const minY = Math.min(...centres.map(c => c.y));
+    const minX = Math.min(...centres.map(c => c.x));
+    const along = (values) => [...new Set(values.map(v => Math.round(v)))].sort((a, b) => a - b);
+    const xs = along(centres.filter(c => Math.abs(c.y - minY) < 1).map(c => c.x));
+    const ys = along(centres.filter(c => Math.abs(c.x - minX) < 1).map(c => c.y));
+    // a line along +x has its dimension at -y (in front) for a positive offset, one along +y at +x
+    chain(xs, x => [x, minY, 0], x => [x, minY, 0], minY + OUT);
+    line([0, 0, 0], [$WIDTH, 0, 0]).hide().dim({ offset: minY + 2*OUT });
+    chain(ys, y => [minX, y, 0], y => [minX, y, 0], -(minX + OUT));
+    line([0, 0, 0], [0, $DEPTH, 0]).hide().dim({ offset: -(minX + 2*OUT) });
+
+    // the span beams, a triple one (beams closer together than a beam's height) at its centre
+    const beams = layer('spanbeams').shapes().solids().toArray().map(b => b.bbox().center().y).sort((a, b) => a - b)
+        .reduce((groups, y) =>
+        {
+            const last = groups[groups.length - 1];
+            return (last && y - last[last.length - 1] < 2*BEAM_SECTION_WIDTH) ? [...groups.slice(0, -1), [...last, y]] : [...groups, [y]];
+        }, [])
+        .map(g => g.reduce((sum, y) => sum + y, 0) / g.length);
+    chain(along([0, ...beams, $DEPTH]), y => [$WIDTH, y, 0], y => [$WIDTH, y, 0], OUT);
+}
+
 function docPipeline()
 {
     // every part once, lettered, the letters on the parts: the plan has the list, the top view the
     // letters (an elevation carries them along; project() does not)
     parts = make.parts();
     parts.list();
-    const topview = all().elevation('top', { hiddenLines: true });
-    return { topview }
+    floorDims();
+    const topview = all().exclude(boards).elevation('top', { hiddenLines: true });
+    const iso = all().iso([-1,-1,1], { hiddenLines: true, dims: false, labels: false });
+    return { topview, iso }
 }
 
 //docPipeline(); 
 
-docs.create('plan')
+docs.create('spec')
   .page('plan')
   .size('A4')
   .titleblock({ title: 'Foundation Floor', designer: 'URBUILD' })
   .pipeline(docPipeline)
-  // at 1:25, or 1:50 (1:100) for a foundation too big for the page at 1:25
   .view('topview')
   .caption('Top view')
   .autoScale()  
   .shapes('topview')
   .width(0.6)
-  .height(0.9)
+  .height(1.0)
   .pivot('topright')
   .position(0.6, 1)
   .table('parts list', { title: 'Parts' })
-  .position(0.64, 0.985)
-  .width(0.36)
+  .position(0.6, 0.985)
+  .width(0.4)
+  .view('iso')
+  .shapes('iso')
+  .width(0.3)
+  .height(0.3)
+  .pivot(1,0)
+  .position(0.78, 0)
 
 
 //// PRODUCTS ////

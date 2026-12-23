@@ -52,14 +52,16 @@ seatSideRightBottom = seatSideLeftBottom.copy().mirrorX((SEAT_WIDTH+BEAM_SMALL*4
 seatSideRightTop = seatSideLeftTop.copy().mirrorX((SEAT_WIDTH+BEAM_SMALL*4)/2);
 
 
+// The boards lie on the front and back base: over the back edge of both, up to the front of the chair
 seatBoardLeftLine = line(
                         seatBackTop.select('V||leftbacktop'),
-                        seatFrontTop.select('V||leftfronttop')).hide(); // IN ACCURACY!
+                        seatFrontTop.select('V||leftbacktop'))
+                        .extend(BEAM_SMALL, 'end').hide();
                         
 
 seatBoardLeft = seatBoardLeftLine
                     .extrude(BEAM_LARGE, [1,0,0])
-                    .extrude(-BEAM_SMALL)
+                    .extrude(BEAM_SMALL)
                     .move(BEAM_SMALL*2)
 boards = seatBoardLeft.array([SEAT_WIDTH_BOARDS,1,1],[BEAM_LARGE,0,0])
 
@@ -81,42 +83,43 @@ layer('legs').color('blue');
 
 legFrontLeft = boxbetween([0,0,0],[-BEAM_SMALL, BEAM_MID,SEAT_START_HEIGHT+2*BEAM_LARGE ])
                 .move(BEAM_SMALL,BEAM_SMALL)
-                .name('leg front left')      
+                .name('leg front')      
 
 legFrontRight = legFrontLeft.copy().move(seatFrontTop.bbox().width()-BEAM_SMALL)     
-                        .name('leg front right');
+                        .name('leg front');
                         
 legBackLeft = legFrontLeft.copy().move(0,SEAT_DEPTH-BEAM_MID*1.5)
-                .name('leg back left');
+                .name('leg back');
 legBackRight = legBackLeft.copy().move(seatFrontTop.bbox().width()-BEAM_SMALL)
-                        .name('leg back right');
+                        .name('leg back');
 
 //// BACK ////
 
 layer('back').color('green');
 
 backLineBase = line(
-                legBackLeft.select('V||toprightfront').copy().move(0,-BACK_ANGLE_OFFSET,-BEAM_LARGE*2),
+                legBackLeft.select('V||toprightfront').copy().tmp().move(0,-BACK_ANGLE_OFFSET,-BEAM_LARGE*2),
                 legBackLeft.select('V||toprightfront')
                 )
                 .hide();
 
 backLine = line(
                 backLineBase.start(),
-                backLineBase.start().copy().move(backLineBase.direction().normalized().scale(BACK_LENGTH))
+                backLineBase.start().copy().tmp().move(backLineBase.direction().normalized().scale(BACK_LENGTH))
                 )
                 .hide();
 
-backSideLeft = backLine.extrude(BEAM_SMALL, [-1,0,0]).extrude(-BEAM_MID)
+// in front of the back leg: it leans against the top of the leg
+backSideLeft = backLine.extrude(BEAM_SMALL, [-1,0,0]).extrude(BEAM_MID)
 backSideRight = backSideLeft.copy().mirrorX(seatFrontTop.bbox().width()/2);
 
 backHorizontalLine = line(
                 backSideLeft.select('V||topleftfront'),
-                backSideRight.select('V||topleftfront')
-                )
+                backSideRight.select('V||toprightfront')
+                ).hide()
 
 backHorizontalTop = backHorizontalLine.extrude(BEAM_LARGE, backLine.direction().reverse())
-                        .extrude(BEAM_SMALL)
+                        .extrude(-BEAM_SMALL) // against the front of the diagonals
 
 backHorizontalBottom = backHorizontalTop.copy().move(
                                 backLine.direction().reversed().normalized().scaled(BEAM_LARGE)
@@ -148,16 +151,6 @@ back = collection(
 
 chair = collection(seat, legs, back)
 
-//// DATA ////
-
-make.partList(chair, 'parts'); // Automatic part table generation
-// TODO: add sum to partList
-/*
-calc.table('parts').addRow({ length: '---- +' })
-calc.table('parts').addRow({ subpart: 'TOTAL', section: `${BEAM_SMALL}x${BEAM_LARGE}`});
-calc.table('parts').addRow({ subpart: 'TOTAL', section: `${BEAM_SMALL}x${BEAM_MID}`});
-*/
-
 //// METRICS ////
 
 WOOD_DENSITY_KG_PER_M3 = 320;
@@ -166,102 +159,47 @@ volumeM3 = chair.volume()*1e-9;
 calc.metric('weight', Math.round(volumeM3*WOOD_DENSITY_KG_PER_M3) , { icon: 'weight-kilogram', unit: 'kg'});
 calc.metric('material cost (EST)', Math.round(volumeM3*WOOD_COST_EUR_PER_M3), { icon: 'euro', unit: 'EUR'} )
 
-//// DOC PIPELINE ////
+//// SPEC DOCUMENT ////
 
-function docPipeline()
+// The page every design has: the plan with its elevations folded out around it, an isometry with
+// the letters of the parts, the list of those parts, and a title block saying what it is
+$pipeline('spec', () =>
 {
-        iso = chair.iso().move(2000)
+    const solids = chair;
+    parts = make.parts(solids);
+    parts.list(); // the table 'parts list', and the letters on the parts
 
-        elevationCollection = collection(
-                        legFrontLeft,
-                        legBackLeft,
-                        seatSideLeftBottom,
-                        seatSideLeftTop,
-                        seatFrontBottom,
-                        seatFrontTop,
-                        seatBackBottom,
-                        seatBackTop,
-                        backSideLeft,
-                        backHorizontalTop,
-                        backHorizontalBottom,
-                        boards
-                        )
+    return {
+        views: make.foldoutView(solids, { views: ['front', 'right'] }),
+        iso: solids.iso([-1,-1,1], { dims: false }),
+    };
+});
 
-        elevation = elevationCollection.copy().flatten('x')
-                        .moveY(1000)
-                        .rotateY(90)
-                        .rotateZ(90)
-                        .moveTo(0,0,0)
-                        .move(4000)
-
-        // Elevation dimensions
-        elevation['leg back left'].select('E||front').dim();
-
-        elevation['leg front left'].select('E||right').dim({ offset: 80 });
-        elevation['back rest diagonal']
-                .select('V||front')
-                .lineTo(elevation['leg back left'])
-                .dim({ offsetVec:[0,-1,0], offset: 50 })
-                .link(elevation); // linking dimension to ShapeCollection
-
-        line(elevation['base back']
-                .select('E||back') // some problems with bbox selector
-                .select('V||right'),
-                        elevation['leg back left']
-                        .select('E||back').select('V||left'))  
-                        .dim( { offsetVec: [-1,0,0], offset: 50 })
-                        .link(elevation);
-        line(elevation['base front']
-                .select('E||back') // some problems with side selector
-                .select('V||left'),
-                        elevation['leg front left']
-                        .select('E||back').select('V||right'))  
-                        .dim( { offsetVec: [-1,0,0], offset: 50 })
-                        .link(elevation);
-
-        elevationFront = chair.elevation('front').move(5000);
-        elevationFront.bbox().left().dim().link(elevationFront);
-        elevationFront.bbox().front().dim().link(elevationFront);
-
-        elevationTop = chair.elevation('top').move(6000);
-        elevationTop.bbox().left().dim().link(elevationTop);
-        elevationTop.bbox().front().dim().link(elevationTop);
-
-}
-
-// DEBUG DOC PIPELINE
-// docPipeline();
-
-manual = doc.create('plan')
-            .page('spec')
-            .pipeline(docPipeline)
-            .titleblock({ title: 'Sedia', designer: 'Enzo Mari', designLicense: 'unknown' })    
-            .view('iso')
-            .shapes('iso')
-            .pivot('topleft')
-            .position(0,1)
-            .width(0.45)
-            .height(0.75)
-            .table('parts', { fontsize: 6 })
-            .position(0,0.25)
-            .width(0.4)
-            .view('elevationSide')
-            .shapes('elevation')
-            .pivot('topleft')
-            .position(0.45,1)
-            .width(0.28)
-            .height(0.5)
-            .view('elevationFront')
-            .shapes('elevationFront')
-            .pivot('topleft')
-            .position(0.7,1)
-            .width(0.28)
-            .height(0.5)
-            .view('elevationTop')
-            .shapes('elevationTop')
-            .pivot(0,0)
-            .position(0.45, 0)
-            .width(0.28)
-            .height(0.4)
-
-
+docs.create('spec')
+    .pipeline('spec')
+    .page('spec')
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({
+        title: 'Sedia',
+        description: 'From Autoprogettazione (1974): pine boards, cut to length and nailed.',
+        designer: 'Enzo Mari', designLicense: 'unknown',
+    })
+    .view('views')
+    .shapes('views')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(0.58)
+    .height(0.56)
+    .view('iso')
+    .shapes('iso')
+    .pivot('topright')
+    .position(1, 1)
+    .width(0.4)
+    .height(0.56)
+    .table('parts list', { title: 'Parts' })
+    .pivot('bottomleft')
+    .position(0, 0)
+    .width(0.74)
+    .height(0.41);

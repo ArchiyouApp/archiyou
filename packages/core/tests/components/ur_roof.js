@@ -318,12 +318,22 @@ function slope(run, height, overhangLow, overhangHigh, top, layers, sharedRidge 
                 .subtract(purlinCutters);
     }
 
-    // a short slope, without a purlin between the wall and the ridge, leaves one block: a solid, no collection
-    const frontBlocks = blocks(frontBottomRoofLineSlope);
-    const purlinsBlocksFront = (typeof frontBlocks.forEach === 'function' ? frontBlocks : collection(frontBlocks))
-                          .name('purlinsBlocksFront')
+    // The pieces of a strip, named after where they are on the slope: the one at the eaves wall,
+    // the ones between the purlins, and the one at the ridge (or the high wall of a shed). So
+    // pieces of another size have another name in the part list (it drops numbers from a name).
+    // Not after the slope: pieces of both slopes the same size are one part, and the list would
+    // name it after the end their names share.
+    // A short slope, without a purlin between the wall and the ridge, leaves one block: a solid, no collection
+    const nameBlocks = (strip, what) =>
+    {
+        const pieces = (typeof strip.forEach === 'function' ? strip : collection(strip));
+        const sorted = pieces.toArray().sort((a, b) => a.bbox().minX() - b.bbox().minX());
+        sorted.forEach((s, i) => s.name(what + ((sorted.length === 1) ? ''
+            : (i === 0) ? 'AtEaves' : (i === sorted.length - 1) ? (shed ? 'AtHighWall' : 'AtRidge') : 'BetweenPurlins')));
+        return pieces;
+    }
+    const purlinsBlocksFront = nameBlocks(blocks(frontBottomRoofLineSlope), 'blocking')
                           .color('brown')
-                          .forEach((s) => s.name('purlinLeftBlockFront'))
 
     const purlinsBlocksBack = purlinsBlocksFront.copy().mirrorY(DEPTH/2);
 
@@ -336,8 +346,7 @@ function slope(run, height, overhangLow, overhangHigh, top, layers, sharedRidge 
     // one at each bent line, centred on the joint of the purlins (row() would space them by the
     // gap between them, not by their pitch, and move each further one a block's width off)
     const purlinBentBlocks = purlinBentLines.toArray().map((l, i) =>
-        blocks(frontBottomRoofLineSlopeInset)
-            .name('purlinsBlocksBent' + (i + 1))
+        nameBlocks(blocks(frontBottomRoofLineSlopeInset), 'blockingBent')
             .color('red')
             .moveY(l.center().y - PURLIN_SECTION_WIDTH/2));
 
@@ -600,14 +609,23 @@ $pipeline('spec', function()
       ridgeLine
     )
     // every part of the roof once, lettered, the letters on the parts: the page has the list,
-    // and the drawings the letters of what they draw (made here: it reads the make database)
-    parts = make.parts(mainConstruction);
-    parts.list();
+    // and the drawings the letters of what they draw (made here: it reads the make database).
+    // Of the whole roof, its build-up too: the screws added to it are for all of it, and a list
+    // of only some of its parts would count only their share of them
+    const buildUp = [LEFT_LAYERS, ...(right ? [RIGHT_LAYERS] : [])]
+        .flatMap(l => Object.entries(l).filter(([key]) => !['diagram', 'purlins', 'rafters'].includes(key)).map(([, name]) => layer(name)?.shapes()))
+        .filter(Boolean);
+    parts = make.parts(mainConstruction, ...buildUp);
+    // a part in more sizes (the rafters of two slopes, the insulation between them) one line, with
+    // its sizes: so the list of the whole roof fits under the drawings
+    parts.list({ collapse: 1 });
 
     iso = mainConstruction.iso();
 
     const roofLayout = mainConstruction.elevation('top')
-                          .autoDim( { x: 0.3, offset: 500 }, { y : 0.2, offset: 1000});
+                          // along the depth not the rafters' own width (38) and what is left
+                          // between them and the blocks: the numbers would lie on top of each other
+                          .autoDim( { x: 0.3, offset: 500, minDistance: 60 }, { y : 0.2, offset: 1000 });
   
   return { iso, roofLayout }
 })/*.show();*/

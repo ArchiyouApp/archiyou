@@ -143,7 +143,7 @@ if(FRONT_SLIDER_DOORS)
 
   ptop.subtract(
             frontSliderDoorRailsSub.copy().removeFromScene(),
-            frontSliderDoorRailsSub.copy().moveY(-BOARD_THICKNESS).removeFromScene()
+            frontSliderDoorRailsSub.copy().moveY(BOARD_THICKNESS).removeFromScene()
   )
 
   layer('sliderdoors').color('purple')
@@ -162,8 +162,95 @@ if(FRONT_SLIDER_DOORS)
 
 }
 
-plates = all().filter(s => s.isSolid?.())   // the mesh solids: their type is 'Solid' now, as brep's are
-    .forEach((s) => s.copy().layflat()
-    .moveY(-3000)
-    );
+//// NAMES ////
 
+pleft.name('side left');
+pright.name('side right');
+pbottom.name('bottom');
+ptop.name('top');
+if(DIVIDERS_VERTICAL > 0){ vDividers.forEach(d => d.name('divider')); }
+if(FRONT_SLIDER_DOORS)
+{
+  sliderDoorLeft.name('door left');
+  sliderDoorRight.name('door right');
+}
+
+layer('grid').shapes().hide();
+
+//// SPEC DOCUMENT ////
+
+// The page every design has: the plan with its elevations folded out around it, an isometry with
+// the letters of the parts, the list of those parts, and a title block saying what it is
+$pipeline('spec', () =>
+{
+    const solids = all().onlyVisible().solids();
+    parts = make.parts(solids);
+    parts.list(); // the table 'parts list', and the letters on the parts
+
+    // one of each part from its largest side, standing in a row with its sizes
+    solids.forEach(s => s.copy().tmp().layflat()); // what this script was made for: it panicked on the grooves
+    let x = 0;
+    const flat = collection(...[
+        [pleft, 'right'], [pbottom, 'top', 90], // the top mirrors the bottom
+        ...(DIVIDERS_VERTICAL > 0 ? [[vDividers.first(), 'right']] : []),
+        ...(BACKPLATE ? [[backPlate, 'back']] : []),
+        ...(FRONT_SLIDER_DOORS ? [[sliderDoorLeft, 'front']] : []),
+    ].flatMap(([part, side, turn = 0]) =>
+    {
+        const drawing = part.elevation(side, { dims: false, labels: false }).rotateZ(turn);
+        const box = drawing.bbox();
+        const [width, height] = [box.width(), box.depth()];
+        drawing.move(x - box.minX(), -box.minY());
+        const sizes = [line([x, 0, 0], [x + width, 0, 0]).hide(), line([x, 0, 0], [x, height, 0]).hide()];
+        sizes[0].dim({ offsetVec: [0, -1, 0] });
+        sizes[1].dim({ offsetVec: [-1, 0, 0], offset: 75 });
+        x += width + 250;
+        return [drawing, ...sizes];
+    }));
+
+    return {
+        views: make.foldoutView(solids, { views: ['front', 'right'] }),
+        iso: solids.iso([-1,-1,1], { dims: false }),
+        flat,
+    };
+});
+
+docs.create('spec')
+    .pipeline('spec')
+    .page('spec')
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({
+        title: 'Slider cabinet',
+        description: 'Cabinet of boards of 18 mm: two doors slide in grooves, the back sits in a rebate.',
+        designer: 'Archiyou',
+    })
+    .view('views')
+    .shapes('views')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(0.58)
+    .height(0.56)
+    .view('iso')
+    .shapes('iso')
+    .pivot('topright')
+    .position(1, 1)
+    .width(0.4)
+    .height(0.56)
+    .table('parts list', { title: 'Parts' })
+    .pivot('bottomleft')
+    .position(0, 0)
+    .width(0.74)
+    .height(0.41)
+    .page('plates')
+    .size('A4')
+    .orientation('landscape')
+    .padding('1cm')
+    .titleblock({ title: 'Slider cabinet', designer: 'Archiyou' })
+    .view('flat')
+    .shapes('flat')
+    .pivot('topleft')
+    .position(0, 1)
+    .width(1)
+    .height(0.65);

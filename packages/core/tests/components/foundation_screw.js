@@ -25,9 +25,9 @@ print(LOAD_KG)
 
 
 //// PRODUCTS ////
-// What it is, as a product of the make database (MAKE_DATABASE): the shaft stands for the pile
-// with its head plate. By id: the make database's piles are 76, 89 or 114 thick, this one is drawn
+// What it is, as a product of the make database (MAKE_DATABASE): the shaft and its head plate are
+// one pile. By id: the make database's piles are 76, 89 or 114 thick, this one is drawn
 // at $DIAMETER (fit: false). A model that places this screw has it as one of its parts.
 
 PILE_PRODUCT = 'ground-screw-76x1500-headplate';
-shaft.product(PILE_PRODUCT, { fit: false, label: 'ground screw' });
+collection(head, shaft).product(PILE_PRODUCT, { asOne: true, fit: false, label: 'foundation screw' });
