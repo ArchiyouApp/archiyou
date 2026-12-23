@@ -22,7 +22,7 @@ export const REFERENCE: ReferencePaths & { skill: string } = {
   api: resolve(ROOT, 'packages/ui/src/editor/help/api.generated.json'),
   guide: resolve(ROOT, 'help/guide/en'),
   tutorials: resolve(ROOT, 'help/tutorials/en'),
-  examples: resolve(ROOT, 'packages/core/tests/cadscripts/scripts'),
+  examples: ['designs', 'components', 'fixtures/scripts'].map((dir) => resolve(ROOT, 'packages/core/tests', dir)),
   skill: resolve(ROOT, 'packages/cli/skill/SKILL.md'),
 };
 

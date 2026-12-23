@@ -1,0 +1,32 @@
+artcrate                17 parts  Manifold  17 match  CGAL  17 match
+boxpubtest               1 parts  Manifold   1 match  CGAL   1 match
+foundation_screw         2 parts  Manifold   2 match  CGAL   2 match
+gardenchair             23 parts  Manifold  23 match  CGAL  23 match
+kakpinchedstool         15 parts  Manifold  15 match  CGAL  15 match
+maritavolo              45 parts  Manifold  45 match  CGAL  45 match
+number_ranges_demo       5 parts  Manifold   5 match  CGAL   5 match
+programmaticparams       2 parts  Manifold   2 match  CGAL   2 match
+sedia                   20 parts  Manifold  20 match  CGAL  20 match
+simplestep              40 parts  Manifold  40 match  CGAL  40 match
+slidercabinet            9 parts  Manifold   9 match  CGAL   9 match  (3 with CGAL warnings)
+    CGAL     backplate (csg) matches, warning: EXPORT-WARNING: Exported object may not be a valid 2-manifold and may need repair; WARNING: Object may not be a valid 2-manifold and may need repair!
+    CGAL     door_left (csg) matches, warning: EXPORT-WARNING: Exported object may not be a valid 2-manifold and may need repair; WARNING: Object may not be a valid 2-manifold and may need repair!
+    CGAL     door_right (csg) matches, warning: EXPORT-WARNING: Exported object may not be a valid 2-manifold and may need repair; WARNING: Object may not be a valid 2-manifold and may need repair!
+spacecurve               2 parts  Manifold   2 match  CGAL   2 match
+strawwall               47 parts  Manifold  47 match  CGAL  47 match
+threadedrod              3 parts  Manifold   3 match  CGAL   3 match
+timberfloor             10 parts  Manifold  10 match  CGAL  10 match
+timberwall              16 parts  Manifold  16 match  CGAL  16 match
+timberwallopenings      38 parts  Manifold  38 match  CGAL  38 match
+tomy                     4 parts  Manifold   4 match  CGAL   4 match
+ur_floor                16 parts  Manifold  16 match  CGAL  16 match
+ur_floor_foundation     54 parts  Manifold  54 match  CGAL  54 match
+ur_house_sketch         43 parts  Manifold  43 match  CGAL  43 match
+ur_roof                116 parts  Manifold 114 match  CGAL 114 match
+    Manifold waterproofing (csg): volume 63362000 vs 63360400 (0.0000253505), bounds off by 0.0000630968
+    CGAL     waterproofing (csg): volume 63362000 vs 63360400 (0.0000253505), bounds off by 0.0000630968
+    Manifold waterproofing_2 (csg): volume 63358300 vs 63360400 (0.0000332537), bounds off by 0.000129061
+    CGAL     waterproofing_2 (csg): volume 63358300 vs 63360400 (0.0000332537), bounds off by 0.000129061
+workbench               23 parts  Manifold  23 match  CGAL  23 match
+
+corpus                 551 parts  Manifold 549 match  CGAL 549 match

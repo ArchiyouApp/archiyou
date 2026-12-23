@@ -7,7 +7,7 @@
  * Every part is rendered on its own with OpenSCAD 2025.01 (WASM build, a devDependency), with both
  * geometry engines, and must have the model's volume and bounds.
  *
- * Checked with tests/unit/modeler/scad.render.ts. The corpus round trip is tests/cadscripts/scad.roundtrip.test.ts.
+ * Checked with tests/unit/modeler/scad.render.ts. The corpus round trip is tests/execution/scad.roundtrip.test.ts.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'

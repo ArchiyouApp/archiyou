@@ -65,9 +65,9 @@ creates a script owned by nobody.
 that throws is worse than no script, and this catches it in seconds:
 
 ```bash
-cp demo.js packages/core/tests/cadscripts/scripts/_probe.js
+cp demo.js packages/core/tests/fixtures/scripts/_probe.js
 cd packages/core && CADSCRIPT=_probe pnpm test:cadscripts
-rm tests/cadscripts/scripts/_probe.js tests/outputs/cadscripts/test._probe.gltf
+rm tests/fixtures/scripts/_probe.js tests/outputs/cadscripts/test._probe.gltf
 ```
 
 `CADSCRIPT=<name>` narrows the run to one script (see `run.cadscripts.test.ts`).

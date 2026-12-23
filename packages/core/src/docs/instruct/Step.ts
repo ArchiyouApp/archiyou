@@ -12,7 +12,7 @@
  *  On the API shape: every verb takes its target explicitly. An earlier sketch had a
  *  `select()` / `deselect()` cursor, so `label()` and `highlight()` each meant two things
  *  depending on invisible state — Document's `_activeContainer` cursor already causes that
- *  class of bug (see the note in tests/cadscripts/scripts/artcrate.js). `subject()` is not a
+ *  class of bug (see the note in tests/designs/artcrate.js). `subject()` is not a
  *  mode: it is a property of the step, and it is what drives highlighting, framing and motion.
  */
 

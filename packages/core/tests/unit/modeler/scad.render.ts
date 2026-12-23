@@ -3,7 +3,7 @@
  *
  * Uses the OpenSCAD WASM build (`openscad-wasm-prebuilt`, OpenSCAD 2025.01.19). It is GPL-2.0-or-later
  * and a devDependency only: it never reaches the published bundle. Shared by scad.roundtrip.test.ts and
- * the corpus round trip in tests/cadscripts.
+ * the corpus round trip in tests/execution.
  *
  * An Emscripten module runs `main` once, so every render gets a fresh instance.
  */

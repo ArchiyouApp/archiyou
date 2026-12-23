@@ -27,7 +27,7 @@ describe('slidercabinet – spade CDT T-intersection panic regression', () => {
     it(
         'runs the slider cabinet + layflat script 30 times without panicking',
         async () => {
-            const code = fs.readFileSync('./tests/cadscripts/scripts/slidercabinet.js', 'utf8');
+            const code = fs.readFileSync('./tests/designs/slidercabinet.js', 'utf8');
             const script = { name: 'slidercabinet', code, params: {} };
 
             const RUNS = 30;

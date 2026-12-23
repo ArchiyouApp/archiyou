@@ -27,7 +27,7 @@ describe('cadscripts - animations', () =>
 
     it('bakes the standard animations into the workbench', async () =>
     {
-        const code = fs.readFileSync('./tests/cadscripts/scripts/workbench.js', 'utf8') + `
+        const code = fs.readFileSync('./tests/designs/workbench.js', 'utf8') + `
             swing = animator.create('swing').duration(3).loop('pingpong');
             swing.key(0, all(), {});
             swing.highlight(all().first(), 0.5, 2.5, 'orange');

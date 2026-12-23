@@ -14,7 +14,7 @@
  * back on top.
  *
  * Usage (repo root):
- *   pnpm local:save packages/core/tests/cadscripts/scripts/timberwall.js packages/core/tests/cadscripts/scripts/ur_house_sketch.js
+ *   pnpm local:save packages/core/tests/designs/timberwall.js packages/core/tests/designs/ur_house_sketch.js
  *   pnpm local:save <file.js> --name <script name>        # one file, another name
  *   pnpm local:save <file.js>... --author <handle> --keep-params --password <local password>
  *

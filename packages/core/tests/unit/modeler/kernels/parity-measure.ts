@@ -2,7 +2,7 @@
  *  Mesh ↔ brep measurement and comparison, shared by the parity suites.
  *
  *  shape-parity.test.ts uses this to compare one shape after every step of a chain;
- *  tests/cadscripts/kernel.parity.test.ts uses it to compare every shape a whole cadscript
+ *  tests/execution/kernel.parity.test.ts uses it to compare every shape a whole cadscript
  *  leaves in the scene on both kernels. Same tolerance formula in both places, so a number
  *  that is "off" means the same thing wherever it is reported.
  *

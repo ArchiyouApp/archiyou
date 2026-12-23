@@ -12,7 +12,7 @@
  *  --------------------
  *  See parity-measure.ts for the measurements and the tolerance formula (EXACT for analytic
  *  primitives, TESSELATED for anything through meshup's triangulation, FLOOR for "should be 0").
- *  The same helper drives tests/cadscripts/kernel.parity.test.ts, which does this for every
+ *  The same helper drives tests/execution/kernel.parity.test.ts, which does this for every
  *  shape a whole cadscript leaves behind.
  *
  *  A step that blows past ABORT stops the whole chain right there: once the two kernels are

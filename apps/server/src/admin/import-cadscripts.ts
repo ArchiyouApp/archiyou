@@ -1,7 +1,7 @@
 /**
- * import-cadscripts — seed the DB with the core test cadscripts.
+ * import-cadscripts — seed the DB with the designs and components in core's tests.
  *
- * The plain .js files in packages/core/tests/cadscripts/scripts are the same
+ * The plain .js files in packages/core/tests/designs and tests/components are the same
  * scripts the editor stores as rows: the code itself, params declared inline
  * via $PARAMS.define(). This imports them as working (unversioned, unpublished,
  * unshared) scripts owned by `archiyou`:
@@ -25,7 +25,7 @@ import { scriptStore } from '../services/ScriptStore';
 import { userService } from '../services/UserService';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const DEFAULT_DIR = resolve(HERE, '../../../../packages/core/tests/cadscripts/scripts');
+const DEFAULT_DIRS = ['designs', 'components'].map((dir) => resolve(HERE, '../../../../packages/core/tests', dir));
 
 //// ARGS ////
 
@@ -36,7 +36,8 @@ const flag = (name: string): string | undefined => {
 };
 const DRY = argv.includes('--dry');
 const OWNER = (flag('owner') ?? 'archiyou').toLowerCase();
-const DIR = resolve(flag('dir') ?? DEFAULT_DIR);
+const ONE_DIR = flag('dir');
+const DIRS = ONE_DIR ? [resolve(ONE_DIR)] : DEFAULT_DIRS;
 
 //// HELPERS ////
 
@@ -59,9 +60,9 @@ if (!owner) {
 
 // Names already taken by this owner (lowercased), so we can skip them.
 const taken = await scriptStore.listNamesForAuthor(OWNER);
-const files = readdirSync(DIR).filter((f) => f.endsWith('.js')).sort();
+const files = DIRS.flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith('.js')).sort().map((f) => resolve(dir, f)));
 
-console.log(`Importing ${files.length} cadscripts from ${DIR} as "${OWNER}"${DRY ? ' (dry run)' : ''}\n`);
+console.log(`Importing ${files.length} cadscripts from ${DIRS.join(' and ')} as "${OWNER}"${DRY ? ' (dry run)' : ''}\n`);
 
 let imported = 0;
 let skipped = 0;
@@ -74,7 +75,7 @@ for (const file of files) {
     continue;
   }
 
-  const code = readFileSync(resolve(DIR, file), 'utf8');
+  const code = readFileSync(file, 'utf8');
   const description = descriptionFromCode(code);
 
   if (DRY) {

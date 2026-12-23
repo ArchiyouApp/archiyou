@@ -33,7 +33,7 @@
  *   26  brep operations that rebuild the shape (mirror, extrude, …) dropped its name, style
  *       and material on the way — replaceShape() carries them now
  *   27  meshup Vertex/Curve copies dropped the name where Mesh/Polygon copies kept it
- *  16–27 were found by tests/cadscripts/kernel.parity.test.ts and are asserted the other way
+ *  16–27 were found by tests/execution/kernel.parity.test.ts and are asserted the other way
  *  round in modeler.brep.test.ts ("mesh-kernel contracts on brep shapes").
  *
  *  The second pass (closing the gaps) retired these too:

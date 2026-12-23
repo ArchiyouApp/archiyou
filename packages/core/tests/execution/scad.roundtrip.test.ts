@@ -10,15 +10,15 @@
  * Synthetic constructs are covered in tests/unit/modeler/scad.roundtrip.test.ts.
  */
 
-import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
-import { linkWorkspace } from './workspace'
+import { linkWorkspace, testScripts } from './workspace'
 import { buildSCAD } from '../../src/exporters/SCADExporter'
 import { renderPart, compareWithShape, type SCADBackend } from '../unit/modeler/scad.render'
+import { makeDbContent } from './makedb'
 
-const SCRIPTS = fs.readdirSync('./tests/cadscripts/scripts').filter(f => f.endsWith('.js')).sort()
+const SCRIPTS = testScripts()
 const BACKENDS: SCADBackend[] = ['Manifold', 'CGAL']
 
 /** Parts known to render a hair off the model, by `<script> <module>`, and why. The table still
@@ -40,11 +40,9 @@ describe('OpenSCAD round trip of the cadscripts', () =>
     beforeAll(async () =>
     {
         const runner = linkWorkspace(await new Runner().load())
-        for (const filename of SCRIPTS)
+        for (const { name: script, code } of SCRIPTS)
         {
-            const script = filename.replace('.js', '')
-            const code = fs.readFileSync('./tests/cadscripts/scripts/' + filename, 'utf8')
-            const result = await runner.execute({ kernel: 'mesh', script: { name: script, code, params: {} }, outputs: ['default/model/scad'] } as any)
+            const result = await runner.execute({ kernel: 'mesh', script: { name: script, code, params: {} }, content: makeDbContent(), outputs: ['default/model/scad'] } as any)
             const text = result.outputs?.find((o: any) => o.path?.requestedPath === 'default/model/scad')?.output as string | undefined
             if (result.status !== 'success' || !text) { failures.push(`${script}: ${result.errors?.[0]?.message ?? 'no output'}`); continue }
 

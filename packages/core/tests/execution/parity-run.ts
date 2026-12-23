@@ -4,6 +4,7 @@
  * examples). See kernel.parity.test.ts for how shapes are recorded, matched and compared.
  */
 import { Runner } from '../../src/runner/Runner'
+import { makeDbContent } from './makedb'
 import { EXACT, TESSELATED, familyOf, familyOfTypeLabel, mismatches, round,
     type Family, type Mismatch } from '../../tests/unit/modeler/kernels/parity-measure'
 
@@ -106,7 +107,7 @@ export async function run(runner: Runner, name: string, code: string, kernel: 'm
     try
     {
         const result: any = await Promise.race([
-            runner.execute({ kernel, script: { name, code, params: {} }, outputs: ['default/model/glb'], messages: ['error'] } as any),
+            runner.execute({ kernel, script: { name, code, params: {} }, content: makeDbContent(), outputs: ['default/model/glb'], messages: ['error'] } as any),
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timed out after ${RUN_TIMEOUT_MS}ms`)), RUN_TIMEOUT_MS)),
         ])
         const shapes = record(runner.getScope('default').modeler.scene())

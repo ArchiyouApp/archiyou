@@ -1,10 +1,9 @@
-import fs from 'node:fs'
-
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import type { RunnerScriptExecutionRequest } from '../../src/runner/types'
 import { Runner } from '../../src/runner/Runner'
-import { linkWorkspace } from './workspace'
+import { linkWorkspace, testScripts } from './workspace'
+import { makeDbContent } from './makedb'
 
 import { save } from '@archiyou/meshup/src/utils';
 
@@ -16,22 +15,14 @@ const ONLY = process.env.CADSCRIPT; // run a single script by filename (without 
 
 ////
 
-const SCRIPTS = fs.readdirSync('./tests/cadscripts/scripts')
-                    .filter(f => f.endsWith('.js'))
-                    .filter(f => !ONLY || f === ONLY || f === `${ONLY}.js`)
-                    .slice(0,MAX)
+const SCRIPTS = testScripts(ONLY).slice(0, MAX)
 const KERNEL = 'mesh' // default kernel for all tests, can be set per test in request
-
-/** Scripts whose document pipeline uses API that changed since (found 2026-10-09, when this
- *  suite started exporting documents): lineWidth(), moveToOrigin(), line() of a vertex
- *  collection, autoDim() without levels, an empty first(), named members of a flattened copy.
- *  Take a script off once it is updated. */
-const DOCS_KNOWN_BROKEN = ['gardenchair', 'kakpinchedstool', 'sedia', 'simplestep', 'timberwall', 'tomy']
 
 /** What this suite does not have: script modules (cloudcalc) and the Google Sheets they read. A
  *  pipeline or document that fails only for that (ur_house_sketch's offer) is not tested here;
  *  the editor and the server give a run both. */
-// content a cadscript run is not given here: a module, a Google Sheet, the make database
+// content a cadscript run is not given here: a module, a Google Sheet, the products of the make
+// database (makedb.ts has a small one, for the part lists)
 const NOT_HERE = /no such module|does not have the Google Sheet|make database was not given/
 
 
@@ -46,17 +37,17 @@ describe('cadscripts - mesh mode', () =>
 
 
     // Scripts are modules that can be dynamically loaded
-    SCRIPTS.forEach((filename) =>
+    SCRIPTS.forEach(({ name, code }) =>
     {
+        const filename = `${name}.js`
         it(`runs "${filename}"`, async () =>
         {
             // Scripts are plain JS files: the code itself, with params declared
             // inline via $PARAMS.define() - no metadata wrapper
-            const code = fs.readFileSync('./tests/cadscripts/scripts/' + filename, 'utf8');
-
             const request: RunnerScriptExecutionRequest = {
                 kernel: 'mesh',
                 script: { name: filename.replace('.js',''), code, params: {} },
+                content: makeDbContent() as any,
                 outputs: ['default/model/gltf'],
             }
             
@@ -73,7 +64,6 @@ describe('cadscripts - mesh mode', () =>
             // Its pipelines and documents: every pipeline has an output, no pipeline fails
             const pipelines = result.meta?.pipelines ?? [];
             if (pipelines.length === 0 && (result.meta?.docs ?? []).length === 0) { return }
-            if (DOCS_KNOWN_BROKEN.includes(filename.replace('.js', ''))) { return }
 
             const extra = await runner.execute({
                 ...request,

@@ -16,10 +16,11 @@ import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
-import { linkWorkspace } from './workspace'
+import { linkWorkspace, testScripts } from './workspace'
 import { recipeOf, resolveRecipe, verifyRecipe, explainRecipe, type RecipeNode } from '../../src/modeler/Recipe'
+import { makeDbContent } from './makedb'
 
-const SCRIPTS = fs.readdirSync('./tests/cadscripts/scripts').filter(f => f.endsWith('.js')).sort()
+const SCRIPTS = testScripts()
 
 interface Coverage { script: string; solids: number; procedural: number; baked: number; unrecorded: number; reasons: Map<string, number>; unverified: string[]; csgParts?: number; error?: string }
 
@@ -89,11 +90,9 @@ describe('recipe coverage of the cadscripts', () =>
     beforeAll(async () =>
     {
         const runner = linkWorkspace(await new Runner().load())
-        for (const filename of SCRIPTS)
+        for (const { name: script, code } of SCRIPTS)
         {
-            const code = fs.readFileSync('./tests/cadscripts/scripts/' + filename, 'utf8')
-            const script = filename.replace('.js', '')
-            const result = await runner.execute({ kernel: 'mesh', script: { name: script, code, params: {} }, outputs: ['default/model/scad'] } as any)
+            const result = await runner.execute({ kernel: 'mesh', script: { name: script, code, params: {} }, content: makeDbContent(), outputs: ['default/model/scad'] } as any)
             if (result.status !== 'success') { rows.push({ script, solids: 0, procedural: 0, baked: 0, unrecorded: 0, reasons: new Map(), unverified: [], error: String(result.errors?.[0]?.message) }); continue }
             const row = coverageOf(script, runner.getScope('default').modeler.scene())
             const scad = result.outputs?.find((o: any) => o.path?.requestedPath === 'default/model/scad')?.output as string | undefined

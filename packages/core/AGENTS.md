@@ -42,7 +42,15 @@ The suite is split into two vitest projects (`vitest.config.ts`):
 | project | path | what it is |
 | --- | --- | --- |
 | `unit` | `tests/unit/` | kernel and runtime suites — fast, hermetic |
-| `cadscripts` | `tests/cadscripts/` | whole CAD scripts run end to end through the Runner, writing models to `tests/outputs/` |
+| `cadscripts` | `tests/execution/` | whole CAD scripts run end to end through the Runner, writing models to `tests/outputs/` |
+
+The scripts those runs use, by kind:
+
+* `tests/designs/`: whole designs, kept in sync with the script database. Only add one when asked.
+* `tests/components/`: the scripts designs use with `$component()`, in sync too.
+* `tests/fixtures/scripts/`: small scripts that each show one feature. New test scripts go here.
+
+Script names are unique across the three folders.
 
 * `pnpm test` (and `test:watch`) is the `unit` project only — the cadscripts are an
   end-to-end suite, not something you want in the loop while editing `src/`.
@@ -52,11 +60,11 @@ The suite is split into two vitest projects (`vitest.config.ts`):
 * The narrower `test:*` scripts (`test:brep`, `test:runner`, `test:params`, …) are path
   filters over the `unit` project and are unaffected by the split.
 * `pnpm test:parity` is the mesh ↔ brep parity table over the cadscripts
-  (`tests/cadscripts/kernel.parity.test.ts` → `kernel.parity.txt`): every script runs on both
+  (`tests/execution/kernel.parity.test.ts` → `kernel.parity.txt`): every script runs on both
   kernels and every shape's bbox is compared by scene path. A kernel fix that changes the
   table is expected to refresh the snapshot (`vitest -u`) and ship the diff. The unit-level
   counterpart is `test:kernels` (`shape-parity`, `kernel-divergences`).
 
-A red `cadscripts` test usually means a script in `tests/cadscripts/scripts/` needs
+A red `cadscripts` test usually means a script in one of those folders needs
 updating, not that the kernel regressed — so don't chase it from a kernel change without
 checking that first.

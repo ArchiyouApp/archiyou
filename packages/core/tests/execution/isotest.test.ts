@@ -11,7 +11,7 @@
  * live: packages/meshup/tests/examples/isometry-benchmark.test.ts. That suite
  * rebuilds these same geometry cases and measures each solver on them.
  *
- * The script is inlined rather than living in tests/cadscripts/scripts/, which
+ * The script is inlined rather than living in tests/designs/, which
  * is for application-like scripts; this one is a test fixture.
  */
 import { describe, it, expect } from 'vitest'

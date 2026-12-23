@@ -1,7 +1,7 @@
 /**
  * kernel.parity.test.ts — does a whole cadscript model the same thing on both kernels?
  *
- * Every script in tests/cadscripts/scripts runs twice, on mesh (the default kernel, so the
+ * Every script of testScripts() (workspace.ts) runs twice, on mesh (the default kernel, so the
  * reference) and on brep. After each run the scene is walked and every shape is recorded by its
  * scene path with its kernel-neutral family (Mesh ↔ Solid, Curve ↔ Edge/Wire, Polygon ↔ Face,
  * Vertex) and its bounding box. Shapes are then matched across the two runs — by normalised path
@@ -20,21 +20,17 @@
  * agree, because a script reads its own scene by those.
  */
 
-import fs from 'node:fs'
 import { describe, it, expect, beforeAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
-import { linkWorkspace } from './workspace'
+import { linkWorkspace, testScripts } from './workspace'
 import { round } from '../../tests/unit/modeler/kernels/parity-measure'
 import { run, matchUp, bboxOf, type Row } from './parity-run'
 
 //// SETTINGS ////
 
 const ONLY = process.env.CADSCRIPT // run a single script by filename (without .js)
-const SCRIPTS = fs.readdirSync('./tests/cadscripts/scripts')
-                  .filter(f => f.endsWith('.js'))
-                  .filter(f => !ONLY || f === ONLY || f === `${ONLY}.js`)
-                  .sort()
+const SCRIPTS = testScripts(ONLY)
 
 //// THE TABLE ////
 
@@ -82,10 +78,8 @@ describe('mesh ↔ brep parity of the cadscripts', () =>
     beforeAll(async () =>
     {
         const runner = linkWorkspace(await new Runner().load())
-        for (const filename of SCRIPTS)
+        for (const { name: script, code } of SCRIPTS)
         {
-            const script = filename.replace('.js', '')
-            const code = fs.readFileSync('./tests/cadscripts/scripts/' + filename, 'utf8')
             const mesh = await run(runner, script, code, 'mesh')
             const brep = await run(runner, script, code, 'brep')
             rows.push({ script, mesh, brep, ...matchUp(mesh.shapes, brep.shapes) })
