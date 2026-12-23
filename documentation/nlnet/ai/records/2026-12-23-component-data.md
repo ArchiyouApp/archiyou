@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-23 → (open) |
+| Dates | 2026-12-23 → 2026-12-23 |
 | Model | Claude Opus 5.6 (claude-opus-5-6), Claude Code agent; the plan was made with Claude Fable 5.2 (claude-fable-5-2) |
 | Tool | Claude Code: analysis and plan in conversation, then as agent |
 | Human | Mark van der Net: wrote the prompts, decided on names, levels and anchors, reviewed the plan |
@@ -11,7 +11,42 @@
 
 ## Prompts (verbatim, local time)
 
-(filled when the unit closes)
+```
+2026-12-23 11:53 +0100  Im preparing a big component library (see claude components session) and want to think ahead on components. We already saw the need to need more from components for easy management. We saw the introduction of $component('...').presets(), the parts as data from component presets. The thing here is to avoid expensive execution to know things from a component with a data layer that we safe somewhere. Distinction here is also meta data that is the same for all component scripts (pipelines for example, presets) and per-execution~preset (parts). Please start with an anaysis how we take care of these things. If it is consistent and any good?
+2026-12-23 12:04 +0100  what is that lookup()?
+2026-12-23 12:05 +0100  ok now what do you propose?
+2026-12-23 12:10 +0100  i like it. just some questions: 2. pre preset data: maybe call the table script_presets? - components now become a weird term?
+2026-12-23 12:17 +0100  any alternatives on the name script_presets looks like presets, nothing more
+2026-12-23 12:19 +0100  i like to add script_ because it shows parenting: what do you think of script_preset_snapshots?
+2026-12-23 12:20 +0100  ok that works. now explain to be me the script_design_tables? What would be in there, show a data sample too
+2026-12-23 12:24 +0100  yes it used mostly for the struct module right? i gives the solution space for a component basically?
+2026-12-23 12:26 +0100  so maybe a better name is script_pipeline_solutions ?
+2026-12-23 12:27 +0100  lookups is pretty nice? what do you think?
+2026-12-23 12:28 +0100  ok write it in the plan first
+2026-12-23 12:38 +0100  ok first the points: 1. yes. 2. yes. 3. leave it. 4. something reasonable. ===> Then I want to add on other thing to the mix and see if we can fit it in the current model: I want components to publish 'anchors' that help the user be able to assemble them. For example to position a bolt on a entrypoint on a beam surface: beam = ....; $component('bolt').model().moveTo('entry', beam.select('F||top').center()); // 'entry' is an anchor of the bolt component; there also head, tip etc. This needs anchors to be further integrated in the core of course. Maybe we dont even need to save this to data? I could help to be able to introspect it: $component('bolt').anchors() ? Another question, how do script publish 'anchors'? Please do a analysis and come up with a review of the idea
+2026-12-23 12:44 +0100  agree of the direction: instead of mate, what are other more generic names. screw.place(beam.select('F||top')) ?
+2026-12-23 12:47 +0100  maybe an anchor also publishes an extra up?
+2026-12-23 12:48 +0100  for 2: why not the normal of a face?
+2026-12-23 12:50 +0100  i thought up was basically the height/axis of a screw - along is the secondary axis (screw doesn need one)
+2026-12-23 12:51 +0100  yes pretty nice, what things would have a secondary axis?
+2026-12-23 12:52 +0100  yes placing with double anchors is great - we can use alignsPoints ?
+2026-12-23 12:56 +0100  please add these gaps into the plan
+2026-12-23 12:58 +0100  Start this work in a worktree
+2026-12-23 13:41 +0100  use a local pglite database for the work here. go ahead with step 2
+2026-12-23 13:58 +0100  first let me see whats more on the plan
+2026-12-23 13:59 +0100  please go ahead and do 3, then ill do a review
+2026-12-23 14:23 +0100  set up a nice test for me to review in the editor
+2026-12-23 14:28 +0100  ok the test looks good. can you also show a test with the anchors and place() ?
+2026-12-23 14:29 +0100  no first implement those please and come back with a test.
+2026-12-23 14:55 +0100  the hinge i dont understand.
+2026-12-23 14:58 +0100  well its ok. I looks ok. Please go ahead and fix the alignByPoints in brep and implement into collections. Add some tests too. Continue with the named groups and anchor positions in the snapshot. for the anchor names: accept it but give a warning.
+2026-12-23 15:52 +0100  first about the name construction() - its too vague. Propose some others.
+2026-12-23 15:53 +0100  yes rename it to helper()
+2026-12-23 16:00 +0100  do a pull and see if you can fix the meshup problems
+2026-12-23 18:37 +0100  it looks good. I want to finish this part so we can better create and test the hardware components script themselves (see other claude session). Is that set?
+2026-12-23 18:41 +0100  go ahead and prepare the commits. NLNET AI policy applies.
+2026-12-23 18:43 +0100  yes go
+```
 
 ## Plan (agent output, reviewed by the human before implementation)
 
@@ -443,3 +478,5 @@ Taken, 2026-12-23:
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 417fc50 (meshup) | Normals of moved solids, alignByPoints on all shapes, stable projections | do a pull and see if you can fix the meshup problems |
+| 8ee25ef | Component data without a run, anchors and place(), helper shapes | the steps of the plan, from "Start this work in a worktree" to "yes rename it to helper()" |
