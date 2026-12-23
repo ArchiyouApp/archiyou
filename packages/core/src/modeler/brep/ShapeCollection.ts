@@ -771,8 +771,8 @@ import type { Kernel, KShape } from "./kernel"
       }
 
       /** Scale entire ShapeCollection */
-      @checkInput([[Number,SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],[Number,'Point'])
-      scale(factor?:number, pivot?:PointLike):AnyShapeCollection
+      @checkInput([['PointLike',SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],['auto','Point'])
+      scale(factor?:number|PointLike, pivot?:PointLike):AnyShapeCollection
       {
          pivot = pivot || this.center();
          this.shapes.forEach( shape => shape.scale(factor,pivot));
@@ -780,8 +780,8 @@ import type { Kernel, KShape } from "./kernel"
       }
 
       /** Scale entire ShapeCollection and return copy */
-      @checkInput([[Number,SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],[Number,'Point'])
-      scaled(factor?:number, pivot?:PointLike):AnyShapeCollection
+      @checkInput([['PointLike',SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],['auto','Point'])
+      scaled(factor?:number|PointLike, pivot?:PointLike):AnyShapeCollection
       {
          let newCollection = this._copy();
          newCollection.scale(factor, pivot);

@@ -188,3 +188,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-21 | [Search param: the suggestions over the page](./records/2026-12-21-search-param-popup.md) | Claude Opus 5.5 | develop | 1 |
 | 2026-12-22 | [Callout leaders keep off the labels in the viewer](./records/2026-12-22-callout-leaders.md) | Claude Opus 5.6 | develop | 1 |
 | 2026-12-23 | [The designs on both kernels: drawings, booleans and test runs](./records/2026-12-23-designs-kernel-fixes.md) | Claude Opus 5.6 | develop (+ meshup develop) | 4 (2 in meshup) |
+| 2026-12-23 | [Hardware on both kernels: screw threads, names, scale per axis and drawings](./records/2026-12-23-hardware-brep-parity.md) | Claude Opus 5.6 | develop (+ meshup develop) | 2 (1 in meshup) |

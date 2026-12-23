@@ -59,7 +59,7 @@ import { isPointLike, isSelectionString, isAnyShape,
 import { toRad, isNumeric, roundToTolerance, uuidv4, projectionOptions } from '.' // utils
 import { getKernel } from './index'
 import type { Kernel, KShape, KMesh, Trsf } from './kernel'
-import { trsfIdentity, trsfMultiply, trsfTranslation, trsfRotation, trsfQuaternion, trsfScale, trsfMirror, trsfToLocal } from './kernel'
+import { trsfIdentity, trsfMultiply, trsfTranslation, trsfRotation, trsfQuaternion, trsfScale, trsfScaleAxes, trsfMirror, trsfToLocal } from './kernel'
 
 /** Projected curves are within this distance (model units) of the exact ones */
 const PROJECTION_TOLERANCE = 0.01;
@@ -1158,27 +1158,31 @@ this._kId = this._hashcode();
         return this.moveTo(0,0,0);
     }
 
-    /** Resize Shape with a given factor 
-        TODO: different scaling factors per axis? scale(0.5,1,2)
-    */
-    @checkInput([[Number,SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],[Number, 'Point'])
-    scale(factor?:number, pivot?:PointLike):this
+    /** Resize Shape with a factor, or with one per axis: scale([1, 2, 0.5]).
+     *  @param factor  One factor for all axes, or [x, y, z]
+     *  @param pivot   The point that stays where it is (default: the center of the Shape)
+     */
+    @checkInput([['PointLike',SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],['auto', 'Point'])
+    scale(factor?:number|PointLike, pivot?:PointLike):this
     {
-        pivot = pivot as Point || this.center();
-        return this._transform(trsfScale(factor, (pivot as Point).toArray()), false);
+        const at = (pivot as Point || this.center()).toArray();
+        const trsf = (typeof factor === 'number')
+                        ? trsfScale(factor, at)
+                        : trsfScaleAxes(new Vector(factor).toArray() as [number, number, number], at);
+        return this._transform(trsf, false);
     }
 
     /** Same as scale but returning a copy of Shape */
-    @checkInput([[Number,SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],[Number, 'Point'])
-    _scaled(factor?:number, pivot?:PointLike):this
+    @checkInput([['PointLike',SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],['auto', 'Point'])
+    _scaled(factor?:number|PointLike, pivot?:PointLike):this
     {
         return this._copy().scale(factor,pivot);
     }
 
     ////@addResultShapesToScene
-    @checkInput([[Number,SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],[Number, 'Point'])
+    @checkInput([['PointLike',SHAPE_SCALE_DEFAULT_FACTOR], ['PointLike', null]],['auto', 'Point'])
     @sceneAdd
-    scaled(factor?:number, pivot?:PointLike):this
+    scaled(factor?:number|PointLike, pivot?:PointLike):this
     {
         return this._scaled(factor, pivot);
     }
@@ -1820,7 +1824,16 @@ this._updateAnnotations(); // bring annotation along
        // What is built from an outline is not hidden with it: a hidden helper Face extrudes
        // into a Solid that shows, as on the mesh kernel
        this.replaceShape(newShape as AnyShapeOrCollection, false);
+       this._inheritName(newShape as AnyShapeOrCollection);
        return newShape; // return the new Shape, not the original!
+    }
+
+    /** What is built from an outline has its name only until it gets one of its own: in
+     *  `plate = outline.extrude(2)` the Solid is 'plate', as on the mesh kernel */
+    protected _inheritName(shapes:AnyShapeOrCollection):void
+    {
+        const list = isAnyShapeCollection(shapes) ? (shapes as AnyShapeCollection).toArray() : [shapes];
+        list.filter((s:any) => s && s !== this).forEach((s:any) => { s._nameInherited = true; });
     }
 
     /** 
@@ -2124,8 +2137,13 @@ this._updateAnnotations(); // bring annotation along
         let axisStartVec = axisStart as Vector;
         let axisEndVec = axisEnd as Vector;
 
+        // A closed flat outline is the section of a solid, as on the mesh kernel: revolve the Face in it
+        const outline = this as any as Wire;
+        const section = (this.type === 'Wire' && outline.closed() && outline.planar())
+                            ? (outline.copy(false) as Wire)._toFace() : this;
+
         let revolvedShape = new Shape()._fromKShape(
-            this._kShape.revolved(angle, axisStartVec.toArray(), axisEndVec.toArray()));
+            section._kShape.revolved(angle, axisStartVec.toArray(), axisEndVec.toArray()));
 
         // NOTE: Often the result is a Shell which intuitively should be a Solid to the user
         // Try to upgrade
@@ -4586,8 +4604,9 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
     @checkInput([[Number,360],['PointLike',null],['PointLike',null]], ['auto','auto','auto'])
     revolve(angle?:number, axisStart?:PointLike, axisEnd?:PointLike):AnyShapeOrCollection
     {
-        const newShape = this._revolved(angle, axisStart, axisEnd);
-        this.replaceShape(newShape);
+        const newShape = this._revolved(angle, axisStart, axisEnd) as AnyShapeOrCollection;
+        this.replaceShape(newShape, false); // not hidden with its outline, see extrude()
+        this._inheritName(newShape);
         return newShape;
     }
 
