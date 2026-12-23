@@ -736,6 +736,8 @@ export class Annotator
             ? ((collectionBbox as any)._rectRaw?.() ?? collectionBbox.rect())
             : null;
         bboxRect?.removeFromScene?.();
+        // The outline is read off its edges on both kernels: a collection() measures itself with
+        // meshup's Bbox, so on brep too its outline can be a meshup Curve, which no brep Face cuts.
         const bboxOutline = (typeof bboxRect?._toWire === 'function') ? bboxRect._toWire() : bboxRect;
         const crossingsAt = (levelAxis:MainAxis, rangeAxis:MainAxis, depthAxis:MainAxis, coord:number, dashed:boolean):Array<number> =>
         {
@@ -755,22 +757,12 @@ export class Annotator
                 const sectionPlane = (line as any)._extruded(SECTION_PLANE_DEPTH, sectionPlaneNormal)
                                         ['move'+depthAxis.toUpperCase()](-SECTION_PLANE_DEPTH/2);
 
-                if(bboxOutline){ cut.add(bboxOutline); }
-                const intersections = cut['_intersections'](sectionPlane);
-                if(bboxOutline){ cut.pop(); } // remove last added bbox outline
-
-                intersections.forEach((int) => 
-                {
-                    // NOTE: we can get intersections of Shapes: points, lines, planes
-                    // We just check all their points
-                    int.vertices().forEach(v => {
-                        const coordAlongRangeAxis = v[rangeAxis];
-                        if(!crossings.includes(coordAlongRangeAxis))
-                        {
-                            crossings.push(coordAlongRangeAxis)
-                        }
-                    })
-                });
+                // NOTE: we can get intersections of Shapes: points, lines, planes
+                // We just check all their points
+                const onShapes:Array<number> = cut['_intersections'](sectionPlane).toArray()
+                                    .flatMap((int:any) => int.vertices().toArray().map((v:any) => roundTo(v[rangeAxis], 4)));
+                const onOutline = this._levelCrossingCoords([bboxOutline], levelAxis, coord, rangeAxis);
+                crossings = Array.from(new Set([...onShapes, ...onOutline]));
             }
             else {
                 // MESH kernel: it has no section-plane extrude, but sectioning here only ever

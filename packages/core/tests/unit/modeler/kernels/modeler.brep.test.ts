@@ -224,7 +224,7 @@ describe('Modeler — brep mode', () =>
 
     /*  The contracts a script relies on when it is switched from mesh to brep. Each of these
         used to be a pinned divergence (kernel-divergences.test.ts) and was found by running the
-        cadscripts on both kernels (tests/cadscripts/kernel.parity.test.ts). */
+        cadscripts on both kernels (tests/execution/kernel.parity.test.ts). */
     describe('mesh-kernel contracts on brep shapes', () =>
     {
         it('… but what a sketch hands back in brep mode is brep geometry', () =>
@@ -262,6 +262,21 @@ describe('Modeler — brep mode', () =>
             expect(box().mirror([250]).bbox().center().x).toBeCloseTo(400, 3)
             // no position: the shape's own centre, so it stays put
             expect(box().mirror('y').bbox().center().x).toBeCloseTo(100, 3)
+        })
+
+        it('mirror() works in place, also on a collection', () =>
+        {
+            const box = (m.box(100, 50, 20) as any).move(100, 0, 0)
+            expect(box.mirror([250])).toBe(box)
+            expect(box.bbox().center().x).toBeCloseTo(400, 3)
+
+            // the plane of the arguments, not one through the collection's centre
+            const pair = m.collection((m.box(10) as any).move(5, 0, 0), (m.box(10) as any).move(55, 0, 0)) as any
+            const copied = pair.copy().mirror([100])
+            expect(copied.toArray().map((s: any) => Math.round(s.bbox().center().x))).toEqual([195, 145])
+            expect(pair.toArray().map((s: any) => Math.round(s.bbox().center().x))).toEqual([5, 55])
+            // no position: about the centre of the collection, so it keeps its place
+            expect(pair.mirror('x').bbox().center().x).toBeCloseTo(30, 3)
         })
 
         it('Vector.rotate(axis, angle) takes the axis first, like the mesh kernel', () =>

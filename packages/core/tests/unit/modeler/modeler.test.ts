@@ -255,18 +255,22 @@ describe('Modeler', async () =>
 
         // Old merge-first path (the buggy behavior): concatenate polygons, project as one mesh
         const mergedMesh = new ShapeCollection<Mesh>(bigMesh, smMesh).merge() as Mesh;
-        const mergeFirstVisible = mergedMesh.isometry([1, 1, 1]).length;
+        // By drawn length and not by the number of lines: in how many pieces the kernel chains the
+        // same edges differs from run to run
+        const drawnLength = (iso: ShapeCollection<any>): number =>
+            iso.toArray().reduce((sum: number, line: any) => sum + line.length(), 0);
+        const mergeFirstVisible = drawnLength(mergedMesh.isometry([1, 1, 1]));
 
         // New per-mesh path: ShapeCollection.isometry() projects each mesh with siblings as occluders
         const coll = new ShapeCollection<Mesh>(bigMesh, smMesh);
-        const collVisible = coll.isometry([1, 1, 1]).length;
+        const collVisible = drawnLength(coll.isometry([1, 1, 1]));
 
         console.log(`Merge-first visible: ${mergeFirstVisible}`);
         console.log(`Per-mesh collection visible: ${collVisible}`);
 
         // The per-mesh approach should preserve more visible edges than the merge-first path,
         // specifically recovering the separating edge at the contact boundary.
-        expect(collVisible).toBeGreaterThan(mergeFirstVisible);
+        expect(collVisible).toBeGreaterThan(mergeFirstVisible + 1);
     });
 
     it('should not throw null pointer for scene-backed SmartMesh collection iso', async () =>

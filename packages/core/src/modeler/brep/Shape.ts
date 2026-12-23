@@ -3245,48 +3245,53 @@ let otherShape:AnyShape;
         }
     }
 
-    /** The single shared Shape between this Shape and other(s) - the singular of
-     *  intersections(). Like intersections() the result is a NEW Shape that is added to the
-     *  active layer; this Shape is left untouched. Use intersect() to replace this Shape by
-     *  the intersection instead. */
+    /** What this Shape shares with other(s): the Shape itself when it is one, a
+     *  ShapeCollection when there are several (isShapeCollection() tells which), null when there
+     *  is nothing. The same answer as meshup's intersection(): two Solids share volume, so
+     *  nothing when they only touch. intersections() always gives a collection, and the Edges
+     *  where two Solids touch too. The result is NEW and added to the active layer; this Shape is left
+     *  untouched. Use intersect() to replace this Shape by the intersection instead. */
     @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
     @sceneAdd
-    intersection(others:PointLikeOrAnyShapeOrCollection):AnyShape
+    intersection(others:PointLikeOrAnyShapeOrCollection):AnyShapeOrCollection
     {
-        let i = (this._intersectionsInRegion(others) ?? this._intersections(others))?.first();
-        return (!i) ? null : i;
+        return this._shared(this._intersectionsInRegion(others) ?? this._intersections(others), others);
     }
 
     @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
-    _intersection(others:PointLikeOrAnyShapeOrCollection):AnyShape
+    _intersection(others:PointLikeOrAnyShapeOrCollection):AnyShapeOrCollection
     {
-        let i = this._intersections(others)?.first();
-        return (!i) ? null : i;
+        return this._shared(this._intersections(others), others);
+    }
+
+    /** Intersections as intersection() gives them: the one Shape, a collection of several or
+     *  null. Of two Solids only the volumes. */
+    _shared(found:AnyShapeCollection|null, others:any):AnyShapeOrCollection|null
+    {
+        const solids = this.type === 'Solid' && others?.type === 'Solid';
+        const pieces = (found?.toArray() ?? []).filter(s => !solids || s.type === 'Solid');
+        return new ShapeCollection(pieces).checkSingle();
     }
 
 
-    /** Keep only what this Shape shares with other(s): the first of the intersections. Like
-     *  meshup's intersect() this Shape BECOMES it (and is returned) when it is of the same type,
-     *  so collections that hold this Shape hold the result; a result of another type (two
-     *  Solids that meet in a Face) replaces this Shape in the scene and is returned. */
+    /** Keep only what this Shape shares with other(s). Like meshup's intersect() this Shape
+     *  BECOMES it (and is returned) when it is one Shape of the same type, so collections that
+     *  hold this Shape hold the result. A result of another type (two lines that cross in a
+     *  Vertex) or in several pieces (a ShapeCollection) replaces this Shape in the scene and is
+     *  returned. Nothing shared leaves this Shape alone and returns null. */
     //@addResultShapesToScene
     @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
-    intersect(others:PointLikeOrAnyShapeOrCollection):AnyShape
+    intersect(others:PointLikeOrAnyShapeOrCollection):AnyShapeOrCollection
     {
-        let intersections = this._intersectionsInRegion(others) ?? this._intersections(others);
-        if (intersections)
+        const shared = this._shared(this._intersectionsInRegion(others) ?? this._intersections(others), others);
+        if (shared === null){ return null; }
+        if (!isAnyShapeCollection(shared) && (shared as AnyShape).type === this.type)
         {
-            let newShape = intersections.first();
-            if (newShape.type === this.type)
-            {
-                this._updateFromKShape(newShape._kShape);
-                this.clearMeshCache?.();
-                return this as any as AnyShape;
-            }
-            this.replaceShape(newShape);
-            return newShape;
+            this._updateFromKShape((shared as AnyShape)._kShape);
+            this.clearMeshCache?.();
+            return this as any as AnyShape;
         }
-        return null;
+        return this.replaceShape(shared);
     }
 
     /** Calculate intersection with Section algorithm: This works for all Shape types but only returns Vertices or Edges */
@@ -3317,6 +3322,14 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
                     ? null : new ShapeCollection(intersected); // even a ShapeCollection as arg is flattened
     }
 
+    /** What two kernel shapes have in common. The same either way round, but where faces almost
+     *  coincide the kernel can fail on one order and not on the other. */
+    _kCommon(a:any, b:any):any
+    {
+        try { return this._k.common(a, [b]); }
+        catch(e) { return this._k.common(b, [a]); }
+    }
+
     /** Calculate intersection between Shapes ( from Face onward ) based on Common algoritm */
     @checkInput('AnyShapeOrCollection', 'auto')
     _intersectionsCommon(other:AnyShapeOrCollection):AnyShapeCollection
@@ -3330,12 +3343,14 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         let intersected:AnyShapeOrCollection = null; // can be a single Shape or ShapeCollection or null
         try
         {
-            intersected = new Shape()._fromKShape(this._k.common(this._kShape, [(other as AnyShape)._kShape]));
+            intersected = new Shape()._fromKShape(this._kCommon(this._kShape, (other as AnyShape)._kShape));
             if (ShapeCollection.isShapeCollection(intersected) && (intersected as ShapeCollection).length == 0){ intersected = null; }
         }
         catch(e)
         {
-            intersected = null; // nothing in common
+            // Shapes with nothing in common give an empty result, so this is the kernel failing
+            console.warn(`${this.type}::intersections(): the kernel could not work out what this shares with the other ${(other as AnyShape).type} (${e?.message ?? e}). Only where they touch is given.`);
+            intersected = null;
         }
 
         // It looks like this also does not work if intersection of Faces is a Vertex or Edges: backup with the Section method
@@ -4511,12 +4526,13 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
      *               is an axis. Default: this Shape's centre.
      *  The (origin, normal) order this used to takeis gone — see
      *  kernel-divergences.test.ts, former item 9. */
-    mirror(dir?:PointLike|MainAxis, pos?:PointLike|number):AnyShape
+    mirror(dir?:PointLike|MainAxis, pos?:PointLike|number):this
     {
         const { origin, normal } = this._mirrorPlane(dir, pos);
-        const newShape = this._mirrored(origin, normal);
-        this.replaceShape(newShape);
-        return newShape;
+        // in place, as mirrorX() and the mesh kernel: a mirrored Shape stays the same type
+        this._kShape = this._mirrored(origin, normal)._kShape;
+        this._cloned = undefined; // no longer a placement of the Shape it was copied from
+        return this;
     }
 
     /** Resolve mesh-kernel mirror arguments into the plane _mirrored() wants. */
@@ -4975,6 +4991,16 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         return { x: x, y: n.crossed(x) };
     }
 
+    /** The degrees to turn a drawing seen from the side `normal` points to, so that up in the model
+     *  (+z, or +y when looking along z) is up on the sheet, as the mesh kernel draws it */
+    _turnUpright(normal:Vector):number
+    {
+        const { x, y } = this._projectionFrame(normal);
+        const alongZ = Math.hypot(x.z, y.z) < 1e-6;
+        const [upX, upY] = alongZ ? [x.y, y.y] : [x.z, y.z];
+        return 90 - Math.atan2(upY, upX) * 180 / Math.PI;
+    }
+
     /** The lines of a drawing joined end to end, as the mesh kernel draws them as polylines: a
      *  Wire for every run of Edges between the points where lines branch (where other than two
      *  Edges meet), a closed Wire for a loop, a lone Edge where nothing continues it. So a box's
@@ -5057,20 +5083,26 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
         {
             const kind = records[start + 4];
             const v = Array.from(records.subarray(start + HEADER, start + HEADER + records[start + 5]));
+            // the length along points x0 y0 x1 y1 ...: a piece shorter than the tolerance is no line,
+            // straight or curved. As an Edge it is a point without a bbox
+            const lengthAlong = (xy:Array<number>):number => xy.reduce((sum, _, i) =>
+                (i % 2 === 0 && i > 0) ? sum + Math.hypot(xy[i] - xy[i - 2], xy[i + 1] - xy[i - 1]) : sum, 0);
             try
             {
                 if (kind === 0) // a line: x0 y0 x1 y1
                 {
-                    if (Math.hypot(v[2] - v[0], v[3] - v[1]) < TOL){ return null; }
+                    if (lengthAlong(v) < TOL){ return null; }
                     return new Edge()._fromKEdge(this._k.makeLine([v[0], v[1], 0], [v[2], v[3], 0]));
                 }
                 if (kind === 1) // an arc: cx cy r sx sy mx my ex ey full
                 {
+                    if (v[9] !== 1 && lengthAlong(v.slice(3, 9)) < TOL){ return null; }
                     return new Edge()._fromKEdge((v[9] === 1)
                         ? this._k.makeCircle(v[2], [v[0], v[1], 0], [0, 0, 1], 0, 360)
                         : this._k.makeArc([v[3], v[4], 0], [v[5], v[6], 0], [v[7], v[8], 0]));
                 }
                 // a curve as points on it
+                if (lengthAlong(v) < TOL){ return null; }
                 const points = Array.from({ length: v.length / 2 }, (_, i) => [v[i*2], v[i*2 + 1], 0])
                     .filter((p, i, all) => i === 0 || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 1e-9);
                 if (points.length < 2){ return null; }
@@ -5291,13 +5323,9 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             let viewpointShape = b.side(viewpoint as string)?.first();
             if(viewpointShape && viewpointShape.type == 'Vertex')
             {
-                let viewVec = viewpointShape.center().toVector().normalize();
-                let r = this._project(viewVec,showHidden);
-                // We use some heuristics to transform limited values so that UP (prev Z) is aligned to 2D Y
-                let rotation = (viewpoint.includes('front')) ? 60 : 120;
-                if (viewpoint.includes('right')){ rotation *= -1; }
-                rotateProjShapes = rotation;
-                projShapes = r
+                const viewVec = viewpointShape.center().toVector().normalize();
+                projShapes = this._project(viewVec, showHidden);
+                rotateProjShapes = this._turnUpright(viewVec);
             }
             else {
                 console.warn(`Shape:_isometry: Invalid side string "${viewpoint}". Make sure you signify a point on the ViewCube! Defaulted to "frontleftop". `)
@@ -5305,13 +5333,11 @@ const intersected = (kSection) ? new Shape()._fromKShape(kSection) : null; // ca
             }
         }
         // viewpoint is a PointLike
-        // NOTE: This is not yet so rotated that UP (prev Z axis) is aligned Y axis (TODO)
-        // We know that Y axis of 3D is always aligned to Y axis of 2D, but we need figure this out more later!
         if(isPointLike(viewpoint))
         {
-            const p = new Point(viewpoint).toVector().normalize();
-            projShapes = this._project(p, showHidden);
-            rotateProjShapes = 60; // NOTE: we simply rotate 60 degrees now
+            const viewVec = new Point(viewpoint).toVector().normalize();
+            projShapes = this._project(viewVec, showHidden);
+            rotateProjShapes = this._turnUpright(viewVec);
         }
         
         // Handle results

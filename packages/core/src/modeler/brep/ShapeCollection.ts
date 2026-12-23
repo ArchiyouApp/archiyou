@@ -1192,6 +1192,16 @@ import type { Kernel, KShape } from "./kernel"
          return this._intersections(others)
       }
 
+      /** What the Shapes in this collection share with other(s): the Shape itself when it is one,
+       *  a ShapeCollection when there are several, null when there is nothing. The same answer as
+       *  meshup's; intersections() always gives a collection. */
+      @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
+      intersection(others:PointLikeOrAnyShapeOrCollection):AnyShape|ShapeCollection
+      {
+         const found = this.toArray().map(shape => shape._intersection(others)).filter(s => s);
+         return new ShapeCollection(found).checkSingle();
+      }
+
       /** Get Shapes that intersect with given Shape(s) */
       @checkInput('PointLikeOrAnyShapeOrCollection', 'auto')
       intersecting(other:PointLikeOrAnyShapeOrCollection):ShapeCollection
@@ -2440,8 +2450,9 @@ import type { Kernel, KShape } from "./kernel"
        *  centre, not its own, so the group keeps its arrangement — as meshup does. */
       mirror(dir?:PointLike|MainAxis, pos?:PointLike|number):this
       {
-         const about = (pos === undefined || pos === null) ? this.center() : pos;
-         this.forEach(shape => shape.mirror(dir, about as any));
+         // one plane for all Shapes: also a vector alone can say where it is ([250] is x = 250)
+         const { origin, normal } = new Shape()._mirrorPlane.call(this, dir, pos);
+         this.forEach(shape => shape.mirror(normal, origin));
          return this;
       }
 
