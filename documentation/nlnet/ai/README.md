@@ -190,3 +190,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-23 | [Component data without a run, anchors and place(), helper shapes](./records/2026-12-23-component-data.md) | Claude Opus 5.6 | component-data (+ meshup) | 4 (1 in meshup) |
 | 2026-12-23 | [The designs on both kernels: drawings, booleans and test runs](./records/2026-12-23-designs-kernel-fixes.md) | Claude Opus 5.6 | develop (+ meshup develop) | 4 (2 in meshup) |
 | 2026-12-23 | [Hardware on both kernels: screw threads, names, scale per axis and drawings](./records/2026-12-23-hardware-brep-parity.md) | Claude Opus 5.6 | develop (+ meshup develop) | 2 (1 in meshup) |
+| 2026-12-24 | [The hardware library complete, and kernel memory between runs](./records/2026-12-24-hardware-library.md) | Claude Opus 5.6 | develop | 2 |

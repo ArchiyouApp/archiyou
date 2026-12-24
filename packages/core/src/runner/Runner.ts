@@ -350,6 +350,8 @@ export class Runner
     /** How many of them to keep. Garbage collection goes through all that is kept, time and
      *  again during a run, so more than a run or two needs makes every run slower. */
     maxComponentResults:number = MAX_COMPONENT_RESULT_CACHE;
+    /** Whether a run came before: see _freeKernelMemory() */
+    private _hasExecuted:boolean = false;
     private _importAssets: Record<string, AssetPayload> = {}; // prefetched $import() assets by url (raw bytes)
     /** The data of 'search' params (what `load` gives for a picked id), by URL. Kept between
      *  runs like _importAssets, so picking an address again or changing another param loads
@@ -784,11 +786,11 @@ export class Runner
         // Use .start(target) for initial placement, .at(target) for every-run push.
         state.$handle = () => state._archiyou.interactor.addHandle();
 
-        // Import a remote asset (SVG/GeoJSON/DXF/STL/OBJ/glTF/AMF/3MF) as a ShapeCollection.
-        // The bytes were pre-fetched by _prefetchImportAssets(), so this is synchronous
         // The places the model is put by when the script is a component. Of one shape: shape.anchor()
         state.$anchor = (...args:Parameters<Modeler['anchor']>) => state.modeler.anchor(...args);
 
+        // Import a remote asset (SVG/GeoJSON/DXF/STL/OBJ/glTF/AMF/3MF) as a ShapeCollection.
+        // The bytes were pre-fetched by _prefetchImportAssets(), so this is synchronous
         // (no await needed). Auto-centers, auto-scales and adds to the scene by default.
         // The data of 'search' params, loaded before the run (see _prefetchSearchData). ParamManager reads it
         state._searchData = (url:string) => this._searchData.get(url);
@@ -983,6 +985,9 @@ export class Runner
 
     public async execute(request: string|RunnerScriptExecutionRequest):Promise<RunnerScriptExecutionResult>
     {
+        // First let go of the shapes of the runs before
+        await this._freeKernelMemory();
+
         const { missing } = await this._prefetchComponentScripts(request);
 
         // Pre-fetch remote assets referenced by $import('url') so the in-scope
@@ -1043,6 +1048,22 @@ export class Runner
         const result = await this._runUntilLoaded(run, request);
 
         return this._withoutContentBytes(result);
+    }
+
+    /** Give the kernels a chance to free the shapes that nothing uses any more.
+     *
+     *  A shape lives in the memory of its kernel (WebAssembly) and is freed by a callback of
+     *  JavaScript's garbage collector (FinalizationRegistry). Those callbacks wait for a turn of the
+     *  event loop. Runs that follow each other with nothing but `await` in between (a sweep, the
+     *  frames of an animation, a table, tests) never give one: the kernel's memory then only
+     *  grows, and that makes the garbage collector start hundreds of times a run, for nothing.
+     *  One turn frees most of it, after three little is left. */
+    private async _freeKernelMemory():Promise<void>
+    {
+        if (!this._hasExecuted){ this._hasExecuted = true; return; }
+        await Array(3).fill(0).reduce(
+            (before:Promise<void>) => before.then(() => new Promise<void>(done => setTimeout(done, 0))),
+            Promise.resolve());
     }
 
     /** Run, and run once more with what the run asked for and was not loaded before it: the data of
