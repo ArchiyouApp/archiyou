@@ -12,7 +12,7 @@ import type { PageSize } from "./docs/types";
  *  TypeScript source by several bundlers, and a JSON import would need resolveJson
  *  plus assertions in every one of them. `tests/unit/modules/version.test.ts`
  *  fails if the two drift. */
-export const ARCHIYOU_CORE_VERSION = '0.9.0';
+export const ARCHIYOU_CORE_VERSION = '0.10.0';
 
 //// MODELER ////
 

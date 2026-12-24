@@ -279,7 +279,7 @@ never the other way round.
   "global": "fem",         // the name scripts use
   "name": "FEM Solver",
   "version": "0.1.0",      // bump to invalidate a deployed bundle
-  "engine": "^0.9.0",      // semver range of @archiyou/core you support
+  "engine": "^0.10.0",     // semver range of @archiyou/core you support
   "runtime": "server",     // 'client' | 'server'
   "description": "Linear-static finite element analysis.",
   "docsUrl": "https://…",

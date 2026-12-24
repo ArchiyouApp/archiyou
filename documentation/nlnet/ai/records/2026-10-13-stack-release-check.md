@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Dates | 2026-10-13 → 2026-10-24 |
-| Model | Claude Opus 5.5 (claude-opus-5-5), Claude Code agent |
+| Dates | 2026-10-13 → 2026-10-24, one fix on 2026-12-24 |
+| Model | Claude Opus 5.6 (claude-opus-5-6), Claude Code agent, for the fix of 2026-12-24; Claude Opus 5.5 (claude-opus-5-5) for all before it |
 | Tool | Claude Code as agent (no plan mode: a release-readiness check, then the small fixes from it) |
 | Human | Mark van der Net: wrote the prompts, asked for the check before a release of the stack and for its small fixes |
 | Branch | `develop` |
@@ -126,6 +126,7 @@ The prompts from 19:10 to 19:37 asked for the commits of other units in the same
                         </pasted_content id="eab4">
 2026-10-13 20:36 +0200  Can we just add that wasm structurally
 2026-10-13 20:37 +0200  push the modules repo
+2026-12-24 09:25 +0100  fix the version mismatch in constants.ts - commit that and push
 ```
 
 ## Work (agent output; no separate plan)
@@ -182,6 +183,8 @@ was.
 - Reported the build error and the skipped modules from the server deploy, and asked for the
   entrypoint fix to be committed without the disclosure (`ac74273`). The struct wasm glue in the
   modules repo (`d7824fe`) went in without it too, as the earlier modules commits of that session.
+- 2026-12-24: `ARCHIYOU_CORE_VERSION` had stayed at 0.9.0. At 0.10.0 core refuses modules that ask
+  for `^0.9.0`; chose to widen the range of the four modules (`^0.9.0 || ^0.10.0`, modules repo) with it.
 
 ## Commits
 
@@ -192,3 +195,4 @@ was.
 | `ac74273` (no disclosure, at the human's request) | Server: build the private modules from the repo root | 20:25, 20:28, 20:29, 20:30 |
 | `d7824fe` (modules repo, no disclosure) | struct: commit the generated wasm glue and base64, so the server can build | 20:34, 20:36 |
 | (this commit) | Close the disclosure record for the stack release check | |
+| (this commit, 2026-12-24) | Core says it is 0.10.0, as its package | 2026-12-24 09:25 |
