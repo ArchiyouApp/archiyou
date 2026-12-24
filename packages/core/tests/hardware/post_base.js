@@ -50,6 +50,11 @@ seat = $STANDOFF * unit; // the post stands on this height
 half = width/2;
 tube = 0.2 * width;      // radius of the tube
 
+// where the holes sit: near the corners of the base plate, and the height of those through the fork
+edge = base/2 - 1.5 * hole;
+spots = [[-edge, -edge], [edge, -edge], [edge, edge], [-edge, edge]];
+bolts = [seat + 0.3 * height, seat + 0.75 * height];
+
 //// BODY ////
 
 layer('body').color('#b8bcc2');
@@ -80,18 +85,27 @@ if ($DETAIL !== 'low')
 
 if ($DETAIL === 'high')
 {
-    // anchor holes near the corners of the base plate
+    // anchor holes in the base plate
     pinZ = polyline([0, 0, -thick], [hole/2, 0, -thick], [hole/2, 0, 1.4 * thick], [0, 0, 1.4 * thick], [0, 0, -thick]).revolve(360, [0, 0, 0], [0, 0, 1], 16).tmp();
-    edge = base/2 - 1.5 * hole;
-    holes = [[-edge, -edge], [edge, -edge], [edge, edge], [-edge, edge]].map(at => pinZ.copy().move(at[0], at[1], 0));
+    holes = spots.map(([x, y]) => pinZ.copy().move(x, y, 0));
 
     // bolt holes through both sides of the fork
     pinX = polyline([-width, 0, 0], [-width, hole/2, 0], [width, hole/2, 0], [width, 0, 0], [-width, 0, 0]).revolve(360, [0, 0, 0], [1, 0, 0], 16).tmp();
-    holes.push(pinX.copy().move(0, 0, seat + 0.3 * height), pinX.copy().move(0, 0, seat + 0.75 * height));
+    bolts.forEach(z => holes.push(pinX.copy().move(0, 0, z)));
 
     // all holes are cut in one go
     shoe.subtract(collection(holes).tmp());
 }
+
+//// ANCHORS ////
+
+// The seat stands on the ground, the end of the post on 'post': base.place(slab.select('F||top'))
+$anchor('seat', [0, 0, 0], { axis: '-z', turn: 'x', default: true });
+$anchor('post', [0, 0, seat], { axis: 'z', turn: 'x' });
+
+// the holes: four in the base plate, two through the fork
+spots.forEach(([x, y], i) => $anchor(`hole${i + 1}`, [x, y, thick], { axis: 'z' }));
+bolts.forEach((z, i) => $anchor(`bolt${i + 1}`, [half + thick, 0, z], { axis: 'x' }));
 
 //// SPEC DOCUMENT ////
 

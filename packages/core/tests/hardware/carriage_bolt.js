@@ -98,14 +98,19 @@ if ($DETAIL === 'high')
 //// HOLE ////
 
 // What to subtract from the wood: 1 mm (EU) or 1/16 inch (US) wider than the bolt. The square neck is pulled into the wood.
-// post.subtract($component('./carriage_bolt').pipeline('hole').model())
-$pipeline('hole', () =>
-{
-    wide = d + (us ? 25.4/16 : 1);
-    return polyline([0, 0, 0], [wide/2, 0, 0], [wide/2, 0, -length], [0, 0, -length], [0, 0, 0])
-        .revolve(360, [0, 0, 0], [0, 0, 1], 8)
-        .name('hole');
-});
+// A helper: hidden, no part of the model, and it comes along with it: post.subtract(bolt.hole)
+wide = d + (us ? 25.4/16 : 1);
+layer('hole').helper();
+drill = polyline([0, 0, 0], [wide/2, 0, 0], [wide/2, 0, -length], [0, 0, -length], [0, 0, 0]); // half its outline
+drill.revolve(360, [0, 0, 0], [0, 0, 1], 8).name('hole');
+drill.tmp(); // only the solid is the hole
+
+//// ANCHORS ////
+
+// Where place() puts it: bolt.place(beam.select('F||top'))
+$anchor('entry', [0, 0, 0], { axis: '-z', default: true });
+$anchor('head', [0, 0, top], { axis: 'z' });
+$anchor('tip', [0, 0, -length], { axis: '-z' });
 
 //// SPEC DOCUMENT ////
 

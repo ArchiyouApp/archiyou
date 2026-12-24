@@ -45,6 +45,11 @@ $PARAMS.preset('6 x 6 x 1-1/2', { LOCALE: 'US', SIZE: '6 x 6 x 1-1/2' });
 // numbers of holes are no lengths: only the others go to mm
 [legX, legZ, width, thick, nails, nailHole, bolts, boltHole] = sizes[$SIZE].map((v, i) => i === 4 || i === 6 ? v : v * unit);
 
+// Where the holes sit in a leg: how far along it, the place over the width, and the diameter.
+// Nails from 25% to 90% of the leg, left and right in turn. Bolts over the same part, in the middle
+spots = Array(nails).fill(0).map((v, i) => [0.25 + 0.65 * i / (nails - 1), i % 2 ? 0.3 * width : -0.3 * width, nailHole])
+    .concat(Array(bolts).fill(0).map((v, i) => [0.25 + 0.65 * (i + 0.5) / bolts, 0, boltHole]));
+
 //// BODY ////
 
 layer('body').color('#b8bcc2');
@@ -73,27 +78,23 @@ if ($DETAIL === 'high')
     // One pin to cut a hole along z, one along x. They are copied to every hole
     pinZ = polyline([0, 0, -thick], [0.5, 0, -thick], [0.5, 0, 2 * thick], [0, 0, 2 * thick], [0, 0, -thick]).revolve(360, [0, 0, 0], [0, 0, 1], 12).tmp();
     pinX = polyline([-thick, 0, 0], [-thick, 0.5, 0], [2 * thick, 0.5, 0], [2 * thick, 0, 0], [-thick, 0, 0]).revolve(360, [0, 0, 0], [1, 0, 0], 12).tmp();
-    holes = [];
-
-    // nail holes: from 25% to 90% of the leg, left and right in turn
-    Array(nails).fill(0).forEach((v, i) =>
-    {
-        at = 0.25 + 0.65 * i / (nails - 1);
-        y = i % 2 ? 0.3 * width : -0.3 * width;
-        holes.push(pinZ.copy().scale([nailHole, nailHole, 1], [0, 0, 0]).move(at * legX, y, 0));
-        holes.push(pinX.copy().scale([1, nailHole, nailHole], [0, 0, 0]).move(0, y, at * legZ));
-    });
-
-    // bolt holes: over the same part of the leg, in the middle of the width
-    Array(bolts).fill(0).forEach((v, i) =>
-    {
-        at = 0.25 + 0.65 * (i + 0.5) / bolts;
-        holes.push(pinZ.copy().scale([boltHole, boltHole, 1], [0, 0, 0]).move(at * legX, 0, 0));
-        holes.push(pinX.copy().scale([1, boltHole, boltHole], [0, 0, 0]).move(0, 0, at * legZ));
-    });
+    holes = spots.flatMap(([at, y, hole]) => [
+        pinZ.copy().scale([hole, hole, 1], [0, 0, 0]).move(at * legX, y, 0),
+        pinX.copy().scale([1, hole, hole], [0, 0, 0]).move(0, y, at * legZ),
+    ]);
     // all holes are cut in one go
     bracket.subtract(collection(holes).tmp());
 }
+
+//// ANCHORS ////
+
+// The two outer faces, both by the corner: bracket.place(beam.select('F||top')), or on a post with 'wall'
+$anchor('seat', [0, 0, 0], { axis: '-z', turn: 'x', default: true });
+$anchor('wall', [0, 0, 0], { axis: '-x', turn: 'z' });
+
+// the holes, first those of the leg along x: nail.copy().place(bracket.anchor('hole1'))
+spots.forEach(([at, y], i) => $anchor(`hole${i + 1}`, [at * legX, y, thick], { axis: 'z' }));
+spots.forEach(([at, y], i) => $anchor(`hole${spots.length + i + 1}`, [thick, y, at * legZ], { axis: 'x' }));
 
 //// SPEC DOCUMENT ////
 

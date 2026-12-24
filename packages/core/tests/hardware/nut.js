@@ -88,6 +88,12 @@ if ($DETAIL === 'high')
     nut.union(tooth.sweep(path, true, false, null, [0, 0, 1], 24).tmp());
 }
 
+//// ANCHORS ////
+
+// The seat lies against the washer or the wood: nut.place(washer.anchor('bearing'))
+$anchor('seat', [0, 0, 0], { axis: '-z', default: true });
+$anchor('bearing', [0, 0, height], { axis: 'z' });
+
 //// SPEC DOCUMENT ////
 
 $pipeline('spec', () =>

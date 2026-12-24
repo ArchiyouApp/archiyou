@@ -53,6 +53,9 @@ $PARAMS.preset('36 inch strap', { LOCALE: 'US', SIZE: 36 });
 // numbers of holes are no lengths: only the others go to mm
 [length, width, thick, countX, countY, stepX, stepY, hole] = sizes[$SIZE].map((v, i) => i === 3 || i === 4 ? v : v * unit);
 
+// where the holes sit: a grid around the middle, row by row
+spots = Array(countX * countY).fill(0).map((v, i) => [(i % countX - (countX - 1)/2) * stepX, (Math.floor(i / countX) - (countY - 1)/2) * stepY]);
+
 //// BODY ////
 
 layer('body').color('#b8bcc2');
@@ -74,13 +77,18 @@ if ($DETAIL === 'high')
 {
     // one pin to cut a hole, copied over the grid
     pin = polyline([0, 0, -thick], [hole/2, 0, -thick], [hole/2, 0, 2 * thick], [0, 0, 2 * thick], [0, 0, -thick])
-        .revolve(360, [0, 0, 0], [0, 0, 1], 12)
-        .move(-(countX - 1) * stepX/2, -(countY - 1) * stepY/2, 0).tmp();
-    holes = Array(countX * countY).fill(0).map((v, i) => pin.copy().move(i % countX * stepX, Math.floor(i / countX) * stepY, 0));
+        .revolve(360, [0, 0, 0], [0, 0, 1], 12).tmp();
+    holes = spots.map(([x, y]) => pin.copy().move(x, y, 0));
 
     // all holes are cut in one go
     plate.subtract(collection(holes).tmp());
 }
+
+//// ANCHORS ////
+
+// The seat lies on the timber, a nail goes in every hole: nail.copy().place(plate.anchor('hole1'))
+$anchor('seat', [0, 0, 0], { axis: '-z', turn: 'x', default: true });
+spots.forEach(([x, y], i) => $anchor(`hole${i + 1}`, [x, y, thick], { axis: 'z' }));
 
 //// SPEC DOCUMENT ////
 

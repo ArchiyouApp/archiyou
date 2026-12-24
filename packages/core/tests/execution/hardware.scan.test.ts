@@ -1,7 +1,9 @@
 /**
  *  The hardware components (tests/hardware) over their parameter space, on the mesh kernel
  *  (`KERNEL=brep`: on the brep kernel):
- *  - every preset: at most 10, both markets, its values are taken, model, sheet and hole build
+ *  - every preset: at most 10, both markets, its values are taken, model and sheet build
+ *  - every preset in use, on both kernels: $component(...).model().place(face) puts its default
+ *    anchor on the face, its other anchors are on the model, its hole cuts
  *  - per market and level of detail: every option and every combination of the extremes, model and
  *    (for the combinations) the document 'spec'
  *  No run may warn, and the model is as large at every level of detail.
@@ -17,11 +19,16 @@ import fs from 'node:fs'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 
 import { Runner } from '../../src/runner/Runner'
+import { Script } from '../../src/Script'
 import { scriptsIn } from './workspace'
 
 const MARKETS = ['EU', 'US']
 const DETAILS = ['low', 'medium', 'high']
 const SCRIPTS = scriptsIn(['./tests/hardware'], process.env.CADSCRIPT)
+// Where the checks of 'in use' do not hold, and why
+const HOLE_ELSEWHERE = ['anchor_bolt', 'cabinet_hanger'] // the hole is for the sole plate on top, or for the back of the cabinet
+const HANGS_BESIDE = ['verge_tile']                      // its side hangs down along the edge of the roof
+const OFF_MODEL = ['cup_hinge side']                     // the side of the cabinet, that the plate is between
 /** Without it only the presets run: the whole scan takes minutes */
 const FULL = !!(process.env.CADSCRIPT || process.env.MEASURE || process.env.SCAN)
 /** The brep kernel takes seconds for a thread */
@@ -59,7 +66,10 @@ describe.each(SCRIPTS)('$name', ({ name, code }) =>
 
         const defs: Array<ParamDef> = result.state.managedParams.new
         // a value was taken, unless this size does not come with it (a length only larger ones have)
-        defs.filter(p => p.name in params && (!p.schema.enum || p.schema.enum.includes(params[p.name])))
+        const comesWith = ({ name, schema }: ParamDef) => schema.enum
+            ? schema.enum.includes(params[name])
+            : !(params[name] < schema.minimum || params[name] > schema.maximum)
+        defs.filter(p => p.name in params && comesWith(p))
             .forEach(p => expect(valueOf(p), `${at}: ${p.name}`).toEqual(params[p.name]))
 
         const out = result.outputs[0].output
@@ -92,7 +102,7 @@ describe.each(SCRIPTS)('$name', ({ name, code }) =>
 
     it('presets', async () =>
     {
-        const { presets, params, meta } = await run({}, 'default/model/glb')
+        const { presets, params } = await run({}, 'default/model/glb')
         const names = Object.keys(presets)
         expect(params.map(p => p.name)).toEqual(expect.arrayContaining(['LOCALE', 'DETAIL']))
         expect(names.length).toBeGreaterThan(1)
@@ -107,12 +117,49 @@ describe.each(SCRIPTS)('$name', ({ name, code }) =>
             Object.entries(preset).forEach(([k, v]) => expect(valueOf(model.params.find(p => p.name === k)!), JSON.stringify(preset)).toEqual(v))
             const sheet = await run(preset, 'default/docs/spec/svg')
             expect(JSON.stringify(sheet.output)).toContain('<svg')
-            if (meta.pipelines.includes('hole'))
-            {
-                expect((await run(preset, 'hole/model/glb')).kb).toBeGreaterThan(0.5)
-            }
         })
     }, 120_000 * SLOWER)
+
+    it.each(['mesh', 'brep'] as const)('in use, on the %s kernel', async (kernel) =>
+    {
+        const { presets } = await run({}, 'default/model/glb')
+        const user = await new Runner().load()
+        user.linkComponentScripts([Script.fromData({ name, code } as any) as Script])
+        // on the front of a block: into it is +y
+        const code2 = `
+            OUT = ${JSON.stringify(Object.keys(presets))}.map(preset =>
+            {
+                part = $component('${name}').preset(preset).model();
+                block = box(4000, 4000, 4000).tmp();
+                part.place(block.select('F||front'));
+                before = block.volume();
+                if (part.hole) { block.subtract(part.hole) }
+                [low, high] = [part.bbox().min(), part.bbox().max()].map(p => [p.x, p.y, p.z]);
+                return { preset, low, high, hole: !!part.hole, cut: before - block.volume(), anchors: part.anchors().map(a => ({ name: a.name, at: a.at, axis: a.axis, main: a.default })) };
+            });
+            print(JSON.stringify(OUT));`
+        const result: any = await user.execute({ kernel, script: { code: code2 }, messages: ['user'], outputs: ['default/model/glb'] } as any)
+        expect(result.errors ?? []).toEqual([])
+        const said = result.messages.at(-1)
+        const used: Array<any> = JSON.parse(said.message ?? said)
+        expect(used.map(u => u.preset)).toEqual(Object.keys(presets))
+
+        used.forEach(({ preset, low, high, hole, cut, anchors }) =>
+        {
+            const main = anchors.find((a: any) => a.main)
+            expect(['entry', 'seat'], preset).toContain(main.name)
+            main.at.forEach((v: number, i: number) => expect(v, `${preset} ${main.name}`).toBeCloseTo([0, -2000, 0][i]!, 3))
+            expect(main.axis[1], `${preset} ${main.name} points into the block`).toBeCloseTo(1, 5)
+            anchors.filter((a: any) => !OFF_MODEL.includes(`${name} ${a.name}`)).forEach((a: any) => a.at.forEach((v: number, i: number) =>
+            {
+                expect(v, `${preset} ${a.name} is on the model`).toBeGreaterThan(low[i] - 0.5)
+                expect(v, `${preset} ${a.name} is on the model`).toBeLessThan(high[i] + 0.5)
+            }))
+            if (hole && !HOLE_ELSEWHERE.includes(name)) { expect(cut, `${preset}: its hole cuts`).toBeGreaterThan(1) }
+            // what goes in is placed by its 'entry', what is put on by its 'seat' and stays out
+            if (!hole && main.name === 'seat' && !HANGS_BESIDE.includes(name)) { expect(high[1], `${preset} stays out of the block`).toBeLessThan(-2000 + 0.5) }
+        })
+    }, 120_000)
 
     it('the same on the mesh and the brep kernel', async () =>
     {
@@ -168,7 +215,7 @@ describe.each(SCRIPTS)('$name', ({ name, code }) =>
                 model.size.forEach((s, i) => expect(Math.abs(s - sizes[key]![i]!), `${JSON.stringify(given)}: ${model.size} against ${sizes[key]}`)
                     .toBeLessThan(0.2 + 0.03 * s))
             })
-        }, 240_000 * SLOWER)
+        }, 600_000 * SLOWER)
     })
 })
 

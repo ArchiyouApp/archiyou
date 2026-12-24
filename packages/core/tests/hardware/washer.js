@@ -88,6 +88,12 @@ if ($DETAIL === 'high')
         .revolve(360, [0, 0, 0], [0, 0, 1], 48);
 }
 
+//// ANCHORS ////
+
+// The seat lies on the wood, the head of the bolt or the nut goes on the bearing: bolt.place(washer.anchor('bearing'))
+$anchor('seat', [0, 0, 0], { axis: '-z', default: true });
+$anchor('bearing', [0, 0, height], { axis: 'z' });
+
 //// SPEC DOCUMENT ////
 
 $pipeline('spec', () =>

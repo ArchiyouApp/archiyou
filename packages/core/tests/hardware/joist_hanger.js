@@ -57,6 +57,13 @@ $PARAMS.preset('2-2x10', { LOCALE: 'US', SIZE: '2-2x10' });
 [width, height, depth, thick, flange, beamNails, joistNails, hole] = sizes[$SIZE].map((v, i) => i === 5 || i === 6 ? v : v * unit);
 half = width/2;
 
+// Where the nail holes sit. Half of the beam nails in every flange, near and far from the joist in turn: [x, z].
+// Half of the joist nails in every side: [side, y, z]
+beamSpots = Array(beamNails/2).fill(0).map((v, i) => [half + thick + flange * (i % 2 ? 0.3 : 0.7), height * (i + 0.5) / (beamNails/2)])
+    .flatMap(([x, z]) => [[x, z], [-x, z]]);
+joistSpots = Array(joistNails/2).fill(0).map((v, i) => [-depth * (i % 2 ? 0.4 : 0.75), height * (i + 0.5) / (joistNails/2)])
+    .flatMap(([y, z]) => [[1, y, z], [-1, y, z]]);
+
 //// BODY ////
 
 layer('body').color('#b8bcc2');
@@ -88,25 +95,22 @@ if ($DETAIL === 'high')
     // One pin to cut a hole along y, for a flange. One along x, through both sides of the shoe
     pinY = polyline([0, -2 * thick, 0], [hole/2, -2 * thick, 0], [hole/2, thick, 0], [0, thick, 0], [0, -2 * thick, 0]).revolve(360, [0, 0, 0], [0, 1, 0], 12).tmp();
     pinX = polyline([-width, 0, 0], [-width, hole/2, 0], [width, hole/2, 0], [width, 0, 0], [-width, 0, 0]).revolve(360, [0, 0, 0], [1, 0, 0], 12).tmp();
-    holes = [];
-
-    // half of the beam nails in every flange, near and far from the joist in turn
-    Array(beamNails/2).fill(0).forEach((v, i) =>
-    {
-        x = half + thick + flange * (i % 2 ? 0.3 : 0.7);
-        z = height * (i + 0.5) / (beamNails/2);
-        holes.push(pinY.copy().move(x, 0, z), pinY.copy().move(-x, 0, z));
-    });
-
-    // half of the joist nails in every side
-    Array(joistNails/2).fill(0).forEach((v, i) =>
-    {
-        holes.push(pinX.copy().move(0, -depth * (i % 2 ? 0.4 : 0.75), height * (i + 0.5) / (joistNails/2)));
-    });
+    holes = beamSpots.map(([x, z]) => pinY.copy().move(x, 0, z))
+        .concat(joistSpots.filter(([side]) => side === 1).map(([side, y, z]) => pinX.copy().move(0, y, z)));
 
     // all holes are cut in one go
     hanger.subtract(collection(holes).tmp());
 }
+
+//// ANCHORS ////
+
+// The seat goes against the side of the beam, the end of the joist on 'joist': hanger.place(beam.select('F||front'))
+$anchor('seat', [0, 0, 0], { axis: 'y', turn: 'z', default: true });
+$anchor('joist', [0, 0, 0], { axis: 'z', turn: '-y' });
+
+// the holes, first those of the beam: nail.copy().place(hanger.anchor('hole1'))
+beamSpots.forEach(([x, z], i) => $anchor(`hole${i + 1}`, [x, -thick, z], { axis: '-y' }));
+joistSpots.forEach(([side, y, z], i) => $anchor(`hole${beamSpots.length + i + 1}`, [side * (half + thick), y, z], { axis: [side, 0, 0] }));
 
 //// SPEC DOCUMENT ////
 

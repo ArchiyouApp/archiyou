@@ -105,13 +105,18 @@ if ($DETAIL === 'high')
 //// HOLE ////
 
 // What to subtract from the wood: as wide as the shank along the smooth part, as the root along the thread.
-// post.subtract($component('./coach_screw').pipeline('hole').model())
-$pipeline('hole', () =>
-{
-    return polyline([0, 0, 0], [d/2, 0, 0], [d/2, 0, start], [core/2, 0, start], [core/2, 0, -length], [0, 0, -length], [0, 0, 0])
-        .revolve(360, [0, 0, 0], [0, 0, 1], 8)
-        .name('hole');
-});
+// A helper: hidden, no part of the model, and it comes along with it: post.subtract(screw.hole)
+layer('hole').helper();
+drill = polyline([0, 0, 0], [d/2, 0, 0], [d/2, 0, start], [core/2, 0, start], [core/2, 0, -length], [0, 0, -length], [0, 0, 0]); // half its outline
+drill.revolve(360, [0, 0, 0], [0, 0, 1], 8).name('hole');
+drill.tmp(); // only the solid is the hole
+
+//// ANCHORS ////
+
+// Where place() puts it: screw.place(beam.select('F||top'))
+$anchor('entry', [0, 0, 0], { axis: '-z', default: true });
+$anchor('head', [0, 0, top], { axis: 'z' });
+$anchor('tip', [0, 0, -length], { axis: '-z' });
 
 //// SPEC DOCUMENT ////
 
