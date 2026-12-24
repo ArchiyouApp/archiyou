@@ -7,7 +7,7 @@
  *   - `turn`: a second direction square to the axis, for what is not round. It fixes the turn
  *     around the axis.
  *
- *      anchor('entry', [0, 0, 0], { axis: '-z' })              // of the script: goes with $component().model()
+ *      $anchor('entry', [0, 0, 0], { axis: '-z' })             // of the script: goes with $component().model()
  *      plate.anchor('seat', 'bottom', { axis: '-z', turn: 'x' })   // of a shape or a collection
  *      screw.place(beam.select('F||top'))                      // puts it there, and turns it
  *
@@ -108,14 +108,14 @@ function directionOf(d: unknown, what: string): Vec
 
 //// NAMES ////
 
-function checkName(name: unknown, taken: AnchorSet): string
+function checkName(name: unknown, taken: AnchorSet, says: string): string
 {
-    if (typeof name !== 'string' || !name.trim()) { throw new Error(`anchor(): give it a name, like anchor('entry', [0, 0, 0], { axis: '-z' })`) }
+    if (typeof name !== 'string' || !name.trim()) { throw new Error(`${says}(): give it a name, like ${says}('entry', [0, 0, 0], { axis: '-z' })`) }
     if (ALIGN_WORDS.test(name))
     {
-        console.warn(`anchor('${name}'): align() also knows this word as a place on the bounding box. On this part align() now takes the anchor. Another name, like 'seat' or 'entry', keeps both`)
+        console.warn(`${says}('${name}'): align() also knows this word as a place on the bounding box. On this part align() now takes the anchor. Another name, like 'seat' or 'entry', keeps both`)
     }
-    if (taken.some(a => a.name === name)) { throw new Error(`anchor('${name}'): there is one by this name already`) }
+    if (taken.some(a => a.name === name)) { throw new Error(`${says}('${name}'): there is one by this name already`) }
     return name
 }
 
@@ -231,27 +231,28 @@ export function copyMarks(from: any, to: any): void
 
 //// DEFINING ////
 
-/** A set with one more anchor, from what anchor(name, what, where, options) was given */
-export function withAnchor(set: AnchorSet, name: string, what: any, where?: any, options?: AnchorOptions): AnchorSet
+/** A set with one more anchor, from what anchor(name, what, where, options) was given.
+ *  `says`: how it was called, for the errors: '$anchor' for the script's own */
+export function withAnchor(set: AnchorSet, name: string, what: any, where?: any, options?: AnchorOptions, says = 'anchor'): AnchorSet
 {
-    checkName(name, set)
+    checkName(name, set, says)
     if (options === undefined && isOptions(where)) { options = where; where = undefined }
     const { axis: axisGiven, turn: turnGiven, default: isDefault, ...rest } = options ?? {}
     const unknown = Object.keys(rest)
-    if (unknown.length) { throw new Error(`anchor('${name}'): no option '${unknown[0]}'. It takes axis, turn and default`) }
+    if (unknown.length) { throw new Error(`${says}('${name}'): no option '${unknown[0]}'. It takes axis, turn and default`) }
 
     // another part's anchor, handed on
     const handed = what instanceof Anchor ? what : null
     const shape = isShape(what) || isCollection(what)
     const flat = shape && where === undefined ? flatOf(what) : null
     const at = handed?.at ?? flat?.at ?? (shape ? alignPoint(what, where ?? 'center') : pointOf(what))
-    if (!at) { throw new Error(`anchor('${name}'): give a point like [0, 0, 0], or a shape and a place on it: anchor('${name}', body, 'bottom', { axis: '-z' })`) }
+    if (!at) { throw new Error(`${says}('${name}'): give a point like [0, 0, 0], or a shape and a place on it: ${says}('${name}', body, 'bottom', { axis: '-z' })`) }
 
-    const axis = axisGiven !== undefined ? directionOf(axisGiven, `anchor('${name}'), axis`) : (handed?.axis ?? flat?.normal ?? null)
-    const second = turnGiven !== undefined ? directionOf(turnGiven, `anchor('${name}'), turn`) : (handed?.turn ?? null)
-    if (second && !axis) { throw new Error(`anchor('${name}'): a turn goes around an axis: give the axis too`) }
+    const axis = axisGiven !== undefined ? directionOf(axisGiven, `${says}('${name}'), axis`) : (handed?.axis ?? flat?.normal ?? null)
+    const second = turnGiven !== undefined ? directionOf(turnGiven, `${says}('${name}'), turn`) : (handed?.turn ?? null)
+    if (second && !axis) { throw new Error(`${says}('${name}'): a turn goes around an axis: give the axis too`) }
     const turn = second && square(second, axis!)
-    if (second && !turn) { throw new Error(`anchor('${name}'): its turn runs along its axis. Give a direction square to it`) }
+    if (second && !turn) { throw new Error(`${says}('${name}'): its turn runs along its axis. Give a direction square to it`) }
 
     const others = isDefault ? set.map(a => ({ ...a, default: false })) : set
     return [...others, { name, at, axis, turn, default: !!isDefault }]
@@ -364,7 +365,7 @@ export function placeByAnchors(part: any, target: any, anchor?: any, options?: P
     if (unknown.length) { throw new Error(`place(): no option '${unknown[0]}'. It takes turn`) }
 
     const set = anchorSetOf(part)
-    if (!set.length) { throw new Error(`place(): this has no anchors to go by. Name one: .anchor('seat', 'bottom', { axis: '-z' }), or in a component's script anchor('seat', [0, 0, 0], { axis: '-z' })`) }
+    if (!set.length) { throw new Error(`place(): this has no anchors to go by. Name one: .anchor('seat', 'bottom', { axis: '-z' }), or in a component's script $anchor('seat', [0, 0, 0], { axis: '-z' })`) }
     const named = (name: any) => findAnchor(set, name instanceof Anchor ? name.name : name, 'place()')
 
     if (!Array.isArray(target) || pointOf(target))
@@ -597,7 +598,7 @@ declare module '@archiyou/meshup' {
     }
     interface ShapeCollection {
         /** Name a place the collection is put by, or read one, see Shape.anchor(). A component's
-         *  model has those its script names with anchor(). */
+         *  model has those its script names with $anchor(). */
         anchor(name: string): Anchor
         anchor(name: string, at: string | Record<string, any> | Array<number>, where?: string | Array<number> | AnchorOptions, options?: AnchorOptions): this
         /** The anchors it has, as they are now */

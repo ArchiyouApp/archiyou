@@ -59,7 +59,7 @@ print('seat area', seat.area());               // shows in the run summary
 - **Put fasteners and fittings where they go with anchors**: `part.anchor('seat', 'bottom', { axis: '-z',
   turn: 'x' })` names a point, the way it points (out of the part) and, for what is not round, a second
   direction; `part.place(post.select('F||front'))` moves and turns the part onto a face, another part's
-  anchor or `{ at, axis }`. In a component's script `anchor('entry', [0, 0, 0], { axis: '-z' })` goes
+  anchor or `{ at, axis }`. In a component's script `$anchor('entry', [0, 0, 0], { axis: '-z' })` goes
   with its `model()`; `$component('./screw').anchors()` lists them.
 - **Let a component bring what has to be cut out**: put it in a layer of its own of
   helpers, `layer('hole').helper()`. It is hidden and no part of the model, and in the model

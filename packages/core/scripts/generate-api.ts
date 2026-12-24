@@ -52,7 +52,7 @@ const ENTRY_POINTS = [
     'src/docs/styler/Styler.ts',
     'src/execution/Pipeline.ts',
     'src/execution/Env.ts',
-    'src/modeler/anchors.ts', // Anchor, and the options of anchor() and place()
+    'src/modeler/anchors.ts', // Anchor, and the options of $anchor(), anchor() and place()
     'src/modeler/placing.ts', // alignByPoints()
     'src/modeler/helper.ts',
     'src/annotator/types.ts', // the options of annotations (the levels of autoDim())

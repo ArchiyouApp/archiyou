@@ -668,7 +668,7 @@ export class RunnerComponentImporter
         // TODO: flatten results to { model, tables, docs, metrics }
     }
 
-    /** The places its model is put by (anchor() in its script), and what each has: an axis, a turn,
+    /** The places its model is put by ($anchor() in its script), and what each has: an axis, a turn,
      *  and which one place() goes by when none is named. Where they are follows from the params:
      *  `model().anchors()`.
      *
@@ -891,7 +891,7 @@ export class RunnerComponentImporter
                     const col = recreatedNode.shapes();
                     // Attach the root node so that .name() on the collection renames the scene node
                     col._layer = recreatedNode;
-                    // the places it is put by: anchor() in its script
+                    // the places it is put by: $anchor() in its script
                     const { anchors } = outPathObj._output as { anchors?: AnchorSet };
                     if(anchors?.length){ setAnchors(col, anchors); }
                     this._groupByLayers(col, recreatedNode);

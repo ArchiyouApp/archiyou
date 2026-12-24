@@ -259,8 +259,8 @@ describe.each(['mesh', 'brep'] as const)('anchors on %s', kernel =>
         head = box(16, 16, 6).moveZ(3);
         nut = box(14, 14, 4).anchor('inner', [0, 0, 0]);
         nut.moveZ(-$LENGTH + 10);
-        anchor('entry', shaft, 'top', { axis: '-z' });
-        anchor('tip', shaft, 'bottom', { axis: '-z' });
+        $anchor('entry', shaft, 'top', { axis: '-z' });
+        $anchor('tip', shaft, 'bottom', { axis: '-z' });
     `
     const run = async (code: string, meta?: any) =>
     {

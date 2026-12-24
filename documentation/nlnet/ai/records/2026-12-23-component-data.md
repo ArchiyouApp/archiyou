@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-23 → 2026-12-23 |
+| Dates | 2026-12-23 → 2026-12-24 |
 | Model | Claude Opus 5.6 (claude-opus-5-6), Claude Code agent; the plan was made with Claude Fable 5.2 (claude-fable-5-2) |
 | Tool | Claude Code: analysis and plan in conversation, then as agent |
 | Human | Mark van der Net: wrote the prompts, decided on names, levels and anchors, reviewed the plan |
@@ -46,6 +46,9 @@
 2026-12-23 18:37 +0100  it looks good. I want to finish this part so we can better create and test the hardware components script themselves (see other claude session). Is that set?
 2026-12-23 18:41 +0100  go ahead and prepare the commits. NLNET AI policy applies.
 2026-12-23 18:43 +0100  yes go
+2026-12-23 21:10 +0100  just a question: we introduced anchor(..) to define anchors in the script, also for use in components. Should it be call it $anchor since it is a structural meta structure like $pipeline(), $handle() etc. What do you think?
+2026-12-24 00:42 +0100  indeed rename to $anchor. quickly rewrite the hardware scripts in tests/hardware too please.
+2026-12-24 08:07 +0100  commit the anchor work
 ```
 
 ## Plan (agent output, reviewed by the human before implementation)
@@ -473,6 +476,9 @@ Taken, 2026-12-23:
 - Anchor names equal to `align()`'s words: accepted, with a warning.
 - `construction()` was too vague a name: `helper()`.
 - Asked for the two faults found in meshup to be fixed there, and approved the result.
+- Proposed `$anchor()` for the anchors of a script, as `$pipeline()` and `$handle()` are named, and
+  decided on it. `.anchor()` of a shape or collection keeps its name. The plan above still says
+  `anchor()`.
 
 ## Commits
 
@@ -480,3 +486,4 @@ Taken, 2026-12-23:
 |---|---|---|
 | 417fc50 (meshup) | Normals of moved solids, alignByPoints on all shapes, stable projections | do a pull and see if you can fix the meshup problems |
 | 8ee25ef | Component data without a run, anchors and place(), helper shapes | the steps of the plan, from "Start this work in a worktree" to "yes rename it to helper()" |
+| (this commit) | $anchor() names the places of a script | indeed rename to $anchor. |

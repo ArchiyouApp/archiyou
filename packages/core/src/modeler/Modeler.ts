@@ -130,7 +130,7 @@ export class Modeler
      *  Rebased by reset(); the scene root pulls from it via setSidProvider(). */
     private _sidSeq = 0
 
-    /** The anchors of the script itself (see anchor()): a component's model() has them
+    /** The anchors of the script itself (see $anchor()): a component's model() has them
      *  @internal */
     declare _anchorSet: AnchorSet
 
@@ -950,31 +950,13 @@ export class Modeler
         return col
     }
 
-    /** Name a place this script's model is put by when another script uses it as a component:
-     *  `$component('screw').model().place(beam.select('F||top'))`.
-     *
-     *  An anchor is a point with up to two directions. Its `axis` is the way it points, out of the
-     *  part at what it is put on, as the normal of a face does: the entry of a screw points into
-     *  the wood. Its `turn` is a second direction, for what is not round: a bracket has one, a
-     *  screw does not. The first anchor is the one place() goes by, unless another says `default`.
-     *
-     *  Taken from a shape it follows the params. It is where the shape is now: name anchors after
-     *  the model is in its place. To name a place on one shape or collection: `beam.anchor(...)`.
-     *
-     *  @param name    Any name but the words of align() (left, top, center, ...)
-     *  @param what    A point, or a shape: its face says the axis too
-     *  @param where   Of a shape: the place on it, as in align() ('top', 'bottomleft')
-     *  @param options `axis` and `turn` as 'x', '-z', 'down' or a vector; `default`
-     *
-     *  @example
-     *  shaft = cylinder(3, 80)
-     *  anchor('entry', shaft, 'top', { axis: '-z' })
-     *  anchor('tip', shaft, 'bottom', { axis: '-z' })
-     */
+    /** The anchors of the script itself: scripts call it as `$anchor()` (see ScriptGlobals in
+     *  src/runner/Runner.ts).
+     *  @internal */
     anchor(name: string, what?: any, where?: string | Array<number> | AnchorOptions, options?: AnchorOptions): Anchor
     {
-        if (what !== undefined) { this._anchorSet = withAnchor(this._anchorSet, name, what, where, options) }
-        return findAnchor(this._anchorSet, name, 'anchor()')
+        if (what !== undefined) { this._anchorSet = withAnchor(this._anchorSet, name, what, where, options, '$anchor') }
+        return findAnchor(this._anchorSet, name, '$anchor()')
     }
 
     /** Create a scene-backed ShapeCollection: a new layer under the current active layer,

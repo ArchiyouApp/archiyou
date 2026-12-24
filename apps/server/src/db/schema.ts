@@ -452,7 +452,7 @@ export const scriptPresetSnapshots = pgTable('script_preset_snapshots', {
   bbox: jsonb('bbox').$type<number[]>(),
   /** The values of its metrics, by name */
   metrics: jsonb('metrics').$type<Record<string, string | number>>(),
-  /** Where its anchors are (anchor()), by name: { at, axis, turn, default }, in the script's units */
+  /** Where its anchors are ($anchor()), by name: { at, axis, turn, default }, in the script's units */
   anchors: jsonb('anchors').$type<Record<string, AnchorPlace>>(),
   makeDb: text('make_db'),
   /** Mark of the code that ran (core's designCodeMark()); null for rows of before it was kept */

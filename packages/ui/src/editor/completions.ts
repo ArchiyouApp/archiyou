@@ -186,6 +186,8 @@ topLevelCompletions.push(
   { label: 'styler', type: 'variable', detail: 'Styler: how drawings look, by class, in mm on paper' },
   { label: '$handle', type: 'function', detail: '(): Handle',
     info: 'Make a handle: a point in the viewer that users drag to change a parameter' },
+  { label: '$anchor', type: 'function', detail: '(name, point or shape, place?, options?): Anchor',
+    info: 'Name a place the model is put by when this script is used as a component' },
 );
 
 /* ------------------------------------------------------------------ */

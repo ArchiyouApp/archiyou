@@ -170,7 +170,7 @@ export interface ScriptMeta
     params?: Array<string>, // names of all its params, also those defined in code
     presets?: Record<string, { values: Record<string, any>, options: Record<string, any> }>, // the presets its code declares ($PARAMS.preset())
     component?: { id: string | null, unit: string } | null, // what make.component() said; null: it is no component
-    anchors?: Record<string, AnchorInfo>, // the places it is put by (anchor()), and what each has
+    anchors?: Record<string, AnchorInfo>, // the places it is put by ($anchor()), and what each has
     numShapes?: number
     anchorsAt?: Record<string, AnchorPlace>, // where those are in this run
     bbox?: Array<number|number|number|number|number|number>, // bbox of scene [minX, minY, minZ, maxX, maxY, maxZ]

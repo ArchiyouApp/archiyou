@@ -82,7 +82,7 @@ import type { Handle } from '../interaction/Handle';
 import type { ShapeCollection } from '@archiyou/meshup';
 import type { Table } from '../calc/Table';
 import * as meshup from '@archiyou/meshup';
-import { anchorPlaces, anchorsInfo } from '../modeler/anchors';
+import { anchorPlaces, anchorsInfo, type Anchor, type AnchorOptions } from '../modeler/anchors';
 
 /**
  * What a script can use besides the modeling functions (`box()`, `sketch()`, …, see
@@ -199,6 +199,28 @@ export interface ScriptGlobals
     /** Make a handle: a point in the viewer that users drag to change a parameter.
      *  Place it with `.start(target)` or `.at(target)`. */
     $handle(): Handle;
+    /** Name a place this script's model is put by when another script uses it as a component:
+     *  `$component('screw').model().place(beam.select('F||top'))`.
+     *
+     *  An anchor is a point with up to two directions. Its `axis` is the way it points, out of the
+     *  part at what it is put on, as the normal of a face does: the entry of a screw points into
+     *  the wood. Its `turn` is a second direction, for what is not round: a bracket has one, a
+     *  screw does not. The first anchor is the one place() goes by, unless another says `default`.
+     *
+     *  Taken from a shape it follows the params. It is where the shape is now: name anchors after
+     *  the model is in its place. To name a place on one shape or collection: `beam.anchor(...)`.
+     *
+     *  @param name    Any name but the words of align() (left, top, center, ...)
+     *  @param what    A point, or a shape: its face says the axis too
+     *  @param where   Of a shape: the place on it, as in align() ('top', 'bottomleft')
+     *  @param options `axis` and `turn` as 'x', '-z', 'down' or a vector; `default`
+     *
+     *  @example
+     *  shaft = cylinder(3, 80)
+     *  $anchor('entry', shaft, 'top', { axis: '-z' })
+     *  $anchor('tip', shaft, 'bottom', { axis: '-z' })
+     */
+    $anchor(name: string, what?: any, where?: string | Array<number> | AnchorOptions, options?: AnchorOptions): Anchor;
     /** Import a file from the web (SVG, GeoJSON, DXF, STL, OBJ, glTF, AMF, 3MF) as shapes.
      *  The address must be written out as text, not computed.
      *
@@ -764,6 +786,9 @@ export class Runner
 
         // Import a remote asset (SVG/GeoJSON/DXF/STL/OBJ/glTF/AMF/3MF) as a ShapeCollection.
         // The bytes were pre-fetched by _prefetchImportAssets(), so this is synchronous
+        // The places the model is put by when the script is a component. Of one shape: shape.anchor()
+        state.$anchor = (...args:Parameters<Modeler['anchor']>) => state.modeler.anchor(...args);
+
         // (no await needed). Auto-centers, auto-scales and adds to the scene by default.
         // The data of 'search' params, loaded before the run (see _prefetchSearchData). ParamManager reads it
         state._searchData = (url:string) => this._searchData.get(url);

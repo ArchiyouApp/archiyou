@@ -25,7 +25,7 @@ export const MODELER_METHODS_INTO_GLOBAL = [
     'plane', 'planeBetween', 'rect', 'rectBetween', 'basePlane', 'circle',
     'box', 'boxBetween', 'sphere', 'cone', 'cylinder',
     // scene management 
-    'layer', 'collection', 'group', 'anchor',
+    'layer', 'collection', 'group',
     'layerShapes',
     // sketch
     'sketch', 'all', 'select', 'atVertices',

@@ -23,7 +23,7 @@ const BOLT = `
     cylinder(10, 5);
     layer('body').activate();
     box(4, 4, 90).moveZ(-45).helper().name('mark');
-    anchor('entry', [0, 0, 0], { axis: '-z' });
+    $anchor('entry', [0, 0, 0], { axis: '-z' });
 `
 
 describe.each(['mesh', 'brep'] as const)('helper() on %s', kernel =>

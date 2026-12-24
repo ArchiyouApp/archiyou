@@ -50,7 +50,7 @@ export const ScriptManifestSchema = Type.Object({
         options: Type.Record(Type.String(), Type.Unknown()),
     })),
     // what make.component() said; null: the script is no component
-    // the places its model is put by: anchor(). Not in a manifest of before they were there
+    // the places its model is put by: $anchor(). Not in a manifest of before they were there
     anchors:      Type.Optional(Type.Record(Type.String(), Type.Object({
         axis:    Type.Boolean(),
         turn:    Type.Boolean(),
