@@ -847,12 +847,24 @@ export class DimensionLine extends BaseAnnotation
      *  pointed the wrong way. Computed here rather than through the kernel Vector classes:
      *  their angleXY() disagree (meshup measures counter-clockwise in (-180,180], brep
      *  clockwise in [0,360)), so the shared code has to do its own trigonometry to behave the
-     *  same in both. */
-    getSVGRotation():number
+     *  same in both.
+     *
+     *  It is the direction of the line as it is drawn, not of the points it measures: an ortho
+     *  line between two points on a slope is level or plumb, and a drawing on XZ turns it.
+     *
+     *  @param start the drawn start in SVG space (y down); without it that in the model's plane
+     *  @param end the drawn end
+     */
+    getSVGRotation(start?:Array<number>, end?:Array<number>):number
     {
-        const dx = this.targetEnd.x - this.targetStart.x;
-        const dy = -(this.targetEnd.y - this.targetStart.y); // SVG's y axis points down
-        return Math.atan2(dy, dx) * 180 / Math.PI;
+        const drawn = (at:'start'|'end'):Array<number> =>
+        {
+            const p = this._calculatePoint(at);
+            return [p.x, -p.y]; // SVG's y axis points down
+        };
+        const [x1, y1] = start ?? drawn('start');
+        const [x2, y2] = end ?? drawn('end');
+        return Math.atan2(y2! - y1!, x2! - x1!) * 180 / Math.PI;
     }
 
     //// OPERATIONS ////
@@ -1235,9 +1247,9 @@ export class DimensionLine extends BaseAnnotation
      *  value starts. y down. */
     _drawnLine(options?:DimensionSVGOptions):DrawnLine
     {
-        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize } = this._svgPlaced(options);
+        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, rotation } = this._svgPlaced(options);
         const xy = (p:Array<number>) => ({ x: p[0]!, y: p[1]! });
-        const b = this._valueBounds(labelAt, dimText, fontSize);
+        const b = this._valueBounds(labelAt, dimText, fontSize, rotation);
         return {
             line: [xy(lineStartArr), xy(lineEndArr)],
             text: { x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY },
@@ -1267,14 +1279,14 @@ export class DimensionLine extends BaseAnnotation
     }
 
     /** The box its value text takes, turned along the line */
-    _valueBounds(labelAt:Array<number>, dimText:string, fontSize:number):Bounds
+    _valueBounds(labelAt:Array<number>, dimText:string, fontSize:number, rotation:number):Bounds
     {
         const { width, height } = svgTextLabelSize(dimText, fontSize, {
             charWidthFactor: this._setting('DIMENSION_TEXT_CHAR_WIDTH_FACTOR'),
             paddingFactor: this._setting('DIMENSION_TEXT_PADDING_FACTOR'),
             heightFactor: this._setting('DIMENSION_TEXT_HEIGHT_FACTOR'),
         });
-        return turnedBoxBounds({ x: labelAt[0]!, y: labelAt[1]! }, width, height, this._labelAngle());
+        return turnedBoxBounds({ x: labelAt[0]!, y: labelAt[1]! }, width, height, this._labelAngle(rotation));
     }
 
     /** Generate SVG for this dimension line
@@ -1283,14 +1295,14 @@ export class DimensionLine extends BaseAnnotation
      */
     toSVG(options?:DimensionSVGOptions):string
     {
-        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale } = this._svgPlaced(options);
+        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale, rotation } = this._svgPlaced(options);
 
         return `<g class="dimensionline">
                 ${this._makeSvgLinePath(lineStartArr,lineEndArr,strokeW)}
-                ${this._makeSvgArrow(lineStartArr, false, strokeW, arrowScale)}
-                ${this._makeSvgArrow(lineEndArr, true, strokeW, arrowScale)}
+                ${this._makeSvgArrow(lineStartArr, false, strokeW, arrowScale, rotation)}
+                ${this._makeSvgArrow(lineEndArr, true, strokeW, arrowScale, rotation)}
                 ${leaderFrom ? this._makeSvgLabelLeader(leaderFrom, labelAt, strokeW) : ''}
-                ${this._makeSvgTextLabel(labelAt,dimText,fontSize)}
+                ${this._makeSvgTextLabel(labelAt, dimText, fontSize, rotation)}
             </g>
         `
     }
@@ -1299,12 +1311,12 @@ export class DimensionLine extends BaseAnnotation
      *  along the line, on the line or at the end of a leader */
     override svgExtent(options?:DimensionSVGOptions):Bounds|null
     {
-        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale } = this._svgPlaced(options);
+        const { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale, rotation } = this._svgPlaced(options);
         const xy = (p:Array<number>) => ({ x: p[0]!, y: p[1]! });
         // the arrow glyph reaches 5 of its units round its tip (svgArrow)
         const line = reachOf([lineStartArr, lineEndArr, ...(leaderFrom ? [leaderFrom] : [])].map(xy),
                              5 * arrowScale + strokeW / 2);
-        return unionOf(line, this._valueBounds(labelAt, dimText, fontSize));
+        return unionOf(line, this._valueBounds(labelAt, dimText, fontSize, rotation));
     }
 
     /** Where its parts go in SVG space, and how big they are on the page */
@@ -1386,7 +1398,9 @@ export class DimensionLine extends BaseAnnotation
             : isSmall ? this._offsetLabelPoint(lineMidArr, lineStartArr, lineEndArr, fontSize) : lineMidArr;
         const leaderFrom = placed ? (placed.from ? flat(placed.from) : null) : isSmall ? lineMidArr : null;
 
-        return { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale };
+        const rotation = this.getSVGRotation(lineStartArr, lineEndArr);
+
+        return { lineStartArr, lineEndArr, labelAt, leaderFrom, dimText, fontSize, strokeW, arrowScale, rotation };
     }
 
     /** The height of the value text in drawing units: its millimeters on the page when the scale
@@ -1463,10 +1477,10 @@ export class DimensionLine extends BaseAnnotation
     /** Place SVG arrow on position and rotation. Tip of the arrow is pivot */
     // NOTE: Arrow itself is already in SVG space (so y-axis is pointing downwards)
     @validate(PointLikeSchema, Type.Optional(Type.Boolean({ default: false })))
-    _makeSvgArrow(at:PointLike, flip?:boolean, strokeWidth:number=0.5, arrowScale:number=1)
+    _makeSvgArrow(at:PointLike, flip?:boolean, strokeWidth:number=0.5, arrowScale:number=1, along:number=this.getSVGRotation())
     {
        // The glyph points along the dimension line; `flip` turns it round for the far end.
-       const rotation = (flip) ? this.getSVGRotation() - 90 + 180: this.getSVGRotation() - 90;
+       const rotation = (flip) ? along - 90 + 180: along - 90;
        return svgArrow(at, rotation, strokeWidth, arrowScale, flip === true);
     }
 
@@ -1483,21 +1497,21 @@ export class DimensionLine extends BaseAnnotation
      *  when it is full of them. Normalized into [-90,90) so the text is never upside down,
      *  which also makes a vertical dimension read bottom-to-top rather than top-to-bottom,
      *  as ISO drafting has it. */
-    _labelAngle():number
+    _labelAngle(rotation:number=this.getSVGRotation()):number
     {
-        let a = this.getSVGRotation();
+        let a = rotation;
         while(a >= 90){ a -= 180 }
         while(a < -90){ a += 180 }
         return a;
     }
 
     @validate(PointLikeSchema, Type.String())
-    _makeSvgTextLabel(at:PointLike, text:string, fontSize:number=1): string
+    _makeSvgTextLabel(at:PointLike, text:string, fontSize:number=1, rotation?:number): string
     {
         /*  A backing box, so the value stays readable where the dimension line, the geometry
             or another dimension runs under it. */
         return svgTextLabel(at, text, fontSize, {
-            angle: this._labelAngle(),
+            angle: this._labelAngle(rotation),
             cssClass: 'dimension-label',
             background: this._setting('DIMENSION_TEXT_BACKGROUND_COLOR'),
             backgroundOpacity: this._setting('DIMENSION_TEXT_BACKGROUND_OPACITY'),
