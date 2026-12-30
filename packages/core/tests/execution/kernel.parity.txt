@@ -18,6 +18,10 @@ timberfloor          success    12   12    12   12    0      0      0
 timberwall           success   709  709   709  709    0      0      0  
 timberwallopenings   success    48   48    48   48    0      0      0  
 tomy                 success     6    6     6    6    0      0      0  
+topo_dome            success   125  125   125  125    0      0      0  
+topo_floorplan       success    31   31    31   31    0      0      0  
+topo_frame           success    59   59    59   59    0      0      0  
+topo_plate           success     2    2     2    2    0      0      0  
 ur_floor             success    16   16    16   16    0      0      0  
 ur_floor_foundation  success    62   62    62   62    0      0      0  
 ur_house_sketch      success    79   79    79   79    0      0      0  
@@ -32,4 +36,4 @@ ur_roof              success   149  149   143  143    0      6      6
                              … 3 more only on brep
 workbench            success    23   23    23   23    0      0      0  
 
-corpus: 23/23 scripts run on brep, 1390 shapes matched, 1 off, 13 on one kernel only
+corpus: 27/27 scripts run on brep, 1607 shapes matched, 1 off, 13 on one kernel only
