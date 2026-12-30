@@ -45,6 +45,8 @@ interface DimensionLineData
   showUnits?: boolean;
   round?: boolean;
   roundDecimals?: number;
+  /** Written before the value: 'Ø' for a diameter */
+  prefix?: string;
   _labelPosition?: [number, number, number];
   /** Name of a script parameter bound via DimensionLine.bindParam(name).
    *  Combined with `interactive`, the overlay turns this label into an
@@ -142,7 +144,7 @@ export interface HtmlLabelDef
   rawValue?: number | string;
   /** Source dimension data (for dimensions) — lets the viewer re-format the
    *  label text when the Metric/Imperial switch flips, without a rebuild. */
-  dim?: { value: number | string; units?: string; showUnits?: boolean; round?: boolean; roundDecimals?: number };
+  dim?: { value: number | string; units?: string; showUnits?: boolean; round?: boolean; roundDecimals?: number; prefix?: string };
 }
 
 export interface AnnotationsResult
@@ -286,7 +288,7 @@ export async function applyAnnotations(
       paramRemapVars: d.paramRemapVars ?? null,
       interactive: !!d.interactive && !!d.param,
       rawValue: d.value,
-      dim: { value: d.value, units: d.units, showUnits: d.showUnits, round: d.round, roundDecimals: d.roundDecimals },
+      dim: { value: d.value, units: d.units, showUnits: d.showUnits, round: d.round, roundDecimals: d.roundDecimals, prefix: d.prefix },
     });
   });
 
@@ -302,9 +304,11 @@ export async function applyAnnotations(
  * result + scriptModelUnits so it reflects the current run each time it runs.
  */
 export function formatDimensionValue(
-  d: Pick<DimensionLineData, 'value' | 'units' | 'showUnits' | 'round' | 'roundDecimals'>,
+  d: Pick<DimensionLineData, 'value' | 'units' | 'showUnits' | 'round' | 'roundDecimals' | 'prefix'>,
 ): string
 {
+  const prefix = d.prefix ?? '';
+
   // Non-numeric values are custom text — pass through unchanged.
   if (typeof d.value !== 'number') return String(d.value);
 
@@ -315,7 +319,7 @@ export function formatDimensionValue(
   // No valid source unit → fall back to the raw (optionally rounded) number.
   if (!((src as string) in MM_PER_UNIT))
   {
-    return (d.round ? _round(d.value, d.roundDecimals ?? 0) : d.value).toString();
+    return prefix + (d.round ? _round(d.value, d.roundDecimals ?? 0) : d.value).toString();
   }
 
   // Same rule as the drawings (AnnotatorDimensionLine._formatValueText): metric writes bare
@@ -324,7 +328,7 @@ export function formatDimensionValue(
   const system = _runDisplaySystem();
   const withUnit = (system === 'imperial') ? true : !!d.showUnits;
 
-  return formatLength(toMM(d.value, src), system, {
+  return prefix + formatLength(toMM(d.value, src), system, {
     withUnit,
     unit: withUnit ? undefined : src,
     metricDecimals: withUnit ? undefined : d.roundDecimals,

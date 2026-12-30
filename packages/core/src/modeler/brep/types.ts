@@ -489,7 +489,7 @@ export interface StatementResult extends Statement
 export type AnnotationType = 'base'|'dimensionLine' | 'label' // TODO MORE
 export type Annotation = BaseAnnotation|DimensionLine  // TODO: more: label
 export type AnnotationData = DimensionLineData // TODO
-export type AnnotationAutoDimStrategy = 'part' | 'levels'
+export type AnnotationAutoDimStrategy = 'part' | 'levels' | 'circles' | 'view'
 
 /** Exporting DimensionLine instances as data */
 export interface DimensionLineData
@@ -526,6 +526,7 @@ export interface DimensionOptions
     offsetVec?:Vector
     ortho?:boolean|MainAxis
     roundDecimals?:number // round to number decimals. Default is 0
+    prefix?:string // written before the value ('Ø')
 }
 
 export interface DimensionLevel

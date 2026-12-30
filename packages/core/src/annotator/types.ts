@@ -15,7 +15,24 @@ export type CalloutOptions = Static<typeof CalloutOptionsSchema>
 export type AnnotationType = 'base'|'dimensionLine' | 'label' | 'callout'
 export type Annotation = BaseAnnotation|DimensionLine|Label|Callout
 export type AnnotationData = DimensionLineData | LabelData | CalloutData
-export type AnnotationAutoDimStrategy = 'part' | 'levels'
+export type AnnotationAutoDimStrategy = 'part' | 'levels' | 'circles' | 'view'
+
+/** A side of a flat drawing */
+export type ViewSide = 'bottom' | 'top' | 'left' | 'right'
+
+/** How autoDim('view') dimensions a drawing, like an elevation */
+export interface ViewDimensionOptions extends NonNullable<DimensionOptions>
+{
+    /** Where the overall sizes go: the width at the bottom or top, the height left or right.
+     *  Default ['bottom', 'left'] */
+    sides?:Array<ViewSide>
+    /** Also the diameters of circles, like the holes in a plate. Default true */
+    diameters?:boolean
+    /** Also where the outline jumps, like the head of a bolt or the thickness of an angle. Default false */
+    steps?:boolean
+    /** Sizes along x and y that are given already, in another view: not again as a step */
+    given?:{ x:Array<number>, y:Array<number> }
+}
 
 /** Exporting Label instances as data (HTML/CSS overlay annotation) */
 export interface LabelData
@@ -87,6 +104,7 @@ export interface DimensionLineData
     paramRemapVars?:Record<string, any>|null // values from the script the remap uses (param(name, remap, vars)): its variables in the viewer
     _labelPosition?:Array<number|number|number> // for internal use
     showUnits?:boolean
+    prefix?:string // written before the value ('Ø')
 }
 
 

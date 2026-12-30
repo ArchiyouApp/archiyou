@@ -90,6 +90,7 @@ export class DimensionLine extends BaseAnnotation
 
     interactive:boolean = false;
     showUnits:boolean = false;
+    prefix:string = ''; // written before the value: 'Ø' for a diameter
     _param:string = null; // name of bound parameter
     _paramRemapSrc:string = null; // source of the optional remap function of param(name, remap)
     _paramRemapVars:Record<string, any> = null; // values from the script the remap uses: param(name, remap, vars)
@@ -904,6 +905,7 @@ export class DimensionLine extends BaseAnnotation
                         ...(this.units ? { units: this.units } : {}),
                         showUnits: this.showUnits,
                         roundDecimals: this.roundDecimals,
+                        prefix: this.prefix,
                     }) as DimensionLine;
         dim.round = this.round;
         dim.textSize = this.textSize;
@@ -936,7 +938,8 @@ export class DimensionLine extends BaseAnnotation
         // Given no unit, a dimension measures in the one the model is built in
         this.units = o?.units || this.units || this._archiyou?.modeler?.units?.() || null;
         this.showUnits = o?.showUnits ?? this.showUnits;
-        this.roundDecimals = o?.roundDecimals || this.roundDecimals;
+        this.roundDecimals = o?.roundDecimals ?? this.roundDecimals;
+        this.prefix = o?.prefix ?? this.prefix;
         // TODO: more: color, linethickness etc.
         return this;
     }
@@ -1086,7 +1089,7 @@ export class DimensionLine extends BaseAnnotation
         const sId = (flags.compareWithShape) ? (this.linkedTo?.hashcode?.() || this.linkedTo?._hashcode?.() || this.uuid) : '';
         const y = (flags.compareProjYAxis) ? Math.round(this._projYAxis()) : ''
 
-        return `${ov}-${l}-${v}-${sId}-${y}`;
+        return `${ov}-${l}-${this.prefix}${v}-${sId}-${y}`;
     }
 
     isSame(other:DimensionLine, flags:Record<string,boolean>={}):boolean
@@ -1148,6 +1151,7 @@ export class DimensionLine extends BaseAnnotation
             paramRemapSrc: this._paramRemapSrc,
             paramRemapVars: this._paramRemapVars ? structuredClone(this._paramRemapVars) : null,
             showUnits: this.showUnits,
+            prefix: this.prefix,
         } as unknown as DimensionLineData
 
         return d;
@@ -1532,7 +1536,7 @@ export class DimensionLine extends BaseAnnotation
                 drawing whose every other number is in millimeters. So with the unit hidden
                 the value stays in one unit — a document's mm (format.unit), which its title
                 block names, else the model's own — and 1200 is written 1200. */
-            return formatLength(toMM(v, src), system, {
+            return this.prefix + formatLength(toMM(v, src), system, {
                 withUnit,
                 notation: format?.notation,
                 unit: withUnit ? undefined : (format?.unit ?? src),
@@ -1546,7 +1550,7 @@ export class DimensionLine extends BaseAnnotation
         }
         let text = ((this.round) ? roundTo(v, this.roundDecimals) : this.value).toString();
         if (this.showUnits) text += this.units;
-        return text;
+        return this.prefix + text;
     }
 
     /** Write this dimension into a DXF document.

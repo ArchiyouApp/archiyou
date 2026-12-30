@@ -15,11 +15,15 @@ import type { PointLike, Point, Vector, Curve, Bbox } from '@archiyou/meshup'
 
 import type {
     DimensionOptions,DimensionLevelSettings,DimensionLevel,DimensionLevelLine,
-    Annotation, AnnotationData, AnnotationAutoDimStrategy, LabelOptions, CalloutOptions
+    Annotation, AnnotationData, AnnotationAutoDimStrategy, LabelOptions, CalloutOptions, ViewDimensionOptions, ViewSide
 } from './types'
 
 import { BaseAnnotation } from './AnnotatorBaseAnnotation';
 import { DimensionLine } from './AnnotatorDimensionLine';
+import { circlesOf, isSideOf } from './circles';
+import type { FlatCircle } from './circles';
+import { stepsAlong } from './steps';
+import type { Axis, Point2D, Segment2D } from './steps';
 import { Label } from './AnnotatorLabel';
 import { Callout } from './AnnotatorCallout';
 import type { CalloutLayout } from './layout';
@@ -414,7 +418,7 @@ export class Annotator
     //@checkInput(['ShapeOrCollection', ['DimensionOptions', null], ['AnnotationAutoDimStrategy', null]], ['ShapeCollection', 'auto','auto'])
     /** Dimension `shapes` automatically. Levels are given as { x | y | z }, as separate arguments
      *  or in arrays: autoDim(shapes, { y: 219, offset: 300 }, { x: 0.25 }). A string is the
-     *  strategy ('part' or 'levels'); another object the options of a 'part'.
+     *  strategy ('part', 'levels', 'circles' or 'view'); another object the options of that strategy.
      *  The older { levels: [{ axis, at }] } still works, with a warning. */
     autoDim(shapes:AnyShapeCollection, ...args:Array<DimensionLevelLine|Array<DimensionLevelLine>|DimensionOptions|DimensionLevelSettings|AnnotationAutoDimStrategy|null|undefined>)
     {
@@ -434,6 +438,12 @@ export class Annotator
             case 'levels':
                 // what goes for all levels ({ dashed: true }): given beside them, or as options
                 return this.autoDimLevels(shapes, { ...(options ?? {}), ...settings, levels } as DimensionLevelSettings);
+            case 'circles':
+                this.autoDimCircles(shapes, options);
+                return shapes;
+            case 'view':
+                this.autoDimView(shapes, options as ViewDimensionOptions);
+                return shapes;
             default:
                 console.error(`Annotator::autoDim(shapes,strategy): No automatic strategy found. Please supply one (like 'part' or 'levels') as argument`);
                 return null;
@@ -491,7 +501,7 @@ export class Annotator
                 return { ...acc, items: [...acc.items, a] };
             }
             if(typeof a === 'object'){ return { ...acc, options: { ...(acc.options ?? {}), ...a } } }
-            throw new Error(`autoDim(): cannot use ${JSON.stringify(a)}: give levels like { y: 219 }, a strategy ('part', 'levels') or options`);
+            throw new Error(`autoDim(): cannot use ${JSON.stringify(a)}: give levels like { y: 219 }, a strategy ('part', 'levels', 'circles', 'view') or options`);
         }, { items: [] as Array<any>, options: undefined as DimensionOptions|undefined, settings: {} as Record<string, any>, strategy: undefined as AnnotationAutoDimStrategy|undefined });
 
         const levels = found.items.map(item =>
@@ -675,8 +685,12 @@ export class Annotator
         // NOTE: skip closed edges (a circle/ellipse). They are loops with no distinct start and
         // end, so they cannot become a single dimension line — fromEdge() would build a
         // zero-length line and throw. Their extent is already covered by the level-1 bbox dims.
+        //       The sides a round hole is drawn with (a mesh Polygon) are no lengths of the part either.
+        const circles = shapes.toArray().flatMap(circlesOf);
         const remainingEdges = partEdges
-                                .filter(e => !sideEdgesUsed.has(e) && !DimensionLine.isClosedProfile(e));
+                                .filter(e => !sideEdgesUsed.has(e)
+                                    && !DimensionLine.isClosedProfile(e)
+                                    && !circles.some(circle => isSideOf(e, circle)));
                                     //&& bboxSideEdges.every(bboxEdge => !e.intersects(bboxEdge)));
 
         remainingEdges.forEach((e,i) =>
@@ -686,6 +700,9 @@ export class Annotator
             newAnnotations.push(dim)
         });
         
+        // Level 4 - the diameters of the holes
+        newAnnotations.push(...this._dimensionCircles(shapes, { units: dimUnits, roundDecimals: options?.roundDecimals }));
+
         // Check all annotations one last time and make sure they are unique
         const uniqueAnnotations = this.unique(newAnnotations);
         part.addAnnotations(uniqueAnnotations);
@@ -693,6 +710,166 @@ export class Annotator
         this.removeSameAtSmallDistance(dimLevelOffset); // Also remove dimensions lines that are too close too each other
 
         return shapes;
+    }
+
+    /** Dimension a flat drawing, like an elevation: its overall width and height, the diameters of
+     *  its circles, and with `steps` where its outline jumps, like the head of a bolt. A section is
+     *  measured on what it cuts: the walls, not the eaves beyond them.
+     *
+     *  make.foldoutView() dimensions its views with it.
+     *
+     *  @param view    Shapes that lie flat on XY, like those of elevation() or section()
+     *  @param options See ViewDimensionOptions. `offset`: from the drawing to the overall sizes
+     *                 (default a tenth of its largest side); the steps go halfway
+     *  @returns the new dimension lines
+     *
+     *  @example
+     *  collection(bolt).elevation('front').autoDim('view', { steps: true })
+     */
+    autoDimView(view:AnyShapeCollection, options:ViewDimensionOptions = {}):Array<DimensionLine>
+    {
+        const { sides = ['bottom', 'left'], diameters = true, steps = false, given } = options;
+        const units = options.units ?? this._archiyou.modeler.units();
+        const roundDecimals = options.roundDecimals ?? 1;
+
+        const drawing = view.bbox();
+        const cut = (view as any).groupNames?.().includes('cut') ? (view as any).group('cut') : null;
+        const measured = cut?.toArray().length ? cut.bbox() : drawing;
+        const [min, max] = [measured.min(), measured.max()];
+        const offset = options.offset ?? Math.max(drawing.width(), drawing.depth()) / 10;
+
+        // a dimension along a side, `distance` out of the whole drawing
+        const dimension = (side:ViewSide, from:number, to:number, distance:number) =>
+        {
+            const axis:Axis = isWidth(side) ? 'x' : 'y';
+            const across:Axis = isWidth(side) ? 'y' : 'x';
+            const sign = (side === 'bottom' || side === 'left') ? -1 : 1;
+            const edge = (sign < 0) ? min[across] : max[across];
+            const outside = (sign < 0) ? edge - drawing.min()[across] : drawing.max()[across] - edge;
+            const at = (position:number) => ((axis === 'x') ? [position, edge, 0] : [edge, position, 0]) as [number, number, number];
+            const toward = new this.classes.Vector(...((axis === 'x') ? [0, sign, 0] : [sign, 0, 0]) as [number, number, number]);
+
+            const dim = this.makeDimensionLine(at(from), at(to),
+                            { offset: outside + distance, offsetVec: toward, units, roundDecimals });
+            dim._planeNormalFixed = [0, 0, 1]; // drawn on XY
+            dim.link(view.first());
+            dim.setOffsetVec(toward); // link() recalculates it
+            return dim;
+        };
+        const isWidth = (side:ViewSide) => side === 'bottom' || side === 'top';
+
+        const overall = sides.map(side => isWidth(side)
+            ? dimension(side, min.x, max.x, offset)
+            : dimension(side, min.y, max.y, offset));
+
+        const stepSides = steps
+            ? [sides.find(isWidth) ?? 'bottom', sides.find(side => !isWidth(side)) ?? 'left'] as Array<ViewSide>
+            : [];
+        const segments = steps ? this._segmentsOf(cut?.toArray().length ? cut : view) : [];
+        const chains = stepSides.flatMap(side =>
+        {
+            const axis:Axis = isWidth(side) ? 'x' : 'y';
+            const isGiven = (size:number) => (given?.[axis] ?? []).some(other => Math.abs(other - size) <= size * 1e-3);
+            return stepsAlong(segments, axis)
+                .filter(([from, to]) => !isGiven(to - from))
+                .map(([from, to]) => dimension(side, from, to, offset / 2));
+        });
+
+        const circles = diameters ? this._dimensionCircles(view, { units, roundDecimals }) : [];
+        const dims = [...overall, ...chains, ...circles];
+        this.addAnnotations(dims);
+        return dims;
+    }
+
+    /** Every straight piece of the lines of a flat drawing */
+    _segmentsOf(drawing:AnyShapeCollection):Array<Segment2D>
+    {
+        return drawing.toArray().flatMap((curve:any) =>
+        {
+            const points:Array<Point2D> = curve?.points?.().map((p:any) => ({ x: p.x, y: p.y })) ?? [];
+            const closing = (points.length > 2 && (curve.isClosed?.() ?? curve.closed?.())) ? [points[0]!] : [];
+            return [...points, ...closing]
+                .slice(1)
+                .map((point, i) => [points[i]!, point] as Segment2D);
+        });
+    }
+
+    /** Dimension the circles in a flat drawing or part, like the holes in the top view of a plate:
+     *  a line across the circle, with its diameter as 'Ø5'. Every diameter is given once, with how
+     *  many there are of it: '4x Ø5'. A circle as large as the whole drawing is left out: its size
+     *  is that of the drawing.
+     *
+     *  @param shapes  Shapes that lie flat on XY, like those of elevation() or section()
+     *  @param options units, and roundDecimals (default 1: a hole of 4.5 is not one of 5)
+     *  @returns the new dimension lines
+     *
+     *  @example
+     *  plate = box(100, 60, 5).subtract(cylinder(4.5, 20))
+     *  collection(plate).elevation('top').autoDim('circles')
+     */
+    autoDimCircles(shapes:AnyShapeCollection, options?:DimensionOptions):Array<DimensionLine>
+    {
+        const dims = this._dimensionCircles(shapes, options);
+        this.addAnnotations(dims);
+        return dims;
+    }
+
+    /** The dimension lines of autoDimCircles(), linked to their circles but not in the list yet */
+    _dimensionCircles(shapes:AnyShapeCollection, options?:DimensionOptions):Array<DimensionLine>
+    {
+        const SAME_DIAMETER = 1e-3; // as a part of the diameter
+        const TURN = Math.PI / 4;   // of a line across a circle that has another one in it
+
+        const bbox = shapes.bbox();
+        const isOutline = ({ diameter }:FlatCircle) =>
+            [bbox.width(), bbox.depth()].every(size => Math.abs(size - diameter) <= 0.01 * diameter);
+
+        // how far a circle is from the sides of the drawing: the more, the more room for its value
+        const [min, max] = [bbox.min(), bbox.max()];
+        const room = ({ x, y }:FlatCircle) => roundTo(Math.min(x - min.x, max.x - x, y - min.y, max.y - y), 3);
+
+        // from the smallest up, the ones of a diameter from the one with the most room on
+        const sizes = shapes.toArray()
+            .flatMap(circlesOf)
+            .filter(circle => !isOutline(circle))
+            .sort((a, b) => a.diameter - b.diameter)
+            .reduce((groups:Array<Array<FlatCircle>>, circle) =>
+            {
+                const group = groups.at(-1);
+                const same = group && circle.diameter - group[0]!.diameter <= SAME_DIAMETER * circle.diameter;
+                return same ? [...groups.slice(0, -1), [...group, circle]] : [...groups, [circle]];
+            }, [])
+            .map(group => group.sort((a, b) => (room(b) - room(a)) || (b.y - a.y) || (a.x - b.x)));
+
+        // a circle around one that has its line already: take another one of that diameter, or turn
+        const used = [] as Array<FlatCircle>;
+        const linesAt = (circle:FlatCircle) => used
+            .filter(({ x, y }) => Math.hypot(x - circle.x, y - circle.y) < circle.diameter / 2)
+            .length;
+
+        return sizes.map(group =>
+        {
+            const circle = group.find(c => linesAt(c) === 0) ?? group[0]!;
+            const angle = linesAt(circle) * TURN;
+            used.push(circle);
+
+            const [dx, dy] = [Math.cos(angle), Math.sin(angle)].map(v => v * circle.diameter / 2) as [number, number];
+            const across = new this.classes.Vector(-Math.sin(angle), Math.cos(angle), 0);
+            const dim = this.makeDimensionLine(
+                [circle.x - dx, circle.y - dy, circle.z],
+                [circle.x + dx, circle.y + dy, circle.z],
+                {
+                    ...(options?.units ? { units: options.units } : {}),
+                    offset: 0,
+                    offsetVec: across,
+                    roundDecimals: options?.roundDecimals ?? 1,
+                    prefix: (group.length > 1) ? `${group.length}x Ø` : 'Ø',
+                });
+            dim._planeNormalFixed = [0, 0, 1]; // drawn on XY
+            dim.link(circle.shape);
+            dim.setOffsetVec(across); // link() recalculates it
+            return dim;
+        });
     }
 
     /** Make (semi) automatic dimension lines through the Shapes of this collection at levels (in percentage of total size or absolute coords) along MainAxis within bbox

@@ -422,7 +422,7 @@ export function inputTypes(): Record<string, InputTypeInfo>
             name: 'AnnotationAutoDimStrategy',
             obj: isAnnotationAutoDimStrategy,
             check: isAnnotationAutoDimStrategy,
-            errorMessage: { possible: ['part', 'levels'] },
+            errorMessage: { possible: ['part', 'levels', 'circles', 'view'] },
             transformInput: null,
         },
         'isDimensionOptions': {
