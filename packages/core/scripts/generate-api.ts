@@ -66,7 +66,7 @@ const ENTRY_POINTS = [
 const CLASSES = [
     'Solid', 'Curve', 'Polygon', 'ShapeCollection', 'SceneNode', 'Sketch',
     'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox', 'Anchor',
-    'Topology', 'TopologyVertex', 'TopologyEdge', 'TopologyFace', 'TopologySet', 'TopologyGraph',
+    'Topology', 'TopologyVertex', 'TopologyEdge', 'TopologyFace', 'TopologySet', 'TopologyGraph', 'TopologyDistances', 'TopologyLoads',
     'Docs', 'Document', 'Calc', 'Make', 'PartManager', 'Pricing', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
     'Animator', 'Animation', 'Styler', 'Pipeline', 'Env',

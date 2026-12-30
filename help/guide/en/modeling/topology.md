@@ -394,6 +394,76 @@ print(g.bridges().length); // lines without which it falls apart
 
 `t.graph('faces')` does the same from face to face.
 
+### Ways, rings and contours
+
+What you can ask the graph of a frame:
+
+| | What it gives |
+|---|---|
+| path(from, to) | The shortest way from one vertex to another |
+| distances(from) | The shortest ways from one or more vertices to all others at once |
+| separatePaths(from, to) | As many ways as there are that share no edge: that many have to fail before nothing holds |
+| bottleneck(from, to) | The fewest edges that have to go before nothing connects the two: where it is weakest |
+| tree() | The edges of least length together that still connect everything |
+| rings() | The smallest rings of edges: the bays and the triangles of a frame |
+| bridges(), cutVertices() | The edges and the vertices that everything behind them hangs on alone |
+| components() | The pieces that are not connected to each other |
+
+And *outline()* of the topology itself gives the outer contour of a flat frame, without what sticks out:
+
+``` js
+W = 4000; H = 2500;
+wall = collection(
+    line([0,0,0],[W,0,0]), line([0,0,H],[W,0,H]),
+    line([0,0,0],[0,0,H]), line([2000,0,0],[2000,0,H]), line([W,0,0],[W,0,H]),
+    line([0,0,0],[2000,0,H]).name('brace'),
+);
+t = wall.topology({ splitAtJunctions: true, splitAtCrossings: true });
+
+// the contour: edges in order. corners() gives the vertices they go along
+contour = t.outline()[0];
+print(contour.reduce((sum, e) => sum + e.length, 0)); // 13000
+print(contour.corners().length); // 6: also where the middle post stands
+
+// a ring of three is stiff, one of four can lean over
+rings = t.graph().rings();
+print(rings.map(ring => ring.length)); // 3,3,4
+
+// from every vertex to the ground
+down = t.graph().distances(t.vertices(v => v.z === 0));
+top = t.vertices(v => v.x === 2000 && v.z === H)[0];
+print(down.to(top)); // 2500
+down.path(top).edges.shapes().addToScene().color('red');
+
+// every vertex sends its load down its shortest way: what comes through each edge
+loads = down.loads(v => v.z === H ? 10 : 0);
+print(loads.through(loads.busiest())); // 10
+
+// how many ways hold it up?
+print(t.graph().separatePaths(top, t.vertices(v => v.z === 0)).length); // 4
+```
+
+Is the wall stiff? *motions()* gives the ways a flat frame can still move when some vertices are held. Every joint is taken as a hinge, but a line that runs on past a joint stays straight, and a face that was drawn is a stiff plate. Counting triangles does not tell: a house braced only upstairs still leans over.
+
+``` js
+t = wall.topology({ splitAtJunctions: true, splitAtCrossings: true });
+print(t.motions(t.vertices(v => v.z === 0)).length); // 0: stiff
+
+// without its brace
+t = wall.filter(l => l.name() !== 'brace').topology({ splitAtJunctions: true });
+lean = t.motions(t.vertices(v => v.z === 0))[0];
+print(lean.vertices.length); // 3: the ones at the top
+print(lean.direction(lean.vertices[0])); // 1,0,0: sideways
+```
+
+This says nothing about forces, and it is for flat frames only. For those in 3D, and for how strong a frame is, use the *struct* module.
+
+*loads()* shows which edges are on the way of most. It is not a calculation of forces: a load takes one way, and does not divide over several.
+
+The length of an edge is what a way costs. Give your own to *path()*, *distances()* and *tree()* when it is something else: `t.graph().distances(ground, e => e.length * (e.source.name() === 'brace' ? 2 : 1))`.
+
+When the frame is not flat, take a flat part of it: `t.outline(e => e.start.y === 0 && e.end.y === 0)`.
+
 ### Rooms from lines
 
 Lines that cross or touch halfway are not joined by themselves; *check()* tells you about them. Split them with the options *splitAtJunctions* and *splitAtCrossings*. For a flat drawing, such as the walls of a floorplan, *rooms* does both and makes a face of every region the lines enclose:

@@ -122,6 +122,44 @@ export function frame(nx: number, ny: number, nz: number, mast = 50, bay = 5000,
     return coords
 }
 
+/** A hangar: braced arches in a row, with purlins between them and wind bracing in every so many
+ *  bays, as x, y, z pairs. Height, clear width and distance of the arches are those of the airship
+ *  hangars at Moffett Field (171 ft, 234 ft and 20 ft; 51 arches make 1000 ft), the form of the
+ *  arch (half an ellipse, 3 m deep) and its panels are not. Every arch is a chain of triangles, so
+ *  the numbers of joints and members are known: hangarCounts(). The braces of a bay cross. */
+export function hangar(ribs = 51, panels = 32, bracedEvery = 5): Float64Array
+{
+    const HALF = 71323 / 2, HEIGHT = 52121, DEEP = 3000, STEP = 6096
+    const at = (rib: number, k: number, out: 0 | 1) =>
+    {
+        const a = Math.PI * k / panels, deep = out * DEEP
+        return [-(HALF + deep) * Math.cos(a), rib * STEP, (HEIGHT - DEEP + deep) * Math.sin(a)]
+    }
+    const lines: number[][] = []
+    for (let r = 0; r < ribs; r++)
+    {
+        for (let k = 0; k <= panels; k++) { lines.push([...at(r, k, 0), ...at(r, k, 1)]) }
+        for (let k = 0; k < panels; k++)
+        {
+            lines.push([...at(r, k, 1), ...at(r, k + 1, 1)], [...at(r, k, 0), ...at(r, k + 1, 0)])
+            lines.push(k < panels / 2 ? [...at(r, k, 1), ...at(r, k + 1, 0)] : [...at(r, k + 1, 1), ...at(r, k, 0)])
+        }
+    }
+    for (let r = 0; r + 1 < ribs; r++)
+    {
+        for (let k = 0; k <= panels; k++) { lines.push([...at(r, k, 1), ...at(r + 1, k, 1)]) }
+        if (r % bracedEvery) { continue }
+        for (let k = 0; k < panels; k++) { lines.push([...at(r, k, 1), ...at(r + 1, k + 1, 1)], [...at(r + 1, k, 1), ...at(r, k + 1, 1)]) }
+    }
+    return Float64Array.from(lines.flat())
+}
+
+/** What hangar() has once its braces are split where they cross */
+export function hangarCounts(ribs = 51, panels = 32, bracedEvery = 5): { joints: number, members: number, crossings: number }
+{
+    const crossings = Math.ceil((ribs - 1) / bracedEvery) * panels
+    return { joints: ribs * 2 * (panels + 1) + crossings, members: ribs * (4 * panels + 1) + (ribs - 1) * (panels + 1) + crossings * 4, crossings }
+}
 
 const numbers = (count: number) => Uint32Array.from({ length: count }, (_, i) => i)
 

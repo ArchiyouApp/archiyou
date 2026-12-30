@@ -11,7 +11,7 @@ import { faceMeasures } from '../../src/modeler/topology/measure'
 import { findMeetings, findNear, planeOf, splitLines, traceRegions } from '../../src/modeler/topology/planar'
 import { mergeFlat } from '../../src/modeler/topology/merge'
 import { Topology } from '../../src/modeler/topology/Topology'
-import { floorplan, frame, geodesic, lineInput } from '../fixtures/topology'
+import { floorplan, frame, geodesic, hangar, lineInput } from '../fixtures/topology'
 
 const none = { vertex: () => null, line: () => null, face: () => null, collection: () => null }
 
@@ -79,5 +79,48 @@ const counts = (t: any) => `${t.vertexCount} vertices, ${t.edgeCount} edges, ${t
     row('  shortest path', 30, () => graph.path(first, last), r => `${r.edges.length} members`)
     row('  bridges', 30, () => graph.bridges(), r => `${r.length}, of ${50 + 41 * 40 + 1}`)
     row('  everything within reach', 30, () => graph.reach(first), r => `${r.length}`)
+}
+
+// A hangar of 1000 ft, one with every member in four, and a row of them
+;[[51, 32, 1], [51, 128, 2], [401, 128, 10]].forEach(([ribs, panels, factor]) =>
+{
+    const lines = hangar(ribs, panels), tolerance = 0.5
+    const [input, arrays] = row(`hangar of ${ribs} arches, ${lines.length / 6} lines: split and build`, 60 * factor, () =>
+    {
+        const { junctions, crossings } = findMeetings(lines, tolerance, { junctions: true, crossings: true })
+        const split = lineInput(splitLines(lines, junctions.concat(crossings), tolerance).coords)
+        return [split, buildTopology(split, tolerance)]
+    }, ([, t]) => counts(t))
+    const t = new Topology({ input, tolerance, sources: [], make: none }, arrays), graph = t.graph()
+    const feet = t.vertices(v => v.z < 1), top = t.vertices()[arrays.vertexCount - 1]
+    t.edges()
+    row('  distances: every joint to the ground', 30 * factor, () => graph.distances(feet), d => `${Math.round(d.to(top))} mm from the top`)
+    row('  what every member carries', 30 * factor, () => graph.distances(feet).loads(), l => `${l.through(l.busiest()!)} joints at most`)
+    row('  bottleneck, upper part to ground', 60 * factor, () => graph.bottleneck(t.vertices(v => v.z > 30000), feet), r => `${r.length} members`)
+    row('  shortest path, end to end', 30 * factor, () => graph.path(feet[0], feet[feet.length - 1]), r => `${r.edges.length} members`)
+    row('  separate paths, top to ground', 30 * factor, () => graph.separatePaths(top, feet), r => `${r.length}`)
+    row('  smallest rings', 300 * factor, () => graph.rings(), r => `${r.length}, of ${r[0].length} to ${r[r.length - 1].length} members`)
+    row('  any rings', null, () => graph.cycles(), r => `${r.length}, up to ${r.reduce((m: number, c: any) => Math.max(m, c.length), 0)} members`)
+    row('  least tree', 60 * factor, () => graph.tree(), r => `${r.length}`)
+    row('  bridges', 30 * factor, () => graph.bridges(), r => `${r.length}`)
+    row('  outline of one arch', 30 * factor, () => t.outline(e => e.start.y < 1 && e.end.y < 1), r => `${r.length}, of ${r[0].length} members`)
+})
+{
+    const input = lineInput(frame(40, 40, 30)), t = new Topology({ input, tolerance: 0.01, sources: [], make: none }), graph = t.graph()
+    row('smallest rings of the frame of 150080 members', null, () => graph.rings(), r => `${r.length}, up to ${r[r.length - 1].length}`)
+}
+{
+    // a wall of 60 floors and 60 bays, a brace on every floor but one
+    const grid = Array.from({ length: 60 * 61 }, (_, n) => [n % 61, Math.floor(n / 61)])
+    const wall = grid.flatMap(([i, k]) => [4 * i, 0, 3 * k, 4 * i, 0, 3 * k + 3, ...(i < 60 ? [4 * i, 0, 3 * k + 3, 4 * i + 4, 0, 3 * k + 3] : []), ...(i === k && k !== 20 ? [4 * i, 0, 3 * k, 4 * i + 4, 0, 3 * k + 3] : [])])
+    const t = new Topology({ input: lineInput(Float64Array.from(wall)), tolerance: 1e-4, sources: [], make: none }), held = t.vertices(v => v.z < 1)
+    row('motions of a wall of 7319 members', 1500, () => t.motions(held), r => `${r.length}, of ${r[0].vertices.length} joints`)
+}
+{
+    // a floor of 30 x 30 bays with curves for sides: every one in 50 pieces
+    const at = Array.from({ length: 31 * 1500 }, (_, i) => [1000 * Math.floor(i / 1500), 20 * (i % 1500)])
+    const input = lineInput(Float64Array.from(at.flatMap(([x, y]) => [x, y, 0, x, y + 20, 0, y, x, 0, y + 20, x, 0])))
+    const graph = new Topology({ input, tolerance: 0.01, sources: [], make: none }).graph()
+    row('smallest rings of 900 bays, sides in 50 pieces', 100, () => graph.rings(), r => `${r.length}, of ${r[0].length} members`)
 }
 console.table(rows)

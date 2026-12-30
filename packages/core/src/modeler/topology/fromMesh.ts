@@ -82,6 +82,6 @@ export const meshKernel: TopologyKernel =
         vertex: at => new meshup.Vertex(at),
         line: (from, to) => meshup.Curve.Line(from, to),
         face: (outer, holes) => holes.reduce((polygon, hole) => polygon.addHole(hole), meshup.Polygon.from(outer)),
-        collection: shapes => new meshup.ShapeCollection(...shapes),
+        collection: shapes => new meshup.ShapeCollection(shapes),   // as one array: one by one is slow for thousands
     },
 }

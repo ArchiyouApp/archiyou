@@ -4,7 +4,8 @@
  *   findMeetings()  where lines end on, or cross, each other
  *   findNear()      where lines pass each other without meeting
  *   splitLines()    the same lines, cut there
- *   traceRegions()  the enclosed regions of a flat drawing: rooms from wall lines
+ *   traceRegions()  the enclosed regions of a flat drawing, rooms from wall lines, and the outline
+ *                   around them
  *
  * Plain `for` loops on typed arrays on purpose, see weld.ts.
  */
@@ -45,17 +46,43 @@ function eachPair(coords: Float64Array, reach: number, visit: (i: number, j: num
             for (let r = r0; r <= r1; r++) for (let l = l0; l <= l1; l++) { visit(grid.slot(c, r, l)) }
         }
     }
-    const start = new Uint32Array(grid.slots + 1)
-    for (let i = 0; i < n; i++) { eachCell(i, slot => { start[slot + 1]++ }) }
+    const start = new Uint32Array(grid.slots + 1), upTo = new Uint32Array(n)
+    let slots = new Uint32Array(n * 4), count = 0
+    for (let i = 0; i < n; i++)
+    {
+        eachCell(i, slot =>
+        {
+            if (count === slots.length) { const more = new Uint32Array(count * 2); more.set(slots); slots = more }
+            slots[count++] = slot
+            start[slot + 1]++
+        })
+        upTo[i] = count
+    }
     for (let c = 0; c < grid.slots; c++) { start[c + 1] += start[c] }
-    const items = new Uint32Array(start[grid.slots]), fill = start.slice(0, grid.slots)
-    for (let i = 0; i < n; i++) { eachCell(i, slot => { items[fill[slot]++] = i }) }
+    const items = new Uint32Array(count), fill = start.slice(0, grid.slots)
+    for (let i = 0, k = 0; i < n; i++) { for (; k < upTo[i]; k++) { items[fill[slots[k]]++] = i } }
+    // most lines in a cell do not come near each other: their boxes tell for a tenth of the work
+    const box = new Float64Array(n * 6), apart = reach * 1.001
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++)
+    {
+        const a = coords[6 * i + k], b = coords[6 * i + 3 + k]
+        box[6 * i + k] = (a < b ? a : b) - apart
+        box[6 * i + 3 + k] = a < b ? b : a
+    }
     for (let c = 0; c < grid.slots; c++)
     {
-        for (let u = start[c]; u < start[c + 1]; u++) for (let v = u + 1; v < start[c + 1]; v++)
+        const end = start[c + 1]
+        for (let u = start[c]; u < end; u++)
         {
-            // one line can be in a slot twice, where cells share it
-            if (items[u] !== items[v]) { visit(items[u], items[v]) }
+            const p = 6 * items[u]
+            const x0 = box[p], y0 = box[p + 1], z0 = box[p + 2], x1 = box[p + 3], y1 = box[p + 4], z1 = box[p + 5]
+            for (let v = u + 1; v < end; v++)
+            {
+                const q = 6 * items[v]
+                if (box[q] > x1 || box[q + 3] < x0 || box[q + 1] > y1 || box[q + 4] < y0 || box[q + 2] > z1 || box[q + 5] < z0) { continue }
+                // one line can be in a slot twice, where cells share it
+                if (p !== q) { visit(items[u], items[v]) }
+            }
         }
     }
 }
@@ -66,25 +93,36 @@ export function findMeetings(coords: Float64Array, tolerance: number, want: { ju
 {
     const out: Meetings = { junctions: [], enders: [], crossings: [] }
     const reach = tolerance * tolerance
+    // the length of every line, squared, and the tolerance along it in the same measure: where a place
+    // is on a line is then told without a root or a division, for the millions that are not on it
+    const n = coords.length / 6, squared = new Float64Array(n), margins = new Float64Array(n)
+    for (let i = 0, p = 0; i < n; i++, p += 6)
+    {
+        const dx = coords[p + 3] - coords[p], dy = coords[p + 4] - coords[p + 1], dz = coords[p + 5] - coords[p + 2]
+        squared[i] = dx * dx + dy * dy + dz * dz
+        margins[i] = tolerance * Math.sqrt(squared[i])
+    }
     /** The end of a line at `q` (an index in coords) on line i, not at its own ends */
     const endOn = (q: number, i: number): void =>
     {
         const p = 6 * i
         const dx = coords[p + 3] - coords[p], dy = coords[p + 4] - coords[p + 1], dz = coords[p + 5] - coords[p + 2]
         const ex = coords[q] - coords[p], ey = coords[q + 1] - coords[p + 1], ez = coords[q + 2] - coords[p + 2]
-        const l2 = dx * dx + dy * dy + dz * dz, t = (ex * dx + ey * dy + ez * dz) / l2
-        const margin = tolerance / Math.sqrt(l2)
-        if (!(t > margin && t < 1 - margin)) { return }
+        const l2 = squared[i], along = ex * dx + ey * dy + ez * dz
+        if (!(along > margins[i] && along < l2 - margins[i])) { return }
+        const t = along / l2
         const x = ex - t * dx, y = ey - t * dy, z = ez - t * dz
         if (x * x + y * y + z * z <= reach) { out.junctions.push(i, t); out.enders.push(q / 3) }
     }
+    const same = (p: number, q: number) => coords[p] === coords[q] && coords[p + 1] === coords[q + 1] && coords[p + 2] === coords[q + 2]
     const crossing = (i: number, j: number): void =>
     {
         const p = 6 * i, q = 6 * j
+        if (same(p, q) || same(p, q + 3) || same(p + 3, q) || same(p + 3, q + 3)) { return }  // they meet in an end
         const dx = coords[p + 3] - coords[p], dy = coords[p + 4] - coords[p + 1], dz = coords[p + 5] - coords[p + 2]
         const ex = coords[q + 3] - coords[q], ey = coords[q + 4] - coords[q + 1], ez = coords[q + 5] - coords[q + 2]
         const wx = coords[p] - coords[q], wy = coords[p + 1] - coords[q + 1], wz = coords[p + 2] - coords[q + 2]
-        const a = dx * dx + dy * dy + dz * dz, b = dx * ex + dy * ey + dz * ez, c = ex * ex + ey * ey + ez * ez
+        const a = squared[i], b = dx * ex + dy * ey + dz * ez, c = squared[j]
         const d = dx * wx + dy * wy + dz * wz, e = ex * wx + ey * wy + ez * wz, det = a * c - b * b
         if (det <= 1e-14 * a * c) { return }  // parallel: what they share shows as ends on each other
         const s = (b * e - c * d) / det, t = (a * e - b * d) / det
@@ -238,12 +276,16 @@ export interface Regions
     corners: Uint32Array
     loopSizes: Uint32Array
     faceLoops: Uint32Array
+    /** Around every piece that is not inside a region of another: its edges in order, the way
+     *  round that the regions are */
+    outlines: number[][]
 }
 
 /** Every region the edges enclose. Around each vertex the edges are put in order by angle, and a
  *  region is walked by leaving each vertex along the edge next to the one that led there. Dead ends
- *  bound nothing and are left out. What stands loose inside a region is a hole in it. */
-export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[] }): Regions
+ *  bound nothing and are left out. What stands loose inside a region is a hole in it.
+ *  @param among per edge whether it takes part. Left out: all do */
+export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[] }, among?: Uint8Array): Regions
 {
     const { vertexCount, edgeCount, edgeVertices, vertexEdgeStart, vertexEdges, xyz } = t
     const X = new Float64Array(vertexCount), Y = new Float64Array(vertexCount)
@@ -256,9 +298,10 @@ export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[
 
     // dead ends: take off edges that end nowhere until none is left
     const gone = new Uint8Array(edgeCount), degree = new Uint32Array(vertexCount), loose: number[] = []
+    if (among) { for (let e = 0; e < edgeCount; e++) { gone[e] = among[e] ? 0 : 1 } }
     for (let v = 0; v < vertexCount; v++)
     {
-        degree[v] = vertexEdgeStart[v + 1] - vertexEdgeStart[v]
+        for (let i = vertexEdgeStart[v]; i < vertexEdgeStart[v + 1]; i++) { degree[v] += 1 - gone[vertexEdges[i]] }
         if (degree[v] === 1) { loose.push(v) }
     }
     while (loose.length)
@@ -293,26 +336,26 @@ export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[
     }
 
     const seen = new Uint8Array(edgeCount * 2)
-    const insides: number[][] = [], outsides: number[][] = [], areas: number[] = []
+    const insides: number[][] = [], outsides: number[][] = [], areas: number[] = [], sides: number[][] = []
     for (let first = 0; first < edgeCount * 2; first++)
     {
         if (seen[first] || gone[first >> 1]) { continue }
-        const ring: number[] = []
+        const ring: number[] = [], halves: number[] = []
         let area = 0, h = first
         do
         {
             seen[h] = 1
             const e = h >> 1, from = edgeVertices[2 * e + (h & 1)], to = edgeVertices[2 * e + 1 - (h & 1)]
-            ring.push(from)
+            ring.push(from); halves.push(h)
             area += (X[from] - X[ring[0]]) * (Y[to] - Y[ring[0]]) - (X[to] - X[ring[0]]) * (Y[from] - Y[ring[0]])
             h = around[vertexEdgeStart[to] + (place[h ^ 1] + size[to] - 1) % size[to]]
         }
         while (h !== first)
-        if (area > 0) { insides.push(ring); areas.push(area) } else { outsides.push(ring) }
+        if (area > 0) { insides.push(ring); areas.push(area) } else { outsides.push(ring); sides.push(halves) }
     }
 
     // the outline of a piece that stands loose in a region of another piece is a hole there
-    const holes: number[][][] = insides.map(() => [])
+    const holes: number[][][] = insides.map(() => []), within = new Uint8Array(outsides.length)
     if (outsides.length > 1)
     {
         const piece = new Int32Array(vertexCount).fill(-1)
@@ -339,7 +382,7 @@ export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[
             const b = ring[(i + 1) % ring.length]
             return (Y[a] > y) !== (Y[b] > y) && x < X[a] + (y - Y[a]) / (Y[b] - Y[a]) * (X[b] - X[a]) ? !is : is
         }, false)
-        outsides.forEach(ring =>
+        outsides.forEach((ring, o) =>
         {
             const x = X[ring[0]], y = Y[ring[0]], own = piece[ring[0]]
             let best = -1
@@ -349,7 +392,7 @@ export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[
                 if (x < b[0] || y < b[1] || x > b[2] || y > b[3] || piece[insides[f][0]] === own) { continue }
                 if ((best < 0 || areas[f] < areas[best]) && inside(insides[f], x, y)) { best = f }
             }
-            if (best >= 0) { holes[best].push(ring) }
+            if (best >= 0) { holes[best].push(ring); within[o] = 1 }
         })
     }
 
@@ -358,5 +401,21 @@ export function traceRegions(t: TopologyArrays, plane: { u: number[], v: number[
         corners: Uint32Array.from(loops.flat()),
         loopSizes: Uint32Array.from(loops, ring => ring.length),
         faceLoops: Uint32Array.from(holes, h => 1 + h.length),
+        outlines: sides.filter((_, o) => !within[o]).flatMap(withoutBridges),
     }
+}
+
+/** A walk around the outside as rings. An edge it goes along both ways, like the line between two
+ *  rooms that stand apart, has no inside: what lies between the two times is a ring of its own. */
+function withoutBridges(halves: number[]): number[][]
+{
+    const back = new Set(halves), rings: number[][] = [], open: number[][] = [[]], bridges: number[] = []
+    for (const h of halves)
+    {
+        if (!back.has(h ^ 1)) { open[open.length - 1].push(h >> 1); continue }
+        if (bridges.length && bridges[bridges.length - 1] === (h ^ 1)) { bridges.pop(); rings.push(open.pop()!) }
+        else { bridges.push(h); open.push([]) }
+    }
+    // begun in the middle of one: its two halves are one ring
+    return [open.flat(), ...rings].filter(ring => ring.length).map(ring => ring.reverse())
 }

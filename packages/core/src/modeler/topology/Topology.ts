@@ -14,7 +14,8 @@ import { buildTopology, type CurveInfo, type FaceInfo, type TopologyArrays, type
 import { edgeAngles, edgeLengths, faceMeasures, nextCorner, previousCorner, type FaceMeasures } from './measure'
 import { LinkGraph } from './graph'
 import { findLandings, type Landings } from './landing'
-import { findMeetings } from './planar'
+import { findMotions } from './motions'
+import { findMeetings, planeOf, traceRegions } from './planar'
 
 export type Point3 = [number, number, number]
 
@@ -25,6 +26,16 @@ export interface TopologyIssue
     message: string
     /** The elements it is about */
     elements: Array<TopologyElement>
+}
+
+/** One way a frame can move, see topology.motions() */
+export interface TopologyMotion
+{
+    /** What moves */
+    vertices: TopologySet<TopologyVertex>
+    /** Which way a vertex goes, and how far next to the one that goes farthest: that one goes 1. The
+     *  whole can go the other way just as well */
+    direction(vertex: TopologyVertex): Point3
 }
 
 /** How a kernel makes a shape of an element again */
@@ -72,6 +83,23 @@ export class TopologySet<T extends TopologyElement> extends Array<T>
     {
         this.forEach(element => element.tag(name))
         return this
+    }
+
+    /** Of edges that follow each other, like a path or a ring: the vertices they go along, in
+     *  order. The first is not repeated at the end of a ring */
+    corners(): TopologySet<TopologyVertex>
+    {
+        const edges = this as TopologySet<any> as TopologySet<TopologyEdge>
+        if (edges.some(e => e.kind !== 'edge')) { throw new Error('topology: corners() is of edges that follow each other') }
+        if (!edges.length) { return setOf<TopologyVertex>([]) }
+        const [first, second] = edges
+        let at = second && second.vertices().includes(first.start) && !second.vertices().includes(first.end) ? first.end : first.start
+        const all = [at, ...edges.map(e =>
+        {
+            if (at !== e.start && at !== e.end) { throw new Error(`topology: corners() is of edges that follow each other, and ${e} does not begin where the one before it ends`) }
+            return at = e.other(at)
+        })]
+        return setOf(all.length > 2 && at === all[0] ? all.slice(0, -1) : all)
     }
 
     /** All of them as new shapes, in one collection */
@@ -396,6 +424,68 @@ export class Topology
         })
     }
 
+    /** The outer contour of a flat frame or drawing, whatever plane it is in: the edges around it in
+     *  order, counter-clockwise. One for every piece that stands apart. What sticks out, like a beam
+     *  that ends in the air, is not on it. Give a test or a tag to take part of a model only: one
+     *  rib of a hall, or a wall without its brace. For the open sides of faces see boundary() */
+    outline(pick?: Pick<TopologyEdge>): Array<TopologySet<TopologyEdge>>
+    {
+        const { edgeCount, edgeVertices, edgeMiddle, xyz } = this._
+        const picked = pick ? this.edges(pick).map(e => e.index) : Array.from({ length: edgeCount }, (_, e) => e)
+        if (!picked.length) { return [] }
+        if (picked.some(e => edgeMiddle[e] >= 0)) { throw new Error('topology.outline(): there are curved edges in it. Take the topology with { splitAtJunctions: true }, which makes straight pieces of them') }
+        const ends = [...new Set(picked.flatMap(e => [edgeVertices[2 * e], edgeVertices[2 * e + 1]]))]
+        const plane = planeOf(Float64Array.from(ends.flatMap(v => point(xyz, v))), this.tolerance)
+        if (!plane) { return [] }  // all on one line
+        if (plane.off > this.tolerance * 10) { throw new Error(`topology.outline(): these edges are not in one plane, they are up to ${plane.off.toPrecision(3)} away from it. Take a flat part of them: outline(edge => ...)`) }
+        const coords = Float64Array.from(picked.flatMap(e => [...point(xyz, edgeVertices[2 * e]), ...point(xyz, edgeVertices[2 * e + 1])]))
+        const met = findMeetings(coords, this.tolerance, { junctions: true, crossings: true })
+        if (met.junctions.length || met.crossings.length) { throw new Error('topology.outline(): there are edges that touch or cross without being joined. Take the topology with { splitAtJunctions: true, splitAtCrossings: true }') }
+        const among = new Uint8Array(edgeCount)
+        picked.forEach(e => { among[e] = 1 })
+        return traceRegions(this._, plane, among).outlines.map(ring => this._edges(ring))
+    }
+
+    /** The ways a flat frame, such as a wall, can move when some of its vertices are held: none when it
+     *  is stiff, one when it leans over. Every joint is taken as a hinge, but a line that runs on past
+     *  a joint stays straight, and a face that was drawn is a stiff plate. So a frame that relies on
+     *  stiff corners has a motion here. It looks at the first small movement, not at how strong or
+     *  how slender anything is. For a frame in 3D use the struct module, which knows the connections
+     *
+     *  @example
+     *  portal = [line([0,0,0],[0,0,300]), line([0,0,300],[400,0,300]), line([400,0,300],[400,0,0])]
+     *  onGround = (v) => v.z < 1
+     *  t = collection(portal).topology()
+     *  leans = t.motions(t.vertices(onGround))
+     *  print(leans.length)                       // 1
+     *  print(leans[0].vertices.map(v => v.z))    // 300, 300: the two at the top
+     *  braced = collection(portal, line([0,0,0],[400,0,300])).topology()
+     *  print(braced.motions(braced.vertices(onGround)).length) // 0: stiff
+     */
+    motions(held: TopologyVertex | Iterable<TopologyVertex>): TopologyMotion[]
+    {
+        const { vertexCount, edgeCount, edgeVertices, edgeMiddle, edgeLink, xyz } = this._
+        const list = held instanceof TopologyVertex ? [held] : Array.from(held ?? [])
+        if (!list.length) { throw new Error('topology.motions(): give it the vertices that are held, like those on the ground: motions(t.vertices(v => v.z < 1))') }
+        if (list.some(v => v?.topology !== this || v.kind !== 'vertex')) { throw new Error('topology.motions(): what is held are vertices of this topology') }
+        const plane = planeOf(xyz, this.tolerance)
+        if (!plane) { throw new Error('topology.motions(): everything is on one line, so there is no plane to move in') }
+        if (plane.off > this.tolerance * 10) { throw new Error(`topology.motions(): this is for a flat frame, and there are vertices up to ${plane.off.toPrecision(3)} out of its plane. For a frame in 3D use the struct module`) }
+        const straight = Array.from({ length: edgeCount }, (_, e) => e).filter(e => edgeMiddle[e] < 0 && !edgeLink[e])
+        const coords = Float64Array.from(straight.flatMap(e => [...point(xyz, edgeVertices[2 * e]), ...point(xyz, edgeVertices[2 * e + 1])]))
+        if (findMeetings(coords, this.tolerance, { junctions: true }).junctions.length) { throw new Error('topology.motions(): there are edges that touch without being joined. Take the topology with { splitAtJunctions: true }') }
+        const fixed = new Uint8Array(vertexCount)
+        list.forEach(v => { fixed[v.index] = 1 })
+        return findMotions(this._, plane, fixed).map(moved => ({
+            vertices: this.vertices(v => point(moved, v.index).some(x => x !== 0)),
+            direction: vertex =>
+            {
+                if (vertex?.topology !== this || vertex.kind !== 'vertex') { throw new Error('topology.motions(): direction() is of a vertex of the same topology') }
+                return point(moved, vertex.index)
+            },
+        }))
+    }
+
     /** What may be wrong with it: lines that touch but are not joined, edges with more than two
      *  faces, neighbours that are wound differently, faces that are not flat. Empty when all is well */
     check(): TopologyIssue[]
@@ -568,6 +658,7 @@ export interface TopologyPath<T extends TopologyElement>
 export class TopologyGraph<T extends TopologyElement>
 {
     constructor(readonly topology: Topology, readonly of: 'vertices' | 'faces', private readonly links: LinkGraph, private readonly edgeOf: Uint32Array) {}
+    private _known?: Float64Array
 
     /** The connected pieces, the one with the first element first. With `follow`: the pieces that
      *  hang together by the edges it says yes to, like `e => e.link` for what is joined by links */
@@ -586,17 +677,59 @@ export class TopologyGraph<T extends TopologyElement>
      *  Infinity closes one. */
     path(from: T, to: T, length?: (edge: TopologyEdge) => number): TopologyPath<T> | null
     {
-        const { centers } = this.of === 'faces' ? this.topology._measures() : { centers: this.topology._.xyz }
-        const lengths = Float64Array.from({ length: this.links.linkCount }, (_, l) =>
-        {
-            if (length) { return length(this.topology._edge(this.edgeOf[l])) }
-            if (this.of === 'vertices') { return this.topology._lengths()[this.edgeOf[l]] }
-            const a = 3 * this.links.ends[2 * l], b = 3 * this.links.ends[2 * l + 1]
-            return Math.hypot(centers[a] - centers[b], centers[a + 1] - centers[b + 1], centers[a + 2] - centers[b + 2])
-        })
-        if (lengths.some(l => !(l >= 0))) { throw new Error('topology.graph().path(): the length of an edge has to be 0 or more') }
-        const found = this.links.path(this._index(from), this._index(to), lengths)
-        return found && { nodes: this._nodes(found.nodes), edges: this._edges(found.links), length: found.length }
+        const found = this.links.path(this._index(from), this._index(to), this._lengths('path', length))
+        return found && this._path(found)
+    }
+
+    /** How far everything is from one, or from the nearest of some, all at once: from every joint to
+     *  the ground. `length` as for path(). For one way path() is quicker, for many this is.
+     *
+     *  @example
+     *  t = collection(line([0,0,0],[0,0,300]), line([0,0,300],[400,0,300])).topology()
+     *  down = t.graph().distances(t.vertices(v => v.z < 1))
+     *  far = down.farthest()               // the vertex that has the longest way to the ground
+     *  print(down.to(far))                 // 700: how far it is
+     *  print(down.path(far).edges.length)  // 2: and along which edges
+     */
+    distances(from: T | Iterable<T>, length?: (edge: TopologyEdge) => number): TopologyDistances<T>
+    {
+        const starts = this._indices(from)
+        const { distance, via } = this.links.distances(starts, this._lengths('distances', length))
+        return new TopologyDistances<T>(this, distance, to => this._path({ ...this.links.trace(to, via), length: distance[to] }), i => this._node(i), e => this._index(e), loads => this._carried(loads, distance, via))
+    }
+
+    /** As many ways from one to another as there are that share no edge, the shortest in steps first.
+     *  That many edges have to fail before nothing connects the two. From or to several: any of them */
+    separatePaths(from: T | Iterable<T>, to: T | Iterable<T>): Array<TopologyPath<T>>
+    {
+        const lengths = this._lengths('separatePaths')
+        return this.links.separatePaths(this._indices(from), this._indices(to))
+            .map(way => this._path({ ...way, length: way.links.reduce((sum, l) => sum + lengths[l], 0) }))
+    }
+
+    /** The fewest edges that have to go so that nothing connects one to another any more: where it is
+     *  weakest. As many as separatePaths() gives, though between faces that can differ when an edge
+     *  has three or more. There can be several such sets: this is the one nearest to `from`, turn
+     *  the two around for the one nearest to the other. From or to several: any of them.
+     *
+     *  @example
+     *  t = collection(rect(300, 300), line([150,0,0],[500,0,0]), rect(300, 300).move(650)).topology({ splitAtJunctions: true })
+     *  left = t.vertices(v => v.x < -100)
+     *  right = t.vertices(v => v.x > 700)
+     *  print(t.graph().bottleneck(left, right).length) // 1: the line between the two
+     */
+    bottleneck(from: T | Iterable<T>, to: T | Iterable<T>): TopologySet<TopologyEdge>
+    {
+        const starts = this._indices(from), ends = this._indices(to), known = new Set(ends)
+        if (starts.some(i => known.has(i))) { throw new Error(`topology.graph().bottleneck(): one of the ${this.of} is in both from and to, so nothing can come between them`) }
+        return this.topology._edges(new Set(this.links.bottleneck(starts, ends).map(l => this.edgeOf[l])))
+    }
+
+    /** The edges of least length together that still connect everything: a pipe or a cable to every
+     *  joint. `length` as for path() */
+    tree(length?: (edge: TopologyEdge) => number): TopologySet<TopologyEdge>
+    {
+        return this._edges(this.links.tree(this._lengths('tree', length)))
     }
 
     /** Everything at most so many steps away, nearest first, itself included */
@@ -621,12 +754,59 @@ export class TopologyGraph<T extends TopologyElement>
     cutVertices(): TopologySet<T> { return this._nodes(this.links.weakPoints().cuts) }
 
     /** Rings of edges that all other rings can be made of. In a frame: how many times it is
-     *  connected more than needed. Not always the shortest rings: for regions use `rooms`. */
+     *  connected more than needed. They can be long ones: see rings() for the smallest */
     cycles(): Array<TopologySet<TopologyEdge>> { return this.links.cycles().map(ring => this._edges(ring)) }
+
+    /** The smallest rings of edges that all others can be made of, in order around: the bays and
+     *  the triangles of a frame, in 3D too. As many as cycles(), smallest first. `longest` leaves out
+     *  those of more edges */
+    rings(longest: number = Infinity): Array<TopologySet<TopologyEdge>> { return this.links.rings(longest).map(ring => this._edges(ring)) }
+
+    /** What the ways of distances() carry. Two faces can have several links over one edge: what they carry together */
+    private _carried(load: ((element: T) => number) | undefined, distance: Float64Array, via: Int32Array): TopologyLoads<T>
+    {
+        const loads = Float64Array.from(distance, (_, i) => load ? load(this._node(i)) : 1)
+        if (loads.some(l => !Number.isFinite(l))) { throw new Error(`topology.graph().distances().loads(): the load of one of the ${this.of} is not a number`) }
+        const { nodes, links } = this.links.carry(loads, distance, via), edges = new Map<number, number>()
+        links.forEach((carried, l) => { if (carried) { edges.set(this.edgeOf[l], (edges.get(this.edgeOf[l]) ?? 0) + carried) } })
+        return new TopologyLoads<T>(this.topology, nodes, edges, e => this._index(e))
+    }
 
     private _node(i: number): T { return (this.of === 'vertices' ? this.topology._vertex(i) : this.topology._face(i)) as TopologyElement as T }
     private _nodes(of: number[]): TopologySet<T> { return setOf<T>(of.map(i => this._node(i))) }
     private _edges(links: number[]): TopologySet<TopologyEdge> { return this.topology._edges(links.map(l => this.edgeOf[l])) }
+    private _path(found: { nodes: number[], links: number[], length: number }): TopologyPath<T>
+    {
+        return { nodes: this._nodes(found.nodes), edges: this._edges(found.links), length: found.length }
+    }
+    /** The length of every link: as they are, or what the method that asks was given to say of each */
+    private _lengths(method: string, length?: (edge: TopologyEdge) => number): Float64Array
+    {
+        if (!length) { return this._known ??= this._measure() }
+        const lengths = Float64Array.from(this.edgeOf, e => length(this.topology._edge(e)))
+        if (lengths.some(l => !(l >= 0))) { throw new Error(`topology.graph().${method}(): the length of an edge has to be 0 or more`) }
+        return lengths
+    }
+    private _measure(): Float64Array
+    {
+        if (this.of === 'vertices')
+        {
+            const lengths = this.topology._lengths()
+            return this.edgeOf.length === lengths.length && this.edgeOf.every((e, l) => e === l) ? lengths : Float64Array.from(this.edgeOf, e => lengths[e])
+        }
+        const { ends } = this.links, { centers } = this.topology._measures()
+        return Float64Array.from(this.edgeOf, (_, l) =>
+        {
+            const a = 3 * ends[2 * l], b = 3 * ends[2 * l + 1]
+            return Math.hypot(centers[a] - centers[b], centers[a + 1] - centers[b + 1], centers[a + 2] - centers[b + 2])
+        })
+    }
+    private _indices(elements: T | Iterable<T>): number[]
+    {
+        const list = elements instanceof TopologyElement ? [elements] : Array.from(elements as Iterable<T> ?? [])
+        if (!list.length) { throw new Error(`topology.graph(): there are no ${this.of} to start from or to go to`) }
+        return [...new Set(list.map(element => this._index(element)))]
+    }
     private _index(element: T): number
     {
         if (element?.topology !== this.topology || element.kind !== (this.of === 'vertices' ? 'vertex' : 'face'))
@@ -634,5 +814,73 @@ export class TopologyGraph<T extends TopologyElement>
             throw new Error(`topology.graph(): this is a graph of ${this.of}, give it one of them, of the same topology`)
         }
         return element.index
+    }
+}
+
+/** What graph.distances() found: how far everything is from where it started */
+export class TopologyDistances<T extends TopologyElement>
+{
+    /** @internal */
+    constructor(readonly graph: TopologyGraph<T>, private readonly distance: Float64Array, private readonly way: (to: number) => TopologyPath<T>,
+        private readonly node: (i: number) => T, private readonly index: (element: T) => number, private readonly carried: (load?: (element: T) => number) => TopologyLoads<T>) {}
+
+    /** How far it is. Infinity when there is no way */
+    to(element: T): number { return this.distance[this.index(element)] }
+
+    /** The way there from the nearest start, or null when there is none */
+    path(element: T): TopologyPath<T> | null
+    {
+        const i = this.index(element)
+        return this.distance[i] === Infinity ? null : this.way(i)
+    }
+
+    /** The one farthest away of those that can be reached */
+    farthest(): T
+    {
+        return this.node(this.distance.reduce((best, d, i) => d < Infinity && d > this.distance[best] ? i : best, this.distance.findIndex(d => d === 0)))
+    }
+
+    /** Those that can not be reached */
+    unreached(): TopologySet<T>
+    {
+        return setOf<T>(Array.from(this.distance.keys()).filter(i => this.distance[i] === Infinity).map(i => this.node(i)))
+    }
+
+    /** What comes along when everything sends its load down the shortest way to where it started: 1 of
+     *  each, or what `load` says. For which members are on the way of most. It is no calculation of
+     *  forces: a load takes one way, and does not divide over several. What can not be reached sends
+     *  nothing.
+     *
+     *  @example
+     *  t = collection(line([0,0,0],[0,0,300]), line([0,0,300],[400,0,300]), line([0,0,300],[-400,0,300])).topology()
+     *  loads = t.graph().distances(t.vertices(v => v.z < 1)).loads()
+     *  post = t.edges(e => e.end.z > e.start.z)[0]
+     *  print(loads.through(post)) // 3: both arms and its own top
+     */
+    loads(load?: (element: T) => number): TopologyLoads<T> { return this.carried(load) }
+}
+
+/** What graph.distances().loads() found: what comes through everything on its way back to the start */
+export class TopologyLoads<T extends TopologyElement>
+{
+    /** @internal */
+    constructor(readonly topology: Topology, private readonly nodes: Float64Array, private readonly edges: Map<number, number>, private readonly index: (element: T) => number) {}
+
+    /** What comes through an edge. 0 when no way goes along it */
+    through(edge: TopologyEdge): number
+    {
+        if (edge?.topology !== this.topology || edge.kind !== 'edge') { throw new Error('topology: loads().through() is of an edge of the same topology. For a vertex or face, use at()') }
+        return this.edges.get(edge.index) ?? 0
+    }
+
+    /** What comes together in a vertex (or face), its own load included. In one of those it started
+     *  from: all that arrives there */
+    at(element: T): number { return this.nodes[this.index(element)] }
+
+    /** The edge that most comes through, or null when nothing goes along any */
+    busiest(): TopologyEdge | null
+    {
+        const [edge] = [...this.edges].reduce((most, one) => one[1] > most[1] || (one[1] === most[1] && one[0] < most[0]) ? one : most, [-1, -Infinity])
+        return edge < 0 ? null : this.topology._edge(edge)
     }
 }

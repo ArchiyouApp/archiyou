@@ -10,7 +10,7 @@ import { LinkGraph } from '../../../src/modeler/topology/graph'
 import { findMeetings, findNear, planeOf, splitLines, traceRegions } from '../../../src/modeler/topology/planar'
 import { Topology } from '../../../src/modeler/topology/Topology'
 import { weldPoints } from '../../../src/modeler/topology/weld'
-import { faceInput, floorplan, frame, geodesic, lineInput, random, shuffled } from '../../fixtures/topology'
+import { faceInput, floorplan, frame, geodesic, hangar, hangarCounts, lineInput, random, shuffled } from '../../fixtures/topology'
 
 const NOTHING = { vertex: () => null, line: () => null, face: () => null, collection: () => null }
 const make = (input: TopologyInput, tolerance = 0.01) => new Topology({ input, tolerance, sources: [], make: NOTHING })
@@ -462,5 +462,299 @@ describe('edges that land on a face', () =>
         const t = make(geodesic(4))
         expect(t.edges(e => e.landsOn().length > 0)).toHaveLength(0)
         expect(t.graph('faces').components()).toHaveLength(1)
+    })
+})
+
+/** Held against the slow and simple way to do the same, on small graphs of all kinds */
+describe('algorithms on random graphs', () =>
+{
+    interface Small { n: number, ends: number[], lengths: Float64Array, links: LinkGraph }
+    const SMALL: Small[] = Array.from({ length: 60 }, (_, seed) =>
+    {
+        const next = random(seed + 1), n = 3 + Math.floor(next() * 5), count = Math.floor(next() * 12)
+        const ends = Array.from({ length: count }, () => { const a = Math.floor(next() * n); return [a, (a + 1 + Math.floor(next() * (n - 1))) % n] }).flat()
+        return { n, ends, lengths: Float64Array.from({ length: count }, () => 1 + Math.floor(next() * 9)), links: new LinkGraph(n, Uint32Array.from(ends)) }
+    })
+    const across = (g: Small, l: number, v: number) => g.ends[2 * l] === v ? g.ends[2 * l + 1] : g.ends[2 * l]
+    const linksOf = (g: Small, v: number) => Array.from(g.lengths.keys()).filter(l => g.ends[2 * l] === v || g.ends[2 * l + 1] === v)
+    const pieces = (g: Small, skip: number = 0) =>
+    {
+        const kept = Array.from(g.lengths.keys()).filter(l => !(skip >> l & 1))
+        return new LinkGraph(g.n, Uint32Array.from(kept.flatMap(l => [g.ends[2 * l], g.ends[2 * l + 1]]))).components()
+    }
+    const bits = (links: number[]) => links.reduce((sum, l) => sum ^ (1 << l), 0)
+    /** Every set of links that is one ring, as bits, by trying all sets */
+    const allRings = (g: Small) => Array.from({ length: (1 << g.lengths.length) - 1 }, (_, i) => i + 1).filter(set =>
+    {
+        const links = Array.from(g.lengths.keys()).filter(l => set >> l & 1), at = new Set(links.flatMap(l => [g.ends[2 * l], g.ends[2 * l + 1]]))
+        if (links.length !== at.size || ![...at].every(v => linksOf(g, v).filter(l => links.includes(l)).length === 2)) { return false }
+        const { of } = pieces(g, ~set)
+        return new Set([...at].map(v => of[v])).size === 1
+    })
+    const size = (set: number) => set.toString(2).replace(/0/g, '').length
+    /** The first of each that is not a sum of those before it */
+    const independent = (sets: number[]) =>
+    {
+        const rows: number[] = []
+        return sets.filter(set =>
+        {
+            const left = rows.reduce((x, row) => (x ^ row) < x ? x ^ row : x, set)
+            if (left) { rows.push(left); rows.sort((a, b) => b - a) }
+            return left !== 0
+        })
+    }
+
+    it('rings() gives real rings, as many as there are and no shorter set', () =>
+    {
+        const found = SMALL.map(g =>
+        {
+            const rings = g.links.rings(), all = allRings(g), known = new Set(all)
+            rings.forEach(ring => expect(known.has(bits(ring))).toBe(true))
+            // in order around: each link shares a node with the next
+            rings.forEach(ring => ring.forEach((l, i) => expect([0, 1].some(k => [0, 1].some(j => g.ends[2 * l + k] === g.ends[2 * ring[(i + 1) % ring.length] + j]))).toBe(true)))
+            expect(independent(rings.map(bits))).toHaveLength(rings.length)
+            expect(rings).toHaveLength(g.links.cycles().length)
+            const best = independent([...all].sort((a, b) => size(a) - size(b)))
+            expect(rings.map(ring => ring.length)).toEqual(best.map(size))
+            return rings.length
+        })
+        expect(Math.max(...found)).toBeGreaterThan(4)
+    })
+    it('rings() counts every piece of a link that is in pieces, wherever its nodes are in the order', () =>
+    {
+        SMALL.forEach((g, seed) =>
+        {
+            // every link in 1 to 4 pieces, and all nodes numbered anew
+            const next = random(seed + 100), pieces = Array.from(g.lengths, () => 1 + Math.floor(next() * 4))
+            const nodeCount = g.n + total(pieces.map(p => p - 1)), place = Array.from({ length: nodeCount }, (_, i) => i).map(i => [next(), i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i)
+            let added = g.n
+            const whole = pieces.map((p, l) => [g.ends[2 * l], ...Array.from({ length: p - 1 }, () => added++), g.ends[2 * l + 1]])
+            const of = pieces.flatMap((p, l) => Array.from({ length: p }, () => l))  // piece -> the link it is of
+            const ends = whole.flatMap(nodes => nodes.slice(1).flatMap((node, i) => [place[nodes[i]], place[node]]))
+            const rings = new LinkGraph(nodeCount, Uint32Array.from(ends)).rings()
+
+            const known = new Set(allRings(g)), weight = (set: number) => total(pieces.filter((_, l) => set >> l & 1))
+            const best = independent([...known].sort((a, b) => weight(a) - weight(b)))
+            expect(rings.map(ring => ring.length)).toEqual(best.map(weight))
+            const sets = rings.map(ring => bits([...new Set(ring.map(l => of[l]))]))
+            sets.forEach((set, i) => { expect(known.has(set)).toBe(true); expect(weight(set)).toBe(rings[i].length) })
+            expect(independent(sets)).toHaveLength(rings.length)
+            // in order around: every node is where one piece ends and the next begins
+            rings.filter(ring => ring.length > 2).forEach(ring => ring.forEach((l, i) =>
+            {
+                const after = ring[(i + 1) % ring.length]
+                expect([ends[2 * l], ends[2 * l + 1]].some(node => node === ends[2 * after] || node === ends[2 * after + 1])).toBe(true)
+            }))
+        })
+    })
+    it('distances() are those of trying every link over and over', () =>
+    {
+        SMALL.filter(g => g.lengths.length).forEach(g =>
+        {
+            const starts = [0, g.n - 1], far = Array.from({ length: g.n }, (_, v) => starts.includes(v) ? 0 : Infinity)
+            for (let i = 0; i < g.n; i++) { g.lengths.forEach((d, l) => { const [a, b] = [g.ends[2 * l], g.ends[2 * l + 1]]; far[a] = Math.min(far[a], far[b] + d); far[b] = Math.min(far[b], far[a] + d) }) }
+            const { distance, via } = g.links.distances(starts, g.lengths)
+            expect([...distance]).toEqual(far)
+            far.forEach((d, v) => { if (d < Infinity) { expect(total(g.links.trace(v, via).links.map(l => g.lengths[l]))).toBe(d) } })
+        })
+    })
+    it('tree() is the lightest set of links that connects as much', () =>
+    {
+        SMALL.forEach(g =>
+        {
+            const weight = (set: number) => total([...g.lengths].filter((_, l) => set >> l & 1)), whole = pieces(g).count
+            const best = Math.min(...Array.from({ length: 1 << g.lengths.length }, (_, set) => set).filter(set => pieces(g, ~set).count === whole).map(weight))
+            const tree = bits(g.links.tree(g.lengths))
+            expect(pieces(g, ~tree).count).toBe(whole)
+            expect(weight(tree)).toBe(best)
+        })
+    })
+    it('separatePaths() are as many as links have to go to cut the two apart', () =>
+    {
+        const counts = SMALL.map(g =>
+        {
+            const from = [0], to = [g.n - 1, 1]
+            const joined = (skip: number) => { const { of } = pieces(g, skip); return to.some(v => of[v] === of[0]) }
+            const least = Math.min(...Array.from({ length: 1 << g.lengths.length }, (_, set) => set).filter(set => !joined(set)).map(size))
+            const ways = g.links.separatePaths(from, to)
+            expect(ways).toHaveLength(least)
+            expect(new Set(ways.flatMap(w => w.links)).size).toBe(ways.flatMap(w => w.links).length)
+            ways.forEach(w =>
+            {
+                expect(w.nodes[0]).toBe(0)
+                expect(to).toContain(w.nodes[w.nodes.length - 1])
+                expect(new Set(w.nodes).size).toBe(w.nodes.length)
+                w.links.forEach((l, i) => expect(across(g, l, w.nodes[i])).toBe(w.nodes[i + 1]))
+            })
+            return ways.length
+        })
+        expect(Math.max(...counts)).toBeGreaterThan(2)
+    })
+    it('bottleneck() is one of the smallest sets that cut the two apart, the one nearest to the start', () =>
+    {
+        SMALL.forEach(g =>
+        {
+            const from = [0], to = [g.n - 1, 1], reached = (skip: number) => { const { of } = pieces(g, skip); return Array.from({ length: g.n }, (_, v) => v).filter(v => of[v] === of[0]) }
+            const cuts = Array.from({ length: 1 << g.lengths.length }, (_, set) => set).filter(set => !reached(set).some(v => to.includes(v)))
+            const least = Math.min(...cuts.map(size)), smallest = cuts.filter(set => size(set) === least), cut = bits(g.links.bottleneck(from, to))
+            expect(smallest).toContain(cut)
+            // what is left with the start is part of what any other smallest set leaves
+            smallest.forEach(set => expect(reached(set)).toEqual(expect.arrayContaining(reached(cut))))
+        })
+    })
+    it('carry() is what all ways together bring along', () =>
+    {
+        SMALL.filter(g => g.lengths.length).forEach((g, seed) =>
+        {
+            const next = random(seed + 200), loads = Float64Array.from({ length: g.n }, () => Math.floor(next() * 10) - 2), { distance, via } = g.links.distances([0, g.n - 1], g.lengths)
+            const nodes = new Array(g.n).fill(0), links = new Array(g.lengths.length).fill(0)
+            loads.forEach((load, v) =>
+            {
+                if (distance[v] === Infinity) { return }
+                const way = g.links.trace(v, via)
+                way.nodes.forEach(i => { nodes[i] += load })
+                way.links.forEach(l => { links[l] += load })
+            })
+            const carried = g.links.carry(loads, distance, via)
+            expect([...carried.nodes]).toEqual(nodes)
+            expect([...carried.links]).toEqual(links)
+        })
+    })
+    it('a ring of very many links is found too, and a link from a node to itself', () =>
+    {
+        const n = 500, around = new LinkGraph(n, Uint32Array.from({ length: 2 * n }, (_, i) => ((i + 1) >> 1) % n))
+        expect(around.rings().map(r => r.length)).toEqual([n])
+        expect(around.rings(100)).toEqual([])
+        expect(new LinkGraph(2, Uint32Array.of(0, 0, 0, 1, 0, 1)).rings()).toEqual([[0], [1, 2]])
+    })
+})
+
+describe('the outline of a frame', () =>
+{
+    const lines = (...list: number[][]) => make(lineInput(Float64Array.from(list.flatMap(([a, b, c, d]) => [a, b, 0, c, d, 0]))))
+    const square = (x: number, y: number, w: number) => [[x, y, x + w, y], [x + w, y, x + w, y + w], [x + w, y + w, x, y + w], [x, y + w, x, y]]
+    const corners = (t: Topology, pick?: any) => t.outline(pick).map(ring => ring.corners().map(v => `${v.x},${v.y}`))
+
+    it('goes around it counter-clockwise, along the diagonals and what divides it', () =>
+    {
+        const t = lines(...square(0, 0, 10), [0, 0, 10, 10], [10, 0, 20, 0], [20, 0, 10, 10])
+        expect(corners(t)).toHaveLength(1)
+        const ring = corners(t)[0], first = ring.indexOf('0,0')
+        expect([...ring.slice(first), ...ring.slice(0, first)]).toEqual(['0,0', '10,0', '20,0', '10,10', '0,10'])
+    })
+    it('leaves out what sticks out, and what is inside', () =>
+    {
+        const t = lines(...square(0, 0, 10), [10, 10, 15, 15], [0, 0, 5, 5], ...square(4, 6, 2))
+        expect(corners(t).map(ring => ring.length)).toEqual([4])
+        expect(lines([0, 0, 10, 0], [10, 0, 10, 10]).outline()).toEqual([])
+        expect(lines([0, 0, 10, 0]).outline()).toEqual([])
+    })
+    it('gives each piece its own, also when a line joins them or they share a corner', () =>
+    {
+        expect(corners(lines(...square(0, 0, 10), ...square(20, 0, 10))).map(r => r.length)).toEqual([4, 4])
+        expect(corners(lines(...square(0, 0, 10), ...square(20, 0, 10), [10, 0, 20, 0])).map(r => r.length)).toEqual([4, 4])
+        // three in a row on two lines, the middle one begun first or not
+        expect(corners(lines(...square(0, 0, 10), ...square(20, 0, 10), ...square(40, 0, 10), [10, 0, 20, 0], [30, 10, 40, 10])).map(r => r.length)).toEqual([4, 4, 4])
+        expect(corners(lines(...square(0, 0, 10), ...square(10, 10, 10))).map(r => r.length)).toEqual([8])
+    })
+    it('is the open side of the rooms in a floor plan', () =>
+    {
+        const coords = floorplan(60, 5, 20), { junctions, crossings } = findMeetings(coords, 0.5, { junctions: true, crossings: true })
+        const t = buildTopology(lineInput(splitLines(coords, junctions.concat(crossings), 0.5).coords), 0.5)
+        const rooms = make({ coords: t.xyz, ...traceRegions(t, planeOf(t.xyz, 0.5)!), lines: t.edgeVertices }, 0.5)
+        const ids = (ring: Iterable<any>) => [...ring].map(e => e.id).sort()
+        expect(rooms.outline().map(ids)).toEqual(rooms.boundary().map(ids))
+    })
+    it('says why there is none', () =>
+    {
+        expect(() => lines(...square(0, 0, 10), [5, -5, 5, 5]).outline()).toThrow(/splitAtJunctions/)
+        const cube = make(lineInput(frame(1, 1, 1, 0)))
+        expect(() => cube.outline()).toThrow(/not in one plane/)
+        // but a side of it has one: column, beam and brace. The other column is a dead end
+        expect(cube.outline(e => e.start.y === 0 && e.end.y === 0).map(ring => ring.length)).toEqual([3])
+    })
+    it('corners() is for edges that follow each other', () =>
+    {
+        const t = lines(...square(0, 0, 10), [10, 10, 20, 10])
+        expect(() => t.edges().corners()).toThrow(/follow each other/)
+        expect(() => (t.vertices() as any).corners()).toThrow(/of edges/)
+        const way = t.graph().path(t.vertices()[0], t.vertices(v => v.x === 20)[0])!
+        expect(way.edges.corners()).toEqual(way.nodes)
+        expect(t.edges(e => e.end.x === 20).corners()).toHaveLength(2)
+    })
+})
+
+describe('a hangar of braced arches', () =>
+{
+    const RIBS = 11, PANELS = 32, BRACED = 5
+    const lines = hangar(RIBS, PANELS, BRACED), tolerance = 0.5
+    const found = findMeetings(lines, tolerance, { junctions: true, crossings: true })
+    const t = make(lineInput(splitLines(lines, found.junctions.concat(found.crossings), tolerance).coords), tolerance), g = t.graph()
+    const counts = hangarCounts(RIBS, PANELS, BRACED)
+    const feet = t.vertices(v => v.z < 1), top = t.vertices().reduce((high, v) => v.z > high.z + 1 ? v : high)
+
+    it('has the joints and members that were drawn, and is sound', () =>
+    {
+        expect([t._.vertexCount, t._.edgeCount]).toEqual([counts.joints, counts.members])
+        expect(t.check()).toEqual([])
+        expect(g.components()).toHaveLength(1)
+        expect(g.bridges()).toHaveLength(0)
+        expect(g.cutVertices()).toHaveLength(0)
+        expect(feet).toHaveLength(RIBS * 4)
+    })
+    it('has triangles in its arches and four at every crossing, and rings of four between the arches', () =>
+    {
+        const rings = g.rings(), sizes = rings.map(r => r.length), braced = counts.crossings / PANELS
+        expect(rings).toHaveLength(counts.members - counts.joints + 1)
+        expect(sizes.filter(s => s === 3)).toHaveLength(RIBS * 2 * PANELS + counts.crossings * 4)
+        expect(sizes.filter(s => s === 4)).toHaveLength((RIBS - 1 - braced) * PANELS)
+        expect(sizes.filter(s => s > 4)).toHaveLength(0)
+    })
+    it('has the two chords and the feet of an arch as its outline', () =>
+    {
+        const outlines = t.outline(e => Math.abs(e.start.y - 6096) < 1 && Math.abs(e.end.y - 6096) < 1)
+        expect(outlines.map(o => o.length)).toEqual([2 * PANELS + 2])
+        expect(new Set(outlines[0].corners()).size).toBe(2 * (PANELS + 1))
+    })
+    it('brings the load of the top down four ways, the shortest along the inner chord', () =>
+    {
+        const down = g.distances(feet), way = down.path(top)!
+        expect(way.length).toBeCloseTo(down.to(top), 6)
+        expect(way.length).toBeCloseTo(Math.min(...feet.map(f => g.path(top, f)?.length ?? Infinity)), 6)
+        expect(down.unreached()).toHaveLength(0)
+        expect(t.vertices(v => down.to(v) > down.to(down.farthest()))).toHaveLength(0)
+        const ways = g.separatePaths(top, feet)
+        expect(ways).toHaveLength(top.valence)
+        // take a member out of every way but one: there is still one, and out of all: none
+        const without = (skip: Set<any>) => g.path(top, feet[0], e => skip.has(e) ? Infinity : e.length)
+        expect(without(new Set(ways.slice(1).map(w => w.edges[0])))).not.toBeNull()
+        expect(without(new Set(ways.map(w => w.edges[0])))).toBeNull()
+    })
+    it('carries every joint to the ground, and is weakest where its arches are cut through', () =>
+    {
+        const down = g.distances(feet), loads = down.loads(), total = (list: any[], of: (x: any) => number) => list.reduce((sum, x) => sum + of(x), 0)
+        expect(total(feet, v => loads.at(v))).toBe(counts.joints)
+        const through = new Map<any, number>()
+        t.vertices().forEach(v => down.path(v)!.edges.forEach(e => through.set(e, (through.get(e) ?? 0) + 1)))
+        t.edges().forEach(e => expect(loads.through(e)).toBe(through.get(e) ?? 0))
+        expect(loads.through(loads.busiest()!)).toBe(Math.max(...through.values()))
+        // only the top loaded: what its own way carries
+        const one = down.loads(v => v === top ? 5 : 0)
+        expect(t.edges(e => one.through(e) === 5)).toHaveLength(down.path(top)!.edges.length)
+
+        const high = t.vertices(v => v.z > 30000), neck = g.bottleneck(high, feet), gone = new Set<any>(neck)
+        expect(neck).toHaveLength(g.separatePaths(high, feet).length)
+        expect(g.distances(feet, e => gone.has(e) ? Infinity : e.length).unreached()).toEqual(expect.arrayContaining([...high]))
+        // from the other side as many, lower down
+        const low = g.bottleneck(feet, high)
+        expect(low).toHaveLength(neck.length)
+        expect(Math.max(...low.map(e => e.end.z))).toBeLessThanOrEqual(Math.max(...neck.map(e => e.end.z)))
+    })
+    it('says what is wrong with what it is given', () =>
+    {
+        expect(() => g.bottleneck(top, [top, feet[0]])).toThrow(/both from and to/)
+        expect(() => g.distances(feet).loads(() => NaN)).toThrow(/not a number/)
+        expect(() => g.distances(feet).loads().through(top as any)).toThrow(/use at\(\)/)
+        expect(g.distances(feet).loads(() => 0).busiest()).toBeNull()
     })
 })
