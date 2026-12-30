@@ -26,7 +26,7 @@ const MARKETS = ['EU', 'US']
 const DETAILS = ['low', 'medium', 'high']
 const SCRIPTS = scriptsIn(['./tests/hardware'], process.env.CADSCRIPT)
 // Where the checks of 'in use' do not hold, and why
-const HOLE_ELSEWHERE = ['anchor_bolt', 'cabinet_hanger'] // the hole is for the sole plate on top, or for the back of the cabinet
+const HOLE_ELSEWHERE = ['anchor_bolt', 'cabinet_hanger', 'undermount_slide'] // the hole is for the sole plate on top, for the back of the cabinet, or for the drawer
 const HANGS_BESIDE = ['verge_tile']                      // its side hangs down along the edge of the roof
 const OFF_MODEL = ['cup_hinge side']                     // the side of the cabinet, that the plate is between
 /** Without it only the presets run: the whole scan takes minutes */
