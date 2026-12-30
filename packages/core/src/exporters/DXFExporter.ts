@@ -39,13 +39,14 @@ import { resolveStylerRule, stylerExportRules, stylerOf, stylerHatch, type Style
 import { detectExportFrame, isOnPlane, planeTolerance, projectorFor, shapeBox, IDENTITY_PROJECTOR,
     PLANE_TOLERANCE, type Box, type ExportPlane, type Projector, type Vec3 } from '../modeler/utils'
 
+import { exportFilter, type ExportScopeOptions } from './exportScope'
+
 export type { ExportPlane } from '../modeler/utils'
 
 //// TYPES ////
 
-export interface toDXFOptions
+export interface toDXFOptions extends ExportScopeOptions
 {
-    all?: boolean          // also export hidden shapes
     annotations?: boolean  // include dimension lines
     units?: ModelUnits     // model unit (for $INSUNITS)
     plane?: ExportPlane    // drawing plane (default 'auto' — detected from the geometry)
@@ -1245,26 +1246,23 @@ export function buildDXF(
     opts: toDXFOptions = {},
 ): string | null
 {
-    const options = { all: false, annotations: true, units: 'mm' as ModelUnits, plane: 'auto' as ExportPlane, ...opts }
+    const options = { annotations: true, units: 'mm' as ModelUnits, plane: 'auto' as ExportPlane, ...opts }
     const shapeArr: any[] = Array.isArray(shapes) ? shapes : (shapes as any).all?.() ?? (shapes as any).toArray?.() ?? []
     const rules = options.rules ?? stylerExportRules(stylerOf(shapeArr[0]))
 
-    // `all` finally means something: a Shape has no visible() method — only hide()/show()
-    // setting style.visible — so the old typeof-check filtered nothing, and a hidden shape
-    // (or everything under a hidden layer) was drawn anyway.
-    const visible = options.all
-        ? shapeArr
-        : shapeArr.filter(s => cascadedStyleData(s?.node?.(), s).visible !== false)
+    // what is hidden or a helper is left out, unless the options ask for it
+    const takes = exportFilter(options)
+    const scoped = shapeArr.filter(s => takes(s?.node?.(), s))
 
-    const frame = detectExportFrame(visible, options.plane)
+    const frame = detectExportFrame(scoped, options.plane)
     if (!frame)
     {
         console.warn('buildDXF(): no 2D geometry found to export to DXF — every shape has extent on all three axes.')
         return null
     }
 
-    const tol = planeTolerance(visible.map(shapeBox).filter((b): b is Box => b !== null))
-    const exportShapes = visible.filter(s => isOnPlane(s, frame, tol))
+    const tol = planeTolerance(scoped.map(shapeBox).filter((b): b is Box => b !== null))
+    const exportShapes = scoped.filter(s => isOnPlane(s, frame, tol))
 
     if (exportShapes.length === 0)
     {

@@ -1,5 +1,6 @@
 import type { ModelUnits } from "../modeler/types";
 import type { AnchorInfo, AnchorPlace } from "../modeler/anchors";
+import type { ExportScopeOptions } from "../exporters/exportScope";
 import type { ComputedFooterRow, TableStyle, TableAlternatives, TableOption } from "../calc/types";
 import { type Static } from 'typebox';
 
@@ -213,7 +214,7 @@ export interface ScriptOutputDataWrapper
     length?: number // length of data in bytes
 }
 
-export interface ExecutionRequestOutputFormatGLTFOptions
+export interface ExecutionRequestOutputFormatGLTFOptions extends ExportScopeOptions
 {
     // gltf basics
     edges?: boolean // include edge geometry with GLTF extension

@@ -73,6 +73,7 @@ import { contentNeedsOf } from '../modules/sdkTypes';
 
 // Settings
 import { MODELER_METHODS_INTO_GLOBAL, SCRIPT_OUTPUT_GLTF_OPTIONS_DEFAULT, outputsNeedRecipes } from '../constants'; 
+import { scopeOptionsOf } from '../exporters/exportScope';
 import { Animator } from '../animator/Animator';
 import { Styler } from '../docs/styler/Styler';
 import { ParamManager } from '../execution/ParamManager';
@@ -3343,7 +3344,7 @@ ${context}
                          : (svgOpts.view || svgOpts.cam)
                             ? scope.modeler.toProjectionSVG(svgOpts)
                             // `annotations` draws the dimension lines too, as for dxf and glb
-                            : scope.modeler.toSVG(svgOpts.annotations ? { annotations: true } : undefined);
+                            : scope.modeler.toSVG({ ...scopeOptionsOf(svgOpts), ...(svgOpts.annotations ? { annotations: true } : {}) });
                     if(outp)
                     {
                         outputs.push({
@@ -3366,7 +3367,7 @@ ${context}
                     break;
 
                 case 'step':
-                    outp = await (scope.exporter as any).exportToSTEP();
+                    outp = scope.modeler.toSTEP(outputPath?.formatOptions);
                     if(outp)
                     {
                         outputs.push({
@@ -3432,7 +3433,7 @@ ${context}
                 }
 
                 case 'amf': // AMF document of all scene meshes (via the new Modeler pipeline)
-                    outp = scope.modeler.toAMF();
+                    outp = scope.modeler.toAMF(outputPath?.formatOptions);
                     if(outp)
                     {
                         outputs.push({
@@ -3443,7 +3444,7 @@ ${context}
                     break;
 
                 case 'stl': // binary STL of all scene meshes (via the new Modeler pipeline)
-                    outp = scope.modeler.toSTL();
+                    outp = scope.modeler.toSTL(outputPath?.formatOptions);
                     if(outp)
                     {
                         outputs.push({
@@ -3465,7 +3466,7 @@ ${context}
                     break;
 
                 case 'obj': // Wavefront OBJ of all scene meshes (via the new Modeler pipeline)
-                    outp = scope.modeler.toOBJ();
+                    outp = scope.modeler.toOBJ(outputPath?.formatOptions);
                     if(outp)
                     {
                         outputs.push({

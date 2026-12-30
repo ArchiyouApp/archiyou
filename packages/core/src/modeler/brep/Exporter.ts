@@ -38,6 +38,7 @@ declare global {
 
 
 import { getKernel } from './index' // OC global getter
+import { scopedShapes, type ExportScopeOptions } from '../../exporters/exportScope'
 
 export class Exporter
 {
@@ -77,14 +78,14 @@ export class Exporter
     /** Export given shapes or all shapes in Brep instance to STEP 
      *  Optionally supply a filename
     */
-    exportToSTEP(shapes?:AnyShape|ShapeCollection, options:Record<string,any> = {}, filename?:string):string
+    exportToSTEP(shapes?:AnyShape|ShapeCollection, options:ExportScopeOptions = {}, filename?:string):string
     {
         const shapesToExport = new ShapeCollection(shapes as AnyShape);
 
         // Export given shape(s) or all in Brep instance
         const sceneShapes = (shapesToExport.length)
                                 ? shapesToExport
-                                : this._visibleSceneShapes();
+                                : this._sceneShapes(options);
         const kShapes = new ShapeCollection(sceneShapes).toKShapes(); // filter might return only one Shape
 
         console.info(`Exporter::exportToSTEP: Output of ${kShapes.length} Shapes`);
@@ -109,15 +110,15 @@ export class Exporter
     /** Export given shapes or all shapes in Brep instance to STL
      *  Optionally supply a filename
     */
-    exportToSTL(shapes?:AnyShape|ShapeCollection, options:Record<string,any> = {}, filename?:string):Uint8Array
+    exportToSTL(shapes?:AnyShape|ShapeCollection, options:ExportScopeOptions = {}, filename?:string):Uint8Array
     {
         const shapesToExport = new ShapeCollection(shapes);
 
-        const visibleShapes = (shapesToExport.length)
+        const sceneShapes = (shapesToExport.length)
                                     ? shapesToExport
-                                    : this._visibleSceneShapes();
+                                    : this._sceneShapes(options);
 
-        const kShapes = visibleShapes.toKShapes();
+        const kShapes = sceneShapes.toKShapes();
 
         console.info(`Exporter::exportToSTL: Output of ${kShapes.length} Shapes`);
 
@@ -147,13 +148,13 @@ export class Exporter
      *  same extensions, extras and node names.
      */
 
-    /** Every visible Shape in the host Modeler's scene, or an empty collection when this
-     *  Exporter has no host (a standalone brep session). Replaces the old Brep.all(). */
-    _visibleSceneShapes():ShapeCollection
+    /** The Shapes in the host Modeler's scene that an export takes: the visible ones, unless the
+     *  options ask for others (see exporters/exportScope.ts). An empty collection when this
+     *  Exporter has no host (a standalone brep session). */
+    _sceneShapes(options:ExportScopeOptions = {}):ShapeCollection
     {
-        const all = (this._ay as any)?.modeler?.all?.();
-        if(!all){ return new ShapeCollection() }
-        return new ShapeCollection(all.toArray().filter((s:any) => s.visible?.() !== false));
+        const scene = (this._ay as any)?.modeler?.scene?.();
+        return new ShapeCollection(scene ? scopedShapes(scene, options) : []);
     }
 
     async exportToGLTF(shapes?:AnyShapeOrCollection, _options?:ExportGLTFOptions, _filename?:string):Promise<ArrayBuffer|null>
@@ -174,7 +175,7 @@ export class Exporter
     {
         const shapesToExport = ShapeCollection.isShapeCollection(shapes) 
                                     ? shapes // only selected shapes
-                                    : this._visibleSceneShapes(); // all visible ones in scene
+                                    : this._sceneShapes(); // all visible ones in scene
 
         // if user forces only 2D export or shapes are all 2D anyway
         if(options?.only2D || shapesToExport.toArray().every(s => s.is2DXY()))
@@ -220,7 +221,7 @@ export class Exporter
         const shapesToExport = new ShapeCollection(shapes);
         const exportShapes = (shapesToExport.length) 
                             ? shapesToExport 
-                            : this._visibleSceneShapes();
+                            : this._sceneShapes(options);
 
         if(exportShapes.length === 0)
         {

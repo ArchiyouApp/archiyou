@@ -46,6 +46,7 @@ import { buildSVG, buildProjectionSVG, buildThumbnailSVG, buildThumbnailSVGFromC
 // Type-only: ./DAEExporter is reached through a dynamic import in toDAE() so the COLLADA
 // writer and its ~171 KB of base64 WASM stay out of the eager bundle. See DAEExporter.ts.
 import type { toDAEOptions } from "../exporters/DAEExporter";
+import { hasScopeOptions, scopeOptionsOf, scopedScene, scopedShapes, type ExportScopeOptions } from "../exporters/exportScope";
 import type { toFCStdOptions } from "../exporters/FCStdExporter";
 import type { toSCADOptions } from "../exporters/SCADExporter";
 import type { BuildIFCOptions } from "../exporters/IFC4Exporter";
@@ -1350,12 +1351,12 @@ export class Modeler
 
     async toGLB(options?: ModelerSceneExportGLTFOptions): Promise<Uint8Array>
     {
-        return this._exportGLBWithOptions(options)
+        return this._exportGLBInScope(options)
     }
 
     async toGLTF(options?: ModelerSceneExportGLTFOptions): Promise<string>
     {
-        const glb = await this._exportGLBWithOptions(options)
+        const glb = await this._exportGLBInScope(options)
         return new GLTFBuilder(glb).toGLTF();
     }
 
@@ -1374,11 +1375,17 @@ export class Modeler
      *
      *  `annotations: true` draws the dimension lines over the scene, as a `dimensions` group
      *  of their own: the same ones toDXF() writes (a pipeline's, inside withScene()). It keeps
-     *  the scene drawing; on its own it does not switch to the assembler. */
-    toSVG(options?: toSVGOptions & { annotations?: boolean }): string | null
+     *  the scene drawing; on its own it does not switch to the assembler.
+     *
+     *  Hidden shapes and helpers are in the scene drawing as groups that are not displayed. With
+     *  flags (see ExportScopeOptions) it has only what they ask for, all of it displayed. */
+    toSVG(options?: toSVGOptions & ExportScopeOptions & { annotations?: boolean }): string | null
     {
-        const { annotations, ...drawingOptions } = options ?? {}
-        const exportScene = this._exportScene();
+        const { annotations, includeVisible, includeHidden, includeHelpers, all, ...drawingOptions } = options ?? {}
+        const scope = { includeVisible, includeHidden, includeHelpers, all }
+        const exportScene = hasScopeOptions(scope)
+            ? scopedScene(this._exportScene(), scope, true)
+            : this._exportScene()
         // Asked of the drawing plane, not of is2D(): that tests a bbox extent for an EXACT
         // zero, and a rect rotated onto XZ keeps ~1e-15 of it, so a model built by rotation
         // was turned away as "no 2D shapes in scene".
@@ -1406,7 +1413,7 @@ export class Modeler
      *  Returns null when the scene holds no meshes. */
     toProjectionSVG(options?: toProjectionSVGOptions): string | null
     {
-        const meshes = this._sceneMeshCollection('toProjectionSVG')
+        const meshes = this._sceneMeshCollection('toProjectionSVG', options)
         if (!meshes) return null
         return buildProjectionSVG(meshes, { units: this.units(), ...(options ?? {}) })
     }
@@ -1425,13 +1432,13 @@ export class Modeler
     toThumbnailSVG(options?: ThumbnailSVGOptions): ThumbnailSVGResult | null
     {
         const opts = { units: this.units(), ...(options ?? {}) }
-        const exportScene = this._exportScene()
+        const shapes = this._exportShapes(options)
 
-        const meshes = exportScene.shapes().meshes()
+        const meshes = shapes.meshes()
         if (meshes && meshes.length > 0) return buildThumbnailSVG(meshes, opts)
 
         // No 3D to project — draw the 2D geometry itself. `view`/`cam` do not apply.
-        const thumb = buildThumbnailSVGFromCurves(exportScene.shapes(), opts)
+        const thumb = buildThumbnailSVGFromCurves(shapes, opts)
         if (!thumb)
         {
             console.warn('Modeler::toThumbnailSVG(): No Meshes and no 2D geometry in scene. Nothing to export.')
@@ -1441,12 +1448,12 @@ export class Modeler
 
     /** The scene's Meshes as a ShapeCollection (the projection entrypoints live on the
      *  collection, not on a plain array). Warns and returns null when there is no 3D geometry. */
-    private _sceneMeshCollection(method: string): any | null
+    private _sceneMeshCollection(method: string, options?: ExportScopeOptions): any | null
     {
-        const meshes = this._exportScene().shapes().meshes()
+        const meshes = this._exportShapes(options).meshes()
         if (!meshes || meshes.length === 0)
         {
-            console.warn(`Modeler::${method}(): No Meshes in scene. Nothing to export.`)
+            this._warnNoMeshes(method)
             return null
         }
         return meshes
@@ -1455,10 +1462,11 @@ export class Modeler
     /** Export all Meshes in the scene to one binary STL. Non-mesh shapes (curves,
      *  polygons, vertices) are skipped. Returns null when the scene has no meshes.
      *  The per-mesh binary STLs are merged by concatenating their triangle records
-     *  (binary STL = 80 byte header + uint32 count + 50 bytes per triangle). */
-    toSTL(): Uint8Array | null
+     *  (binary STL = 80 byte header + uint32 count + 50 bytes per triangle).
+     *  Hidden shapes and helpers are left out unless the options ask for them. */
+    toSTL(options?: ExportScopeOptions): Uint8Array | null
     {
-        const meshes = this._sceneMeshes('toSTL')
+        const meshes = this._sceneMeshes('toSTL', options)
         if (meshes.length === 0) return null
 
         const TRI_BYTES = 50;
@@ -1499,18 +1507,25 @@ export class Modeler
         return out
     }
 
-    /** All Meshes in the scene, in scene order. Warns (with the calling method's name)
-     *  and returns [] when the scene holds no 3D geometry. */
-    private _sceneMeshes(method: string): Array<any>
+    /** The shapes an export takes, in scene order: the visible ones, unless the options ask for
+     *  others (see ExportScopeOptions) */
+    private _exportShapes(options?: ExportScopeOptions): meshup.ShapeCollection
     {
-        const meshes = this._exportScene().shapes().toArray()
-            .filter((s:any) => isMeshSolid(s)) as Array<any>
+        return new meshup.ShapeCollection(scopedShapes(this._exportScene(), options))
+    }
 
-        if (meshes.length === 0)
-        {
-            console.warn(`Modeler::${method}(): No Meshes in scene. Nothing to export.`)
-        }
+    /** All Meshes an export takes, in scene order. Warns (with the calling method's name)
+     *  and returns [] when there is no 3D geometry. */
+    private _sceneMeshes(method: string, options?: ExportScopeOptions): Array<any>
+    {
+        const meshes = (this._exportShapes(options).toArray() as Array<any>).filter(s => isMeshSolid(s))
+        if (meshes.length === 0) { this._warnNoMeshes(method) }
         return meshes
+    }
+
+    private _warnNoMeshes(method: string): void
+    {
+        console.warn(`Modeler::${method}(): No Meshes in scene to export. Hidden shapes and helpers only count with includeHidden and includeHelpers.`)
     }
 
     /** AMF unit name for the modeler's current units. AMF 1.1 only knows
@@ -1527,10 +1542,11 @@ export class Modeler
      *  its own <object> in a shared <amf> root; non-mesh shapes are skipped. Returns null
      *  when the scene has no meshes.
      *  NOTE: the kernel emits one single-object document per mesh, so the objects are
-     *  lifted out of those documents and renumbered into one document here. */
-    toAMF(): string | null
+     *  lifted out of those documents and renumbered into one document here.
+     *  Hidden shapes and helpers are left out unless the options ask for them. */
+    toAMF(options?: ExportScopeOptions): string | null
     {
-        const meshes = this._sceneMeshes('toAMF')
+        const meshes = this._sceneMeshes('toAMF', options)
         if (meshes.length === 0) return null
 
         const unit = this._amfUnit()
@@ -1575,10 +1591,11 @@ export class Modeler
      *  Triangles, like the STL: readers split a larger face as a fan, which is wrong for a concave
      *  one. Vertices that read the same are written once, so an object's faces are connected.
      *  OBJ states neither its unit nor its up axis: the model's own are written (Z up, as the STL),
-     *  and named in the header. */
-    toOBJ(): string | null
+     *  and named in the header.
+     *  Hidden shapes and helpers are left out unless the options ask for them. */
+    toOBJ(options?: ExportScopeOptions): string | null
     {
-        const meshes = this._sceneMeshes('toOBJ')
+        const meshes = this._sceneMeshes('toOBJ', options)
         if (meshes.length === 0) return null
 
         // fixed decimals, never an exponent: not every reader takes 1e-7. The + 0 turns -0 into 0
@@ -1636,6 +1653,21 @@ export class Modeler
         const shapes = this._exportScene().shapes().toArray()
         const annotations = this._exportAnnotations ?? this._modules?.annotator?.getAnnotations?.() ?? []
         return buildDXF(shapes as any, annotations, { units: this.units(), ...(options ?? {}) })
+    }
+
+    /** STEP file of the exact shapes of the brep kernel; shapes of the mesh kernel are skipped.
+     *  Returns null when the scene has none. Hidden shapes and helpers are left out unless the
+     *  options ask for them. */
+    toSTEP(options?: ExportScopeOptions): string | null
+    {
+        const shapes = scopedShapes(this.scene(), options).filter(shape => isBrepShape(shape))
+        if (shapes.length === 0)
+        {
+            console.warn("Modeler::toSTEP(): No brep shapes in scene to export: STEP needs the brep kernel ({ kernel: 'brep' }).")
+            return null
+        }
+        const brep = this._brep()
+        return new brep.Exporter().exportToSTEP(new brep.ShapeCollection(shapes as any)) ?? null
     }
 
     /** Export the whole scene to a COLLADA (.dae) document. Unlike the other exporters this
@@ -1799,6 +1831,18 @@ export class Modeler
         }
 
         return build(scene);
+    }
+
+    /** A GLB has the whole scene, what is hidden switched off. With flags (see ExportScopeOptions)
+     *  it is made from a scene of only what they ask for, so the scenegraph in it is the same */
+    private async _exportGLBInScope(options?: ModelerSceneExportGLTFOptions): Promise<Uint8Array>
+    {
+        if (!hasScopeOptions(options)) { return this._exportGLBWithOptions(options) }
+
+        const rest = options?.all ?? true
+        const scene = scopedScene(this.scene(), { includeHidden: rest, includeHelpers: rest, ...scopeOptionsOf(options) })
+        const annotations = this._exportAnnotations ?? this._modules?.annotator?.getAnnotations?.() ?? []
+        return this.withScene(scene, () => this._exportGLBWithOptions(options), annotations)
     }
 
     private async _exportGLBWithOptions(options?: ModelerSceneExportGLTFOptions): Promise<Uint8Array>

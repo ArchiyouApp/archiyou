@@ -35,7 +35,8 @@ import * as meshup from '@archiyou/meshup'
 
 import type { ModelUnits } from '../modeler/types'
 import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from '../modeler/brep/toMeshup'
-import { isVisible, toRgb01 } from './exportStyle'
+import { toRgb01 } from './exportStyle'
+import { exportFilter, type ExportScopeOptions } from './exportScope'
 import { weldFaces, meshFaces, signedVolume, newell, cross, dot, sub, len, unit, type Vec3, type PlanarFace } from './exportGeometry'
 import {
     recipeOf, resolveRecipe, mapRecipe, affineCompose, RecipeReport,
@@ -54,7 +55,7 @@ export interface SCADParam
     value?: unknown
 }
 
-export interface toSCADOptions
+export interface toSCADOptions extends ExportScopeOptions
 {
     /** Model units of the scene, stated in the header; coordinates are not scaled */
     units?: ModelUnits
@@ -63,8 +64,6 @@ export interface toSCADOptions
     version?: string
     /** Script parameters, listed in the header for reference only */
     params?: SCADParam[]
-    /** Include hidden shapes as parts */
-    all?: boolean
     /** Emit CSG from recipes (default). Off bakes every shape. */
     parametric?: boolean
     /** Facets for cylinders, cones and spheres; default: the kernel's quality settings */
@@ -349,7 +348,8 @@ function surfaceOf(shape: any): { flat: { text: string; plane: string | null } |
 /** Build an OpenSCAD file from a scene. Returns null when nothing exportable was found. */
 export function buildSCAD(root: meshup.SceneNode, opts: toSCADOptions = {}): SCADResult | null
 {
-    const options = { units: 'mm' as ModelUnits, all: false, parametric: true, ...opts }
+    const options = { units: 'mm' as ModelUnits, parametric: true, ...opts }
+    const takes = exportFilter(options)
     const quality: any = (meshup as any).getQuality?.() ?? {}
     const fileFn = Math.max(3, Math.round(options.fn ?? quality.cylinderSegmentsRadial ?? 32))
     const sphereFn = Math.max(3, Math.round(options.fn ?? quality.sphereSegmentsWidth ?? fileFn))
@@ -427,9 +427,8 @@ export function buildSCAD(root: meshup.SceneNode, opts: toSCADOptions = {}): SCA
 
     const visit = (node: any, layer: string, isRoot: boolean) =>
     {
-        if (!options.all && !isVisible(node)) return
         const shape = node.shape?.()
-        if (shape && (options.all || isVisible(shape))) exportShape(node, shape, layer)
+        if (shape && takes(node, shape)) exportShape(node, shape, layer)
         const here = isRoot || shape ? layer : [layer, node.name].filter(Boolean).join('/')
         for (const child of node.children?.() ?? []) visit(child, here, false)
     }

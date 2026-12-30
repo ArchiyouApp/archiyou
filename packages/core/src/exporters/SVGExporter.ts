@@ -53,6 +53,7 @@ import { segmentsOfSVG } from '../annotator/layout/drawing'
 import { isKernelShapeCollection } from '../modeler/typeguards'
 import { STYLER_DEFAULT_RULES, stylerExportRules, stylerOf, compileStylerRules, stylerPaintOrder, stylerHatchDefs, drawnClassLists, modelColorClass, modelColorsIn, withLineWeight } from '../docs/styler/Styler'
 import type { StylerRuleEntry } from '../docs/styler/Styler'
+import type { ExportScopeOptions } from './exportScope'
 import { isMeshSolid } from '../modeler/typeguards';
 
 //// TYPES ////
@@ -78,7 +79,7 @@ export interface toSVGOptions
 
 export type ProjectionView = 'iso' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'
 
-export interface toProjectionSVGOptions extends toSVGOptions
+export interface toProjectionSVGOptions extends toSVGOptions, ExportScopeOptions
 {
     /** Which projection to take. Default 'iso'. Ignored when `cam` is given. */
     view?: ProjectionView
@@ -920,6 +921,8 @@ export function projectMeshes(meshCollection: any, options?: toProjectionSVGOpti
         featureAngle: o.featureAngle,
         method: o.strategy,
         fallback: o.fallback,
+        // the kernel leaves hidden shapes out by itself: say so when the export asks for them
+        includeHiddenShapes: !!(o.includeHidden || o.includeHelpers || o.all),
     }
     const view = o.view ?? 'iso'
     if (!o.cam && view !== 'iso')
@@ -1265,10 +1268,12 @@ function isDrawable(shape: any, frame: ExportFrame, tol: number): boolean
 /** `<g>` for one node and everything under it, shapes taken from `drawn`. */
 function nodeElem(node: any, drawn: Map<any, any>): string
 {
-    const visible = node.effectiveStyle?.()?.visible !== false
+    const shape = node.shape?.()
+    // a shape that is hidden itself, unless its node says otherwise: as SceneNode.toData() has it
+    const isHiddenShape = shape?.style?.visible === false && node.style?.explicitData?.().visible === undefined
+    const visible = node.effectiveStyle?.()?.visible !== false && !isHiddenShape
     const lines: string[] = [`<g id="${node.name}"${visible ? '' : ' display="none"'}>`]
 
-    const shape = node.shape?.()
     const target = shape ? drawn.get(shape) : undefined
     if (target?.toSVGElem) { lines.push('  ' + target.toSVGElem()) }
 

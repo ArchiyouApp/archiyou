@@ -6,6 +6,7 @@ import type * as meshup from '@archiyou/meshup'
 import { type Static } from 'typebox'
 import { ModelUnitsSchema, ModelModeSchema, MainAxisSchema } from './schemas'
 import type { Part } from './parts'
+import type { ExportScopeOptions } from '../exporters/exportScope'
 
 
 //// SHAPE TYPES ////
@@ -91,8 +92,11 @@ export interface ModelerTextOptions
  * `duration` and `interpolation` are only read when `animations` is set — they
  * are handed straight to `GLTFBuilder.addAnimations()`, which is why they mirror
  * `LayoutAnimationOptions` rather than nesting under it.
+ *
+ * Hidden shapes and helpers are in a GLB by default, switched off. Viewers other than Archiyou's
+ * show them: `includeHidden: false` and `includeHelpers: false` leave them out.
  */
-export interface ModelerSceneExportGLTFOptions
+export interface ModelerSceneExportGLTFOptions extends ExportScopeOptions
 {
     /** Animations to bake into the GLB. Default false: none.
      *   - true: the `exploded` and `layout` layouts, timed by `duration` and `interpolation`

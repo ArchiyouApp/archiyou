@@ -47,7 +47,8 @@ import * as meshup from '@archiyou/meshup'
 import type { ModelUnits } from '../modeler/types'
 import { MM_PER_UNIT } from '../units/UnitConverter'
 import { isBrepShape } from '../modeler/brep/toMeshup'
-import { cascadedStyle, isVisible, toRgb01 } from './exportStyle'
+import { cascadedStyle, toRgb01 } from './exportStyle'
+import { exportFilter, exportKind, hasScopedShapes, type ExportScopeOptions } from './exportScope'
 import {
     Welder, weldFaces, meshFaces, newell, dot, sub, add, scale, cross, len, unit,
     type PlanarFace, type WeldedFace,
@@ -75,12 +76,11 @@ export interface FCStdParam
     schema?: { minimum?: number; maximum?: number }
 }
 
-export interface toFCStdOptions
+/** Shapes that are hidden or helpers, when asked for, are exported with Visibility off */
+export interface toFCStdOptions extends ExportScopeOptions
 {
     /** Model units of the scene; FreeCAD geometry is always millimetres */
     units?: ModelUnits
-    /** Include hidden shapes (exported with Visibility off) */
-    all?: boolean
     /** Emit FreeCAD parametric features from recipes. Off bakes every shape. */
     parametric?: boolean
     /** Script parameters, listed in a spreadsheet for documentation only: they drive nothing */
@@ -731,7 +731,8 @@ async function brepShapeText(shape: any, mm: number): Promise<string | null>
 /** Build a FreeCAD document from a scene. Returns null when nothing exportable was found. */
 export async function buildFCStd(root: meshup.SceneNode, opts: toFCStdOptions = {}): Promise<FCStdResult | null>
 {
-    const options = { units: 'mm' as ModelUnits, all: false, parametric: true, compress: true, ...opts };
+    const options = { units: 'mm' as ModelUnits, parametric: true, compress: true, ...opts };
+    const takes = exportFilter(options);
     const mm = MM_PER_UNIT[options.units] ?? 1;
     const quality: any = (meshup as any).getQuality?.() ?? {};
     const segments = quality.cylinderSegmentsRadial ?? 32;
@@ -748,7 +749,7 @@ export async function buildFCStd(root: meshup.SceneNode, opts: toFCStdOptions = 
         const style = cascadedStyle(node, shape);
         const color = toRgb01(style?.color, FC_DEFAULT_RGB);
         const transparency = Math.round((1 - (style?.opacity ?? 1)) * 100);
-        const visible = isVisible(node) && isVisible(shape);
+        const visible = exportKind(node, shape) === 'visible';
 
         // The visible result's cache is always the real geometry
         let brep: string | null = null;
@@ -827,10 +828,10 @@ export async function buildFCStd(root: meshup.SceneNode, opts: toFCStdOptions = 
 
     const visit = async (node: any, isRoot: boolean): Promise<string[]> =>
     {
-        if (!options.all && !isVisible(node)) return [];
+        if (!hasScopedShapes(node, takes)) return [];
         const own: string[] = [];
         const shape = node.shape?.();
-        if (shape && (options.all || isVisible(shape)))
+        if (shape && takes(node, shape))
         {
             const name = await exportShape(node, shape);
             if (name) own.push(name);
