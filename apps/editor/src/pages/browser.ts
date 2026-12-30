@@ -19,6 +19,8 @@
  *                           its configurators too, public or not)
  *   /browser/projects       My Projects: the signed-in professional's projects, filtered by
  *                           status in `?status=` (request | active | won | lost | archived)
+ *   /browser/community      My open designs: the builds and talk people sent to them
+ *                           (<author-community>; not an asset section, so not a tab)
  *
  * Home leaves projects out: they are a different kind of thing (work for clients) and
  * live in their own section.
@@ -43,6 +45,7 @@ import '@awesome.me/webawesome/dist/components/button/button.js';
 import '@archiyou/ui/browser/browser-menu-section.js';
 import '@archiyou/ui/browser/browser-header.js';
 import '@archiyou/ui/browser/browser-asset-grid.js';
+import '@archiyou/ui/community/author-community.js';
 import type { BrowserMenuItem } from '@archiyou/ui/browser/browser-menu-section.js';
 import type { BrowserAsset, BrowserAssetKind, BrowserSection, BrowserSort } from '@archiyou/ui/browser/browser-asset-grid.js';
 import { publicConfiguratorUrl } from '@archiyou/ui/editor/publish-constants.js';
@@ -61,6 +64,8 @@ type SectionId = 'all' | 'scripts' | 'shared' | 'public' | 'configurators' | 'sh
 
 /** A script as a component reference names it: 'author/name', lowercased (see componentScriptsOf) */
 const componentKey = (d: ScriptData): string => `${(d.author ?? '').toLowerCase()}/${(d.name ?? '').toLowerCase()}`;
+
+const COMMUNITY_ROUTE = '/browser/community';
 
 /** The projects section's status filter: a status, every live project, or the archived ones. */
 type ProjectFilter = 'all' | ProjectStatus | 'archived';
@@ -96,13 +101,25 @@ export class PageBrowser extends SignalWatcher(LitElement)
     const sections = this._sections();
     const section = this._activeSection(sections);
     const query = browserSearch.get();
+    const community = this._isCommunity();
 
     return html`
       <aside class="sidebar">
         <browser-menu-section
           section=${msg('General')}
-          active=${section.route}
+          active=${community ? '' : section.route}
           .items=${sections.map((s): BrowserMenuItem => ({ name: s.name, icon: s.icon, route: s.route, disabled: s.disabled }))}
+        ></browser-menu-section>
+
+        <!-- Everyone's open designs: their own page, not a section of this one. Mine: what
+             people sent to them, here -->
+        <browser-menu-section
+          section=${msg('Community')}
+          active=${community ? COMMUNITY_ROUTE : ''}
+          .items=${[
+            { name: msg('All designs'), icon: 'globe', route: '/community' },
+            { name: msg('My open designs'), icon: 'messages-square', route: COMMUNITY_ROUTE },
+          ] satisfies BrowserMenuItem[]}
         ></browser-menu-section>
 
         <div class="bottom">
@@ -123,6 +140,19 @@ export class PageBrowser extends SignalWatcher(LitElement)
         </div>
       </aside>
 
+      ${community
+        ? html`
+          <section class="content community">
+            <h1>${msg('My open designs')}</h1>
+            <author-community></author-community>
+          </section>`
+        : this._renderAssets(sections, section, query)}
+    `;
+  }
+
+  private _renderAssets(sections: SectionDef[], section: SectionDef, query: string)
+  {
+    return html`
       <section class="content">
         <browser-header
           heading=${section.name}
@@ -238,6 +268,12 @@ export class PageBrowser extends SignalWatcher(LitElement)
           ? msg('Sign in to keep projects for your clients.')
           : msg('No projects here. Add a configuration to a project from the editor or a configurator, or create one.') },
     ];
+  }
+
+  /** /browser/community: the author's open designs, not an asset section. */
+  private _isCommunity(): boolean
+  {
+    return (this.location?.params as Record<string, string> | undefined)?.section === 'community';
   }
 
   /** The section in the URL; Home for /browser, an unknown section or one not available yet. */
@@ -650,6 +686,23 @@ export class PageBrowser extends SignalWatcher(LitElement)
     browser-asset-grid {
       flex: 1;
       min-height: 0;
+    }
+
+    .community {
+      gap: var(--space-lg);
+      overflow-y: auto;
+      padding: var(--space-lg) var(--space2xl) var(--space3xl);
+    }
+
+    .community h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: var(--text2xl);
+      font-weight: 600;
+    }
+
+    .community author-community {
+      max-width: 960px;
     }
 
     .filters {

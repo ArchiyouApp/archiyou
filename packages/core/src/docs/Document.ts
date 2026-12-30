@@ -35,12 +35,13 @@ import { Table } from './Table'
 import { Image } from './Image'
 import { Graphic } from './Graphic'
 import { Chart } from './Chart'
+import { Qr } from './Qr'
 import { isChartSpec } from './chart/spec'
 
 import { ShapeCollection } from '@archiyou/meshup'
 import { isKernelShapeOrCollection } from '../modeler/typeguards'
 
-import { ScriptParam } from '../execution/ScriptParam'
+import { ScriptParam, encodeParamChanges } from '../execution/ScriptParam'
 import type { ScriptParamData } from '../execution/types'
 import { Pipeline } from '../execution/Pipeline'
 
@@ -430,6 +431,34 @@ export class Document
         this._activeContainer = newImageContainer;
 
         return this;
+    }
+
+    /** Add a QR code to the active page: a link (or any text) a phone opens from the printed
+     *  document. Drawn as vectors, so it stays sharp at any print size.
+     *  @param data     What the code holds, like 'https://archiyou.com/designs/me/shelf'.
+     *  @param options  { size }: its width and height, default '20mm'. Keep it at 15mm or more
+     *                  for a link with parameters: a phone has to tell its squares apart.
+     *
+     *  titleblock() places one by itself when the script is published as an open design: the
+     *  link to share a build of it. titleblock({ qr: false }) leaves it out.
+     *
+     *  @example
+     *  box(100)
+     *  docs.create('plan')
+     *      .page('front')
+     *      .qr('https://archiyou.com', { size: '25mm' })
+     *      .position(0, 0)
+     *      .pivot(0, 0)
+     */
+    qr(data:string, options?:{ size?:WidthHeightInput }):this
+    {
+        const QR_MAX_CHARS = 1000; // a code for more is too fine to scan from paper
+        if(typeof data !== 'string' || data.trim() === ''){ throw new Error(`Document::qr: Please supply the text or link for the code`); }
+        if(data.length > QR_MAX_CHARS){ throw new Error(`Document::qr: ${data.length} characters is too much for a code on paper: keep it under ${QR_MAX_CHARS}`); }
+
+        const size = options?.size ?? '20mm';
+        this._activeContainer = new Qr(data).on(this._getOrMakeActivePage());
+        return this.width(size).height(size);
     }
 
     /** Add a line of text to the active page, at its top left until position() says
@@ -986,6 +1015,25 @@ export class Document
             .position(1, titleRuleY)
             ._varAdd('titleblock:title');
 
+        // The share link of an open design: left of the title block, bottom aligned, with a line
+        // under it saying what it is for (plans/COMMUNITY.md)
+        const shareUrl = (settings.qr === false) ? null : this._getShareUrl();
+        if(shareUrl)
+        {
+            const QR_SIZE_MM = 20;
+            const qrRight = 1 - this._activePage._contentRel(`${TITLE_BLOCK_NUM + 3}mm`, 'width');
+            this.qr(shareUrl, { size: `${QR_SIZE_MM}mm` })
+                .pivot(1,0)
+                .position(qrRight, this._activePage._contentRel('4mm', 'height'))
+                ._varAdd('titleblock:qr');
+            this.text('Scan to share your build', { size: '2mm' })
+                ._markWord()
+                .width(`${QR_SIZE_MM + 4}mm`)
+                .height('3mm')
+                .pivot(1,0)
+                .position(qrRight + this._activePage._contentRel('2mm', 'width'), this._activePage._contentRel('0.5mm', 'height'));
+        }
+
         // Values, not words: never translated (the run's own numbers and names, the licences)
         TITLEBLOCK_VALUES.forEach(name => [this._variables[name] ?? []].flat().forEach((c:any) => { c._untranslated = true; }));
         // its containers are one block to the page's layout check (see Page._warnOverlaps)
@@ -1158,6 +1206,35 @@ export class Document
      *  In editor we use ScriptVersion->PublishScript instances
      *  In compute worker PublishScript
      */
+    /** The link to share a build of this design, or null when the run is not of a published
+     *  open design (`published.public`): /designs/{author}/{name}/share?v={version}&{params},
+     *  on the app's own origin. The params are the ones that differ from their defaults, so
+     *  the form knows the sizes the plans were made for; when they make the link too long for
+     *  a small code, only the version goes. */
+    _getShareUrl():string|null
+    {
+        const SHARE_URL_MAX = 160; // about the most a 20mm code holds that a phone still reads from paper
+
+        const runner = this._docs._archiyou?.runner;
+        const script = runner?.getActiveExecRequest?.()?.script as any;
+        if(!script?.author || !script?.name || script?.published?.public !== true){ return null }
+
+        const location = (globalThis as any).location;
+        const base = this._docs.getAppBaseUrl() ?? ((location?.origin && location.origin !== 'null') ? location.origin : undefined);
+        if(!base || !/^https?:\/\//.test(base)){ return null }
+
+        const version = script.version || script.published?.version;
+        const params = ((runner?.getActiveScope?.() as any)?._paramManager?.getParams?.() ?? []) as Array<ScriptParam>;
+        let changes = '';
+        try { changes = encodeParamChanges(params.filter(p => p instanceof ScriptParam)); }
+        catch { changes = ''; } // a value the link cannot hold: the version alone still finds the design
+
+        const link = (query:string) => `${base.replace(/\/$/, '')}/designs/${encodeURIComponent(script.author)}/${encodeURIComponent(script.name)}/share${query ? `?${query}` : ''}`;
+        const head = version ? `v=${encodeURIComponent(version)}` : '';
+        const full = link([head, changes].filter(Boolean).join('&'));
+        return (full.length <= SHARE_URL_MAX) ? full : link(head);
+    }
+
     _getVersion():string
     {
         // Same dead `_archiyou.worker` lookup as _getParamSummary(): read the running

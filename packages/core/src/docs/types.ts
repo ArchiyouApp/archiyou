@@ -84,7 +84,7 @@ export interface PageData {
 
 //// DOC:PAGE:CONTAINER ////
 
-export type ContainerType = 'view'|'image'|'text'|'textarea'|'table'|'graphic'|'chart'
+export type ContainerType = 'view'|'image'|'text'|'textarea'|'table'|'graphic'|'chart'|'qr'
 export type ContainerHAlignment = 'left'|'center'|'right'
 export type ContainerVAlignment = 'top' | 'center' | 'bottom'
 export type ContainerAlignment = [ContainerHAlignment,ContainerVAlignment] // like [left,top]
@@ -621,6 +621,7 @@ export interface TitleBlockInput
     logoUrl ?: string // default: archiyou logo
     designLicense ?: PublishLicense // license of the design
     manualLicense ?: PublishLicense // license of the manual
+    qr ?: boolean // the code to share a build, for a published open design (default true)
 }
 
 /** How `Document.instructable()` lays an instructable's steps onto pages. */

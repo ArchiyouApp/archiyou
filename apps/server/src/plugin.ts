@@ -45,6 +45,13 @@ import { registerOAuthRoutes } from './routes/oauth';
 import { registerMcpRoutes } from './routes/mcp';
 import { registerMcpAppRoutes } from './routes/mcpApp';
 import { oauthStore } from './oauth/OAuthStore';
+import { registerCommunityRoutes } from './routes/community';
+import { registerContributionRoutes } from './routes/contributions';
+import { registerFederationRoutes } from './routes/federation';
+import { communityFederation } from './services/federation/federation';
+import { startFederationSweep } from './services/federation/sweep';
+import { ContributionError } from './services/ContributionStore';
+import { PhotoError } from './services/ContributionPhotoStore';
 import { signal, startSignals } from './signals/bus';
 import { moduleHost } from './modules/ModuleHost';
 import { ValidationError } from './validate';
@@ -302,6 +309,10 @@ export async function serverApiPlugin(fastify: FastifyInstance): Promise<void> {
   await fastify.register(registerOAuthRoutes);    // /oauth/*, /.well-known/oauth-* (connected apps)
   await fastify.register(registerMcpRoutes);      // /mcp (the tools a connected app calls)
   await fastify.register(registerMcpAppRoutes);   // /mcp-app/* (files of the pages shown in a conversation)
+  await fastify.register(registerCommunityRoutes); // /community/* (public catalogue of open designs, rate limited)
+  await fastify.register(registerContributionRoutes); // /contributions/*, /unsubscribe/:token (builds and talk, public, rate limited)
+  await fastify.register(registerFederationRoutes); // /.well-known/{webfinger,nodeinfo}, /ap/* (the community's fediverse account)
+  if (config.activitypub.enabled) startFederationSweep(fastify, communityFederation());
   await fastify.register(registerAdminRoutes);    // /admin/* (operator only — users.is_admin)
 }
 
@@ -342,6 +353,17 @@ export function setupErrorHandling(fastify: FastifyInstance): void {
     }
     if (error instanceof RecordStoreError) {
       return reply.code(error.status).send({ success: false, error: error.message });
+    }
+    if (error instanceof ContributionError) {
+      const code =
+        error.code === 'not_found' ? 404 :
+        error.code === 'forbidden' ? 403 :
+        error.code === 'too_many' ? 429 :
+        422;
+      return reply.code(code).send({ success: false, error: error.message, code: error.code });
+    }
+    if (error instanceof PhotoError) {
+      return reply.code(422).send({ success: false, error: error.message });
     }
     if (error instanceof FeedbackStoreError) {
       return reply.code(404).send({ success: false, error: error.message });

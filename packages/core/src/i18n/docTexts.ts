@@ -88,6 +88,11 @@ export function documentTexts(docs: DocsInput): Record<string, string>
                 const settings = c.content?.settings ?? {}
                 ;[...chartTexts(c.content?.data), settings.title, settings.caption].forEach(putCell)
             }
+            if (c.type === 'chart')
+            {
+                const settings = c.content?.settings ?? {}
+                ;[...chartTexts(c.content?.data), settings.title, settings.caption].forEach(putCell)
+            }
         })))
     return texts
 }

@@ -113,6 +113,13 @@
       "when": 1798034667974,
       "tag": "0015_snapshot_anchors",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798621644702,
+      "tag": "0016_community",
+      "breakpoints": true
     }
   ]
 }

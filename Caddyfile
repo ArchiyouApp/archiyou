@@ -78,6 +78,20 @@ next.archiyou.com {
 		reverse_proxy api:4100
 	}
 
+	# --- Fediverse: the @community account (routes/federation.ts) ---
+	# Not under /api and not stripped: other servers look these up at fixed paths, and an
+	# activity's HTTP signature covers the host and path it was sent to. The account's
+	# handle is @community@<host of FRONTEND_URL>, so these must be served on that host.
+	handle /.well-known/webfinger {
+		reverse_proxy api:4100
+	}
+	handle /.well-known/nodeinfo {
+		reverse_proxy api:4100
+	}
+	handle /ap/* {
+		reverse_proxy api:4100
+	}
+
 	# --- Editor SPA ---
 	handle {
 		root * /srv/app

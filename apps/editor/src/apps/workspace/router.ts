@@ -52,6 +52,14 @@ export const routes: Route[] = [
     action: async () => { await import('../../pages/oauth-authorize.js'); },
   },
 
+  {
+    // Landing page for the unsubscribe link in a community mail (pages/unsubscribe.ts); the
+    // server builds the link (apps/server/src/services/EmailOptouts.ts).
+    path: '/unsubscribe',
+    component: 'page-unsubscribe',
+    action: async () => { await import('../../pages/unsubscribe.js'); },
+  },
+
   // --- "Save as project" from a configurator: keeps the design through sign-in, sign-up
   //     and email confirmation, then opens the new project (pages/project-new.ts). Before
   //     the layout's projects/:id, which would take "new" for an id ---
@@ -76,6 +84,14 @@ export const routes: Route[] = [
     action: async () => { await import('../../pages/delivery.js'); },
   },
 
+  // --- Share a build of an open design, or ask about it: where the QR code on its plans
+  //     lands (standalone, phone first, no CAD kernel). Before the layout's designs/:author/:name ---
+  {
+    path: '/designs/:author/:name/share',
+    component: 'page-design-share',
+    action: async () => { await import('../../pages/design-share.js'); },
+  },
+
   // --- App (with nav-bar layout) ---
   {
     path: '/',
@@ -94,6 +110,18 @@ export const routes: Route[] = [
         path: 'browser/:section?',
         component: 'page-browser',
         action: async () => { await import('../../pages/browser.js'); },
+      },
+      {
+        // The catalogue of open designs (pages/community.ts)
+        path: 'community',
+        component: 'page-community',
+        action: async () => { await import('../../pages/community.js'); },
+      },
+      {
+        // One open design: its configurator, framed, and what it is (pages/design.ts)
+        path: 'designs/:author/:name',
+        component: 'page-design',
+        action: async () => { await import('../../pages/design.js'); },
       },
       // Script deep links (see services/script-links.ts):
       //   /editor/{author}/{name}[:{version}]  someone else's shared script

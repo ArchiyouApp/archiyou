@@ -13,7 +13,7 @@
 import type { ScriptData } from '@archiyou/core/src/execution/types';
 
 import type {
-  AdminSignalList, DatasetSummary, RecordSummary, SignalRange, SignalSeverity, SignalSort, SignalSource, SignalType,
+  AdminSignalList, ContributionStatus, DatasetSummary, ModeratedContribution, RecordSummary, SignalRange, SignalSeverity, SignalSort, SignalSource, SignalType,
 } from '@archiyou/types';
 
 import { api } from './api.js';
@@ -185,4 +185,20 @@ export async function fetchAdminDatasets(): Promise<DatasetSummary[]>
 export async function fetchAdminDataset(keeper: string, dataset: string): Promise<RecordSummary[]>
 {
   return (await api.get<Envelope<RecordSummary[]>>(`/admin/records/${encodeURIComponent(keeper)}/${encodeURIComponent(dataset)}`)).data ?? [];
+}
+
+//// CONTRIBUTIONS ////
+
+export type AdminContributionSort = 'reported' | 'newest';
+
+/** Builds and talk on every open design, the most reported first (server: GET
+ *  /admin/contributions). Hiding one is setContributionStatus() in services/community. */
+export async function fetchAdminContributions(filter: { sort?: AdminContributionSort; status?: ContributionStatus; limit?: number; offset?: number } = {}):
+  Promise<{ total: number; contributions: ModeratedContribution[] }>
+{
+  const query = new URLSearchParams(
+    Object.entries(filter).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]),
+  ).toString();
+  const res = await api.get<Envelope<{ total: number; contributions: ModeratedContribution[] }>>(`/admin/contributions${query ? `?${query}` : ''}`);
+  return res.data ?? { total: 0, contributions: [] };
 }

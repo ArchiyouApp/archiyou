@@ -883,6 +883,24 @@ export function encodeParamFragment(hash: string, params: Array<ScriptParam>, va
 /** What the configurator opens with for this param when the URL says nothing. A published
  *  script can carry a saved `_value`, and writing that into the link would pin a value
  *  nobody chose. */
+/**
+ * The params whose current value differs from their default, as a query string
+ * (`WIDTH=900&SHELVES=5`): what a link needs to open on the configuration of a run. The title
+ * block's share link (QR code) is made of it. A geometry value too large for a query is left
+ * out, as in encodeParamValues().
+ */
+export function encodeParamChanges(params: Array<ScriptParam>): string
+{
+    const next = new URLSearchParams()
+    params.forEach((param) =>
+    {
+        const value = param._value
+        if (value === undefined || sameParamValue(value, param.default) || inFragment(param, value)) return
+        next.set(param.name, serializeQueryValue(value, param))
+    })
+    return next.toString()
+}
+
 function openingValue(param: ScriptParam): any
 {
     return param._value ?? param.default

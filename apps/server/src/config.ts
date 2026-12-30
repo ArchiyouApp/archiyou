@@ -498,6 +498,71 @@ export const config = {
     maxDataBytes: Number(process.env.SERVER_RECORD_MAX_DATA_BYTES ?? 256 * 1024),
   },
 
+  /**
+   * Community (routes/community.ts): the public catalogue of open designs. Read by anyone,
+   * so limited per IP like the other public reads.
+   */
+  community: {
+    readRateLimit: {
+      max: Number(process.env.SERVER_COMMUNITY_READ_RATE_LIMIT ?? 300),
+      timeWindow: process.env.SERVER_COMMUNITY_READ_RATE_WINDOW ?? '1 minute',
+    },
+  },
+
+  /**
+   * Contributions (routes/contributions.ts): builds and talk on an open design, sent by anyone
+   * without an account. Trust first, so nothing waits for approval; what keeps bots out is
+   * here: a limit per IP on posting and on photos, a cap per design and day, and the time a
+   * person needs at least to fill in the form. Photos are re-encoded on the server
+   * (services/ContributionPhotoStore.ts).
+   * ⚠️  `path` must be a persistent volume in production, as for project files.
+   */
+  contributions: {
+    path: process.env.SERVER_CONTRIBUTION_PATH ?? './data/contributions',
+    rateLimit: {
+      max: Number(process.env.SERVER_CONTRIBUTION_RATE_LIMIT ?? 10),
+      timeWindow: process.env.SERVER_CONTRIBUTION_RATE_WINDOW ?? '10 minutes',
+    },
+    photoRateLimit: {
+      max: Number(process.env.SERVER_CONTRIBUTION_PHOTO_RATE_LIMIT ?? 30),
+      timeWindow: process.env.SERVER_CONTRIBUTION_PHOTO_RATE_WINDOW ?? '10 minutes',
+    },
+    reportRateLimit: {
+      max: Number(process.env.SERVER_CONTRIBUTION_REPORT_RATE_LIMIT ?? 20),
+      timeWindow: process.env.SERVER_CONTRIBUTION_REPORT_RATE_WINDOW ?? '10 minutes',
+    },
+    /** Contributions one design takes in 24 hours: caps what one form can put in an inbox. */
+    perDesignPerDay: Number(process.env.SERVER_CONTRIBUTIONS_PER_DESIGN_PER_DAY ?? 200),
+    /** A form sent sooner after it opened is a bot's. */
+    minFormMs: Number(process.env.SERVER_CONTRIBUTION_MIN_FORM_MS ?? 3000),
+    /** How long the sender's token adds photos; hiding their own stays possible. */
+    photoWindowMs: Number(process.env.SERVER_CONTRIBUTION_PHOTO_WINDOW_MS ?? 60 * 60 * 1000),
+    /** One photo as uploaded (the browser makes it smaller first; this is the ceiling). */
+    maxPhotoBytes: Number(process.env.SERVER_CONTRIBUTION_MAX_PHOTO_BYTES ?? 12 * 1024 * 1024),
+    /** Longest side of a stored photo. */
+    maxPhotoSide: Number(process.env.SERVER_CONTRIBUTION_MAX_PHOTO_SIDE ?? 2000),
+  },
+
+  /**
+   * The fediverse (services/federation, plans/COMMUNITY.md M5): one actor for the whole site,
+   * `@community@<host of FRONTEND_URL>`, that posts every open design and takes replies as talk.
+   * Its URLs are on FRONTEND_URL: the proxy sends `/.well-known/webfinger`,
+   * `/.well-known/nodeinfo` and `/ap/*` to this server unchanged (Caddyfile).
+   */
+  activitypub: {
+    /** Off with SERVER_ACTIVITYPUB=off: the routes answer 404 and nothing is posted. */
+    enabled: (process.env.SERVER_ACTIVITYPUB ?? 'on') !== 'off',
+    /** The actor's name: `@community@archiyou.com`. */
+    handle: process.env.SERVER_ACTIVITYPUB_HANDLE ?? 'community',
+    /** How often new versions on /community are looked for, to post. */
+    sweepMs: Number(process.env.SERVER_ACTIVITYPUB_SWEEP_MS ?? 60 * 1000),
+    /** A version is posted this long after it was published: its preview is uploaded by the
+     *  browser right after publishing, and the post should carry it. */
+    postDelayMs: Number(process.env.SERVER_ACTIVITYPUB_POST_DELAY_MS ?? 3 * 60 * 1000),
+    /** Photos taken from a fediverse reply: at most this many bytes each. */
+    maxRemotePhotoBytes: Number(process.env.SERVER_ACTIVITYPUB_MAX_PHOTO_BYTES ?? 12 * 1024 * 1024),
+  },
+
   thumbnails: {
     path: process.env.SERVER_THUMBNAIL_PATH ?? './data/thumbnails',
     /** Public prefix the files are served under. Relative → same origin as the API. */

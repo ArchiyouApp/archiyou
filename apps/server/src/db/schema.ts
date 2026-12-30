@@ -32,7 +32,7 @@ import type { ScriptData, ScriptShared } from '@archiyou/core/src/execution/type
 import type { RecordVisibility } from '@archiyou/core/src/ScriptSchema';
 import type { SnapshotStatus } from '@archiyou/core/src/make/parts/component';
 import type { AnchorPlace } from '@archiyou/core/src/modeler/anchors';
-import type { DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType, UserSettings } from '@archiyou/types';
+import type { ContributionKind, ContributionSource, ContributionStatus, DeliveryFile, DeliveryOffer, SignalSample, SignalSeverity, SignalSource, SignalType, UserSettings } from '@archiyou/types';
 
 /**
  * Accounts. Kept minimal — the script model stays in the single script_versions
@@ -557,3 +557,138 @@ export const oauthTokens = pgTable('oauth_tokens', {
   index('oauth_tokens_by_grant').on(t.grantId),
   index('oauth_tokens_by_expiry').on(t.expires),
 ]);
+
+// ── Community (plans/COMMUNITY.md) ───────────────────────────────────────────────────────
+
+/**
+ * Contributions (services/ContributionStore): what people add to an open design — a build
+ * (photos, a line, a rating) or talk (a question or a remark, and the replies to it). Trust
+ * first: a contribution shows at once (`status` 'shown'); the design's author, the operator
+ * or the maker who sent it can hide it, and anyone can report it. Most makers have no
+ * account, so `username` is only set when the sender was signed in; `email` is an address
+ * to hear about an answer, never served. The script columns are a snapshot, like feedback's:
+ * `script_file_id` ties a contribution to its design across versions and renames.
+ * `values` are the params the maker built it with (from the QR code on the plans).
+ * `edit_token` is the hash of the token the sender got back, which lets them add photos
+ * for a while and hide what they sent.
+ */
+export const contributions = pgTable('contributions', {
+  id: text('id').primaryKey(),
+  kind: text('kind').$type<ContributionKind>().notNull(),
+  /** The thread a reply belongs to (talk only, one level deep). */
+  parentId: text('parent_id'),
+  scriptAuthor: text('script_author').notNull(),
+  scriptName: text('script_name').notNull(),
+  scriptFileId: text('script_file_id').notNull(),
+  scriptVersion: text('script_version'),
+  values: jsonb('values').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  text: text('text').notNull().default(''),
+  rating: integer('rating'),
+  displayName: text('display_name'),
+  username: text('username'),
+  email: text('email'),
+  status: text('status').$type<ContributionStatus>().notNull().default('shown'),
+  /** Who hid it, while hidden: 'author' | 'operator' | 'sender'. */
+  hiddenBy: text('hidden_by'),
+  source: text('source').$type<ContributionSource>().notNull(),
+  /** The fediverse object it came from (M5). */
+  remoteUri: text('remote_uri'),
+  reports: integer('reports').notNull().default(0),
+  lastReported: at('last_reported'),
+  editToken: text('edit_token'),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  index('contributions_by_design').on(t.scriptFileId, t.status, t.created),
+  index('contributions_by_author').on(t.scriptAuthor, t.created),
+  index('contributions_by_parent').on(t.parentId),
+  index('contributions_by_reports').on(t.reports, t.lastReported),
+  uniqueIndex('contributions_by_remote').on(t.remoteUri),
+]);
+
+export type ContributionRow = typeof contributions.$inferSelect;
+
+/** A build's photos (services/ContributionPhotoStore keeps the bytes): re-encoded JPEGs,
+ *  in the order they were added. */
+export const contributionPhotos = pgTable('contribution_photos', {
+  id: text('id').primaryKey(),
+  contributionId: text('contribution_id').notNull(),
+  position: integer('position').notNull(),
+  width: integer('width').notNull(),
+  height: integer('height').notNull(),
+  bytes: integer('bytes').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  index('contribution_photos_by_contribution').on(t.contributionId, t.position),
+]);
+
+export type ContributionPhotoRow = typeof contributionPhotos.$inferSelect;
+
+/**
+ * Who does not want the community's mail (services/EmailOptouts). `recipient` is 'user:<handle>'
+ * for an author (so a changed address keeps the choice) or 'email:<address>' for a maker
+ * without an account; `scope` 'all' or a design's script file id.
+ */
+export const emailOptouts = pgTable('email_optouts', {
+  recipient: text('recipient').notNull(),
+  scope: text('scope').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.recipient, t.scope] }),
+]);
+
+// ── The fediverse (plans/COMMUNITY.md, M5; services/federation) ──────────────────────────
+
+/**
+ * Fedify's key-value store (services/federation/DbKvStore): cached remote documents and
+ * keys, the activities already handled. `key` is the JSON of Fedify's key parts; a row past
+ * `expires` reads as absent and is swept later.
+ */
+export const apKv = pgTable('ap_kv', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  expires: at('expires'),
+}, (t) => [
+  index('ap_kv_by_expires').on(t.expires),
+]);
+
+/** The community actor's key pairs (JWK): RSA for HTTP signatures, Ed25519 for object
+ *  proofs. Made the first time the actor is asked for; never served but the public halves. */
+export const apKeys = pgTable('ap_keys', {
+  identifier: text('identifier').notNull(),
+  algorithm: text('algorithm').notNull(),
+  privateKey: jsonb('private_key').notNull(),
+  publicKey: jsonb('public_key').notNull(),
+  created: at('created').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.identifier, t.algorithm] }),
+]);
+
+/** Who follows the community actor: their actor id, and where to deliver to them. */
+export const apFollowers = pgTable('ap_followers', {
+  actorId: text('actor_id').primaryKey(),
+  inbox: text('inbox').notNull(),
+  sharedInbox: text('shared_inbox'),
+  /** The id of their Follow, to match an Undo against. */
+  followId: text('follow_id'),
+  created: at('created').notNull().defaultNow(),
+});
+
+/**
+ * The community actor's posts: one Note per version of an open design that appeared on
+ * /community. A reply to a post becomes talk (or a build) on that design. A later version's
+ * post answers the design's first post (`first_post_id`), so they read as one thread.
+ */
+export const apPosts = pgTable('ap_posts', {
+  id: text('id').primaryKey(),
+  scriptFileId: text('script_file_id').notNull(),
+  scriptAuthor: text('script_author').notNull(),
+  scriptName: text('script_name').notNull(),
+  version: text('version').notNull(),
+  firstPostId: text('first_post_id'),
+  published: at('published').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('ap_posts_by_version').on(t.scriptFileId, t.version),
+  index('ap_posts_by_published').on(t.published),
+]);
+
+export type ApPostRow = typeof apPosts.$inferSelect;

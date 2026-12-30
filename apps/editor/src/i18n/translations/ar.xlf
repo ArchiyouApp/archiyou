@@ -1132,6 +1132,86 @@
   <source><x id="0" equiv-text="${this._pickedPipeline}"/> has no 3D output: this is the model</source>
   <target>لا يوجد لـ <x id="0" equiv-text="${this._pickedPipeline}"/> مخرج ثلاثي الأبعاد: هذا هو النموذج</target>
 </trans-unit>
+<trans-unit id="scd1dd6ff53d0d01a">
+  <source>Try again</source>
+  <target>أعد المحاولة</target>
+</trans-unit>
+<trans-unit id="s6946629c1f250ee6">
+  <source>by <x id="0" equiv-text="${who}"/></source>
+  <target>بواسطة <x id="0" equiv-text="${who}"/></target>
+</trans-unit>
+<trans-unit id="sd0864ea6cb6ef22e">
+  <source>Community</source>
+  <target>المجتمع</target>
+</trans-unit>
+<trans-unit id="s2120f3152b12df03">
+  <source>All designs</source>
+  <target>كل التصاميم</target>
+</trans-unit>
+<trans-unit id="s9db6b2f03cfb5887">
+  <source>Open designs you can change to your size and build yourself. Pick one, set it up, and show what you made.</source>
+  <target>تصاميم مفتوحة تعدّلها على مقاسك وتصنعها بنفسك. اختر واحدًا واضبطه وشارك ما صنعته.</target>
+</trans-unit>
+<trans-unit id="s664504c0bf0a17de">
+  <source>Search designs</source>
+  <target>ابحث في التصاميم</target>
+</trans-unit>
+<trans-unit id="s8a7bee24f1eeaff1">
+  <source>Sort</source>
+  <target>الترتيب</target>
+</trans-unit>
+<trans-unit id="s03aa3cfb08dff960">
+  <source>Tags</source>
+  <target>الوسوم</target>
+</trans-unit>
+<trans-unit id="sc2dad3e4f7d52029">
+  <source>More tags</source>
+  <target>وسوم أخرى</target>
+</trans-unit>
+<trans-unit id="se4ee8fccdf744a00">
+  <source>No designs match. Try other words or another tag.</source>
+  <target>لا توجد تصاميم مطابقة. جرّب كلمات أخرى أو وسمًا آخر.</target>
+</trans-unit>
+<trans-unit id="saec152f6eb630df8">
+  <source>There are no public designs yet.</source>
+  <target>لا توجد تصاميم عامة بعد.</target>
+</trans-unit>
+<trans-unit id="sb2b44de8a70ae954">
+  <source><x id="0" equiv-text="${this._designs.length}"/> of <x id="1" equiv-text="${this._total}"/></source>
+  <target><x id="0" equiv-text="${this._designs.length}"/> من <x id="1" equiv-text="${this._total}"/></target>
+</trans-unit>
+<trans-unit id="s880f6bc81fc43f76">
+  <source>Recently updated</source>
+  <target>المحدّثة مؤخرًا</target>
+</trans-unit>
+<trans-unit id="s74dea8806e19236b">
+  <source>Newest</source>
+  <target>الأحدث</target>
+</trans-unit>
+<trans-unit id="s7833c1cd2933b5a5">
+  <source>The designs could not be loaded.</source>
+  <target>تعذّر تحميل التصاميم.</target>
+</trans-unit>
+<trans-unit id="s6fa5dd62cca10a8b">
+  <source>This design is not (or no longer) public.</source>
+  <target>هذا التصميم ليس عامًا (أو لم يعد عامًا).</target>
+</trans-unit>
+<trans-unit id="sb1dc9600922da287">
+  <source>Configurator of <x id="0" equiv-text="${d.title}"/></source>
+  <target>أداة تهيئة <x id="0" equiv-text="${d.title}"/></target>
+</trans-unit>
+<trans-unit id="se6251e9d063f7f1e">
+  <source>Open full screen</source>
+  <target>فتح بملء الشاشة</target>
+</trans-unit>
+<trans-unit id="s276d5a16ec8c59ae">
+  <source>The design could not be loaded.</source>
+  <target>تعذّر تحميل التصميم.</target>
+</trans-unit>
+<trans-unit id="s43ac3b8ac5ae1d90">
+  <source>updated</source>
+  <target>تاريخ التحديث</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
