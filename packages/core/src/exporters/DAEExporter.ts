@@ -20,16 +20,15 @@ import {
     GEOMETRY_DERIVED_ID_SUFFIXES, MATERIAL_DERIVED_ID_SUFFIXES,
 } from '@archiyou/collada-wasm'
 import { MM_PER_UNIT } from '../units/UnitConverter'
-import { cascadedStyle, isVisible, toRgb01 } from './exportStyle'
+import { cascadedStyle, toRgb01 } from './exportStyle'
+import { exportFilter, hasScopedShapes, type ExportScopeOptions } from './exportScope'
 import type { ModelUnits } from '../modeler/types'
 import { isMeshSolid } from '../modeler/typeguards'
 
 //// TYPES ////
 
-export interface toDAEOptions
+export interface toDAEOptions extends ExportScopeOptions
 {
-    /** Include hidden shapes/nodes. Default false. */
-    all?: boolean
     /** Model units, used for the COLLADA <unit> element. Default 'mm'. */
     units?: ModelUnits
     /** Keep meshup's n-gon faces as <polylist>. Default true; false emits <triangles>. */
@@ -234,9 +233,10 @@ function addCurve(writer: ColladaWriter, curve: any, id: string, name: string): 
  */
 export async function buildDAE(root: meshup.SceneNode, opts: toDAEOptions = {}): Promise<string | null>
 {
-    const options = { all: false, units: 'mm' as ModelUnits, ngons: true, weld: DEFAULT_WELD_TOLERANCE, ...opts }
+    const options = { units: 'mm' as ModelUnits, ngons: true, weld: DEFAULT_WELD_TOLERANCE, ...opts }
     if (!root) return null
 
+    const takes = exportFilter(options)
     const units = options.units ?? 'mm'
     const writer = await createColladaWriter({
         unitName: COLLADA_UNIT_NAMES[units] ?? 'millimeter',
@@ -311,7 +311,7 @@ export async function buildDAE(root: meshup.SceneNode, opts: toDAEOptions = {}):
 
         const visit = (node: any): void =>
         {
-            if (!options.all && !isVisible(node)) return // whole subtree drops out
+            if (!hasScopedShapes(node, takes)) return // whole subtree drops out
 
             // The `node_` prefix keeps node ids in their own corner of the single xs:ID
             // namespace, alongside `geom_` and `mat_` — without it the root node's path
@@ -320,7 +320,7 @@ export async function buildDAE(root: meshup.SceneNode, opts: toDAEOptions = {}):
             writer.beginNode(nodeId, ncnameLabel(node.name ?? nodeId))
 
             const shape = node.shape?.()
-            if (shape && (options.all || isVisible(shape)))
+            if (shape && takes(node, shape))
             {
                 const geomId = emitGeometry(shape)
                 if (geomId)

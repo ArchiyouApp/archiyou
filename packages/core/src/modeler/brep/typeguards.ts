@@ -279,5 +279,5 @@ export function isOrientationXY(o: any): o is OrientationXY
 
 export function isAnnotationAutoDimStrategy(o: any): o is AnnotationAutoDimStrategy
 {
-    return o === 'part' || o === 'levels';
+    return ['part', 'levels', 'circles', 'view'].includes(o);
 }

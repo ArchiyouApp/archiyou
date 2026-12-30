@@ -15,8 +15,8 @@ One session, continued after context compaction. The `[Image: ...]` lines are sc
 author pasted (renders of the brep house).
 
 ```
-2026-12-05 20:12 +0000  Kun je even een pull doen, dan start een  worktree genaamd cadrs waar je cadrs gebruikt om onze opencascade kernel te vervangen voor brep. Toetst alle dingen, vergelijk met bestaande OCE en meshup kernels. Let ook op visualisatie als projecties. Toon me wat complexe voorbeelden zoals het  ur_house_detailed_layers script (zie db tunneled, op productieserver). Ik wil goede elevations, isometrien etc zien
-2026-12-05 20:12 +0000  Herhaal bovenstaand
+2026-12-05 20:12 +0000  Can you do a pull, then start a worktree named cadrs where you use cadrs to replace our opencascade kernel for brep. Test all the things, compare with the existing OCE and meshup kernels. Also pay attention to visualisation such as projections. Show me some complex examples like the  ur_house_detailed_layers script (see db tunneled, on the production server). I want to see good elevations, isometries etc (translated from Dutch)
+2026-12-05 20:12 +0000  Repeat the above (translated from Dutch)
 2026-12-05 21:21 +0000  [Image: original 1600x2400, displayed at 1568x2352. Multiply coordinates by 1.02 to map to original image.]
 2026-12-05 21:22 +0000  [Image: original 1600x2302, displayed at 1596x2296. Multiply coordinates by 1.00 to map to original image.]
 2026-12-05 21:22 +0000  [Image: original 1600x3084, displayed at 1336x2576. Multiply coordinates by 1.20 to map to original image.]

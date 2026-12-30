@@ -32,6 +32,7 @@ import { Static } from 'typebox';
 import { PackOptionsSchema, Pack3DOptionsSchema, FoldoutViewOptionsSchema } from '../modeler/schemas';
 import { FOLDOUT_SIDES, convexHull, foldoutPlacement, outermostAt, projectableCoordinates, projectionLine, rotateSheetPoint } from './build/foldoutView';
 import type { FoldoutPlacement, FoldoutProjection, FoldoutSide, SheetPoint, SheetSegment } from './build/foldoutView';
+import type { ViewSide } from '../annotator/types';
 import { MM_PER_UNIT } from '../units/UnitConverter';
 import { layOut, screwSize, type Box3, type FastenOptions, type Vec3 as FastenVec3 } from './build/fasten';
 import { isClosedSolid, vote } from './pack/packChoice';
@@ -2486,6 +2487,11 @@ export class Make
      *     'features' from every corner seen from that side, false for none
      *   - dims: true or 'overall' (default) for the width and depth of the plan and the height,
      *     'views' also the width and height of every view, false for none
+     *   - diameters: with dims, also a line across a circle of every diameter in a view, like
+     *     '4x Ø5' for the holes in a plate (default true)
+     *   - steps: with dims, also where the outline of a view jumps, like the head of a bolt or
+     *     the thickness of an angle (default false)
+     *   - roundDecimals: decimals of the dimensions (default 1)
      *   - at: where the centre of the plan goes (default [0, 0]). Use it rather than moving the
      *     result afterwards: dimension lines do not follow a move
      *   - hiddenLines, method, featureAngle: as for elevation()
@@ -2600,7 +2606,7 @@ export class Make
         const dimMode = options.dims ?? true;
         if (dimMode !== false)
         {
-            this._foldoutDims(plan, placed, options.cutHeight != null, gap, dimMode === 'views');
+            this._foldoutDims(plan, placed, gap, dimMode === 'views', options);
         }
 
         //// ONE GROUP ////
@@ -2612,80 +2618,67 @@ export class Make
         return result;
     }
 
-    /** The dimension lines of a fold-out view: the width and depth of the plan in the gaps
-     *  next to it, the height beside the first view, and with `perView` the width and height of
-     *  every view. Measured on what a section cuts (the walls, not the eaves) when it cuts. */
+    /** The dimension lines of a fold-out view, each view with autoDim('view'): the width and depth
+     *  of the plan in the gaps next to it, the height beside the first view, and with `perView` the
+     *  width and height of every view. */
     private _foldoutDims(
         plan: any,
         placed: Array<{ side: FoldoutSide, placement: FoldoutPlacement, drawing: any }>,
-        cut: boolean,
         gap: number,
         perView: boolean,
+        { diameters, steps, roundDecimals }: FoldoutViewOptions,
     ): void
     {
-        const annotator = this.archiyou.annotator as any;
+        const annotator = this.archiyou.annotator;
         if (!annotator) return;
-        const units = this._anyKernelModeler.units();
-        const offset = gap * 0.4;
 
-        const dimension = (start: SheetPoint, end: SheetPoint, toward: SheetPoint, length: number, linkTo: any) =>
+        // the side of a drawing toward the sheet's -1 or 1 along an axis
+        const sideAt = (axis: 'x' | 'y', direction: -1 | 1): ViewSide =>
+            (axis === 'x')
+                ? ((direction < 0) ? 'left' : 'right')
+                : ((direction < 0) ? 'bottom' : 'top');
+        // of the plan: in the gap of a view (the front one first)
+        const gapOf = (prefer: Array<FoldoutSide>, across: 'x' | 'y') =>
+            sideAt(across, prefer.map(side => placed.find(p => p.side === side)).find(Boolean)?.placement.side ?? -1);
+        // of a view: its height on the low side along the axis it shares with the plan, its width away from the plan
+        const heightSide = ({ axis }: FoldoutPlacement) => sideAt(axis, -1);
+        const widthSide = ({ across, side }: FoldoutPlacement) => sideAt(across, side);
+
+        const views: Array<{ drawing: any, sides: Array<ViewSide>, axes: { x: string, y: string } }> = [
+            {
+                drawing: plan,
+                sides: [gapOf(['front', 'back'], 'y'), gapOf(['left', 'right'], 'x')],
+                axes: { x: 'x', y: 'y' },
+            },
+            ...placed.map(({ placement, drawing }, i) => ({
+                drawing,
+                sides: perView
+                    ? [heightSide(placement), widthSide(placement)]
+                    : (i === 0) ? [heightSide(placement)] : [],
+                axes: (placement.axis === 'x') ? { x: 'x', y: 'z' } : { x: 'z', y: 'y' },
+            })),
+        ];
+
+        // a size along an axis of the model that one view gives is not a step of the next one
+        views.reduce((given: Record<string, Array<number>>, { drawing, sides, axes }) =>
         {
-            const dim = annotator.dimensionLine([start.x, start.y, 0], [end.x, end.y, 0],
-                                { offset: length, offsetVec: [toward.x, toward.y, 0], units });
-            dim._planeNormalFixed = [0, 0, 1]; // drawn on XY, like a projected dimension
-            dim.link(linkTo);
-            dim.setOffsetVec(new dim.classes.Vector(toward.x, toward.y, 0)); // link() recalculates it
-            return dim;
-        };
-
-        const planBox = plan.bbox();
-        const cutGroup = (cut && plan.groupNames().includes('cut')) ? plan.group('cut') : null;
-        const measured = cutGroup?.toArray().length ? cutGroup.bbox() : planBox;
-        const [min, max] = [measured.min(), measured.max()];
-        const planLink = plan.first();
-
-        // width in the gap of a view along x (the front one first), depth in one along y
-        const sideOf = (axis: 'x' | 'y', prefer: Array<FoldoutSide>) =>
-            prefer.map(s => placed.find(p => p.side === s && p.placement.axis === axis)).find(Boolean)?.placement.side ?? -1;
-        const ySide = sideOf('x', ['front', 'back']);
-        const yEdge = (ySide < 0) ? min.y : max.y;
-        const yOut = ((ySide < 0) ? yEdge - planBox.min().y : planBox.max().y - yEdge) + offset;
-        dimension({ x: min.x, y: yEdge }, { x: max.x, y: yEdge }, { x: 0, y: ySide }, yOut, planLink);
-
-        const xSide = sideOf('y', ['left', 'right']);
-        const xEdge = (xSide < 0) ? min.x : max.x;
-        const xOut = ((xSide < 0) ? xEdge - planBox.min().x : planBox.max().x - xEdge) + offset;
-        dimension({ x: xEdge, y: min.y }, { x: xEdge, y: max.y }, { x: xSide, y: 0 }, xOut, planLink);
-
-        // the height: beside the first view, on its low side along the axis it shares with the plan
-        const heightOf = ({ placement, drawing }: { placement: FoldoutPlacement, drawing: any }) =>
-        {
-            const b = drawing.bbox();
-            const [lo, hi] = [b.min(), b.max()];
-            return (placement.axis === 'x')
-                ? dimension({ x: lo.x, y: lo.y }, { x: lo.x, y: hi.y }, { x: -1, y: 0 }, offset, drawing.first())
-                : dimension({ x: lo.x, y: lo.y }, { x: hi.x, y: lo.y }, { x: 0, y: -1 }, offset, drawing.first());
-        };
-        // and the width: on the side away from the plan
-        const widthOf = ({ placement, drawing }: { placement: FoldoutPlacement, drawing: any }) =>
-        {
-            const b = drawing.bbox();
-            const [lo, hi] = [b.min(), b.max()];
-            const edge = (placement.side < 0) ? lo[placement.across] : hi[placement.across];
-            const toward = (placement.across === 'y') ? { x: 0, y: placement.side } : { x: placement.side, y: 0 };
-            return (placement.axis === 'x')
-                ? dimension({ x: lo.x, y: edge }, { x: hi.x, y: edge }, toward, offset, drawing.first())
-                : dimension({ x: edge, y: lo.y }, { x: edge, y: hi.y }, toward, offset, drawing.first());
-        };
-
-        if (perView)
-        {
-            placed.forEach(view => { heightOf(view); widthOf(view); });
-        }
-        else if (placed.length)
-        {
-            heightOf(placed[0]);
-        }
+            const dims = annotator.autoDimView(drawing, {
+                sides,
+                offset: gap * 0.4,
+                diameters: diameters ?? true,
+                steps: steps ?? false,
+                roundDecimals: roundDecimals ?? 1,
+                given: { x: given[axes.x] ?? [], y: given[axes.y] ?? [] },
+            });
+            return dims
+                .filter(dim => !dim.prefix) // not the diameters
+                .reduce((all, dim) =>
+                {
+                    const { x, y } = dim.targetDir();
+                    const axis = (Math.abs(x) > Math.abs(y)) ? axes.x : axes.y;
+                    return { ...all, [axis]: [...(all[axis] ?? []), Math.hypot(x, y)] };
+                }, given);
+        }, {});
     }
 
     //// DATA GATHERING /////

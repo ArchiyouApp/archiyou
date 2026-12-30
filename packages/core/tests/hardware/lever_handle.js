@@ -59,9 +59,13 @@ handles = [1, -1].map(sign =>
 
     // Half the outline of the rose, with the neck on it that ends in a ball, to turn around the z axis
     edge = high ? [[rose/2, 0], [rose/2, 0.7 * roseThick], [0.46 * rose, roseThick]] : [[rose/2, 0], [rose/2, roseThick]];
-    ball = [0, 30, 60, 90].map(a => [grip/2 * Math.cos(a * Math.PI/180), middle + grip/2 * Math.sin(a * Math.PI/180)]);
-    handle = polyline([[0, 0]].concat(edge, [[grip/2, roseThick]], ball, [[0, 0]]).map(([r, z]) => [r, 0, face + sign * z])).hide()
-        .revolve(360, [0, 0, 0], [0, 0, 1], faces).show();
+    ball = arcAround([0, 0, face + sign * middle], grip/2, 0, sign * 90, 'xz').tmp();
+    handle = polyline([[0, 0]].concat(edge, [[grip/2, roseThick], [grip/2, middle]]).map(([r, z]) => [r, 0, face + sign * z]))
+        .connect(ball)
+        .close()
+        .hide()
+        .revolve(360, [0, 0, 0], [0, 0, 1], faces)
+        .show();
 
     // The lever: a bar along x, a little thinner than the neck. At the detail 'high' its end is rounded
     bar = 0.48 * grip;
@@ -140,7 +144,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: rose, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

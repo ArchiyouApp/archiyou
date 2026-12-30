@@ -23,6 +23,7 @@ export const MODELER_METHODS_INTO_GLOBAL = [
     'line', 'arc', 'spline', 
     'polyline', 'spiral', 'helix',
     'plane', 'planeBetween', 'rect', 'rectBetween', 'basePlane', 'circle',
+    'regularPolygon', 'star', 'arcAround',
     'box', 'boxBetween', 'sphere', 'cone', 'cylinder',
     // scene management 
     'layer', 'collection', 'group',
@@ -53,6 +54,9 @@ export const FACTORY_RETURN_TYPES: Record<string, string> = {
     rect:         'Curve',
     rectBetween:  'Curve',
     circle:       'Curve',
+    regularPolygon: 'Curve',
+    star:         'Curve',
+    arcAround:    'Curve',
     helix:        'Curve',
     // planar faces
     plane:        'Polygon',

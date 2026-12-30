@@ -18,13 +18,14 @@
  *  so in brep mode its curves have to become brep Edges/Wires before a script can cut, extend
  *  or extrude them against brep solids — otherwise the two kernels' internals meet
  *  ("expected instance of MeshJs"). A meshup Curve is rebuilt span by span from its analytic
- *  description (lines, three-point arcs, interpolated splines), so nothing is tessellated on
- *  the way over.
+ *  description (lines, three-point arcs, conics as weighted Beziers, interpolated splines), so
+ *  nothing is tessellated on the way over.
  */
 
 import * as meshup from '@archiyou/meshup'
 
 import type { AnyShape, MeshingQualitySettings, FaceMesh, EdgeMesh } from './types'
+import { copyHelper } from '../helper'
 import { MESHING_RELATIVE_DEFLECTION, MESHING_ANGULAR_DEFLECTION, MESHING_MINIMUM_POINTS,
     MESHING_TOLERANCE, MESHING_EDGE_MIN_LENGTH } from './constants'
 
@@ -83,6 +84,13 @@ function spanToEdge(span: any, brep: BrepFactories): any
         // Three points on the curve pin a circular arc exactly on both kernels
         const mid = span.pointAtPerc(0.5)
         return new brep.Edge().makeArc(start, xyz(mid), end, 'threepoint')
+    }
+    // A part of an ellipse (any conic) is one weighted Bezier of three points on both kernels:
+    // the same curve, not a spline through samples of it
+    const [conic] = span.spanParams?.() ?? []
+    if (conic?.kind === 'conic' && Number.isFinite(conic.weight))
+    {
+        return new brep.Edge().makeWeightedBezier([start, conic.control, end], [1, conic.weight, 1])
     }
     const points = Array.from({ length: SPLINE_SAMPLES + 1 }, (_, i) => xyz(span.pointAtPerc(i / SPLINE_SAMPLES)))
     return new brep.Edge().makeSpline(points)
@@ -252,6 +260,7 @@ function carryPresentation(source: any, target: any): void
     const styleData = source._getObjStyle?.()
     if (styleData) { target.style.merge(styleData) }
     if (source._material) { target._material = source._material }
+    copyHelper(source, target)
     const name = source.getName?.()
     if (name) { target.name(name) }
 }

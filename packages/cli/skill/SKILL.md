@@ -73,7 +73,9 @@ print('seat area', seat.area());               // shows in the run summary
   document shows it with `docs.create('spec').pipeline('drawings').page('p').view('iso').shapes('iso')`.
   For a plan with its four elevations folded out around it (a spec sheet), use
   `make.foldoutView(all().onlyVisible().solids(), { cutHeight: 1500 })`: aligned views, projection
-  lines and overall dimensions in one call.
+  lines, overall dimensions and the diameters of round holes (`4x Ø5`) in one call. For the diameters
+  alone: `all().elevation('top').autoDim('circles')`. With `steps: true` also where an outline jumps: the
+  head of a bolt, the thickness of an angle. `autoDim('view')` does the same on one elevation.
   Don't move or hide model shapes inside a pipeline: copy them first.
   A value only the pipeline needs (the height of the house, for a calculation of the frame in it) is
   an argument, not a param: `$pipeline('struct', function(){ … $HOUSE_HEIGHT … })

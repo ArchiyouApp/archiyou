@@ -46,12 +46,15 @@ high = $DETAIL === 'high';
 
 layer('body').color('#b8bcc2');
 
-// The head from its edge to the middle of its top: a flat disc with a small bevel, or a part of a ball
-head = $TYPE === 'flat' ? [[d/2, under], [d/2, height - 1], [d/2 - 1, height]]
-    : (high ? [0, 15, 30, 45, 60, 75] : [0, 30, 60]).map(a => [d/2 * Math.cos(a * Math.PI/180), under + 0.1 * height + 0.3 * height * Math.sin(a * Math.PI/180)]);
+// The head from its edge to the middle of its top: a flat disc with a small bevel, or a quarter of an ellipse
+head = $TYPE === 'flat'
+    ? polyline([d/2, 0, under], [d/2, 0, height - 1], [d/2 - 1, 0, height], [0, 0, height]).tmp()
+    : arcAround([0, 0, under + 0.1 * height], [d/2, 0.3 * height], 0, 90, 'xz').tmp();
 
 // half the outline, to turn around the z axis: a base on the wood, a neck, and the head
-knob = polyline([[0, 0], [base/2, 0], [base/2, 0.1 * height], [neck/2, 0.25 * height], [neck/2, 0.5 * height]].concat(head, [[0, height], [0, 0]]).map(([r, z]) => [r, 0, z]))
+knob = polyline([0, 0, 0], [base/2, 0, 0], [base/2, 0, 0.1 * height], [neck/2, 0, 0.25 * height], [neck/2, 0, 0.5 * height], head.start())
+    .connect(head)
+    .close()
     .revolve(360, [0, 0, 0], [0, 0, 1], high ? 32 : 16);
 
 if (high)
@@ -91,7 +94,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: d, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

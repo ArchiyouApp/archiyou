@@ -57,9 +57,11 @@ layer('body').color('#d9b98a');
 
 if ($DETAIL === 'high')
 {
-    // the section with its grooves: a point on the outside and one inside, in turns, as many as there are grooves
-    section = Array(2 * grooves + 1).fill(0).map((v, i) => [(i % 2 ? 0.45 : 0.5) * d * Math.cos(i * Math.PI / grooves), (i % 2 ? 0.45 : 0.5) * d * Math.sin(i * Math.PI / grooves), -depth]);
-    dowel = polyline(section).hide().extrude(length, [0, 0, 1]).show();
+    // the section with its grooves: a star with a point for every ridge, and the grooves between them
+    dowel = star(grooves, 0.5 * d, 0.45 * d, [0, 0, -depth])
+        .hide()
+        .extrude(length, [0, 0, 1])
+        .show();
     // the chamfers: what lies inside a pin with cones at its ends, a little wider than the dowel along the middle
     wide = d/2 + 0.1;
     dowel.intersect(polyline([0, 0, top], [d/2 - 0.58 * chamfer, 0, top], [wide, 0, top - chamfer - 0.17], [wide, 0, chamfer + 0.17 - depth], [d/2 - 0.58 * chamfer, 0, -depth], [0, 0, -depth], [0, 0, top])
@@ -102,7 +104,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: 2 * d, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

@@ -11,13 +11,13 @@
 
 ## Prompts (verbatim, local time)
 
-Found while pricing `archiyou/timberwall` at a depth of 235 for a drawing ("Studs moeten sls
-zijn 38x230", 21:29): `-p DEPTH=235` left `$DEPTH` at 120.
+Found while pricing `archiyou/timberwall` at a depth of 235 for a drawing ("Studs should be sls
+38x230", 21:29, translated from Dutch): `-p DEPTH=235` left `$DEPTH` at 120.
 
 ```
-2026-11-16 21:50 +0000  Fix de options-bug in ParamManager ... (the rest of the message is about the drawing)
-2026-11-16 21:52 +0000  Kun je me die param fix uitleggen?
-2026-11-16 21:54 +0000  Ok, commit de fix
+2026-11-16 21:50 +0000  Fix the options bug in ParamManager ... (the rest of the message is about the drawing) (translated from Dutch)
+2026-11-16 21:52 +0000  Can you explain that param fix to me? (translated from Dutch)
+2026-11-16 21:54 +0000  Ok, commit the fix (translated from Dutch)
 ```
 
 ## Plan (agent output, reviewed by the human before implementation)
@@ -57,4 +57,4 @@ cloudcalc examples of the runner and ProductManager, the IFC house); the editor'
 
 | Commit | Subject | Prompt it answers |
 |---|---|---|
-| (this commit) | Params: an options param with numbers is a number param | "Ok, commit de fix" |
+| (this commit) | Params: an options param with numbers is a number param | "Ok, commit the fix" (translated from Dutch) |

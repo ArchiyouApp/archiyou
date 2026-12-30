@@ -47,15 +47,13 @@ $PARAMS.preset('5/8', { LOCALE: 'US', SIZE: '5/8' });
 //// SIZES IN MM ////
 
 [d, flats, height, pitch] = sizes[$SIZE].map(v => v * unit);
-corner = flats / Math.sqrt(3);  // middle of the hexagon to a corner
 core = d - 1.08 * pitch;        // inside of the thread
 
 //// BODY ////
 
 layer('body').color('#b8bcc2');
 
-hexagon = polyline([0, 60, 120, 180, 240, 300, 0]
-    .map(a => [corner * Math.cos(a * Math.PI/180), corner * Math.sin(a * Math.PI/180), 0])).hide();
+hexagon = regularPolygon(6, flats/2, [0, 0, 0], 'flats').hide();
 
 if ($DETAIL === 'low')
 {
@@ -74,11 +72,19 @@ if ($DETAIL !== 'low')
 
 if ($DETAIL === 'high')
 {
-    // the corners turned off at both sides by a cone of 30 degrees
+    // the corners turned off at both sides by a cone of 30 degrees:
+    // what lies inside a barrel with a top that slopes down from a flat circle, and inside the same barrel upside down
     round = 0.47 * flats;
-    drop = (corner * 1.02 - round) * Math.tan(Math.PI/6);
-    nut.intersect(polyline([0, 0, 0], [round, 0, 0], [corner * 1.02, 0, drop], [corner * 1.02, 0, height - drop], [round, 0, height], [0, 0, height], [0, 0, 0])
-        .revolve(360, [0, 0, 0], [0, 0, 1], 24).tmp());
+    slope = line([round, 0, height], [flats, 0, height])
+        .rotateY(30, [round, 0, height])
+        .tmp();
+    barrel = polyline([flats, 0, -1], [0, 0, -1], [0, 0, height], [round, 0, height])
+        .connect(slope)
+        .close()
+        .revolve(360, [0, 0, 0], [0, 0, 1], 24)
+        .tmp();
+    nut.intersect(barrel.copy().mirrorZ(height/2).tmp());
+    nut.intersect(barrel);
 
     // the thread: a tooth that points inward, swept along a helix
     turns = Math.floor(height / pitch) - 1;
@@ -103,7 +109,6 @@ $pipeline('spec', () =>
         ? hexagon.extrude(height, [0, 0, 1]).tmp().subtract(cylinder(d/2, 4 * height).tmp())
         : nut;
     views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: height, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: collection(solid).iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

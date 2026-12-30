@@ -458,6 +458,12 @@ Inherited from Shape:
         return this.outerWire().length();
     }
 
+    /** The edges of the holes in the Face, each as a closed Wire */
+    holes():Array<Wire>
+    {
+        return this.innerWires().toArray() as Array<Wire>;
+    }
+
     /** How many holes the Face has */
     holeCount():number
     {

@@ -2,8 +2,7 @@
  * exportStyle.ts
  *
  * Style helpers shared by the scene-walking exporters (DAE, FreeCAD, OpenSCAD): how a node's style
- * cascades onto its shapes, what counts as visible, and colours as 0..1 floats. Kept tiny, and only
- * imported by exporters that are themselves loaded lazily.
+ * cascades onto its shapes, what counts as visible, and colours as 0..1 floats. Kept tiny.
  */
 
 import { Color, Style } from '@archiyou/meshup'

@@ -13,7 +13,7 @@
 ```
 2026-10-29 12:15 +0100  how about performance mapping these products based on their shape? Can we speed it up?
 2026-10-29 12:22 +0100  that area() takes so long is a bit weird? Are we using a shortcut for cuboids, or the raw area() in meshup?
-2026-10-29 12:28 +0100  ja, doe punt 1 met de test
+2026-10-29 12:28 +0100  yes, do point 1 with the test (translated from Dutch)
 2026-10-29 12:33 +0100  [Request interrupted by user for tool use]
 2026-10-29 12:33 +0100  Cant you just add these functions to the rust layer? I feel that this is too much geometry for the TS glue layer
 2026-10-29 13:58 +0100  plan: go ahead 0-2 indeed. fill in productgroep. Can you make than one productgroups? I think that could be handy later. Yes commit message is OK

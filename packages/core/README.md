@@ -122,6 +122,22 @@ The name segment accepts a wildcard, so `default/docs/*/svg` renders every docum
 script defines, and `default/tables/*/xlsx` returns every table. `getOutput(result, path)` pulls
 one out of a `run()` result; `execute()` does that for you.
 
+A model output takes the same flags in every format (also as options of `modeler.toSTL()` and the
+others) for which shapes it holds:
+
+| Flag | Default | Takes |
+| --- | --- | --- |
+| `includeVisible` | `true` | the visible shapes |
+| `includeHidden` | `false` | hidden shapes, and shapes in hidden layers |
+| `includeHelpers` | `false` | helpers: shapes to build with, like the hole of a bolt (`.helper()`) |
+| `all` | `false` | hidden shapes and helpers both |
+
+So `default/model/stl?includeVisible=false&includeHelpers=true` is an STL of the drill holes only.
+Three formats differ. `glb` and `gltf` hold everything by default, with hidden shapes and helpers
+switched off; other viewers show them, `?includeHidden=false&includeHelpers=false` leaves them out.
+`svg` without flags keeps them as groups that are not displayed. `fcstd` writes them with
+Visibility off when asked for.
+
 `fcstd` is a FreeCAD document of the model as editable features: boxes, cylinders, spheres and
 the booleans between them become FreeCAD's own `Part` features with fixed dimensions. A run that
 requests it records how each shape was made (see `src/modeler/Recipe.ts`); shapes whose history

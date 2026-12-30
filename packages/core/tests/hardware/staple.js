@@ -52,22 +52,22 @@ tip = 1.5 * thick; // length of the points
 
 layer('body').color('#b8bcc2');
 
-// The right half of the staple seen from the front, outside and inside. At the detail 'high' the corner is bent
-round = 1.5 * thick; // outside radius of the bend, chosen
-outside = [[half, 0]];
-inside = [[half - thick, -thick]];
+// The staple seen from the front. Its right half: from the top down along the outside, the point, and back along the inside.
+// Then the same at the left
+right = [[half, 0], [half, tip - length], [half - thick/2, -length], [half - thick, tip - length], [half - thick, -thick]];
+left = [...right].reverse().map(([x, z]) => [-x, z]);
+front = polyline(right.concat(left, [right[0]]).map(([x, z]) => [x, -wide/2, z])).hide();
 
 if ($DETAIL === 'high')
 {
-    bend = [90, 60, 30, 0].map(a => [Math.cos(a * Math.PI/180), Math.sin(a * Math.PI/180)]);
-    outside = bend.map(([x, z]) => [half - round + round * x, -round + round * z]);
-    inside = bend.map(([x, z]) => [half - round + (round - thick) * x, -round + (round - thick) * z]);
+    // the corners are bent
+    round = 1.5 * thick; // outside radius of the bend, chosen
+    [-1, 1].forEach(sign => front
+        .fillet(round, [sign * half, -wide/2, 0])
+        .fillet(round - thick, [sign * (half - thick), -wide/2, -thick]));
 }
 
-// from the top down along the outside, the point, and back along the inside. Then the same at the left
-right = outside.concat([[half, tip - length], [half - thick/2, -length], [half - thick, tip - length]], [...inside].reverse());
-left = [...right].reverse().map(([x, z]) => [-x, z]);
-staple = polyline(right.concat(left, [right[0]]).map(([x, z]) => [x, -wide/2, z])).extrude(wide, [0, 1, 0]);
+staple = front.extrude(wide, [0, 1, 0]).show();
 
 parts = collection(staple);
 
@@ -100,7 +100,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: crown, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

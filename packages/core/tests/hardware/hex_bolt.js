@@ -55,7 +55,6 @@ $PARAMS.preset('5/8 x 8', { LOCALE: 'US', SIZE: '5/8', LENGTH: 8 });
 //// SIZES IN MM ////
 
 length = $LENGTH * unit;
-corner = flats / Math.sqrt(3);                   // middle of the hexagon to a corner
 core = d - 1.23 * pitch;                          // root of the thread
 threaded = 2 * d + (us ? 6.35 : length > 125 ? 12 : 6); // length of the thread, by the standards
 start = -Math.max(0, length - threaded);         // where it starts: a short bolt is threaded up to its head
@@ -64,8 +63,7 @@ start = -Math.max(0, length - threaded);         // where it starts: a short bol
 
 layer('body').color('#b8bcc2');
 
-hexagon = polyline([0, 60, 120, 180, 240, 300, 0]
-    .map(a => [corner * Math.cos(a * Math.PI/180), corner * Math.sin(a * Math.PI/180), 0])).hide();
+hexagon = regularPolygon(6, flats/2, [0, 0, 0], 'flats').hide();
 
 // half the outline of the shank, to turn around the z axis. It runs 1 mm into the head, to merge well
 outline = polyline([0, 0, 1], [d/2, 0, 1], [d/2, 0, -length], [0, 0, -length], [0, 0, 1]).hide();
@@ -85,12 +83,19 @@ if ($DETAIL === 'medium')
 
 if ($DETAIL === 'high')
 {
-    // the head, with its top corners turned off by a cone of 30 degrees
+    // the head, with its top corners turned off by a cone of 30 degrees:
+    // what lies inside a barrel with a top that slopes down from a flat circle
     bolt = hexagon.extrude(top, [0, 0, 1]);
     round = 0.47 * flats;
-    drop = (corner * 1.02 - round) * Math.tan(Math.PI/6);
-    bolt.intersect(polyline([0, 0, 0], [corner * 1.02, 0, 0], [corner * 1.02, 0, top - drop], [round, 0, top], [0, 0, top], [0, 0, 0])
-        .revolve(360, [0, 0, 0], [0, 0, 1], 24).tmp());
+    slope = line([round, 0, top], [flats, 0, top])
+        .rotateY(30, [round, 0, top])
+        .tmp();
+    barrel = polyline([flats, 0, 0], [0, 0, 0], [0, 0, top], [round, 0, top])
+        .connect(slope)
+        .close()
+        .revolve(360, [0, 0, 0], [0, 0, 1], 24)
+        .tmp();
+    bolt.intersect(barrel);
 
     // the shank, with the root of the thread instead of its outside
     bolt.union(polyline([0, 0, 1], [d/2, 0, 1], [d/2, 0, start - 0.01], [core/2, 0, start - pitch/2], [core/2, 0, -length], [0, 0, -length], [0, 0, 1])
@@ -129,8 +134,7 @@ $pipeline('spec', () =>
     solid = $DETAIL === 'low'
         ? hexagon.extrude(top, [0, 0, 1]).tmp().union(outline.revolve(360, [0, 0, 0], [0, 0, 1], 16).tmp())
         : bolt;
-    views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: flats, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
+    views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: flats, featureAngle: 25, projectionLines: false, steps: true });
     return {
         views: views,
         iso: collection(solid).iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

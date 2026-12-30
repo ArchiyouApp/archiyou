@@ -116,7 +116,6 @@ $pipeline('spec', () =>
         ? foot.extrude(thick, [0, 0, 1]).tmp().union(pole.revolve(360, [0, 0, 0], [0, 0, 1], 16).tmp()).union(fork.extrude(depth, [0, 1, 0]).tmp())
         : shoe;
     views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: base * 0.3, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: collection(solid).iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

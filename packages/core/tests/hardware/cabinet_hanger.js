@@ -83,7 +83,10 @@ else
     count = Math.floor((length - step) / step) + 1;
     first = (length - (count - 1) * step) / 2;
     row = Array(count).fill(0).map((v, i) => first + i * step).filter((x, i) => high || i === 0 || i === count - 1);
-    drill = polyline([0, 45, 90, 135, 180, 225, 270, 315, 0].map(a => [3 * Math.cos(a * Math.PI/180), 0.31 * railHigh + 3 * Math.sin(a * Math.PI/180), -5])).tmp().extrude(10, [0, 0, 1]).tmp();
+    drill = regularPolygon(8, 3, [0, 0.31 * railHigh, -5])
+        .tmp()
+        .extrude(10, [0, 0, 1])
+        .tmp();
     rail.subtract(collection(row.map(x => drill.copy().moveX(x).tmp())));
     spots = [row[0], row.at(-1)].map(x => [x, 0.31 * railHigh]);
     parts = collection(rail);
@@ -124,8 +127,7 @@ $pipeline('spec', () =>
 {
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
-    views = make.foldoutView(solids, { views: ['front', 'right'], gap: 60, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 0);
+    views = make.foldoutView(solids, { views: ['front', 'right'], gap: 60, featureAngle: 25, projectionLines: false, roundDecimals: 0 });
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

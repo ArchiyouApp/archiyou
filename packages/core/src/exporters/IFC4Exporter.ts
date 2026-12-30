@@ -41,6 +41,7 @@ import { MM_PER_UNIT } from '../units/UnitConverter'
 import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from '../modeler/brep/toMeshup'
 import { recipeOf, resolveRecipe, asCuboid, type Classification } from '../modeler/Recipe'
 import { isMeshSolid } from '../modeler/typeguards';
+import { exportFilter, hasScopedShapes, type ExportScopeOptions } from './exportScope'
 
 //// 1. SPEC ////
 
@@ -564,18 +565,26 @@ export interface FeatureTree
 }
 
 /** Walk a scene and measure every shape. The only function here that touches geometry. */
-export function measureScene(root: any, units: ModelUnits): FeatureTree
+export function measureScene(root: any, units: ModelUnits, scope?: ExportScopeOptions): FeatureTree
 {
+    const takes = exportFilter(scope)
     const visit = (node: any, hiddenAbove: boolean): FeatureNode =>
     {
-        const hidden = hiddenAbove || node.style?.visible === false
+        // to the classifier a solid that is not exported is a hidden one, and the other way around
+        const isHidden = hiddenAbove || node.style?.visible === false
+        const hidden = isHidden && !hasScopedShapes(node, takes)
         const shape = node.shape?.() ?? null
         const explicit = readExplicit(node._is) ?? readExplicit(shape?.metadata?.is ?? shape?._is)
         const out: FeatureNode = { path: node.path(), name: node.name ?? '', children: [] }
         if (explicit) out.explicit = explicit
         if (hidden) out.hidden = true
-        if (shape) out.shape = measureShape(shape)
-        out.children = (node.children?.() ?? []).map((c: any) => visit(c, hidden))
+        if (shape)
+        {
+            out.shape = measureShape(shape)
+            // a hidden polygon stays one: that is how make.wall() hands over its openings
+            if (out.shape.kind === 'solid') { out.shape.hidden = !takes(node, shape) }
+        }
+        out.children = (node.children?.() ?? []).map((c: any) => visit(c, isHidden))
         const ref = componentRefOf(out)
         if (ref) out.componentRef = ref
         return out
@@ -923,9 +932,9 @@ export interface IfcClassification
 }
 
 /** Measure and classify a scene in one go. */
-export function classifyScene(root: any, options: { units: ModelUnits }): { tree: FeatureTree; result: IfcClassification }
+export function classifyScene(root: any, options: { units: ModelUnits } & ExportScopeOptions): { tree: FeatureTree; result: IfcClassification }
 {
-    const tree = measureScene(root, options.units)
+    const tree = measureScene(root, options.units, options)
     return { tree, result: classifyTree(tree) }
 }
 
@@ -1447,7 +1456,8 @@ export interface ModelElement
 
 export interface Body { points: Vec3[]; faces: number[][] }
 
-export interface BuildIFCOptions
+/** Openings in walls are written whatever the flags say: they are hidden polygons, not solids */
+export interface BuildIFCOptions extends ExportScopeOptions
 {
     units: ModelUnits
     /** Project name, the script name in the editor */
@@ -1860,7 +1870,7 @@ export function serializeIFC4(model: BuildingModel, options: BuildIFCOptions): s
 /** Classify a scene, build the model and write the IFC4 file. */
 export function buildIFC(root: any, options: BuildIFCOptions): { text: string; model: BuildingModel; classification: IfcClassification; tree: FeatureTree }
 {
-    const { tree, result } = classifyScene(root, { units: options.units })
+    const { tree, result } = classifyScene(root, options)
     const model = buildModel(root, result, options)
     return { text: serializeIFC4(model, options), model, classification: result, tree }
 }

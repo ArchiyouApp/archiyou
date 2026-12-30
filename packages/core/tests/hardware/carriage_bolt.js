@@ -80,11 +80,12 @@ if ($DETAIL === 'high')
 {
     // the head is a slice of a ball: its radius follows from the width and height of the slice
     ball = (head*head/4 + top*top) / (2 * top);
-    dome = [0, 0.2, 0.4, 0.6, 0.8, 0.9, 1].map(v => [v * head/2, 0, Math.sqrt(ball*ball - v*v*head*head/4) - ball + top]);
+    bolt = sphere(ball, [0, 0, top - ball]);
+    bolt.intersect(boxBetween([-head, -head, 0], [head, head, top]).tmp());
 
-    // dome and shank, with the root of the thread instead of its outside
-    bolt = polyline(dome.concat([[d/2, 0, 0], [d/2, 0, start], [core/2, 0, start - pitch/2], [core/2, 0, -length], [0, 0, -length], [0, 0, top]]))
-        .revolve(360, [0, 0, 0], [0, 0, 1], 24);
+    // the shank, with the root of the thread instead of its outside
+    bolt.union(polyline([0, 0, 0], [d/2, 0, 0], [d/2, 0, start], [core/2, 0, start - pitch/2], [core/2, 0, -length], [0, 0, -length], [0, 0, 0])
+        .revolve(360, [0, 0, 0], [0, 0, 1], 24).tmp());
     bolt.union(box(d, d, neck + 1).moveZ(1 - (neck + 1)/2).tmp());
 
     // the thread: a tooth swept along a helix, from the end up
@@ -121,7 +122,6 @@ $pipeline('spec', () =>
         ? outline.revolve(360, [0, 0, 0], [0, 0, 1], 16).tmp().union(box(d, d, neck + 1).moveZ(1 - (neck + 1)/2).tmp())
         : bolt;
     views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: head/2, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: collection(solid).iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

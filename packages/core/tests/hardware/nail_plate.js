@@ -97,7 +97,6 @@ $pipeline('spec', () =>
     // the detail 'low' has no solid to draw: the sheet then shows the medium one
     solid = $DETAIL === 'low' ? outline.extrude(thick, [0, 0, 1]).tmp() : plate;
     views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: width * 0.4, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: collection(solid).iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

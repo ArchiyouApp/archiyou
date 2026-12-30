@@ -24,6 +24,8 @@ export const DimensionOptionsSchema = Type.Optional(
                           Type.Literal('z'),
                       ])),
         roundDecimals:Type.Optional(Type.Integer({ minimum: 0 })),
+        /** Written before the value: 'Ø' for a diameter, '4x Ø' for four of them */
+        prefix:       Type.Optional(Type.String()),
     })
 )
 
