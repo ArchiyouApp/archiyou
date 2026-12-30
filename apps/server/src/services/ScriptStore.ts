@@ -477,7 +477,9 @@ export class ScriptStore {
     const me = username?.toLowerCase() ?? null;
     const sharedFiles = me ? await this.fileIdsSharedWith(me) : [];
     const visible = or(
-      sql`(${scriptVersions.published}->>'public')::boolean IS TRUE`,
+      // Released versions only: a working copy keeps the metadata of the release before it, so
+      // an old one can still say public after the author made the configurator unlisted
+      and(isNotNull(scriptVersions.version), sql`(${scriptVersions.published}->>'public')::boolean IS TRUE`),
       ...(me ? [eq(scriptVersions.author, me)] : []),
       ...(sharedFiles.length ? [inArray(scriptVersions.fileId, sharedFiles)] : []),
     );

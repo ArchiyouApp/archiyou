@@ -32,6 +32,9 @@ Follows [Community: designs, builds and talk](./2026-12-09-community.md), merged
   it. One configurator by its address stays open to anyone with the link, code included,
   because the browser runs it.
 - When a public version is followed by an unlisted one, others see the public version.
+- Found on the live site after the first deployment: a configurator its author had made unlisted
+  was still listed (without code), because an old working copy of it said public. Only released
+  versions count now.
 - Migrating scripts from another library skips a script that comes without code.
 - The fediverse test no longer depends on the `SERVER_API_BASE_URL` of a local `.env`.
 

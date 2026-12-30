@@ -7,6 +7,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { eq } from 'drizzle-orm';
 
 const CODE = 'box(1);';
 
@@ -25,6 +26,8 @@ beforeAll(async () =>
   const { runMigrations } = await import('../../src/db/migrate');
   await runMigrations();
   const { scriptStore } = await import('../../src/services/ScriptStore');
+  const { db } = await import('../../src/db/client');
+  const { scriptVersions } = await import('../../src/db/schema');
 
   const make = async (author: string, name: string) => (await scriptStore.create(author, { name, code: CODE })).fileId as string;
   const publish = (author: string, fileId: string, name: string, version: string, isPublic: boolean) =>
@@ -48,6 +51,11 @@ beforeAll(async () =>
   const updated = await make('dave', 'updated');
   await publish('dave', updated, 'updated', '1.0.0', true);
   await publish('dave', updated, 'updated', '2.0.0', false);
+
+  // Released as unlisted, but an old working copy still says public (older saves copied that)
+  const withdrawn = await make('dave', 'withdrawn');
+  await db.update(scriptVersions).set({ published: { public: true } as never }).where(eq(scriptVersions.fileId, withdrawn));
+  await publish('dave', withdrawn, 'withdrawn', '1.0.0', false);
 
   app = Fastify();
   await app.register(import('@fastify/jwt'), { secret: 'test-secret-for-the-library' });
@@ -84,14 +92,20 @@ describe('the published lists', () =>
     const codes = async (sub?: string) => Object.fromEntries((await list('/scripts/published', sub)).map((d) => [d.name, d.code]));
     expect(await codes()).toEqual({ open: '', updated: '' });
     expect(await codes('bob')).toEqual({ 'for-bob': '', open: '', updated: '' });
-    expect(await codes('dave')).toEqual({ open: '', updated: CODE });
+    expect(await codes('dave')).toEqual({ open: '', updated: CODE, withdrawn: CODE });
   });
 
   it('show the last public version when a later one is unlisted, and the author the latest', async () =>
   {
-    const version = async (sub?: string) => (await list('/scripts/published/dave', sub))[0]?.version;
+    const version = async (sub?: string) => (await list('/scripts/published/dave', sub)).find((d) => d.name === 'updated')?.version;
     expect(await version()).toBe('1.0.0');
     expect(await version('dave')).toBe('2.0.0');
+  });
+
+  it('leave out one that is unlisted now, whatever an old working copy says', async () =>
+  {
+    expect(await names('/scripts/published/dave')).toEqual(['updated']);
+    expect(await names('/scripts/published/dave', 'dave')).toEqual(['updated', 'withdrawn']);
   });
 
   it('leave a configurator open to anyone with its link', async () =>
