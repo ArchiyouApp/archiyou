@@ -87,7 +87,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: head, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

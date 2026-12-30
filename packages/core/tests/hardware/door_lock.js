@@ -97,11 +97,17 @@ else
     lock.subtract(box(8.2, 8.2, 60).move(-backset, 0, axis).tmp());
 
     // The profile of the cylinder: a circle of 17 with a web of 10 below it, 33 high in all. Here from the point where the web meets the circle
-    round = [-54, -30, 0, 30, 60, 90, 120, 150, 180, 210, 234].map(a => [8.5 * Math.cos(a * Math.PI/180), 8.5 * Math.sin(a * Math.PI/180)]);
-    profile = round.concat([[-5, -19.5], [-3.5, -23], [0, -24.5], [3.5, -23], [5, -19.5], round[0]]);
+    round = arcAround([0, 0, 0], 8.5, -54, 234).tmp();
+    profile = polyline(round.end(), [-5, -19.5, 0], [-3.5, -23, 0], [0, -24.5, 0], [3.5, -23, 0], [5, -19.5, 0], round.start())
+        .connect(round)
+        .hide();
 
     // the opening for it in the case, a little wider
-    lock.subtract(polyline(profile.map(([x, y]) => [x * 1.08 - backset, y * 1.03 - centres, axis - 30])).tmp().extrude(60, [0, 0, 1]).tmp());
+    opening = profile.copy()
+        .scale(1.05, [0, 0, 0])
+        .move(-backset, -centres, axis - 30)
+        .tmp();
+    lock.subtract(opening.extrude(60, [0, 0, 1]).tmp());
 
     parts = collection(lock);
     [low, top, left, right, down, up] = [plateMid - plateHigh/2, plateMid + plateHigh/2, -caseDeep, Math.max(bolt, latchOut), axis - plateWide/2, axis + plateWide/2];
@@ -111,7 +117,10 @@ else
         layer('cylinder').color('#c9b27a');
 
         // the cylinder stands 3 mm out of the door on both sides
-        barrel = polyline(profile.map(([x, y]) => [x - backset, y - centres, -door - 3])).hide().extrude(door + 6, [0, 0, 1]).show();
+        barrel = profile.copy()
+            .move(-backset, -centres, -door - 3)
+            .extrude(door + 6, [0, 0, 1])
+            .show();
 
         if (high)
         {
@@ -130,7 +139,7 @@ if ($DETAIL === 'low')
     layer('case').activate();
     rectBetween([left, low, axis], [0, top, axis]).name('outline');
     line([0, us ? 0 : -centres, axis], [right, us ? 0 : -centres, axis]).name('bolt');
-    layer(us ? 'housing' : 'cylinder');
+    layer(us ? 'housing' : 'cylinder').activate();
     line([-backset, us ? 0 : -centres, down], [-backset, us ? 0 : -centres, up]).name('axis');
 }
 
@@ -167,8 +176,7 @@ $pipeline('spec', () =>
 {
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
-    views = make.foldoutView(solids, { views: ['front', 'right'], gap: 60, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 0);
+    views = make.foldoutView(solids, { views: ['front', 'right'], gap: 60, featureAngle: 25, projectionLines: false, roundDecimals: 0 });
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

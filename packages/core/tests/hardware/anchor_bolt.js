@@ -47,7 +47,6 @@ $PARAMS.preset('J 1/2 x 10', { LOCALE: 'US', TYPE: 'J', SIZE: '1/2', LENGTH: 10,
 [d, pitch, threaded, flats, nutHigh, washerWide, washerThick, hook] = sizes[$SIZE].slice(0, 8).map(v => v * unit);
 length = $LENGTH * unit;
 plate = $PLATE * unit;                       // what lies on the concrete, under the washer
-corner = flats / Math.sqrt(3);               // middle of the nut to a corner
 nutTop = plate + washerThick + nutHigh;
 top = nutTop + 2 * pitch;                    // the bolt stands out of the nut by two turns
 bottom = top - length;
@@ -62,14 +61,10 @@ faces = high ? 24 : 16;
 out = high ? core/2 : d/2;    // without the thread itself, the medium bolt is as thick as the thread
 threadEnd = top - threaded;
 
-// The radius to the middle of the bar in the bend, the middle of that bend, and its angles: a quarter for L, half a circle for J.
+// The radius to the middle of the bar in the bend, and the height of the middle of that bend: a quarter for L, half a circle for J.
 // The radius is chosen: 1.5 times the diameter
 radius = 1.5 * d;
 low = bottom + d/2 + radius;
-// The bend is drawn in straight pieces of 10 degrees that touch the real one: so the corners lie a little outside it, and the lowest piece is level
-angles = Array($TYPE === 'J' ? 18 : 9).fill(0).map((v, i) => 5 + i * 10);
-outer = radius / Math.cos(5 * Math.PI/180);
-bend = angles.map(a => [radius - outer * Math.cos(a * Math.PI/180), 0, low - outer * Math.sin(a * Math.PI/180)]);
 last = $TYPE === 'J' ? [2 * radius, 0, low + d] : [hook - d/2, 0, bottom + d/2];
 
 // the bar is straight down to here, a little into the thread to merge well
@@ -83,9 +78,16 @@ if ($TYPE === 'head')
 }
 else
 {
-    // a circle, swept along the bent line
+    // a circle, swept along the bent line: down, around the bend, and on to the end
+    bend = arcAround([radius, 0, low], radius, 180, $TYPE === 'J' ? 360 : 270, 'xz').tmp();
+    hooked = polyline(bend.end(), last)
+        .connect(bend)
+        .hide();
+    path = polyline([0, 0, barTop], bend.start())
+        .connect(hooked)
+        .tmp();
     section = circle(d/2).moveZ(barTop).hide();
-    bolt = section.sweep(polyline([[0, 0, barTop]].concat(bend, [last])).tmp()).show().name('bolt');
+    bolt = section.sweep(path).show().name('bolt');
 }
 
 // the part with the thread
@@ -107,8 +109,7 @@ layer('nut').color('#b8bcc2');
 washer = polyline([0.52 * d, 0, plate], [washerWide/2, 0, plate], [washerWide/2, 0, plate + washerThick], [0.52 * d, 0, plate + washerThick], [0.52 * d, 0, plate])
     .revolve(360, [0, 0, 0], [0, 0, 1], faces);
 
-hexagon = polyline([0, 60, 120, 180, 240, 300, 0]
-    .map(a => [corner * Math.cos(a * Math.PI/180), corner * Math.sin(a * Math.PI/180), plate + washerThick])).hide();
+hexagon = regularPolygon(6, flats/2, [0, 0, plate + washerThick], 'flats').hide();
 nut = hexagon.extrude(nutHigh, [0, 0, 1]);
 nut.subtract(cylinder(0.51 * d, nutHigh + 2).moveZ(plate + washerThick - 1).tmp());
 
@@ -119,7 +120,7 @@ if ($DETAIL === 'low')
     parts.hide();
     layer('bolt').activate();
     line([0, 0, top], [0, 0, bottom]).name('shank');
-    end = $TYPE === 'head' ? circle(1.2 * d).moveZ(bottom) : polyline(bend.concat([last])).moveX($TYPE === 'J' ? d/2 : 0);
+    end = $TYPE === 'head' ? circle(1.2 * d).moveZ(bottom) : hooked.copy().show().moveX($TYPE === 'J' ? d/2 : 0);
     layer('nut').activate();
     circle(washerWide/2).moveZ(plate).name('washer');
 }
@@ -147,7 +148,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: washerWide, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

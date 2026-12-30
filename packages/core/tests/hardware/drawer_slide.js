@@ -86,9 +86,9 @@ parts = collection(outer, between, inner);
 if ($DETAIL === 'low')
 {
     parts.hide();
-    layer('cabinetPart');
+    layer('cabinetPart').activate();
     rectBetween([0, -45.7/2, 0], [length, 45.7/2, 0]).name('cabinetLine');
-    layer('drawerPart');
+    layer('drawerPart').activate();
     rectBetween([-travel, -24.5/2, wide], [length - travel, 24.5/2, wide]).name('drawerLine');
 }
 
@@ -108,8 +108,7 @@ $pipeline('spec', () =>
 {
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
-    views = make.foldoutView(solids, { views: ['front', 'right'], gap: 60, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 0);
+    views = make.foldoutView(solids, { views: ['front', 'right'], gap: 60, featureAngle: 25, projectionLines: false, roundDecimals: 0 });
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

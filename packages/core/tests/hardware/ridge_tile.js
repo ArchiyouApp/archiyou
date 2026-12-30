@@ -52,14 +52,15 @@ layer('body').color('#a5563c');
 lift = thick * tile / cover;
 long1 = Math.hypot(tile, lift);
 
-// the outside of a tile, seen along the ridge: half an ellipse, or a flat top with two slopes
-points = $DETAIL === 'high' ? 24 : 12;
-outside = $TYPE === 'round'
-    ? Array(points + 1).fill(0).map((v, i) => [Math.cos(Math.PI * i / points), Math.sin(Math.PI * i / points)])
-    : [[1, 0], [0.3, 1], [-0.3, 1], [-1, 0]];
-outer = outside.map(([y, z]) => [0, y * width/2, z * height + lift]);
-inner = outside.map(([y, z]) => [0, y * (width/2 - thick), z * (height - thick) + lift]).reverse();
-section = polyline(outer.concat(inner, [outer[0]])).hide();
+// a tile, seen along the ridge: a band along half an ellipse, or along a flat top with two slopes
+slopes = [[1, 0], [0.3, 1], [-0.3, 1], [-1, 0]];
+section = $TYPE === 'round'
+    ? arcAround([0, 0, lift], [width/2, height], 0, 180, 'yz')
+        .connect(arcAround([0, 0, lift], [width/2 - thick, height - thick], 0, 180, 'yz').tmp())
+    : polyline(slopes.map(([y, z]) => [0, y * width/2, z * height + lift])
+        .concat(slopes.map(([y, z]) => [0, y * (width/2 - thick), z * (height - thick) + lift]).reverse()))
+        .close();
+section.hide();
 
 piece = section.extrude(long1, [tile, 0, -lift]).hide();
 parts = collection(Array(count).fill(0).map((v, i) => piece.copy().show().moveX(i * cover).name(`tile${i + 1}`)));
@@ -88,8 +89,7 @@ $pipeline('spec', () =>
 {
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
-    views = make.foldoutView(solids, { views: ['front', 'right'], gap: length * 0.12, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 0);
+    views = make.foldoutView(solids, { views: ['front', 'right'], gap: length * 0.12, featureAngle: 25, projectionLines: false, roundDecimals: 0 });
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

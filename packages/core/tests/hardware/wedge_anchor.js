@@ -52,7 +52,6 @@ $PARAMS.preset('5/8 x 5', { LOCALE: 'US', SIZE: '5/8', LENGTH: 5 });
 [d, pitch, neck, cone, clip, thick, washerWide, washerThick, flats, nutHigh] = sizes[$SIZE].slice(0, 10).map(v => v * unit);
 length = $LENGTH * unit;
 threaded = sizes[$SIZE][11][lengths.indexOf($LENGTH)] * unit;
-corner = flats / Math.sqrt(3);                 // middle of the nut to a corner
 top = washerThick + nutHigh + 2 * pitch;       // the bolt stands out of the nut by two turns
 bottom = top - length;
 core = d - 1.227 * pitch;                      // root of the thread
@@ -95,16 +94,25 @@ layer('nut').color('#b8bcc2');
 washer = polyline([0.52 * d, 0, 0], [washerWide/2, 0, 0], [washerWide/2, 0, washerThick], [0.52 * d, 0, washerThick], [0.52 * d, 0, 0])
     .revolve(360, [0, 0, 0], [0, 0, 1], high ? 24 : 16);
 
-hexagon = polyline([0, 60, 120, 180, 240, 300, 0]
-    .map(a => [corner * Math.cos(a * Math.PI/180), corner * Math.sin(a * Math.PI/180), washerThick])).hide();
+hexagon = regularPolygon(6, flats/2, [0, 0, washerThick], 'flats').hide();
 nut = hexagon.extrude(nutHigh, [0, 0, 1]);
 nut.subtract(cylinder(0.51 * d, nutHigh + 2).moveZ(washerThick - 1).tmp());
 
 if (high)
 {
-    // rounded corners at the top and the bottom of the nut: what lies inside a barrel
-    nut.intersect(polyline([0, 0, washerThick], [flats/2, 0, washerThick], [corner, 0, washerThick + (corner - flats/2) * 0.577], [corner, 0, washerThick + nutHigh - (corner - flats/2) * 0.577],
-        [flats/2, 0, washerThick + nutHigh], [0, 0, washerThick + nutHigh], [0, 0, washerThick]).tmp().revolve(360, [0, 0, 0], [0, 0, 1], 24).tmp());
+    // the corners of the nut turned off at both sides by a cone of 30 degrees:
+    // what lies inside a barrel with a top that slopes down from a flat circle, and inside the same barrel upside down
+    nutTop = washerThick + nutHigh;
+    slope = line([flats/2, 0, nutTop], [flats, 0, nutTop])
+        .rotateY(30, [flats/2, 0, nutTop])
+        .tmp();
+    barrel = polyline([flats, 0, washerThick - 1], [0, 0, washerThick - 1], [0, 0, nutTop], [flats/2, 0, nutTop])
+        .connect(slope)
+        .close()
+        .revolve(360, [0, 0, 0], [0, 0, 1], 24)
+        .tmp();
+    nut.intersect(barrel.copy().mirrorZ(washerThick + nutHigh/2).tmp());
+    nut.intersect(barrel);
 }
 
 parts = collection(bolt, ring, washer, nut);
@@ -142,7 +150,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: washerWide, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

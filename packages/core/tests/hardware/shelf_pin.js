@@ -65,8 +65,11 @@ else
 if (shape === 'spoon')
 {
     // a flat tongue with its top on the middle of the pin, at the detail 'high' with a round end
-    end = high ? [0, 30, 60, 90, 120, 150, 180].map(a => [wide/2 * Math.cos(a * Math.PI/180), reach - wide/2 + wide/2 * Math.sin(a * Math.PI/180)]) : [[wide/2, reach], [-wide/2, reach]];
-    pin.union(polyline([[wide/2, 0]].concat(end, [[-wide/2, 0], [wide/2, 0]]).map(([x, z]) => [x, 0, z])).tmp().extrude(tall, [0, -1, 0]).tmp());
+    tongue = high
+        ? polyline([-wide/2, 0, reach - wide/2], [-wide/2, 0, 0], [wide/2, 0, 0], [wide/2, 0, reach - wide/2])
+            .connect(arcAround([0, 0, reach - wide/2], wide/2, 0, 180, 'xz').tmp())
+        : polyline([-wide/2, 0, reach], [-wide/2, 0, 0], [wide/2, 0, 0], [wide/2, 0, reach], [-wide/2, 0, reach]);
+    pin.union(tongue.tmp().extrude(tall, [0, -1, 0]).tmp());
 }
 
 if (shape === 'bracket')
@@ -112,7 +115,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: 2 * d, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

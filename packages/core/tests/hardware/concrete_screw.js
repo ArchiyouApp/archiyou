@@ -50,7 +50,6 @@ $PARAMS.preset('1/2 x 4', { LOCALE: 'US', SIZE: '1/2', LENGTH: 4 });
 
 [d, bit, core, flats, flange, plate, top, pitch] = sizes[$SIZE].slice(0, 8).map(v => v * unit);
 length = $LENGTH * unit;
-corner = flats / Math.sqrt(3);                // middle of the hexagon to a corner
 threaded = Math.min(0.85 * length, 10 * d);   // length of the thread (chosen)
 
 //// BODY ////
@@ -66,8 +65,7 @@ screw = polyline([0, 0, plate], [flange/2, 0, plate], [flange/2, 0, 0], [core/2,
     .revolve(360, [0, 0, 0], [0, 0, 1], 16);
 
 // the hexagon, a little into the flange to merge well
-hexagon = polyline([0, 60, 120, 180, 240, 300, 0]
-    .map(a => [corner * Math.cos(a * Math.PI/180), corner * Math.sin(a * Math.PI/180), plate/2])).hide();
+hexagon = regularPolygon(6, flats/2, [0, 0, plate/2], 'flats').hide();
 screw.union(hexagon.extrude(top - plate/2, [0, 0, 1]).tmp());
 
 if (high)
@@ -113,7 +111,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: flange, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

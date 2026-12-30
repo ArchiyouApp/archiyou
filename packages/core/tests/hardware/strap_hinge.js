@@ -83,20 +83,22 @@ others = tee ? Array(size[9]).fill(0).map((v, i) => [-axis - (wide2 - axis) * (i
 
 //// BODY ////
 
-// the outline of a strap: narrower to its tip, that is half a circle
-tip = [90, 60, 30, 0, -30, -60, -90].map(a => [length - radius + radius * Math.cos(a * Math.PI/180), radius * Math.sin(a * Math.PI/180), 0]);
-outline = [[0.6 * axis, -root/2, 0], [0.6 * axis, root/2, 0]].concat(tip, [[0.6 * axis, -root/2, 0]]);
-plate = [[-0.6 * axis, -high2/2, 0], [-wide2, -high2/2, 0], [-wide2, high2/2, 0], [-0.6 * axis, high2/2, 0], [-0.6 * axis, -high2/2, 0]];
-
 layer('strap').color('#4a4e54');
 
-strap = polyline(outline).hide().extrude(thick, [0, 0, 1]).show();
+// the outline of a strap: narrower to its tip, that is half a circle
+outline = polyline([length - radius, -radius, 0], [0.6 * axis, -root/2, 0], [0.6 * axis, root/2, 0], [length - radius, radius, 0])
+    .connect(arcAround([length - radius, 0, 0], radius, 90, -90).tmp())
+    .hide();
+strap = outline.copy().extrude(thick, [0, 0, 1]).show();
 strap.union(cylinder(axis, middle - play).rotateX(-90, [0, 0, 0]).move(0, (play - middle)/2, axis).tmp());
 
 layer('plate').color('#5c6168');
 
 // The other leaf: the same strap to the other side, or the plate of a tee. It has the two outer knuckles
-other = polyline(tee ? plate : outline.map(([x, y]) => [-x, y, 0])).hide().extrude(thick, [0, 0, 1]).show();
+outline2 = tee
+    ? polyline([-0.6 * axis, -high2/2, 0], [-wide2, -high2/2, 0], [-wide2, high2/2, 0], [-0.6 * axis, high2/2, 0], [-0.6 * axis, -high2/2, 0]).hide()
+    : outline.copy().mirrorX(0);
+other = outline2.copy().extrude(thick, [0, 0, 1]).show();
 [middle/2 + play/2, -middle/2 - side].forEach(y =>
     other.union(cylinder(axis, side - play/2).rotateX(-90, [0, 0, 0]).move(0, y, axis).tmp()));
 
@@ -122,10 +124,10 @@ if ($DETAIL === 'low')
 {
     parts.hide();
     layer('strap').activate();
-    polyline(outline).name('strapLine');
+    outline.copy().show().name('strapLine');
     line([0, -reach + play/2, barrel], [0, reach - play/2, barrel]).name('pin');
     layer('plate').activate();
-    polyline(tee ? plate : outline.map(([x, y]) => [-x, y, 0])).name('plateLine');
+    outline2.copy().show().name('plateLine');
 }
 
 //// ANCHORS ////
@@ -145,7 +147,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: high2, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

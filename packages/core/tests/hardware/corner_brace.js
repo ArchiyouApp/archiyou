@@ -55,12 +55,14 @@ layer('body').color('#b8bcc2');
 high = $DETAIL === 'high';
 
 // The corner seen from the side. At the detail 'high' it is bent: the inside radius is the thickness
-arc = high ? [90, 60, 30, 0].map(a => [Math.cos(a * Math.PI/180), Math.sin(a * Math.PI/180)]) : [];
-outside = high ? arc.map(([x, z]) => [2 * thick * (1 - z), 2 * thick * (1 - x)]).reverse() : [[0, 0]];
-inside = high ? arc.map(([x, z]) => [2 * thick - thick * z, 2 * thick - thick * x]) : [[thick, thick]];
+side = polyline([[0, leg], [0, 0], [leg, 0], [leg, thick], [thick, thick], [thick, leg], [0, leg]].map(([x, z]) => [x, -width/2, z])).hide();
 
-brace = polyline([[0, leg]].concat([...outside].reverse(), [[leg, 0], [leg, thick]], [...inside].reverse(), [[thick, leg], [0, leg]])
-    .map(([x, z]) => [x, -width/2, z])).hide().extrude(width, [0, 1, 0]).show();
+if (high)
+{
+    side.fillet(2 * thick, [0, -width/2, 0]).fillet(thick, [thick, -width/2, thick]);
+}
+
+brace = side.extrude(width, [0, 1, 0]).show();
 
 // The holes: a drill through the lying leg, and the same drill turned over to the standing one
 drill = cylinder(bore/2, 3 * thick).moveZ(-thick).tmp();
@@ -102,7 +104,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: leg/2, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

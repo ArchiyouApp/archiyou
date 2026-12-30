@@ -113,7 +113,6 @@ $pipeline('spec', () =>
         ? polyline([0, 0, 0], [d/2, 0, 0], [d/2, 0, length], [0, 0, length], [0, 0, 0]).revolve(360, [0, 0, 0], [0, 0, 1], 16).tmp()
         : rod;
     views = make.foldoutView(collection(solid), { views: ['front', 'right'], gap: 3 * d, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: collection(solid).iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

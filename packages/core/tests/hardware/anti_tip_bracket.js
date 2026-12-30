@@ -46,12 +46,14 @@ layer('body').color('#b8bcc2');
 high = $DETAIL === 'high';
 
 // The corner seen from the side. At the detail 'high' it is bent: the outside radius is three times the thickness
-arc = high ? [90, 60, 30, 0].map(a => [Math.cos(a * Math.PI/180), Math.sin(a * Math.PI/180)]) : [];
-outside = high ? arc.map(([x, z]) => [3 * thick * (1 - x), 3 * thick * (1 - z)]) : [[0, 0]];
-inside = high ? arc.map(([x, z]) => [3 * thick - 2 * thick * x, 3 * thick - 2 * thick * z]) : [[thick, thick]];
+side = polyline([[legX, 0], [0, 0], [0, legZ], [thick, legZ], [thick, thick], [legX, thick], [legX, 0]].map(([x, z]) => [x, -width/2, z])).hide();
 
-bracket = polyline([[legX, 0]].concat(outside, [[0, legZ], [thick, legZ]], [...inside].reverse(), [[legX, thick], [legX, 0]])
-    .map(([x, z]) => [x, -width/2, z])).hide().extrude(width, [0, 1, 0]).show();
+if (high)
+{
+    side.fillet(3 * thick, [0, -width/2, 0]).fillet(2 * thick, [thick, -width/2, thick]);
+}
+
+bracket = side.extrude(width, [0, 1, 0]).show();
 
 // Each slot is a box with a round end on both sides
 bracket.subtract(boxBetween([midX - longX/2 + slotX/2, -slotX/2, -1], [midX + longX/2 - slotX/2, slotX/2, 2 * thick]).tmp());
@@ -88,7 +90,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: 30, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

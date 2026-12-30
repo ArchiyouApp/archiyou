@@ -59,10 +59,11 @@ layer('body').color('#b8bcc2');
 
 if (bow)
 {
-    // The line of the left half: up, a quarter of a circle, and along the front. The right half is its mirror image
+    // The line of the bow: up, along the front and down again, with round corners
     radius = 1.2 * post;
-    half = [[-apart/2, 0]].concat([0, 30, 60, 90].map(a => [-apart/2 + radius - radius * Math.cos(a * Math.PI/180), middle - radius + radius * Math.sin(a * Math.PI/180)]));
-    path = polyline(half.concat([...half].reverse().map(([x, z]) => [-x, z])).map(([x, z]) => [x, 0, z])).tmp();
+    path = polyline([-apart/2, 0, 0], [-apart/2, 0, middle], [apart/2, 0, middle], [apart/2, 0, 0])
+        .fillet(radius)
+        .tmp();
     section = circle(post/2).moveX(-apart/2).hide();
     handle = section.sweep(path).show().name('handle');
 }
@@ -108,7 +109,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: 40, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

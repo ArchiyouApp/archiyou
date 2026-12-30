@@ -57,9 +57,13 @@ if (felt)
 }
 else
 {
-    // Half the outline of the dome, round from the flat part on the floor to its edge, with the nail on top
-    dome = (high ? [0, 18, 36, 54, 72, 90] : [0, 45, 90]).map(a => [0.3 * d + 0.2 * d * Math.sin(a * Math.PI/180), 0.8 * thick * (1 - Math.cos(a * Math.PI/180))]);
-    glide = polyline([[0, 0]].concat(dome, [[d/2, thick], [nail/2, thick], [nail/2, thick + long - 1.5 * nail], [0, thick + long], [0, 0]]).map(([r, z]) => [r, 0, z]))
+    // Half the outline of the dome, to turn around the z axis:
+    // a quarter of an ellipse from the flat part on the floor to its edge, with the nail on top
+    dome = arcAround([0.3 * d, 0, 0.8 * thick], [0.2 * d, 0.8 * thick], -90, 0, 'xz').tmp();
+    glide = polyline([0, 0, 0], dome.start())
+        .connect(dome)
+        .connect(polyline(dome.end(), [d/2, 0, thick], [nail/2, 0, thick], [nail/2, 0, thick + long - 1.5 * nail], [0, 0, thick + long]).tmp())
+        .close()
         .revolve(360, [0, 0, 0], [0, 0, 1], high ? 32 : 16);
 }
 
@@ -94,7 +98,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: d, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

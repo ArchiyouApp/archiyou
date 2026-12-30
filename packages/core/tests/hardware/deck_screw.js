@@ -71,8 +71,8 @@ if (high)
 
     // star recess in the head: the corners of a star, stretched
     recess = head/2; // from corner to corner
-    star = polyline(Array(13).fill(0).map((v, i) => [(i % 2 ? 0.34 : 0.5) * recess * Math.cos(i * Math.PI/6), (i % 2 ? 0.34 : 0.5) * recess * Math.sin(i * Math.PI/6), -0.8 * sink])).tmp();
-    screw.subtract(star.extrude(sink, [0, 0, 1]).tmp());
+    socket = star(6, 0.5 * recess, 0.34 * recess, [0, 0, -0.8 * sink]).tmp();
+    screw.subtract(socket.extrude(sink, [0, 0, 1]).tmp());
 }
 
 parts = collection(screw);
@@ -107,7 +107,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: head, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

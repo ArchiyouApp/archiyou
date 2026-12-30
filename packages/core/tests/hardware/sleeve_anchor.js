@@ -58,7 +58,6 @@ faces = high ? 24 : 16;
 if (us)
 {
     [flats, nutHigh] = [fifth, sixth];
-    corner = flats / Math.sqrt(3);              // middle of the nut to a corner
     top = rim + nutHigh + screw;                // the stud stands out of the nut by its diameter (chosen)
     bottom = -length;
     sleeveEnd = d - length;                     // the cone at the end is as long as the diameter (chosen)
@@ -73,8 +72,7 @@ if (us)
     washer = polyline([0.52 * screw, 0, 0], [collar/2, 0, 0], [collar/2, 0, rim], [0.52 * screw, 0, rim], [0.52 * screw, 0, 0])
         .revolve(360, [0, 0, 0], [0, 0, 1], faces);
 
-    hexagon = polyline([0, 60, 120, 180, 240, 300, 0]
-        .map(a => [corner * Math.cos(a * Math.PI/180), corner * Math.sin(a * Math.PI/180), rim])).hide();
+    hexagon = regularPolygon(6, flats/2, [0, 0, rim], 'flats').hide();
     nut = hexagon.extrude(nutHigh, [0, 0, 1]);
     nut.subtract(cylinder(0.51 * screw, nutHigh + 2).moveZ(rim - 1).tmp());
 
@@ -154,7 +152,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: collar, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),

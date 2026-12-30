@@ -56,16 +56,23 @@ spots = ups.map((y, i) => [half - unit * sizes[$SIZE][8][(i + (ups.length === 3 
 
 high = $DETAIL === 'high';
 
-// The outline of a leaf: at the outer corners straight, or round with radius
-corner = radius ? [0, 30, 60, 90].map(a => [half - radius + radius * Math.sin(a * Math.PI/180), height/2 - radius + radius * Math.cos(a * Math.PI/180), 0]) : [[half, height/2, 0]];
-outline = [[0.6 * axis, -height/2, 0], [0.6 * axis, height/2, 0]].concat(corner, [...corner].reverse().map(([x, y]) => [x, -y, 0]));
+// The outline of a leaf, from the barrel to its outer corners
+outline = [[0.6 * axis, -height/2], [0.6 * axis, height/2], [half, height/2], [half, -height/2], [0.6 * axis, -height/2]];
 
 // The left leaf (sign -1) has the outer and the middle knuckles, the right one (sign 1) the two between them
 leaves = [-1, 1].map((sign, i) =>
 {
     layer(i ? 'right' : 'left').color(i ? '#c2c6cb' : '#aeb4bb');
 
-    leaf = polyline(outline.concat([outline[0]]).map(([x, y]) => [sign * x, y, 0])).hide().extrude(thick, [0, 0, 1]).show();
+    sheet = polyline(outline.map(([x, y]) => [sign * x, y, 0])).hide();
+
+    // the outer corners are straight, or round with radius
+    if (radius)
+    {
+        sheet.fillet(radius, [sign * half, height/2, 0]).fillet(radius, [sign * half, -height/2, 0]);
+    }
+
+    leaf = sheet.extrude(thick, [0, 0, 1]).show();
 
     spots.forEach(([x, y]) =>
     {
@@ -122,7 +129,6 @@ $pipeline('spec', () =>
     // a copy, as the solids are hidden at the detail 'low'
     solids = parts.copy().show();
     views = make.foldoutView(solids, { views: ['front', 'right'], gap: open/2, featureAngle: 25, projectionLines: false });
-    views.getAnnotations().forEach(dim => dim.roundDecimals = 1); // 2.5 and not 3
     return {
         views: views,
         iso: solids.iso([-1, -1, 1], { dims: false, featureAngle: 25 }),
