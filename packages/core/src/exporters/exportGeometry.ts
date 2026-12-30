@@ -220,9 +220,33 @@ export function meshFaces(mesh: any, factor = 1, merge = true): PlanarFace[]
     const inner = mesh?.inner?.()
     if (!inner) return []
     const ngons = merge ? (inner.reconstructNgons?.() ?? inner) : inner
-    const position = (v: any): Vec3 => { const p = v.position(); return [p.x * factor, p.y * factor, p.z * factor] }
-    return (ngons.polygons?.() ?? []).map((poly: any) => ({
-        outer: (poly.vertices() as any[]).map(position),
-        holes: ((poly.holes?.() ?? []) as any[][]).map(h => h.map(position)),
-    }))
+    const faces = ((ngons.polygons?.() ?? []) as any[]).map((poly: any): PlanarFace =>
+    {
+        // a copy of ours: left to the garbage collector they make every next call slower
+        const face = polygonFace(poly, factor)
+        poly.free()
+        return face
+    })
+    if (ngons !== inner) ngons.free()
+    return faces
+}
+
+/** One polygon of the mesh kernel (a PolygonJs) as a planar face, every coordinate multiplied by
+ *  `factor`. The vertices the kernel hands out for it are freed; the polygon itself is the caller's. */
+export function polygonFace(poly: any, factor = 1): PlanarFace
+{
+    const position = (v: any): Vec3 =>
+    {
+        const p = v.position()
+        const at: Vec3 = [p.x * factor, p.y * factor, p.z * factor]
+        p.free()
+        v.free()
+        return at
+    }
+    // [x, y, z, nx, ny, nz] per vertex, which takes one call for the whole ring
+    const flat = poly.toArray() as Float64Array
+    return {
+        outer: Array.from({ length: flat.length / 6 }, (_, i): Vec3 => [flat[i * 6] * factor, flat[i * 6 + 1] * factor, flat[i * 6 + 2] * factor]),
+        holes: (poly.hasHoles() ? poly.holes() as any[][] : []).map(h => h.map(position)),
+    }
 }

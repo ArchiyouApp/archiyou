@@ -7,7 +7,7 @@
  * input. The FreeCAD tests (fcstd.test.ts) check the same code once more through the brep kernel.
  */
 
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import * as meshup from '@archiyou/meshup'
 import { Style } from '@archiyou/meshup'
 
@@ -119,6 +119,33 @@ describe('meshFaces', () =>
         const w = weldFaces(faces)!
         expect(w.closed).toBe(true)
         expect(volumeOf(w)).toBeCloseTo(6000 * 1000, 3)
+    })
+
+    it('reads the holes of a face, scaled as the rest', () =>
+    {
+        const plate = meshup.Polygon.from([[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]])
+            .addHole([[20, 20, 0], [20, 40, 0], [40, 40, 0], [40, 20, 0]])
+        const solid = meshup.Solid.from(meshup.getCsgrs().MeshJs.fromPolygons([plate.inner()], {}))
+        const [face, ...rest] = meshFaces(solid, 2, false)
+        expect(rest).toHaveLength(0)
+        expect(face.outer).toEqual([[0, 0, 0], [200, 0, 0], [200, 200, 0], [0, 200, 0]])
+        expect(face.holes).toEqual([[[40, 40, 0], [40, 80, 0], [80, 80, 0], [80, 40, 0]]])
+    })
+
+    it('frees the faces it reads from the kernel, and leaves the mesh itself usable', () =>
+    {
+        // left to the garbage collector they pile up, and every next call gets slower
+        const box = meshup.Solid.Box(10, 20, 30)
+        const read = vi.spyOn(meshup.getCsgrs().MeshJs.prototype, 'polygons')
+        try
+        {
+            ;[true, false].forEach(merge => expect(meshFaces(box, 1, merge)).toHaveLength(6))
+            const faces = read.mock.results.flatMap(r => r.value as any[])
+            expect(faces).toHaveLength(12)
+            expect(faces.every(face => face.__wbg_ptr === 0)).toBe(true)
+        }
+        finally { read.mockRestore() }
+        expect(box.polygons().length).toBe(6)
     })
 
     it('closes a boolean union through the T-junction repair', () =>
