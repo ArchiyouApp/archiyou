@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync } from 'node:fs'
 
 import { Runner } from '../../src/runner/Runner'
+import { hangarCounts } from '../fixtures/topology'
 
 /**
  * The topology examples (fixtures/scripts/topo_*.js) held against numbers worked out here in
@@ -121,6 +122,102 @@ describe('topology examples', () =>
                 expect(dome.kinds).toBe(1)
                 expect(dome.turns[0]).toBeCloseTo(180 - Math.acos(-Math.sqrt(5) / 3) * 180 / Math.PI, 6)    // an icosahedron
             }
+        })
+    })
+
+    describe('topo_frame', () =>
+    {
+        const WALL = `{
+            timber: timber.map(m => ({ length: m.length, notched: notched.includes(m.member) })), corners: contour.length, sheathed,
+            bays: bays.map(b => b.width * b.height), brace: board && board.length, leans: leans.map(m => m.vertices.map(v => m.direction(v))), rafters: rafters.length, ways: ways.map(w => w.nodes[0].z),
+            volumes: all().toArray().filter(s => s.type === 'Solid').map(s => [s.name(), s.volume()]), clashes: ${CLASHES} }`
+        interface Wall
+        {
+            timber: Array<{ length: number, notched: boolean }>, corners: number, sheathed: number, bays: number[], brace: number | null
+            leans: number[][][], rafters: number, ways: number[], volumes: Array<[string, number]>, clashes: string[]
+        }
+        const total = (list: number[]): number => list.reduce((sum, x) => sum + x, 0)
+
+        it.each([
+            ['mesh', {}], ['brep', {}], ['mesh', { GRID: 400 }], ['mesh', { WIDTH: 5400, BRACE: false }],
+            ['mesh', { WIDTH: 5400, HEIGHT: 3200, GRID: 400 }], ['mesh', { WIDTH: 9000, HEIGHT: 2400 }],
+        ] as Array<[Kernel, Record<string, number | boolean>]>)('the timber and the bays fill the wall (%s, %o)', async (kernel, params) =>
+        {
+            const wall = await ask<Wall>(runner, 'topo_frame', WALL, params, kernel)
+            const { WIDTH = 6600, HEIGHT = 2700, BRACE = true } = params as { WIDTH?: number, HEIGHT?: number, BRACE?: boolean }
+            const front = WIDTH * HEIGHT - 900 * 2100                       // less the door
+            expect(38 * total(wall.timber.map(m => m.length)) + total(wall.bays)).toBeCloseTo(front, 3)
+            // the contour goes around the door, and the sheathing is as large, less the window
+            expect(wall.corners).toBe(8)
+            expect(wall.sheathed).toBeCloseTo(front - 1200 * 1200, 3)
+            const volume = (kind: string): number => total(wall.volumes.filter(([name]) => name.startsWith(kind)).map(([, v]) => v))
+            expect(volume('sheathing') / (12 * (front - 1200 * 1200))).toBeCloseTo(1, 6)
+            // the brace is let in: what it takes in is taken out of the timber, and nothing more
+            expect(wall.clashes).toEqual([])
+            if (BRACE) { expect(volume('brace')).toBeGreaterThan(0) }
+            else { expect(wall.timber.some(m => m.notched)).toBe(false) }
+            // without the brace it goes one way: sideways
+            expect(wall.leans).toHaveLength(BRACE ? 0 : 1)
+            wall.leans.flat().forEach(([, y, z]) => { expect(y).toBeCloseTo(0, 6); expect(z).toBeCloseTo(0, 6) })
+            // every rafter stands on the bottom plate: a way begins at the ground
+            expect(wall.ways).toHaveLength(wall.rafters)
+            wall.ways.forEach(z => expect(z).toBeCloseTo(19, 6))
+        })
+    })
+
+    describe('topo_rigidity', () =>
+    {
+        it.each([['mesh', {}], ['brep', {}], ['mesh', { WIDTH: 5000, HEIGHT: 2000 }], ['mesh', { WIDTH: 2000, HEIGHT: 4000 }]] as Array<[Kernel, Record<string, number>]>)(
+            'three frames move and three do not, whatever their triangles (%s, %o)', async (kernel, params) =>
+        {
+            const tested = await ask<Array<{ triangles: number, ways: number[][][] }>>(runner, 'topo_rigidity',
+                'tested.map(f => ({ triangles: f.triangles, ways: f.motions.map(m => m.vertices.map(v => [v.z, ...m.direction(v)])) }))', params, kernel)
+            const { HEIGHT = 2700 } = params
+            expect(tested.map(f => f.triangles)).toEqual([0, 1, 2, 1, 1, 0])
+            // how high the joints are that go along, and all of them go straight sideways
+            expect(tested.map(f => f.ways.map(way => way.map(([z]) => Math.round(z / HEIGHT)))))
+                .toEqual([[[1, 1]], [], [[1, 1, 2, 2]], [[2, 2]], [], []])
+            tested.flatMap(f => f.ways.flat()).forEach(([, x, y, z]) => { expect(x).toBeCloseTo(1, 6); expect(y).toBeCloseTo(0, 6); expect(z).toBeCloseTo(0, 6) })
+        })
+    })
+
+    describe('topo_hangar', () =>
+    {
+        const HANGAR = `{
+            joints: t.vertices().length, members: t.edges().length, issues: t.check().length, pieces: g.components().length, rings: rings.map(r => r.length),
+            contour: contour.map(r => r.length), ways: ways.length, loose: loose.length, weak: weak.length, neck: neck.length, valence: top.valence,
+            short: t.vertices().filter(v => down.to(v) < v.z - 1).length, grounded: g.components().filter(c => c.some(v => v.z < 1)).map(c => c.length) }`
+        interface Hangar
+        {
+            joints: number, members: number, issues: number, pieces: number, rings: number[], contour: number[], ways: number
+            loose: number, weak: number, neck: number, valence: number, short: number, grounded: number[]
+        }
+
+        it.each([
+            ['mesh', { ARCHES: 11, PANELS: 32, BRACED: 5 }], ['brep', { ARCHES: 11, PANELS: 32, BRACED: 5 }],
+            ['mesh', { ARCHES: 2, PANELS: 8, BRACED: 1 }], ['mesh', { ARCHES: 51, PANELS: 32, BRACED: 5 }],
+        ] as Array<[Kernel, { ARCHES: number, PANELS: number, BRACED: number }]>)('is one sound frame (%s, %o)', async (kernel, params) =>
+        {
+            const hangar = await ask<Hangar>(runner, 'topo_hangar', HANGAR, params, kernel)
+            const { joints, members } = hangarCounts(params.ARCHES, params.PANELS, params.BRACED)
+            expect(hangar).toMatchObject({ joints, members, issues: 0, pieces: 1, loose: 0, weak: 0, short: 0 })
+            // Euler: as many rings as members more than a tree of them has
+            expect(hangar.rings).toHaveLength(members - joints + 1)
+            // squares only between arches without wind bracing
+            expect(Math.max(...hangar.rings)).toBe(params.BRACED === 1 ? 3 : 4)
+            expect(hangar.contour).toEqual([2 * params.PANELS + 2])     // two chords and two feet
+            expect(hangar.ways).toBe(hangar.valence)                   // nothing narrower than the top itself
+            // on both sides of an arch two chords and a web, and of every braced bay two braces
+            expect(hangar.neck).toBe(6 * params.ARCHES + 4 * Math.ceil((params.ARCHES - 1) / params.BRACED))
+        })
+
+        it.each([10, 30, 60])('says what falls when %i%% of the members fail', async (FAILED) =>
+        {
+            const hangar = await ask<Hangar>(runner, 'topo_hangar', HANGAR, { FAILED })
+            expect(hangar.rings).toHaveLength(hangar.members - hangar.joints + hangar.pieces)
+            expect(hangar.joints - hangar.loose).toBe(hangar.grounded.reduce((sum, n) => sum + n, 0))
+            expect(hangar.weak).toBeGreaterThan(0)
+            expect(hangar.short).toBe(0)
         })
     })
 })
