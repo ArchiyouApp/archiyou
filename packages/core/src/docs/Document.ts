@@ -439,8 +439,8 @@ export class Document
      *  @param options  { size }: its width and height, default '20mm'. Keep it at 15mm or more
      *                  for a link with parameters: a phone has to tell its squares apart.
      *
-     *  titleblock() places one by itself when the script is published as an open design: the
-     *  link to share a build of it. titleblock({ qr: false }) leaves it out.
+     *  titleblock({ qr: true }) places one when the script is published as an open design: the
+     *  link to share a build of it.
      *
      *  @example
      *  box(100)
@@ -900,10 +900,12 @@ export class Document
 
     /** Place a title block in the bottom right of the active page: the title, an optional
      *  description, designer, licenses, logo, version, units, metrics and the parameters of the run.
-     *  @param data  { title, description, designer, logoUrl, designLicense, manualLicense }. Defaults:
-     *               'Untitled', no description, 'Unknown', the Archiyou logo, 'CC BY-NC' and 'CC BY-NC'.
+     *  @param data  { title, description, designer, logoUrl, designLicense, manualLicense, qr }. Defaults:
+     *               'Untitled', no description, 'Unknown', the Archiyou logo, 'CC BY-NC', 'CC BY-NC' and false.
      *               A description is a short text (two lines at most) under the title, with a
      *               thin line between it and the designer line. Without one that row is left out.
+     *               With qr: true a published open design gets a QR code next to the block: the
+     *               link to share a build of it.
      *
      *  Its texts are variables, to set later with set(): 'titleblock:title', 'titleblock:description'
      *  (only when a description was given), 'titleblock:designer', 'titleblock:designLicense',
@@ -934,10 +936,11 @@ export class Document
             logoUrl: DOC_DEFAULT_LOGO_URL,
             designLicense: 'CC BY-NC',
             manualLicense: 'CC BY-NC',
+            qr: false,
         }
 
         if(!data){
-            throw new Error('Document::titleblock: Please provide information { title, description, designer, logoUrl, designLicense, manualLicense }');
+            throw new Error('Document::titleblock: Please provide information { title, description, designer, logoUrl, designLicense, manualLicense, qr }');
         }
 
         const settings = { ...DEFAULT_SETTINGS, ...data } as TitleBlockInput;
@@ -1015,9 +1018,9 @@ export class Document
             .position(1, titleRuleY)
             ._varAdd('titleblock:title');
 
-        // The share link of an open design: left of the title block, bottom aligned, with a line
+        // The share link of an open design, when asked for: left of the title block, bottom aligned, with a line
         // under it saying what it is for (plans/COMMUNITY.md)
-        const shareUrl = (settings.qr === false) ? null : this._getShareUrl();
+        const shareUrl = settings.qr ? this._getShareUrl() : null;
         if(shareUrl)
         {
             const QR_SIZE_MM = 20;

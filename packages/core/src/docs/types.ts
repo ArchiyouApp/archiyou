@@ -621,7 +621,7 @@ export interface TitleBlockInput
     logoUrl ?: string // default: archiyou logo
     designLicense ?: PublishLicense // license of the design
     manualLicense ?: PublishLicense // license of the manual
-    qr ?: boolean // the code to share a build, for a published open design (default true)
+    qr ?: boolean // the code to share a build, for a published open design (default false)
 }
 
 /** How `Document.instructable()` lays an instructable's steps onto pages. */
