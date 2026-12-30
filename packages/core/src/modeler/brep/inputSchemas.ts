@@ -71,6 +71,9 @@ export interface InputTypeInfo
 
 let _registry: Record<string, InputTypeInfo> | null = null
 
+/** The same types by what a decorator can call them. Every checked call looks one up */
+let _byTarget: Map<any, InputTypeInfo> | null = null
+
 /** The input-type table. Built on first use — see the module note on import cycles. */
 export function inputTypes(): Record<string, InputTypeInfo>
 {
@@ -459,13 +462,17 @@ export function getInputType(target: any): InputTypeInfo | null
 {
     if (target === null || target === undefined) return null
 
-    for (const [key, info] of Object.entries(inputTypes()))
+    if (!_byTarget)
     {
-        if (info.obj === target || info.name === target || key === target)
+        _byTarget = new Map()
+        for (const [key, info] of Object.entries(inputTypes()))
         {
-            return info
+            // the first one in the table that answers to it
+            [info.obj, info.name, key].forEach(as => { if (as !== undefined && !_byTarget!.has(as)) { _byTarget!.set(as, info) } })
         }
     }
+    const found = _byTarget.get(target)
+    if (found) { return found }
 
     console.warn(`getInputType(): unknown decorator target "${target}". Supply a registered ` +
         `name, a Class, or an Array [Class|name, defaultValue] in @checkInput(). ` +
@@ -478,4 +485,5 @@ export function getInputType(target: any): InputTypeInfo | null
 export function _resetInputTypes(): void
 {
     _registry = null
+    _byTarget = null
 }

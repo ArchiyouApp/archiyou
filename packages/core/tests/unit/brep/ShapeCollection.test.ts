@@ -41,3 +41,24 @@ test("exclude", () =>
     expect(col.exclude([a], c).toArray().map(s => s.bbox().width())).toEqual([20]);
     expect(col.exclude().count()).toEqual(3);
 });
+
+test("indices follow every change of the list", () =>
+{
+    const boxes = [10, 20, 30, 40].map(size => new brep.Solid().makeBox(size));
+    const [a, b, c, d] = boxes;
+    const same = (col: any, shapes: any[]) =>
+    {
+        expect(col.toArray()).toHaveLength(shapes.length);
+        shapes.forEach((shape, i) => { expect(col.shapes[i]).toBe(shape); expect(col[i]).toBe(shape); });
+        expect(col[shapes.length]).toBeUndefined();
+    };
+    const col: any = new brep.ShapeCollection(a);
+    same(col.add(b), [a, b]);
+    same(col.add([c, d]), [a, b, c, d]);
+    same(col.reverse(), [d, c, b, a]);
+    same(col.pop(), [d, c, b]);
+    same(col.add(a), [d, c, b, a]);
+    same(col.remove(c), [d, b, a]);
+    same(col.prepend(c), [c, d, b, a]);
+    same(col.sort((p: any, q: any) => boxes.indexOf(p) - boxes.indexOf(q)), [a, b, c, d]);
+});

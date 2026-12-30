@@ -343,9 +343,16 @@ import type { Kernel, KShape } from "./kernel"
       }
 
 
-      /** EXPERIMENTAL: try to be compatible with Arrays by setting index keys on this instance */
-      _setFakeArrayKeys()
+      /** EXPERIMENTAL: try to be compatible with Arrays by setting index keys on this instance
+       *  @param from the first Shape that is new, when some were only added at the end: all of them
+       *     again for every Shape makes adding thousands one by one slow */
+      _setFakeArrayKeys(from:number=0)
       {
+         if (from > 0 && this[from - 1] === this.shapes[from - 1] && this[from] === undefined)
+         {
+            this.shapes.slice(from).forEach((shape, i) => this[from + i] = shape);
+            return;
+         }
          // remove previous if any
          let i = 0;
          while(true)
@@ -454,8 +461,9 @@ import type { Kernel, KShape } from "./kernel"
       {
          // TODO: Adding to ShapeCollection is by reference. This makes it not exclusively owned
          // This sometimes leads to bugs, especially in map/forEach loops and global variables (not using let/const)
+         const before = this.shapes.length;
          this._addEntities([shapes, ...args])
-         this._setFakeArrayKeys();
+         this._setFakeArrayKeys(before);
 
          return this;
       }
@@ -518,6 +526,7 @@ import type { Kernel, KShape } from "./kernel"
       prepend(shape:AnyShape):ShapeCollection
       {
          this.shapes = [shape].concat(this.shapes);
+         this._setFakeArrayKeys();
          return this;
       }
 
@@ -1423,6 +1432,7 @@ import type { Kernel, KShape } from "./kernel"
       pop():ShapeCollection
       {
          this.shapes.pop();
+         this._setFakeArrayKeys();
          return this;
       }
 
@@ -1430,6 +1440,7 @@ import type { Kernel, KShape } from "./kernel"
       reverse()
       {
          this.shapes.reverse();
+         this._setFakeArrayKeys();
          return this;
       }
       
@@ -1944,6 +1955,7 @@ import type { Kernel, KShape } from "./kernel"
       checkDowngrade():ShapeCollection
       {
          this.shapes = this.map( shape => shape.checkDowngrade() ).toArray();
+         this._setFakeArrayKeys();
 
          return this;
       }
@@ -2221,6 +2233,7 @@ import type { Kernel, KShape } from "./kernel"
       subtract(other:AnyShapeOrCollection):ShapeCollection
       {
          this.shapes = this._subtracted(other).toArray();
+         this._setFakeArrayKeys();
          return this;
       }
 

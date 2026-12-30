@@ -157,13 +157,27 @@ function bestPlaneAlong(boxes: Box[], n: Vec3, tol: number): { count: number; of
         .map(b => (vDot(b.min, n) + vDot(b.max, n)) / 2)
     if (offsets.length === 0) return null
 
-    let best = { count: 0, offset: 0 }
-    offsets.forEach(o =>
+    // in order, those near one are a stretch: a drawing has thousands of lines, and comparing every
+    // one with all others took a second
+    const sorted = Float64Array.from(offsets).sort()
+    /** The first place in the order from where on something holds */
+    const from = (holds: (offset: number) => boolean) =>
     {
-        const count = offsets.filter(other => Math.abs(other - o) <= tol).length
-        if (count > best.count) best = { count, offset: o }
-    })
-    return best
+        let low = 0, high = sorted.length
+        while (low < high)
+        {
+            const middle = (low + high) >> 1
+            if (holds(sorted[middle])) { high = middle }
+            else { low = middle + 1 }
+        }
+        return low
+    }
+    const near = (o: number) => from(other => other - o > tol) - from(other => o - other <= tol)
+    return offsets.reduce((best, o) =>
+    {
+        const count = near(o)
+        return count > best.count ? { count, offset: o } : best
+    }, { count: 0, offset: 0 })
 }
 
 /** Points a plane can be fitted through. Curves and meshes both tessellate, faces give their

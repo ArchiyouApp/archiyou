@@ -38,6 +38,7 @@ import { InterSymbolsByteString } from '../../assets/fonts/InterSymbols'
 import { InterSymbolsSemiBoldByteString } from '../../assets/fonts/InterSymbolsSemiBold'
 import { SYMBOL_FONT_FAMILY, routeSymbolGlyphs } from './symbolFont'
 import { lineFonts, useLineFontsFor, svgText } from './lineFonts'
+import { inlineStyles } from './inlineStyles'
 
 declare var WorkerGlobalScope: any; // avoid TS errors with possibly-unknown global
 
@@ -236,6 +237,7 @@ export class PDFExporter
 
             const svgEl = this._svgStringToElement(page.svg);
             routeSymbolGlyphs(svgEl);
+            inlineStyles(svgEl);
             try {
                 // svg2pdf paints the SVG into the current page at 1mm -> mmToPoints(1)pt
                 await (pdfDoc as any).svg(svgEl, { x: 0, y: 0, width: wPt, height: hPt });
