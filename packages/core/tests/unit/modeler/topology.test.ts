@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest'
 
 import { buildTopology, type TopologyInput } from '../../../src/modeler/topology/build'
 import { LinkGraph } from '../../../src/modeler/topology/graph'
-import { findMeetings, planeOf, splitLines, traceRegions } from '../../../src/modeler/topology/planar'
+import { findMeetings, findNear, planeOf, splitLines, traceRegions } from '../../../src/modeler/topology/planar'
 import { Topology } from '../../../src/modeler/topology/Topology'
 import { weldPoints } from '../../../src/modeler/topology/weld'
 import { faceInput, floorplan, frame, geodesic, lineInput, random, shuffled } from '../../fixtures/topology'
@@ -281,5 +281,186 @@ describe('rooms from lines', () =>
             side(6 * i, 6 * i + 3, 6 * j) * side(6 * i, 6 * i + 3, 6 * j + 3) < 0 && side(6 * j, 6 * j + 3, 6 * i) * side(6 * j, 6 * j + 3, 6 * i + 3) < 0)
         expect(pairs.size).toBe(expected.length)
         expected.forEach(([j, i]) => expect(pairs.has(`${j}-${i}`)).toBe(true))
+    })
+})
+
+describe('lines that pass each other', () =>
+{
+    const near = (within: number, ...lines: number[][]) => findNear(Float64Array.from(lines.flat()), 0.01, within)
+    const along = [0, 0, 0, 10, 0, 0]
+
+    it('are near where they are closest, each at its own point', () =>
+    {
+        expect(near(10, along, [5, -5, 9, 5, 5, 9])).toEqual([0, 0.5, 1, 0.5])
+        expect(near(5, along, [5, -5, 9, 5, 5, 9])).toEqual([])
+    })
+    it('are not near when they meet, wherever else they come close', () =>
+    {
+        expect(near(10, along, [5, -5, 0, 5, 5, 0])).toEqual([])
+        expect(near(10, along, [3, 0, 0, 3, 8, 0])).toEqual([])
+        expect(near(10, along, [10, 0, 0, 10.5, 8, 0])).toEqual([])
+    })
+    it('take an end that is closest as the end itself', () =>
+    {
+        expect(near(3, along, [3, 0, 2, 3, 8, 2])).toEqual([0, 0.3, 1, 0])
+        expect(near(3, along, [10.5, 0, 0, 20, 0, 0])).toEqual([0, 1, 1, 0])
+        expect(near(3, along, [10.5, 2, 0, 20, 9, 0])).toEqual([0, 1, 1, 0])
+    })
+    it('alongside each other are near at every end that lies beside the other', () =>
+    {
+        expect(near(3, along, [2, 1, 0, 6, 1, 0])).toEqual([0, 0.2, 1, 0, 0, 0.6, 1, 1])
+        expect(near(3, along, [5, 1, 0, 15, 1, 0])).toEqual([0, 0.5, 1, 0, 0, 1, 1, 0.5])
+        expect(near(3, along, [0, 1, 0, 10, 1, 0])).toEqual([0, 0, 1, 0, 0, 1, 1, 1])
+        // on top of each other they meet
+        expect(near(3, along, [5, 0, 0, 15, 0, 0])).toEqual([])
+    })
+    it('are found among many as they are two by two', () =>
+    {
+        const next = random(11), n = 300
+        const coords = Float64Array.from({ length: n * 6 }, (_, i) => next() * (i % 3 === 2 ? 10 : 200))
+        const key = (m: number[]) => `${m[0]} ${m[1].toFixed(9)} ${m[2]} ${m[3].toFixed(9)}`
+        const groups = (list: number[]) => Array.from({ length: list.length / 4 }, (_, i) => list.slice(4 * i, 4 * i + 4))
+        const all = groups(findNear(coords, 0.01, 4)).map(key).sort()
+        const pairs: string[] = []
+        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++)
+        {
+            const two = Float64Array.of(...coords.subarray(6 * i, 6 * i + 6), ...coords.subarray(6 * j, 6 * j + 6))
+            groups(findNear(two, 0.01, 4)).forEach(m => pairs.push(key([m[0] ? j : i, m[1], m[2] ? j : i, m[3]])))
+        }
+        // whichever of the two comes first in a pair
+        const either = (list: string[]) => list.map(k => { const [a, s, b, t] = k.split(' '); return +a < +b ? k : `${b} ${t} ${a} ${s}` }).sort()
+        expect(all.length).toBeGreaterThan(20)
+        expect(either(all)).toEqual(either(pairs))
+    })
+})
+
+describe('links, and edges of more than one shape', () =>
+{
+    const SHAPES = ['a', 'b', 'c']
+    const of = (input: TopologyInput) => new Topology({ input, tolerance: 0.01, sources: SHAPES, make: NOTHING })
+    const lines = (list: number[][], sources: number[], links?: number[]) =>
+        of({ ...lineInput(Float64Array.from(list.flat())), lineSources: Int32Array.from(sources), lineLinks: links && Uint8Array.from(links) })
+
+    it('a link is an edge without a source, as long as the two are apart', () =>
+    {
+        const t = lines([[0, 0, 0, 10, 0, 0], [10, 0, 3, 10, 9, 3], [10, 0, 0, 10, 0, 3]], [0, 1, -1], [0, 0, 1])
+        const link = t.edges(e => e.link)
+        expect(link).toHaveLength(1)
+        expect([link[0].length, link[0].source, link[0].sources, link[0].loose]).toEqual([3, null, [], true])
+        expect(t.graph().components()).toHaveLength(1)
+        expect(t.check()).toEqual([])
+    })
+    it('where a line was drawn there is no link', () =>
+    {
+        const t = lines([[0, 0, 0, 10, 0, 0], [0, 0, 0, 10, 0, 0], [0, 0, 0, 10, 0, 0]], [-1, 0, -1], [1, 0, 1])
+        expect(t.edges()).toHaveLength(1)
+        expect([t.edges()[0].link, t.edges()[0].source]).toEqual([false, 'a'])
+    })
+    it('components() can follow some edges only: what is joined by links', () =>
+    {
+        const t = lines([[0, 0, 0, 10, 0, 0], [10, 0, 3, 10, 9, 3], [10, 0, 0, 10, 0, 3], [10, 9, 3, 20, 9, 3]], [0, 1, -1, 2], [0, 0, 1, 0])
+        const joined = t.graph().components(e => e.link).map(vs => vs.length)
+        expect(joined.sort()).toEqual([1, 1, 1, 2])
+        expect(t.graph().components(e => !e.link)).toHaveLength(2)
+    })
+    it('lines on top of each other give an edge of both, and check() says so', () =>
+    {
+        // as they are after splitting: a from 0 to 5, b from 2.5 to 9
+        const t = lines([[0, 0, 0, 2.5, 0, 0], [2.5, 0, 0, 5, 0, 0], [2.5, 0, 0, 5, 0, 0], [5, 0, 0, 9, 0, 0], [2.5, 0, 0, 5, 0, 0]], [0, 0, 1, 1, 1])
+        expect(t.edges().map(e => e.sources)).toEqual([['a'], ['a', 'b'], ['b']])
+        expect(t.edges().map(e => e.source)).toEqual(['a', 'a', 'b'])
+        const issues = t.check()
+        expect(issues.map(i => i.code)).toEqual(['overlap'])
+        expect(issues[0].elements.map(e => e.id)).toEqual(['E2'])
+    })
+    it('an edge of a line and of faces has the line first, and is no overlap', () =>
+    {
+        const square = [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0], up = [10, 0, 0, 0, 0, 0, 0, 0, 10, 10, 0, 10]
+        const t = of({
+            ...faceInput(Float64Array.from([...square, ...up, 0, 0, 0, 10, 0, 0]), Uint32Array.of(4, 4)),
+            faceSources: Int32Array.of(0, 1), lines: Uint32Array.of(8, 9), lineSources: Int32Array.of(2),
+        })
+        const shared = t.edges(e => e.faces().length === 2)[0]
+        expect(shared.sources).toEqual(['c', 'a', 'b'])
+        expect(t.edges(e => e.sources.length === 1)).toHaveLength(6)
+        expect(t.check()).toEqual([])
+    })
+})
+
+describe('edges that land on a face', () =>
+{
+    const SHAPES = ['floor', 'wall', 'beam']
+    /** A floor of 10 by 10, with a hole of 2 by 2 in its middle if asked, and a wall standing on y = 5
+     *  (or as given) from x = a to b */
+    const model = (a: number, b: number, options: { hole?: boolean, y?: number, z?: number, beam?: number[] } = {}) =>
+    {
+        const z = options.z ?? 0, y = options.y ?? 5
+        const floor = [0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0], hole = [4, 4, 0, 4, 6, 0, 6, 6, 0, 6, 4, 0]
+        const wall = [a, y, z, b, y, z, b, y, z + 5, a, y, z + 5]
+        const coords = [...floor, ...(options.hole ? hole : []), ...wall, ...(options.beam ?? [])]
+        const count = coords.length / 3 - (options.beam ? 2 : 0)
+        return new Topology({
+            input: {
+                coords: Float64Array.from(coords), corners: Uint32Array.from({ length: count }, (_, i) => i),
+                loopSizes: Uint32Array.from(options.hole ? [4, 4, 4] : [4, 4]), faceLoops: Uint32Array.from(options.hole ? [2, 1] : [1, 1]),
+                faceSources: Int32Array.of(0, 1),
+                ...(options.beam ? { lines: Uint32Array.of(count, count + 1), lineSources: Int32Array.of(2) } : {}),
+            },
+            tolerance: 0.01, sources: SHAPES, make: NOTHING,
+        })
+    }
+    const landed = (t: Topology) => t.edges(e => e.landsOn().length > 0).map(e => `${e.faces().map(f => f.source).join() || e.source} on ${e.landsOn().map(f => f.source).join()}`)
+
+    it('a wall on a floor: its foot lands, the floor is not cut', () =>
+    {
+        const t = model(2, 8)
+        expect(landed(t)).toEqual(['wall on floor'])
+        const foot = t.edges(e => e.landsOn().length > 0)[0]
+        expect([foot.length, foot.faces().length, foot.boundary]).toEqual([6, 1, true])
+        expect(t.faces(f => f.source === 'floor')[0].landings().map(e => e.id)).toEqual([foot.id])
+        expect(t.faces(f => f.source === 'wall')[0].landings()).toHaveLength(0)
+        expect(t.faces(f => f.source === 'floor')[0].vertices()).toHaveLength(4)
+    })
+    it('joins the two in the graph of faces, by the edge that lands', () =>
+    {
+        const t = model(2, 8), [a, b] = t.faces()
+        expect(a.neighbours()).toHaveLength(0)
+        expect(t.graph('faces').components()).toHaveLength(1)
+        expect(t.graph('faces').path(a, b)!.edges.map(e => e.landsOn().length)).toEqual([1])
+    })
+    it('from side to side, and partly over the side, lands as well', () =>
+    {
+        expect(landed(model(0, 10))).toEqual(['wall on floor'])
+        expect(landed(model(5, 15))).toEqual(['wall on floor'])
+    })
+    it('on the side of the floor, beside it or above it does not', () =>
+    {
+        expect(landed(model(2, 8, { y: 0 }))).toEqual([])
+        expect(landed(model(0, 10, { y: 10 }))).toEqual([])
+        expect(landed(model(10, 15))).toEqual([])
+        expect(landed(model(11, 15))).toEqual([])
+        expect(landed(model(2, 8, { z: 1 }))).toEqual([])
+        expect(landed(model(2, 8, { z: 0.005 }))).toEqual(['wall on floor'])
+    })
+    it('over a hole does not, across a hole it does', () =>
+    {
+        expect(landed(model(4.5, 5.5, { hole: true }))).toEqual([])
+        expect(landed(model(4, 6, { hole: true }))).toEqual([])
+        expect(landed(model(2, 8, { hole: true }))).toEqual(['wall on floor'])
+        expect(landed(model(5, 8, { hole: true }))).toEqual(['wall on floor'])
+    })
+    it('a line on a face lands, a line along its side does not', () =>
+    {
+        expect(landed(model(11, 15, { beam: [1, 1, 0, 9, 3, 0] }))).toEqual(['beam on floor'])
+        expect(landed(model(11, 15, { beam: [0, 0, 0, 10, 0, 0] }))).toEqual([])
+        expect(landed(model(11, 15, { beam: [1, 0, 0, 9, 0, 0] }))).toEqual([])
+        // through the floor, not on it
+        expect(landed(model(11, 15, { beam: [5, 5, -1, 6, 6, 1] }))).toEqual([])
+    })
+    it('nothing lands in a closed mesh', () =>
+    {
+        const t = make(geodesic(4))
+        expect(t.edges(e => e.landsOn().length > 0)).toHaveLength(0)
+        expect(t.graph('faces').components()).toHaveLength(1)
     })
 })

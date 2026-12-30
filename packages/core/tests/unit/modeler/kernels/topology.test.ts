@@ -198,6 +198,138 @@ describe.each(['mesh', 'brep'] as const)('topology() on %s', kernel =>
     })
 })
 
+describe.each(['mesh', 'brep'] as const)('what meets without sharing, on %s', kernel =>
+{
+    let m: any
+    beforeEach(() => { m = modelers[kernel]; m.reset() })
+    const name = (shape: any) => shape?.name?.() ?? null
+    const frame = () => m.collection(
+        m.line([0, 0, 0], [0, 0, 3000]).name('post'),
+        m.line([0, 0, 3000], [4000, 0, 3000]).name('plate'),
+        m.line([4000, 0, 0], [4000, 0, 3000]).name('post2'),
+        m.line([1000, -500, 3090], [1000, 2000, 3090]).name('rafter'),   // lies on the plate: axes 90 apart
+        m.line([3000, 0, 3090], [3000, 2000, 3090]).name('rafter2'),     // ends over the plate
+    )
+
+    it('beams that lie on each other do not meet by themselves', () =>
+    {
+        const t = frame().topology({ splitAtJunctions: true, splitAtCrossings: true })
+        expect(t.graph().components()).toHaveLength(3)
+        expect(t.edges((e: any) => e.link)).toHaveLength(0)
+    })
+
+    it('joinWithin joins them by links, where they are nearest', () =>
+    {
+        const t = frame().topology({ joinWithin: 100 })
+        const links = t.edges((e: any) => e.link)
+        expect(links.map((e: any) => [e.start.point, e.end.point, e.length, e.source])).toEqual([
+            [[1000, 0, 3000], [1000, 0, 3090], 90, null],
+            [[3000, 0, 3000], [3000, 0, 3090], 90, null],
+        ])
+        expect(t.graph().components()).toHaveLength(1)
+        // every line keeps its own direction: the plate is still level and straight
+        t.edges((e: any) => name(e.source) === 'plate').forEach((e: any) => expect(e.direction).toEqual([1, 0, 0]))
+        expect(t.edges((e: any) => name(e.source) === 'plate')).toHaveLength(3)
+        expect(t.edges((e: any) => name(e.source) === 'rafter').map((e: any) => e.length)).toEqual([500, 2000])
+        expect(t.edges((e: any) => name(e.source) === 'rafter2')).toHaveLength(1)
+    })
+
+    it('what is joined by links is one joint: who goes through and who ends there', () =>
+    {
+        const t = frame().topology({ joinWithin: 100 })
+        const joints = t.graph().components((e: any) => e.link).filter((vs: any) => vs.length > 1).map((vs: any) =>
+        {
+            const pieces = vs.flatMap((v: any) => v.edges()).filter((e: any) => !e.link).map((e: any) => name(e.source))
+            const through = [...new Set(pieces.filter((n: string, i: number) => pieces.indexOf(n) !== i))].sort()
+            return { through, ends: [...new Set(pieces)].filter((n: any) => !through.includes(n)) }
+        })
+        expect(joints).toEqual([{ through: ['plate', 'rafter'], ends: [] }, { through: ['plate'], ends: ['rafter2'] }])
+    })
+
+    it('joinWithin has to be a distance, and more than the tolerance', () =>
+    {
+        expect(() => frame().topology({ joinWithin: 0 })).toThrow(/joinWithin is a distance/)
+        expect(() => frame().topology({ joinWithin: 1, tolerance: 2 })).toThrow(/more than the tolerance/)
+        // closer than 90 nothing is joined
+        expect(frame().topology({ joinWithin: 80 }).edges((e: any) => e.link)).toHaveLength(0)
+    })
+
+    it('closes a gap in a drawing of walls: a room more', () =>
+    {
+        const walls = () => m.collection(m.rect(8000, 4000), m.line([0, -2000, 0], [0, 1950, 0]))
+        expect(walls().topology({ rooms: true }).faces()).toHaveLength(1)
+        const t = walls().topology({ rooms: true, joinWithin: 100 })
+        expect(t.faces().map((f: any) => Math.round(f.area))).toEqual([16e6, 16e6])
+        expect(t.edges((e: any) => e.link).map((e: any) => Math.round(e.length))).toEqual([50])
+    })
+
+    it('lines on top of each other: the edge is of both', () =>
+    {
+        const t = m.collection(m.line([0, 0, 0], [500, 0, 0]).name('a'), m.line([250, 0, 0], [900, 0, 0]).name('b')).topology({ splitAtJunctions: true })
+        expect(t.edges().map((e: any) => e.sources.map(name))).toEqual([['a'], ['a', 'b'], ['b']])
+        expect(t.check().map((i: any) => i.code)).toEqual(['overlap'])
+    })
+
+    const plates = () => m.collection(
+        m.planeBetween([0, 0, 0], [1000, 600, 0]).name('floor'),
+        m.planeBetween([0, 0, 0], [0, 600, 500]).name('side'),           // edge to edge with the floor
+        m.planeBetween([0, 0, 250], [1000, 600, 250]).name('shelf'),     // its edge against the side
+        m.planeBetween([500, 0, 0], [500, 600, 250]).name('mid'),        // on the floor, under the shelf
+        m.planeBetween([200, 600, 0], [800, 600, 500]).name('back'),     // on the edge of the floor, shorter than it
+    )
+    const joined = (t: any) => Object.fromEntries(t.faces().map((f: any) => [name(f.source), t.graph('faces').reach(f, 1).slice(1).map((g: any) => name(g.source)).sort()]))
+    const landings = (t: any) => t.edges((e: any) => e.landsOn().length).map((e: any) => `${e.faces().map((f: any) => name(f.source))} on ${e.landsOn().map((f: any) => name(f.source))} ${Math.round(e.length)}`).sort()
+
+    it('an edge against a face lands on it, also for a part', () =>
+    {
+        const t = plates().topology()
+        expect(landings(t)).toEqual(['mid on back 250', 'mid on floor 600', 'mid on shelf 600', 'shelf on back 1000', 'shelf on side 600'])
+        expect(t.faces().map((f: any) => f.vertices().length)).toEqual([4, 4, 4, 4, 4])
+        expect(joined(t)).toEqual({ floor: ['mid', 'side'], side: ['floor', 'shelf'], mid: ['back', 'floor', 'shelf'], back: ['mid', 'shelf'], shelf: ['back', 'mid', 'side'] })
+        expect(t.check().map((i: any) => i.code)).toEqual(['open-junction', 'open-crossing'])
+    })
+
+    it('splitAtJunctions gives faces of different length their shared edges', () =>
+    {
+        const t = plates().topology({ splitAtJunctions: true })
+        const shared = t.edges((e: any) => e.faces().length === 2).map((e: any) => `${e.sources.map(name)} ${Math.round(e.length)} ${Math.round(e.angle)}`)
+        expect(shared).toEqual(['floor,side 600 -90', 'floor,back 300 -90', 'floor,back 300 -90'])
+        expect(joined(t).floor).toEqual(['back', 'mid', 'side'])
+        expect(t.check().map((i: any) => i.code)).toEqual(['open-crossing'])
+        // no face is cut and none has moved
+        expect(t.faces().map((f: any) => [name(f.source), Math.round(f.area)])).toEqual([['floor', 600000], ['side', 300000], ['mid', 150000], ['back', 300000], ['shelf', 600000]])
+    })
+
+    it('with splitAtCrossings as well nothing is left to report, and a landing is the stretch inside', () =>
+    {
+        const t = plates().topology({ splitAtJunctions: true, splitAtCrossings: true })
+        expect(t.check()).toEqual([])
+        expect(landings(t)).toEqual(['mid on back 250', 'mid on floor 600', 'mid on shelf 600', 'shelf on back 300', 'shelf on back 300', 'shelf on side 600'])
+    })
+
+    it('a box on a bigger box: its foot lands, and the two are one in the graph of faces', () =>
+    {
+        const two = () => m.collection(m.box(1000, 1000, 100), m.box(200, 200, 300).move(100, 0, 200))
+        const t = two().topology()
+        expect(t.edges((e: any) => e.landsOn().length)).toHaveLength(4)
+        expect(t.graph('faces').components()).toHaveLength(1)
+        expect(t.faces((f: any) => f.landings().length).map((f: any) => [Math.round(f.area), f.normal.map(Math.round)])).toEqual([[1e6, [0, 0, 1]]])
+        // apart they are two
+        const apart = m.collection(m.box(1000, 1000, 100), m.box(200, 200, 300).move(100, 0, 201)).topology()
+        expect(apart.graph('faces').components()).toHaveLength(2)
+    })
+
+    it('a line that ends on the side of a face is in its outline after splitAtJunctions', () =>
+    {
+        const model = () => m.collection(m.planeBetween([0, 0, 0], [1000, 600, 0]).name('floor'), m.line([400, 0, 0], [400, 0, 800]).name('post'))
+        expect(model().topology().graph().components()).toHaveLength(2)
+        const t = model().topology({ splitAtJunctions: true })
+        expect(t.graph().components()).toHaveLength(1)
+        expect(t.faces()[0].vertices()).toHaveLength(5)
+        expect(t.vertices((v: any) => v.valence === 3).map((v: any) => v.point)).toEqual([[400, 0, 0]])
+    })
+})
+
 describe('the mesh kernel', () =>
 {
     it('gives its own facets with merge: false', () =>
@@ -221,6 +353,22 @@ describe('the mesh kernel', () =>
 
 describe('the brep kernel', () =>
 {
+    it('keeps what it said of every edge when a corner is put in a round face', () =>
+    {
+        const m = modelers.brep
+        m.reset()
+        const cylinder = m.cylinder(50, 200)
+        const seam = cylinder.topology().edges((e: any) => !e.curved)[0], at = seam.middle
+        // a line that ends halfway the seam
+        const t = m.collection(cylinder, m.line(at, [at[0] * 3, at[1] * 3, at[2]])).topology({ splitAtJunctions: true })
+        expect(count(t)).toEqual([4, 5, 3])
+        expect(t.edges((e: any) => e.curved).map((e: any) => Math.round(e.angle))).toEqual([90, 90])
+        const pieces = t.edges((e: any) => !e.curved && e.faces().length === 1)
+        expect(pieces.map((e: any) => [Math.round(e.length), Math.round(e.angle)])).toEqual([[100, 0], [100, 0]])
+        expect(t.graph().components()).toHaveLength(1)
+        expect(t.check()).toEqual([])
+    })
+
     it('has the round faces and edges themselves', () =>
     {
         const m = modelers.brep

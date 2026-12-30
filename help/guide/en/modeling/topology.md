@@ -359,12 +359,12 @@ t.edges(e => e.length > 250).shapes().addToScene().color('red');
 | | What you can ask |
 |---|---|
 | Vertex | point, x, y, z, valence (how many edges meet there), edges(), faces(), neighbours() |
-| Edge | length, angle, start, end, middle, direction, faces(), vertices(), neighbours(), boundary, loose, curved, source |
-| Face | area, normal, center, planarity, vertices(), holes(), edges(), neighbours(), source |
+| Edge | length, angle, start, end, middle, direction, faces(), vertices(), neighbours(), boundary, loose, curved, source, sources, link, landsOn() |
+| Face | area, normal, center, planarity, vertices(), holes(), edges(), neighbours(), source, landings() |
 | All of it | vertices(), edges(), faces(), closed(), manifold(), boundary(), check(), dual(), graph() |
 
 * The *angle* of an edge is the turn between its two faces: 0 when they are flat, 90 on the corner of a box, negative on an inside corner. Two panels that meet there are both cut at half that angle.
-* The *source* is the Shape that an edge or face came from.
+* The *source* is the Shape that an edge or face came from. An edge that two Shapes share has both in *sources*.
 * Every element has an *id* such as E12, by its place in the model. It is the same every time you run the script, as long as the model is.
 * Give elements a name with *tag()* and find them again by it: `t.edges(e => e.angle > 45).tag('sharp')`, then `t.edges('sharp')`.
 
@@ -407,5 +407,42 @@ walls = collection(
 t = walls.topology({ rooms: true });
 t.faces().forEach(room => print(room.id + ': ' + room.area + ', next to ' + room.neighbours().join(' and ')));
 ```
+
+### Beams that lie on each other
+
+Beams are drawn by their centre lines, and those of a rafter and the plate it lies on do not meet: they pass each other at half the height of both. With *joinWithin* lines that pass closer than that distance are joined by a *link*: an edge of its own between the two points where they are nearest. The lines themselves stay where they are.
+
+``` js
+plate = line([0,0,3000],[4000,0,3000]);
+rafter = line([1000,-500,3090],[1000,2000,3090]); // 90 above the plate
+t = collection(plate, rafter).topology({ joinWithin: 100 });
+link = t.edges(e => e.link)[0];
+print(link.length); // 90
+print(t.graph().components().length); // 1: joined
+
+// the vertices at both ends of a link are one joint
+joints = t.graph().components(e => e.link).filter(vertices => vertices.length > 1);
+```
+
+*joinWithin* also splits lines where they meet. In a drawing of walls it closes the gap of a line that stops just short of another.
+
+### Plates that stand on each other
+
+Faces are neighbours when they share an edge. The shelf of a cabinet does not share one with the side it stands against: its edge lies in the middle of that face. Such an edge *lands on* the face, and the two know of each other:
+
+``` js
+side = planeBetween([0,0,0],[0,600,500]);
+shelf = planeBetween([0,0,250],[1000,600,250]);
+t = collection(side, shelf).topology();
+edge = t.edges(e => e.landsOn().length > 0)[0];
+print(edge.length); // 600
+print(edge.faces()[0].source === shelf); // true: the face it is a side of
+print(edge.landsOn()[0].source === side); // true: the face it lies in
+print(t.graph('faces').components().length); // 1: joined
+```
+
+The face that is landed on is not cut: ask it for its *landings()*. Only flat faces with straight sides are landed on, and a line can land too: a beam on a floor.
+
+Two plates that meet along their sides share an edge only when those sides are the same from end to end. With *splitAtJunctions* a longer side is split where the shorter one ends, and *splitAtCrossings* does the same where sides cross.
 
 Let's quickly move on to [Constructive Solid Geometry modeling](/guide/modeling/csg/) which is a bit simpler.

@@ -13,13 +13,14 @@
 import { buildTopology, type CurveInfo, type FaceInfo, type TopologyArrays, type TopologyInput } from './build'
 import { edgeAngles, edgeLengths, faceMeasures, nextCorner, previousCorner, type FaceMeasures } from './measure'
 import { LinkGraph } from './graph'
+import { findLandings, type Landings } from './landing'
 import { findMeetings } from './planar'
 
 export type Point3 = [number, number, number]
 
 export interface TopologyIssue
 {
-    /** 'open-junction', 'open-crossing', 'non-manifold', 'winding', 'not-flat', or of the reading: 'skipped' */
+    /** 'open-junction', 'open-crossing', 'overlap', 'non-manifold', 'winding', 'not-flat', or of the reading: 'skipped' */
     code: string
     message: string
     /** The elements it is about */
@@ -184,8 +185,20 @@ export class TopologyEdge extends TopologyElement
     /** Whether it has no face at all, like a beam in a frame */
     get loose(): boolean { return this._cornerCount() === 0 }
 
+    /** Whether it was not drawn, but put between two lines that pass each other: see the option
+     *  `joinWithin`. It has no source and its length is how far the two are apart */
+    get link(): boolean { return this.topology._.edgeLink[this.index] === 1 }
+
     /** The shape it came from: the line that was drawn, or else that of its (first) face */
     get source(): any { return this.topology._source(this.topology._.edgeSource[this.index]) }
+
+    /** Every shape it is of: the lines that were drawn there, then the shapes of its faces. More than
+     *  one line where lines lie on top of each other */
+    get sources(): any[]
+    {
+        const { edgeSources, edgeSourceStart } = this.topology._
+        return Array.from(edgeSources.subarray(edgeSourceStart[this.index], edgeSourceStart[this.index + 1]), i => this.topology._source(i))
+    }
 
     vertices(): TopologySet<TopologyVertex> { return this.topology._vertices(new Set([this.start.index, this.end.index])) }
 
@@ -193,6 +206,15 @@ export class TopologyEdge extends TopologyElement
     {
         const { edgeCorners, edgeCornerStart, cornerFace } = this.topology._
         return this.topology._faces(new Set(Array.from(edgeCorners.subarray(edgeCornerStart[this.index], edgeCornerStart[this.index + 1]), c => cornerFace[c])))
+    }
+
+    /** The faces it lies in without being a side of them: the side a shelf stands against, the floor
+     *  under a wall, the plate under a beam. Flat faces with straight sides, and a stretch of the
+     *  edge has to be inside the face, off its sides */
+    landsOn(): TopologySet<TopologyFace>
+    {
+        const { edgeStart, edgeFaces } = this.topology._landings()
+        return this.topology._faces(edgeFaces.subarray(edgeStart[this.index], edgeStart[this.index + 1]))
     }
 
     /** Its other end */
@@ -250,6 +272,13 @@ export class TopologyFace extends TopologyElement
         return this.topology._faces(new Set(this.edges().flatMap(e => e.faces().map(f => f.index)).filter(i => i !== this.index)))
     }
 
+    /** The edges of others that lie in it: see TopologyEdge.landsOn() */
+    landings(): TopologySet<TopologyEdge>
+    {
+        const { faceStart, faceEdges } = this.topology._landings()
+        return this.topology._edges(faceEdges.subarray(faceStart[this.index], faceStart[this.index + 1]))
+    }
+
     shape(): any
     {
         const known = this.topology._known[this.topology._.faceGiven[this.index]]
@@ -290,6 +319,7 @@ export class Topology
     private _faceMeasures?: FaceMeasures
     private _edgeLengths?: Float64Array
     private _edgeAngles?: Float64Array
+    private _landed?: Landings
 
     constructor(data: TopologyData, arrays?: TopologyArrays)
     {
@@ -386,11 +416,13 @@ export class Topology
         const met = (list: number[]) => this._edges(new Set(list.filter((_, i) => i % 2 === 0).map(i => open[i])))
         const touched = met(junctions), crossed = met(crossings)
         const many = this._edges(all.filter(e => corners(e) > 2))
+        const double = this._edges(all.filter(e => this._.edgeLines[e] > 1))
         const wound = this._edges(all.filter(e => corners(e) === 2 && edgeMiddle[e] < 0 && cornerVertex[edgeCorners[edgeCornerStart[e]]] === cornerVertex[edgeCorners[edgeCornerStart[e] + 1]]))
         const bent = this.faces(f => f.planarity > this.tolerance)
         return [
             ...this._notes,
-            ...issue('open-junction', touched, `${touched.length} edge(s) have the end of another on them without being joined there. For lines: topology({ splitAtJunctions: true })`),
+            ...issue('open-junction', touched, `${touched.length} edge(s) have the end of another on them without being joined there. To join them: topology({ splitAtJunctions: true })`),
+            ...issue('overlap', double, `${double.length} edge(s) are of more than one line: lines that lie on top of each other there. See their sources`),
             ...issue('open-crossing', crossed, `${crossed.length} edges cross another without being joined there. For lines: topology({ splitAtCrossings: true })`),
             ...issue('non-manifold', many, `${many.length} edge(s) have more than two faces`),
             ...issue('winding', wound, `${wound.length} edge(s) are between faces that are not wound the same way: the outside of one is the inside of the other`),
@@ -423,7 +455,7 @@ export class Topology
     }
 
     /** The topology as a graph: its vertices joined by edges, or its faces joined by the edges
-     *  they share */
+     *  they share and by the edges of one that land on the other */
     graph(of: 'vertices'): TopologyGraph<TopologyVertex>
     graph(of: 'faces'): TopologyGraph<TopologyFace>
     graph(): TopologyGraph<TopologyVertex>
@@ -443,6 +475,17 @@ export class Topology
             {
                 const f = cornerFace[edgeCorners[i]], g = cornerFace[edgeCorners[k]]
                 if (f !== g) { ends.push(f, g); edges.push(e) }
+            }
+        }
+        if (of === 'faces')
+        {
+            const { edgeStart, edgeFaces } = this._landings()
+            for (let e = 0; e < edgeCount; e++)
+            {
+                for (let i = edgeStart[e]; i < edgeStart[e + 1]; i++) for (let k = edgeCornerStart[e]; k < edgeCornerStart[e + 1]; k++)
+                {
+                    ends.push(cornerFace[edgeCorners[k]], edgeFaces[i]); edges.push(e)
+                }
             }
         }
         const links = new LinkGraph(of === 'vertices' ? vertexCount : faceCount, Uint32Array.from(ends))
@@ -470,6 +513,7 @@ export class Topology
         const { cornerGiven, cornerFace, faceGiven } = this._
         return this._edgeAngles ??= edgeAngles(this._, this._measures(), this._known, c => cornerGiven[c] - this._firstCorner[faceGiven[cornerFace[c]]])
     }
+    /** @internal */ _landings(): Landings { return this._landed ??= findLandings(this._, this._measures(), this.tolerance) }
     /** @internal */ _source(i: number): any { return i < 0 ? null : this._sources[i] }
     /** @internal */ _tag(kind: Kind, name: string, index: number): void
     {
@@ -525,10 +569,13 @@ export class TopologyGraph<T extends TopologyElement>
 {
     constructor(readonly topology: Topology, readonly of: 'vertices' | 'faces', private readonly links: LinkGraph, private readonly edgeOf: Uint32Array) {}
 
-    /** The connected pieces, the one with the first element first */
-    components(): Array<TopologySet<T>>
+    /** The connected pieces, the one with the first element first. With `follow`: the pieces that
+     *  hang together by the edges it says yes to, like `e => e.link` for what is joined by links */
+    components(follow?: (edge: TopologyEdge) => unknown): Array<TopologySet<T>>
     {
-        const { of, count } = this.links.components()
+        const kept = follow ? Array.from({ length: this.links.linkCount }, (_, l) => l).filter(l => follow(this.topology._edge(this.edgeOf[l]))) : null
+        const links = kept ? new LinkGraph(this.links.nodeCount, Uint32Array.from(kept.flatMap(l => [this.links.ends[2 * l], this.links.ends[2 * l + 1]]))) : this.links
+        const { of, count } = links.components()
         const pieces: number[][] = Array.from({ length: count }, () => [])
         of.forEach((piece, node) => pieces[piece].push(node))
         return pieces.map(nodes => this._nodes(nodes))

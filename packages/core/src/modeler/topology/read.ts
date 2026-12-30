@@ -6,9 +6,9 @@
  * lines split where they meet, rooms traced.
  */
 
-import { buildTopology, type CurveInfo, type FaceInfo, type TopologyArrays, type TopologyInput } from './build'
+import { buildTopology, drawnLines, type CurveInfo, type FaceInfo, type TopologyArrays, type TopologyInput } from './build'
 import { mergeFlat } from './merge'
-import { findMeetings, planeOf, splitLines, traceRegions } from './planar'
+import { findMeetings, findNear, planeOf, splitLines, traceRegions } from './planar'
 import { Topology, type Point3, type ShapeMakers, type TopologyIssue } from './Topology'
 
 export interface TopologyOptions
@@ -16,10 +16,15 @@ export interface TopologyOptions
     /** Points closer than this are one, in model units. Left out: a hundred-thousandth of the size of
      *  the model when there are lines in it, which are drawn by hand, and less for faces only */
     tolerance?: number
-    /** Split a line where another one ends on it. Off by default: then check() reports them */
+    /** Split a line, or the side of a face, where another one ends on it. Off by default: then
+     *  check() reports them */
     splitAtJunctions?: boolean
-    /** Split lines where they cross */
+    /** Split lines, and the sides of faces, where they cross */
     splitAtCrossings?: boolean
+    /** Lines that pass each other closer than this, in model units, are joined there by a link: an
+     *  edge of its own between the two points where they are nearest, with `link` true. Beams that
+     *  lie on each other, drawn by their centre lines. Splits lines where they meet as well */
+    joinWithin?: number
     /** For flat drawings of lines only: split them wherever they meet, and make a face of every
      *  region they enclose */
     rooms?: boolean
@@ -27,7 +32,7 @@ export interface TopologyOptions
     merge?: boolean
 }
 
-const OPTIONS = ['tolerance', 'splitAtJunctions', 'splitAtCrossings', 'rooms', 'merge']
+const OPTIONS = ['tolerance', 'splitAtJunctions', 'splitAtCrossings', 'joinWithin', 'rooms', 'merge']
 
 /** One corner of a loop: where it starts, and when its edge is curved the middle and the curve */
 export interface LoopCorner
@@ -129,8 +134,8 @@ export function addTopologyKernel(kernel: TopologyKernel): void { kernels.push(k
 export function topologyOf(shapes: any[], options: TopologyOptions = {}, collection?: any): Topology
 {
     checkOptions(options)
-    const { rooms = false, merge = true } = options
-    const splitAtJunctions = rooms || !!options.splitAtJunctions, splitAtCrossings = rooms || !!options.splitAtCrossings
+    const { rooms = false, merge = true, joinWithin = 0 } = options
+    const splitAtJunctions = rooms || joinWithin > 0 || !!options.splitAtJunctions, splitAtCrossings = rooms || joinWithin > 0 || !!options.splitAtCrossings
     const reading = new Reading(splitAtJunctions || splitAtCrossings, merge)
     const readBy = shapes.map(shape =>
     {
@@ -145,16 +150,22 @@ export function topologyOf(shapes: any[], options: TopologyOptions = {}, collect
 
     let input = reading.input()
     const tolerance = options.tolerance ?? defaultTolerance(input.coords, reading.lines.length > 0)
-    if (splitAtJunctions || splitAtCrossings) { input = withLinesSplit(input, tolerance, splitAtJunctions, splitAtCrossings) }
+    if (joinWithin > 0 && joinWithin <= tolerance) { throw new Error(`topology(): joinWithin (${joinWithin}) has to be more than the tolerance (${tolerance.toPrecision(3)}): closer than that points are one anyway`) }
+    if (splitAtJunctions || splitAtCrossings) { input = withLinesSplit(input, tolerance, splitAtJunctions, splitAtCrossings, joinWithin) }
     let arrays = buildTopology(input, tolerance)
     if (rooms) { [input, arrays] = withRooms(input, arrays, tolerance) }
-    else if (reading.faceLoose.some(Boolean))
+    else
     {
-        const joined = withCornersJoined(input, arrays, reading.faceLoose, tolerance)
-        if (joined) { input = joined; arrays = buildTopology(input, tolerance) }
-        // not when curved faces are in it as well: those are of a kernel that needs no merging
-        const merged = merge && !input.faces!.length ? mergeFlat(input, arrays, reading.faceLoose, reading.vertices.map(p => arrays.vertexOf[p]), tolerance) : null
-        if (merged) { input = merged; arrays = buildTopology(input, tolerance) }
+        if (reading.faceLoose.some(Boolean))
+        {
+            const joined = withCornersJoined(input, arrays, reading.faceLoose, tolerance)
+            if (joined) { input = joined; arrays = buildTopology(input, tolerance) }
+            // not when curved faces are in it as well: those are of a kernel that needs no merging
+            const merged = merge && !input.faces!.length ? mergeFlat(input, arrays, reading.faceLoose, reading.vertices.map(p => arrays.vertexOf[p]), tolerance) : null
+            if (merged) { input = merged; arrays = buildTopology(input, tolerance) }
+        }
+        const split = (splitAtJunctions || splitAtCrossings) && arrays.faceCount ? withSidesSplit(input, arrays, tolerance, splitAtJunctions, splitAtCrossings) : null
+        if (split) { input = split; arrays = buildTopology(input, tolerance) }
     }
 
     const notes: TopologyIssue[] = reading.skipped.length
@@ -168,8 +179,9 @@ function checkOptions(options: TopologyOptions): void
     if (typeof options !== 'object' || options === null || Array.isArray(options)) { throw new Error(`topology(): give its options as { ${OPTIONS.join(', ')} }`) }
     const unknown = Object.keys(options).filter(name => !OPTIONS.includes(name))
     if (unknown.length) { throw new Error(`topology(): there is no option '${unknown[0]}'. It has: ${OPTIONS.join(', ')}`) }
-    const { tolerance } = options
+    const { tolerance, joinWithin } = options
     if (tolerance !== undefined && !(Number.isFinite(tolerance) && tolerance > 0)) { throw new Error(`topology(): the tolerance has to be more than 0, not ${tolerance}`) }
+    if (joinWithin !== undefined && !(Number.isFinite(joinWithin) && joinWithin > 0)) { throw new Error(`topology(): joinWithin is a distance of more than 0, not ${joinWithin}`) }
 }
 
 /** Lines are drawn, and meet as well as they were drawn. Faces come from a kernel, and small ones
@@ -187,7 +199,7 @@ function defaultTolerance(coords: Float64Array, lines: boolean): number
     return Math.max(size * (lines ? 1e-5 : 1e-7), 1e-9) || 1e-6
 }
 
-function withLinesSplit(input: TopologyInput, tolerance: number, junctions: boolean, crossings: boolean): TopologyInput
+function withLinesSplit(input: TopologyInput, tolerance: number, junctions: boolean, crossings: boolean, joinWithin = 0): TopologyInput
 {
     const lines = input.lines!, sources = input.lineSources!
     // a line shorter than the tolerance is a point, and nothing can be said along it
@@ -200,16 +212,30 @@ function withLinesSplit(input: TopologyInput, tolerance: number, junctions: bool
         coords[6 * at + 3 + k] = input.coords[3 * lines[2 * i + 1] + k]
     }))
     const found = findMeetings(coords, tolerance, { junctions, crossings })
-    const split = splitLines(coords, found.junctions.concat(found.crossings), tolerance)
-    const first = input.coords.length / 3
-    const all = new Float64Array(input.coords.length + split.coords.length)
+    // lines that pass each other: both cut where they are nearest, and a link between the two points
+    const near = joinWithin > 0 ? findNear(coords, tolerance, joinWithin) : []
+    const cuts: number[] = [], links: number[] = []
+    for (let m = 0; m < near.length; m += 4)
+    {
+        ;[m, m + 2].forEach(k =>
+        {
+            const p = 6 * near[k], at = near[k + 1]
+            if (at > 0 && at < 1) { cuts.push(near[k], at) }
+            links.push(coords[p] + at * (coords[p + 3] - coords[p]), coords[p + 1] + at * (coords[p + 4] - coords[p + 1]), coords[p + 2] + at * (coords[p + 5] - coords[p + 2]))
+        })
+    }
+    const split = splitLines(coords, found.junctions.concat(found.crossings, cuts), tolerance)
+    const first = input.coords.length / 3, pieces = split.of.length, count = pieces + links.length / 6
+    const all = new Float64Array(input.coords.length + split.coords.length + links.length)
     all.set(input.coords)
     all.set(split.coords, input.coords.length)
+    all.set(links, input.coords.length + split.coords.length)
     return {
         ...input,
         coords: all,
-        lines: Uint32Array.from({ length: split.of.length * 2 }, (_, i) => first + i),
-        lineSources: Int32Array.from(split.of, i => sources[real[i]]),
+        lines: Uint32Array.from({ length: count * 2 }, (_, i) => first + i),
+        lineSources: Int32Array.from({ length: count }, (_, i) => i < pieces ? sources[real[split.of[i]]] : -1),
+        lineLinks: links.length ? Uint8Array.from({ length: count }, (_, i) => i < pieces ? 0 : 1) : undefined,
         // they are all straight by now
         lineMiddles: undefined, lineCurves: undefined,
     }
@@ -224,7 +250,12 @@ function withRooms(input: TopologyInput, arrays: TopologyArrays, tolerance: numb
         throw new Error(`topology({ rooms: true }): the lines are not in one plane, they are up to ${plane.off.toPrecision(3)} away from it. Rooms are found in flat drawings only`)
     }
     const regions = traceRegions(arrays, plane)
-    const withFaces: TopologyInput = { coords: arrays.xyz, ...regions, lines: arrays.edgeVertices, lineSources: arrays.edgeSource }
+    const { edges, sources } = drawnLines(arrays)
+    const withFaces: TopologyInput = {
+        coords: arrays.xyz, ...regions,
+        lines: Uint32Array.from(edges.flatMap(e => [arrays.edgeVertices[2 * e], arrays.edgeVertices[2 * e + 1]])),
+        lineSources: Int32Array.from(sources), lineLinks: Uint8Array.from(edges, e => arrays.edgeLink[e]),
+    }
     return [withFaces, buildTopology(withFaces, tolerance)]
 }
 
@@ -282,5 +313,107 @@ function withCornersJoined(input: TopologyInput, t: TopologyArrays, loose: boole
     return {
         ...input, corners: Uint32Array.from(corners), loopSizes: Uint32Array.from(sizes),
         ...(input.cornerMiddles ? { cornerMiddles: Int32Array.from(middles), cornerCurves: Int32Array.from(curves) } : {}),
+    }
+}
+
+/** Sides of faces and lines with the end of another on them, or that cross another, of whatever
+ *  shape: the point where they meet is put in the loop, or the line cut there, so that what meets
+ *  there shares its edges. Lines were split among themselves before. Null when nothing meets. */
+function withSidesSplit(input: TopologyInput, t: TopologyArrays, tolerance: number, atJunctions: boolean, atCrossings: boolean): TopologyInput | null
+{
+    // every straight side as it runs in its loop, then every straight line that was given
+    const sides: number[] = []
+    for (let c = 0; c < t.cornerVertex.length; c++) { if (t.edgeMiddle[t.cornerEdge[c]] < 0) { sides.push(c) } }
+    const given = input.lines ?? new Uint32Array(0)
+    const lines = Array.from({ length: given.length / 2 }, (_, i) => i)
+        .filter(i => (input.lineMiddles?.[i] ?? -1) < 0 && t.vertexOf[given[2 * i]] !== t.vertexOf[given[2 * i + 1]])
+    const count = sides.length + lines.length
+    const coords = new Float64Array(count * 6), ends = new Uint32Array(count * 2)
+    const put = (i: number, a: number, b: number) =>
+    {
+        ends[2 * i] = a; ends[2 * i + 1] = b
+        coords.set(t.xyz.subarray(3 * a, 3 * a + 3), 6 * i)
+        coords.set(t.xyz.subarray(3 * b, 3 * b + 3), 6 * i + 3)
+    }
+    sides.forEach((c, i) =>
+    {
+        const a = t.cornerVertex[c], e = t.cornerEdge[c]
+        put(i, a, t.edgeVertices[2 * e] === a ? t.edgeVertices[2 * e + 1] : t.edgeVertices[2 * e])
+    })
+    lines.forEach((l, i) => put(sides.length + i, t.vertexOf[given[2 * l]], t.vertexOf[given[2 * l + 1]]))
+    const { junctions, enders, crossings } = findMeetings(coords, tolerance, { junctions: atJunctions, crossings: atCrossings })
+    if (!enders.length && !crossings.length) { return null }
+
+    // per side (by its corner as it was given) and per line: the points on it, and how far along
+    const onSide = new Map<number, Map<number, number>>(), onLine = new Map<number, Map<number, number>>()
+    const place = (i: number, point: number, at: number) =>
+    {
+        const on = i < sides.length ? onSide : onLine, key = i < sides.length ? t.cornerGiven[sides[i]] : lines[i - sides.length]
+        if (!on.has(key)) { on.set(key, new Map()) }
+        on.get(key)!.set(point, at)
+    }
+    const pointOf = new Map<number, number>()
+    t.vertexOf.forEach((v, point) => { if (!pointOf.has(v)) { pointOf.set(v, point) } })
+    enders.forEach((end, m) => place(junctions[2 * m], pointOf.get(ends[end])!, junctions[2 * m + 1]))
+    // a crossing is a point that was not there yet. Lines crossing lines were split before
+    const added: number[] = [], first = input.coords.length / 3
+    for (let m = 0; m < crossings.length; m += 4)
+    {
+        const i = crossings[m], s = crossings[m + 1], j = crossings[m + 2]
+        if (i >= sides.length && j >= sides.length) { continue }
+        const point = first + added.length / 3
+        added.push(coords[6 * i] + s * (coords[6 * i + 3] - coords[6 * i]), coords[6 * i + 1] + s * (coords[6 * i + 4] - coords[6 * i + 1]), coords[6 * i + 2] + s * (coords[6 * i + 5] - coords[6 * i + 2]))
+        place(i, point, s)
+        place(j, point, crossings[m + 3])
+    }
+    if (!onSide.size && !onLine.size) { return null }
+    const along = (between: Map<number, number>) => [...between].sort((a, b) => a[1] - b[1]).map(([point]) => point)
+
+    const corners: number[] = [], middles: number[] = [], curves: number[] = [], sizes: number[] = []
+    // per face as it was given: for every corner it has now, the one it had
+    const was: number[][] = []
+    let read = 0, loop = 0
+    ;(input.faceLoops ?? new Uint32Array(input.loopSizes!.length).fill(1)).forEach(loops =>
+    {
+        const first = read, had: number[] = []
+        for (let l = 0; l < loops; l++, loop++)
+        {
+            const size = input.loopSizes![loop], before = corners.length
+            for (let c = read; c < read + size; c++)
+            {
+                corners.push(input.corners![c]); middles.push(input.cornerMiddles?.[c] ?? -1); curves.push(input.cornerCurves?.[c] ?? -1)
+                had.push(c - first)
+                const between = onSide.get(c)
+                if (!between) { continue }
+                along(between).forEach(p => { corners.push(p); middles.push(-1); curves.push(-1); had.push(c - first) })
+            }
+            read += size
+            sizes.push(corners.length - before)
+        }
+        was.push(had)
+    })
+    // what a kernel said per corner goes with the corner
+    const faces = input.faces?.map((info, f) => info?.atEdges && was[f].length * 6 !== info.atEdges.length
+        ? { ...info, atEdges: Float64Array.from(was[f].flatMap(c => Array.from(info.atEdges!.subarray(6 * c, 6 * c + 6)))) } : info)
+
+    const pieces: number[] = [], pieceOf: number[] = []
+    for (let l = 0; l < given.length / 2; l++)
+    {
+        const stops = [given[2 * l], ...(onLine.has(l) ? along(onLine.get(l)!) : []), given[2 * l + 1]]
+        stops.slice(1).forEach((p, k) => { pieces.push(stops[k], p); pieceOf.push(l) })
+    }
+    const cut = pieceOf.length > given.length / 2
+    const all = new Float64Array(input.coords.length + added.length)
+    all.set(input.coords)
+    all.set(added, input.coords.length)
+    return {
+        ...input, coords: all, corners: Uint32Array.from(corners), loopSizes: Uint32Array.from(sizes), faces,
+        ...(input.cornerMiddles ? { cornerMiddles: Int32Array.from(middles), cornerCurves: Int32Array.from(curves) } : {}),
+        ...(cut ? {
+            lines: Uint32Array.from(pieces),
+            lineSources: Int32Array.from(pieceOf, l => input.lineSources?.[l] ?? -1),
+            ...(input.lineLinks ? { lineLinks: Uint8Array.from(pieceOf, l => input.lineLinks![l]) } : {}),
+            ...(input.lineMiddles ? { lineMiddles: Int32Array.from(pieceOf, l => onLine.has(l) ? -1 : input.lineMiddles![l]), lineCurves: Int32Array.from(pieceOf, l => input.lineCurves?.[l] ?? -1) } : {}),
+        } : {}),
     }
 }

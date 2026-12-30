@@ -2,6 +2,7 @@
  * planar.ts — lines that meet but do not know it, and the regions lines enclose.
  *
  *   findMeetings()  where lines end on, or cross, each other
+ *   findNear()      where lines pass each other without meeting
  *   splitLines()    the same lines, cut there
  *   traceRegions()  the enclosed regions of a flat drawing: rooms from wall lines
  *
@@ -9,6 +10,7 @@
  */
 
 import type { TopologyArrays } from './build'
+import { gridOver } from './grid'
 
 export interface Meetings
 {
@@ -20,49 +22,49 @@ export interface Meetings
     crossings: number[]
 }
 
+/** Every two lines that come within `reach` of each other, and some more. A grid keeps every line
+ *  to its neighbours. Two lines that share more than one cell are given more than once. */
+function eachPair(coords: Float64Array, reach: number, visit: (i: number, j: number) => void, cell = reach * 100): void
+{
+    const n = coords.length / 6
+    if (n < 2) { return }
+    const grid = gridOver(coords, n, cell), [U, V, W] = grid.axes, side = grid.side
+    const eachCell = (i: number, visit: (slot: number) => void) =>
+    {
+        const p = 6 * i, back = coords[p + U] > coords[p + 3 + U], a = back ? p + 3 : p, b = back ? p : p + 3
+        const au = coords[a + U], av = coords[a + V], aw = coords[a + W], bu = coords[b + U], bv = coords[b + V], bw = coords[b + W]
+        const steep = bu - au <= reach, slopeV = steep ? 0 : (bv - av) / (bu - au), slopeW = steep ? 0 : (bw - aw) / (bu - au)
+        const c0 = grid.cell(0, au - reach), c1 = grid.cell(0, bu + reach)
+        for (let c = c0; c <= c1; c++)
+        {
+            // the part of the line in this column, that much wider
+            const from = Math.max(au, grid.low[U] + c * side - reach) - au, to = Math.min(bu, grid.low[U] + (c + 1) * side + reach) - au
+            const v0 = steep ? Math.min(av, bv) : av + Math.min(from * slopeV, to * slopeV), v1 = steep ? Math.max(av, bv) : av + Math.max(from * slopeV, to * slopeV)
+            const w0 = steep ? Math.min(aw, bw) : aw + Math.min(from * slopeW, to * slopeW), w1 = steep ? Math.max(aw, bw) : aw + Math.max(from * slopeW, to * slopeW)
+            const r0 = grid.cell(1, v0 - reach), r1 = grid.cell(1, v1 + reach), l0 = grid.cell(2, w0 - reach), l1 = grid.cell(2, w1 + reach)
+            for (let r = r0; r <= r1; r++) for (let l = l0; l <= l1; l++) { visit(grid.slot(c, r, l)) }
+        }
+    }
+    const start = new Uint32Array(grid.slots + 1)
+    for (let i = 0; i < n; i++) { eachCell(i, slot => { start[slot + 1]++ }) }
+    for (let c = 0; c < grid.slots; c++) { start[c + 1] += start[c] }
+    const items = new Uint32Array(start[grid.slots]), fill = start.slice(0, grid.slots)
+    for (let i = 0; i < n; i++) { eachCell(i, slot => { items[fill[slot]++] = i }) }
+    for (let c = 0; c < grid.slots; c++)
+    {
+        for (let u = start[c]; u < start[c + 1]; u++) for (let v = u + 1; v < start[c + 1]; v++)
+        {
+            // one line can be in a slot twice, where cells share it
+            if (items[u] !== items[v]) { visit(items[u], items[v]) }
+        }
+    }
+}
+
 /** Where lines meet other than end to end. In 3D: lines that pass each other at a distance do not
- *  meet. A grid over the two widest directions keeps every line to its neighbours. */
+ *  meet. */
 export function findMeetings(coords: Float64Array, tolerance: number, want: { junctions?: boolean, crossings?: boolean }): Meetings
 {
     const out: Meetings = { junctions: [], enders: [], crossings: [] }
-    const n = coords.length / 6
-    if (n < 2) { return out }
-    const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
-    for (let i = 0; i < coords.length; i++)
-    {
-        const axis = i % 3
-        if (coords[i] < low[axis]) { low[axis] = coords[i] }
-        if (coords[i] > high[axis]) { high[axis] = coords[i] }
-    }
-    const [U, V] = [0, 1, 2].sort((a, b) => (high[b] - low[b]) - (high[a] - low[a]))
-    const width = high[U] - low[U], depth = high[V] - low[V]
-    // about as many cells as lines, also when all lines are in one row
-    const side = Math.max(Math.sqrt(width * depth / n), width / n, tolerance * 100)
-    const inv = 1 / side, columns = Math.floor(width * inv) + 1, rows = Math.floor(depth * inv) + 1
-
-    const eachCell = (i: number, visit: (cell: number) => void) =>
-    {
-        let au = coords[6 * i + U] - low[U], av = coords[6 * i + V] - low[V], bu = coords[6 * i + 3 + U] - low[U], bv = coords[6 * i + 3 + V] - low[V]
-        if (au > bu) { [au, bu, av, bv] = [bu, au, bv, av] }
-        const slope = bu - au > 0 ? (bv - av) / (bu - au) : 0
-        const c0 = Math.max(0, Math.floor((au - tolerance) * inv)), c1 = Math.min(columns - 1, Math.floor((bu + tolerance) * inv))
-        for (let c = c0; c <= c1; c++)
-        {
-            // the part of the line in this column, a tolerance wider
-            const from = Math.max(au, c * side - tolerance), to = Math.min(bu, (c + 1) * side + tolerance)
-            const steep = bu - au <= tolerance
-            const v0 = steep ? Math.min(av, bv) : Math.min(av + (from - au) * slope, av + (to - au) * slope)
-            const v1 = steep ? Math.max(av, bv) : Math.max(av + (from - au) * slope, av + (to - au) * slope)
-            const r0 = Math.max(0, Math.floor((v0 - tolerance) * inv)), r1 = Math.min(rows - 1, Math.floor((v1 + tolerance) * inv))
-            for (let r = r0; r <= r1; r++) { visit(r * columns + c) }
-        }
-    }
-    const start = new Uint32Array(columns * rows + 1)
-    for (let i = 0; i < n; i++) { eachCell(i, cell => { start[cell + 1]++ }) }
-    for (let c = 0; c < columns * rows; c++) { start[c + 1] += start[c] }
-    const items = new Uint32Array(start[columns * rows]), fill = start.slice(0, columns * rows)
-    for (let i = 0; i < n; i++) { eachCell(i, cell => { items[fill[cell]++] = i }) }
-
     const reach = tolerance * tolerance
     /** The end of a line at `q` (an index in coords) on line i, not at its own ends */
     const endOn = (q: number, i: number): void =>
@@ -91,15 +93,79 @@ export function findMeetings(coords: Float64Array, tolerance: number, want: { ju
         const x = wx + s * dx - t * ex, y = wy + s * dy - t * ey, z = wz + s * dz - t * ez
         if (x * x + y * y + z * z <= reach) { out.crossings.push(i, s, j, t) }
     }
-    for (let cell = 0; cell < columns * rows; cell++)
+    eachPair(coords, tolerance, (i, j) =>
     {
-        for (let u = start[cell]; u < start[cell + 1]; u++) for (let v = u + 1; v < start[cell + 1]; v++)
-        {
-            const i = items[u], j = items[v]
-            if (want.junctions) { endOn(6 * j, i); endOn(6 * j + 3, i); endOn(6 * i, j); endOn(6 * i + 3, j) }
-            if (want.crossings) { crossing(i, j) }
-        }
+        if (want.junctions) { endOn(6 * j, i); endOn(6 * j + 3, i); endOn(6 * i, j); endOn(6 * i + 3, j) }
+        if (want.crossings) { crossing(i, j) }
+    })
+    return out
+}
+
+/** Where lines pass each other closer than `within` without meeting: per pair the two points that
+ *  are nearest to each other, as line and fraction (line, fraction, line, fraction). Lines that run
+ *  alongside each other get them where an end of one lies beside the other. A fraction closer to an
+ *  end than the tolerance is that end: 0 or 1. */
+export function findNear(coords: Float64Array, tolerance: number, within: number): number[]
+{
+    const out: number[] = [], seen = new Set<string>()
+    const near = within * within, met = tolerance * tolerance
+    const clamp = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
+    const gap = (i: number, s: number, j: number, t: number): number =>
+    {
+        const p = 6 * i, q = 6 * j
+        const x = coords[p] + s * (coords[p + 3] - coords[p]) - coords[q] - t * (coords[q + 3] - coords[q])
+        const y = coords[p + 1] + s * (coords[p + 4] - coords[p + 1]) - coords[q + 1] - t * (coords[q + 4] - coords[q + 1])
+        const z = coords[p + 2] + s * (coords[p + 5] - coords[p + 2]) - coords[q + 2] - t * (coords[q + 5] - coords[q + 2])
+        return x * x + y * y + z * z
     }
+    const length = (i: number) => Math.hypot(coords[6 * i + 3] - coords[6 * i], coords[6 * i + 4] - coords[6 * i + 1], coords[6 * i + 5] - coords[6 * i + 2])
+    const snap = (i: number, s: number): number =>
+    {
+        const margin = tolerance / length(i)
+        return s <= margin ? 0 : s >= 1 - margin ? 1 : s
+    }
+    const add = (i: number, s: number, j: number, t: number): void =>
+    {
+        s = snap(i, s); t = snap(j, t)
+        const d = gap(i, s, j, t)
+        if (!(d > met && d <= near)) { return }
+        const key = `${i} ${s} ${j} ${t}`
+        if (!seen.has(key)) { seen.add(key); out.push(i, s, j, t) }
+    }
+    eachPair(coords, within, (i, j) =>
+    {
+        const p = 6 * i, q = 6 * j
+        const dx = coords[p + 3] - coords[p], dy = coords[p + 4] - coords[p + 1], dz = coords[p + 5] - coords[p + 2]
+        const ex = coords[q + 3] - coords[q], ey = coords[q + 4] - coords[q + 1], ez = coords[q + 5] - coords[q + 2]
+        const wx = coords[p] - coords[q], wy = coords[p + 1] - coords[q + 1], wz = coords[p + 2] - coords[q + 2]
+        const a = dx * dx + dy * dy + dz * dz, b = dx * ex + dy * ey + dz * ez, c = ex * ex + ey * ey + ez * ez
+        const d = dx * wx + dy * wy + dz * wz, e = ex * wx + ey * wy + ez * wz, det = a * c - b * b
+        if (!(a > met && c > met)) { return }
+        if (det > 1e-14 * a * c)
+        {
+            // the nearest points of the two lines, kept on the lines themselves
+            let s = clamp((b * e - c * d) / det), t = (b * s + e) / c
+            if (t < 0) { t = 0; s = clamp(-d / a) }
+            else if (t > 1) { t = 1; s = clamp((b - d) / a) }
+            add(i, s, j, t)
+            return
+        }
+        // alongside each other: every end that lies beside the other line
+        const beside = [(-d) / a, (b - d) / a, e / c, (b + e) / c]
+        const inside = beside.map(x => x >= 0 && x <= 1)
+        if (inside[0] || inside[1] || inside[2] || inside[3])
+        {
+            if (wx * wx + wy * wy + wz * wz - d * d / a <= met) { return }  // on top of each other
+            if (inside[0]) { add(i, beside[0], j, 0) }
+            if (inside[1]) { add(i, beside[1], j, 1) }
+            if (inside[2]) { add(i, 0, j, beside[2]) }
+            if (inside[3]) { add(i, 1, j, beside[3]) }
+            return
+        }
+        // one after the other: the two ends that are nearest
+        const ends = [[0, 0], [0, 1], [1, 0], [1, 1]].sort((m, n) => gap(i, m[0], j, m[1]) - gap(i, n[0], j, n[1]))[0]
+        add(i, ends[0], j, ends[1])
+    }, within * 2)
     return out
 }
 

@@ -38,6 +38,8 @@ export interface TopologyInput
     lines?: Uint32Array
     lineMiddles?: Int32Array
     lineCurves?: Int32Array
+    /** Per line whether it is a link: not drawn, but put between two lines that pass each other */
+    lineLinks?: Uint8Array
     /** Lengths and the like of curved edges */
     curves?: Array<CurveInfo>
     /** Faces a kernel knows more of than their corners */
@@ -84,6 +86,13 @@ export interface TopologyArrays
     edgeSource: Int32Array
     /** Whether a line was given for it, and not only a face */
     edgeDrawn: Uint8Array
+    /** Whether it is a link between two lines that pass each other, and nothing else */
+    edgeLink: Uint8Array
+    /** Every shape an edge is of, per edge: the lines that were drawn there first, then the faces */
+    edgeSourceStart: Uint32Array
+    edgeSources: Int32Array
+    /** How many of those are lines: more than one where lines lie on top of each other */
+    edgeLines: Uint8Array
     faceLoopStart: Uint32Array
     loopStart: Uint32Array
     cornerVertex: Uint32Array
@@ -165,7 +174,9 @@ export function buildTopology(input: TopologyInput, tolerance: number): Topology
     const capacity = powerOfTwo(most * 2 + 16), mask = capacity - 1
     const table = new Int32Array(capacity).fill(-1)
     const rawEnds = new Uint32Array(most * 2), rawMiddle = new Int32Array(most), rawCurve = new Int32Array(most), rawSource = new Int32Array(most)
-    const rawDrawn = new Uint8Array(most)
+    const rawDrawn = new Uint8Array(most), rawLink = new Uint8Array(most), rawLines = new Uint8Array(most)
+    // an edge of more than one shape: edge and source, for the few that are
+    const also: number[] = []
     let edgeCount = 0
     const edgeOf = (a: number, b: number, middle: number, curve: number, source: number): number =>
     {
@@ -181,7 +192,12 @@ export function buildTopology(input: TopologyInput, tolerance: number): Topology
                 rawMiddle[edgeCount] = middle; rawCurve[edgeCount] = curve; rawSource[edgeCount] = source
                 return edgeCount++
             }
-            if (rawEnds[2 * e] === lo && rawEnds[2 * e + 1] === hi && rawMiddle[e] === middle) { return e }
+            if (rawEnds[2 * e] === lo && rawEnds[2 * e + 1] === hi && rawMiddle[e] === middle)
+            {
+                if (rawSource[e] < 0) { rawSource[e] = source }
+                else if (source >= 0 && source !== rawSource[e]) { also.push(e, source) }
+                return e
+            }
             h = (h + 1) & mask
         }
     }
@@ -191,8 +207,14 @@ export function buildTopology(input: TopologyInput, tolerance: number): Topology
     {
         const a = vertexOf[lines[2 * i]], b = vertexOf[lines[2 * i + 1]], middle = middleOf(input.lineMiddles?.[i] ?? -1)
         if (a === b && middle < 0) { continue }
-        rawDrawn[edgeOf(a, b, middle, input.lineCurves?.[i] ?? -1, input.lineSources?.[i] ?? -1)] = 1
+        const e = edgeOf(a, b, middle, input.lineCurves?.[i] ?? -1, input.lineSources?.[i] ?? -1)
+        // a link is one as long as nothing was drawn there
+        if (!input.lineLinks?.[i]) { rawLink[e] = 0 }
+        else if (!rawDrawn[e]) { rawLink[e] = 1 }
+        rawDrawn[e] = 1
+        if (rawSource[e] >= 0) { rawLines[e] = 1 }
     }
+    const lineSources = also.length
 
     //// LOOPS: corners without length dropped, loops that enclose nothing dropped
 
@@ -216,6 +238,8 @@ export function buildTopology(input: TopologyInput, tolerance: number): Topology
                 curved ||= middle >= 0
                 rawVertex[at] = a
                 rawEdge[at] = edgeOf(a, b, middle, input.cornerCurves?.[c] ?? -1, input.faceSources?.[f] ?? -1)
+                // the side of a face that was given is no link. Of a region between lines it stays one
+                if ((input.faceSources?.[f] ?? -1) >= 0) { rawLink[rawEdge[at]] = 0 }
                 rawGiven[at++] = c
             }
             read += size
@@ -241,13 +265,39 @@ export function buildTopology(input: TopologyInput, tolerance: number): Topology
     for (let v = 0; v < vertexCount; v++) { sortRange(byVertex, bucket[v], bucket[v + 1], compareEdges) }
     const edgeNumber = new Uint32Array(edgeCount)
     const edgeVertices = new Uint32Array(edgeCount * 2), edgeMiddle = new Int32Array(edgeCount), edgeCurve = new Int32Array(edgeCount)
-    const edgeSource = new Int32Array(edgeCount), edgeDrawn = new Uint8Array(edgeCount)
+    const edgeSource = new Int32Array(edgeCount), edgeDrawn = new Uint8Array(edgeCount), edgeLink = new Uint8Array(edgeCount)
     for (let k = 0; k < edgeCount; k++)
     {
         const e = byVertex[k]
         edgeNumber[e] = k
         edgeVertices[2 * k] = rawEnds[2 * e]; edgeVertices[2 * k + 1] = rawEnds[2 * e + 1]
-        edgeMiddle[k] = rawMiddle[e]; edgeCurve[k] = rawCurve[e]; edgeSource[k] = rawSource[e]; edgeDrawn[k] = rawDrawn[e]
+        edgeMiddle[k] = rawMiddle[e]; edgeCurve[k] = rawCurve[e]; edgeSource[k] = rawSource[e]; edgeDrawn[k] = rawDrawn[e]; edgeLink[k] = rawLink[e]
+    }
+
+    //// THE SHAPES of every edge: its first, and the few it has besides
+
+    const others = new Map<number, number[]>(), edgeLines = new Uint8Array(edgeCount)
+    for (let i = 0; i < also.length; i += 2)
+    {
+        const k = edgeNumber[also[i]], list = others.get(k) ?? []
+        if (!list.length) { others.set(k, list) }
+        if (!list.includes(also[i + 1]))
+        {
+            list.push(also[i + 1])
+            if (i < lineSources && edgeLines[k] < 254) { edgeLines[k]++ }
+        }
+    }
+    const perEdgeSource = new Uint32Array(edgeCount)
+    for (let k = 0; k < edgeCount; k++)
+    {
+        perEdgeSource[k] = (edgeSource[k] >= 0 ? 1 : 0) + (others.get(k)?.length ?? 0)
+    }
+    for (let e = 0; e < edgeCount; e++) { edgeLines[edgeNumber[e]] += rawLines[e] }
+    const edgeSourceStart = starts(perEdgeSource), edgeSources = new Int32Array(edgeSourceStart[edgeCount])
+    for (let k = 0; k < edgeCount; k++)
+    {
+        if (edgeSource[k] >= 0) { edgeSources[edgeSourceStart[k]] = edgeSource[k] }
+        others.get(k)?.forEach((source, i) => { edgeSources[edgeSourceStart[k] + 1 + i] = source })
     }
 
     //// FACES numbered by their first loop, and every loop from its lowest vertex on
@@ -346,10 +396,25 @@ export function buildTopology(input: TopologyInput, tolerance: number): Topology
 
     return {
         vertexCount, edgeCount, faceCount, loopCount,
-        xyz: xyz.slice(0, vertexCount * 3), edgeVertices, edgeMiddle, middles: Float64Array.from(middles), edgeCurve, edgeSource, edgeDrawn,
+        xyz: xyz.slice(0, vertexCount * 3), edgeVertices, edgeMiddle, middles: Float64Array.from(middles), edgeCurve, edgeSource, edgeDrawn, edgeLink,
+        edgeSourceStart, edgeSources, edgeLines,
         faceLoopStart, loopStart, cornerVertex, cornerEdge, cornerFace, cornerLoop, twin, cornerGiven, faceGiven, faceSource,
         edgeCornerStart, edgeCorners, vertexEdgeStart, vertexEdges, vertexOf,
     }
+}
+
+/** The lines that were drawn, to hand in again: one for every line an edge is of, or one without a
+ *  source */
+export function drawnLines(t: TopologyArrays): { edges: number[], sources: number[] }
+{
+    const edges: number[] = [], sources: number[] = []
+    for (let e = 0; e < t.edgeCount; e++)
+    {
+        if (!t.edgeDrawn[e]) { continue }
+        const first = t.edgeSourceStart[e]
+        for (let i = 0; i < Math.max(1, t.edgeLines[e]); i++) { edges.push(e); sources.push(t.edgeLines[e] ? t.edgeSources[first + i] : -1) }
+    }
+    return { edges, sources }
 }
 
 /** Sort a short stretch of an array in place. Around one vertex there are a handful of edges, so

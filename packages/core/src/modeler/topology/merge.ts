@@ -8,7 +8,7 @@
  * Plain `for` loops on typed arrays on purpose, see weld.ts.
  */
 
-import type { TopologyArrays, TopologyInput } from './build'
+import { drawnLines, type TopologyArrays, type TopologyInput } from './build'
 import { faceMeasures, nextCorner } from './measure'
 
 /** The same model with less in it, or null when there is nothing to leave out.
@@ -153,13 +153,14 @@ export function mergeFlat(input: TopologyInput, t: TopologyArrays, own: boolean[
         kept.forEach(c => corners.push(point(cornerVertex[c])))
         loopSizes.push(kept.length)
     }))
-    const drawn = Array.from({ length: edgeCount }, (_, e) => e).filter(e => edgeDrawn[e])
+    const { edges: drawn, sources } = drawnLines(t)
     return {
         ...input,
         lines: Uint32Array.from(drawn.flatMap(e => [point(edgeVertices[2 * e]), point(edgeVertices[2 * e + 1])])),
         lineMiddles: Int32Array.from(drawn, e => middle(t.edgeMiddle[e])),
         lineCurves: Int32Array.from(drawn, e => t.edgeCurve[e]),
-        lineSources: Int32Array.from(drawn, e => t.edgeSource[e]),
+        lineSources: Int32Array.from(sources),
+        lineLinks: Uint8Array.from(drawn, e => t.edgeLink[e]),
         coords: Float64Array.from(coords),
         corners: Uint32Array.from(corners), cornerMiddles: undefined, cornerCurves: undefined,
         loopSizes: Uint32Array.from(loopSizes), faceLoops: Uint32Array.from(faces, face => face.loops.length),
