@@ -2049,7 +2049,9 @@ export class Wire extends Shape
         // check given vertices
         let filletVertices = at as VertexCollection;
         let allVertices = this.vertices();
-        let allowedVertices = allVertices.shallowCopy().remove(this.start(), this.end()); // cannot do fillet at start and end Vertices
+        // an open Wire cannot be filleted at its start and end. A closed one has no loose ends: its first Vertex is done last (below)
+        const closed = this.closed();
+        let allowedVertices = closed ? allVertices.shallowCopy() : allVertices.shallowCopy().remove(this.start(), this.end());
         let checkedVertices = new VertexCollection();
         
         if (filletVertices && filletVertices.length > 0)
@@ -2103,7 +2105,8 @@ export class Wire extends Shape
                     triangleFace.fillet(radius, localFilletVertex);
                     let newFilletEdges = triangleFace.edges().filter( e => !e.equals(closingEdge));
                     // remove last after fillet because that Edge changed
-                    if (e1.equals(filletEdges.last()))
+                    // (on a closed Wire nothing was added yet at its second Vertex: its first Edge then comes with the fillet)
+                    if (filletEdges.length > 0 && e1.equals(filletEdges.last()))
                     {
                         filletEdges.pop();
                     }
@@ -2132,6 +2135,27 @@ export class Wire extends Shape
             }
         })
         
+        // The first Vertex of a closed Wire lies between its last Edge and its first one. Both are in
+        // the new Wire by now, trimmed where their other ends were filleted
+        const first = this.start();
+        if (closed && filletEdges.length > 2 && checkedVertices.find( cv => cv.equals(first)) != null)
+        {
+            const e1 = filletEdges.last() as Edge;
+            const e2 = filletEdges.first() as Edge;
+
+            if (e1.length() > 0 && e2.length() > 0 && e1.edgeType() == 'Line' && e2.edgeType() == 'Line' && !e1.direction().equals(e2.direction()))
+            {
+                const triangleFace = new Wire().fromEdges([e1, e2])._toFace();
+                const closingEdge = triangleFace.edges().filter( e => !e.equals(e1) && !e.equals(e2) )[0];
+                triangleFace.fillet(radius, triangleFace.vertices().find(v => v.equals(first)));
+                const rounded = triangleFace.edges().filter( e => !e.equals(closingEdge));
+                filletEdges = new ShapeCollection(filletEdges.toArray().slice(1, -1)).add(rounded);
+            }
+            else {
+                console.warn(`Wire::fillet: Skipped fillet Vertex at "${first}" because neighboring Edges are not suitable!`);
+            }
+        }
+
         const newWire = new Wire().fromEdges(filletEdges);
         this._fromKWire(newWire._kShape, false); 
 

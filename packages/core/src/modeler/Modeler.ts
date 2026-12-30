@@ -675,6 +675,82 @@ export class Modeler
         return this._adopt(meshup.Curve.Circle(radius, center) as meshup.Curve)
     }
 
+    /** Make a regular polygon outline: all sides and corners equal, like the hexagon of a nut.
+     *  One corner points along x.
+     *
+     *  @param sides Number of sides, 3 or more
+     *  @param radius From the middle to a corner. With `to` as `'flats'`: to the middle of a side, half the width a wrench measures
+     *  @param center Where the middle of the polygon goes
+     *  @param to What the radius reaches: `'corners'` or `'flats'`
+     *  @param plane The plane it lies on: `'xy'` (the ground), `'xz'` (front) or `'yz'` (side)
+     *
+     *  @example
+     *  regularPolygon(6, 13 / 2, [0, 0, 0], 'flats').extrude(6.5)   // a nut for a wrench of 13
+     */
+    @validate(Type.Integer({ minimum: 3 }), Type.Number({ exclusiveMinimum: 0 }), optional(PointLikeSchema))
+    regularPolygon(sides: number = 6, radius: number = 50, center: PointLike = [0, 0, 0],
+                   to: 'corners' | 'flats' = 'corners', plane: meshup.BasePlane = 'xy'): AnyKernelShape
+    {
+        return this._adoptCurve(meshup.Curve.RegularPolygon(sides, radius, center, to, plane))
+    }
+
+    /** Make a star outline: points that reach out, with the corners between them closer to the
+     *  middle. The first point is along x. Also the section of a grooved pin, or the recess for
+     *  a star bit.
+     *
+     *  @param points Number of points, 2 or more
+     *  @param outerRadius From the middle to a point
+     *  @param innerRadius From the middle to a corner between two points
+     *  @param center Where the middle of the star goes
+     *  @param plane The plane it lies on: `'xy'` (the ground), `'xz'` (front) or `'yz'` (side)
+     *
+     *  @example
+     *  star(5, 100, 40).color('gold')
+     */
+    @validate(Type.Integer({ minimum: 2 }), Type.Number({ exclusiveMinimum: 0 }), Type.Number({ exclusiveMinimum: 0 }), optional(PointLikeSchema))
+    star(points: number = 5, outerRadius: number = 50, innerRadius: number = 25, center: PointLike = [0, 0, 0],
+         plane: meshup.BasePlane = 'xy'): AnyKernelShape
+    {
+        return this._adoptCurve(meshup.Curve.Star(points, outerRadius, innerRadius, center, plane))
+    }
+
+    /** Make an arc around a middle point, from one angle to another: a part of a circle, or of
+     *  an ellipse with two radii. Angles are in degrees, counterclockwise from the x of the plane.
+     *  For an arc through three points see arc().
+     *
+     *  @param center The middle of the circle or ellipse
+     *  @param radius The radius, or `[radiusX, radiusY]` for a part of an ellipse
+     *  @param startAngle Where the arc starts, in degrees
+     *  @param endAngle Where the arc ends, in degrees
+     *  @param plane The plane it lies on: `'xy'` (the ground), `'xz'` (front) or `'yz'` (side)
+     *
+     *  @example
+     *  arcAround([0, 0, 0], 100, 0, 90)                  // a quarter of a circle
+     *  arcAround([0, 0, 50], [100, 40], 0, 90, 'xz')     // a quarter of an ellipse, standing up
+     */
+    @validate(PointLikeSchema, Type.Union([Type.Number({ exclusiveMinimum: 0 }), Type.Tuple([Type.Number({ exclusiveMinimum: 0 }), Type.Number({ exclusiveMinimum: 0 })])]),
+              optional(Type.Number()), optional(Type.Number()))
+    arcAround(center: PointLike = [0, 0, 0], radius: number | [number, number] = 50, startAngle: number = 0,
+              endAngle: number = 90, plane: meshup.BasePlane = 'xy'): AnyKernelShape
+    {
+        // brep draws a whole turn as two halves: an arc that ends where it starts has no middle to pin it by
+        const whole = Math.abs(endAngle - startAngle) >= 360
+        if (this._mode === 'brep' && whole)
+        {
+            const halves = [0, 180]
+                .map(from => meshup.Curve.ArcAround(center, radius, startAngle + from, startAngle + from + 180, plane))
+                .map(half => meshupShapeToBrep(half, this._brep() as any))
+            return this._adopt(new (this._brep().Wire)().fromEdges(halves))
+        }
+        return this._adoptCurve(meshup.Curve.ArcAround(center, radius, startAngle, endAngle, plane))
+    }
+
+    /** A meshup Curve in the scene: as it is on mesh, as the same Edge or Wire on brep */
+    private _adoptCurve(curve: meshup.Curve): AnyKernelShape
+    {
+        return this._adopt((this._mode === 'brep') ? meshupShapeToBrep(curve, this._brep() as any) : curve)
+    }
+
     /** Make a flat rectangular surface: `plane(width, depth, position, normal)`. Without a
      *  normal it lies flat on the ground; the normal is the direction it faces.
      *
