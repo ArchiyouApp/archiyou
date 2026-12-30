@@ -12,6 +12,11 @@
  *
  * where {kind} ∈ { published, shared }. Execution lives in routes/execute.ts.
  *
+ * The published lists hold what the caller may see (ScriptStore.listPublishedFor): public
+ * configurators, their own and those of scripts shared with them, with code only for their
+ * own. One configurator by its address stays open to anyone with the link, code included:
+ * the browser runs it.
+ *
  * And what a link crawler sees of a published configurator (services/SocialCard.ts):
  *
  *   GET /configurators/*                           → the SPA shell with social tags
@@ -41,8 +46,8 @@ function fail(reply: FastifyReply, code: number, message: string): GetResponse {
 
 type LibraryKind = 'published' | 'shared';
 
-/** Resolve the caller's handle if a valid token is present, else null. Used by
- *  the shared library to gate `onlyUsers`-restricted scripts without forcing
+/** Resolve the caller's handle if a valid token is present, else null. Used to
+ *  gate `onlyUsers`-restricted shares and unlisted configurators without forcing
  *  auth on public reads. */
 async function optionalUser(request: FastifyRequest): Promise<string | null> {
   try {
@@ -60,14 +65,15 @@ async function optionalUser(request: FastifyRequest): Promise<string | null> {
 function accessors(kind: LibraryKind) {
   return kind === 'published'
     ? {
-        list: () => scriptStore.listPublished(),
-        byAuthor: (a: string) => scriptStore.listPublishedByAuthor(a),
+        list: (caller: string | null) => scriptStore.listPublishedFor(caller),
+        byAuthor: (a: string, caller: string | null) => scriptStore.listPublishedFor(caller, a),
         versions: (a: string, n: string) => scriptStore.getPublishedVersions(a, n),
         get: (a: string, n: string, v?: string) => scriptStore.getPublished(a, n, v),
       }
     : {
-        list: () => scriptStore.listSharedPublic(),
-        byAuthor: (a: string) => scriptStore.listSharedByAuthor(a),
+        list: (_caller: string | null) => scriptStore.listSharedPublic(),
+        byAuthor: async (a: string, caller: string | null) =>
+          (await scriptStore.listSharedByAuthor(a)).filter((script) => scriptStore.canAccessShared(script, caller)),
         versions: (a: string, n: string) => scriptStore.getSharedVersions(a, n),
         get: (a: string, n: string, v?: string) => scriptStore.getShared(a, n, v),
       };
@@ -94,22 +100,21 @@ function registerKind(fastify: FastifyInstance, kind: LibraryKind): void {
   }
 
   // All scripts in this library.
-  fastify.get(base, async (_request, reply): Promise<GetResponse> => {
+  fastify.get(base, async (request, reply): Promise<GetResponse> => {
     try {
-      return { success: true, data: (await a.list()).map(publicScript) };
+      return { success: true, data: (await a.list(await optionalUser(request))).map(publicScript) };
     } catch (error) {
       return fail(reply, 500, `Failed to load ${kind} scripts: ${(error as Error).message}`);
     }
   });
 
-  // By author. Shared scripts with an `onlyUsers` list only for the author and the listed
-  // users, as for one script below: the list carries the code too.
+  // By author: only what the caller may see (see accessors). Shared scripts with an
+  // `onlyUsers` list only for the author and the listed users, as for one script below:
+  // that list carries the code too.
   fastify.get<{ Params: { user: string } }>(`${base}/:user`, async (request, reply): Promise<GetResponse> => {
     try {
-      const scripts = await a.byAuthor(request.params.user);
-      if (kind !== 'shared') return { success: true, data: scripts.map(publicScript) };
-      const caller = await optionalUser(request);
-      return { success: true, data: scripts.filter((script) => scriptStore.canAccessShared(script, caller)).map(publicScript) };
+      const scripts = await a.byAuthor(request.params.user, await optionalUser(request));
+      return { success: true, data: scripts.map(publicScript) };
     } catch (error) {
       return fail(reply, 500, `Failed to load ${kind} scripts for ${request.params.user}: ${(error as Error).message}`);
     }

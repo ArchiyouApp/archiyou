@@ -96,10 +96,9 @@ export class ConfiguratorPicker extends SignalWatcher(LitElement)
   }
 
   /**
-   * Every visit: something may have been published since. `/scripts/published` lists every
-   * published configurator, unlisted ones too, so "Shared with me" is narrowed to the scripts
-   * other authors shared with this user; the rest of someone else's unlisted ones stay out,
-   * as in the workspace.
+   * Every visit: something may have been published since. `/scripts/published` lists the public
+   * configurators, this user's own, and those of the scripts other authors shared with them;
+   * "Shared with me" is the unlisted ones among the last.
    */
   private async _load()
   {

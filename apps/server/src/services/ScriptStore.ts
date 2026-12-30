@@ -13,7 +13,7 @@
 
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
-import { eq, and, desc, inArray, isNotNull, sql, type AnyColumn, type SQL } from 'drizzle-orm';
+import { eq, and, desc, inArray, isNotNull, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import semver from 'semver';
 
 import { Script } from '@archiyou/core/src/Script';
@@ -458,8 +458,48 @@ export class ScriptStore {
   }
 
   // Published library
+  /** Every published file, unlisted ones and their code included: for the server's own use.
+   *  What a visitor or user gets is listPublishedFor(). */
   listPublished(): Promise<ScriptData[]> { return this.libraryList(scriptVersions.published); }
   listPublishedByAuthor(author: string): Promise<ScriptData[]> { return this.libraryList(scriptVersions.published, author); }
+
+  /**
+   * The published files `username` (null = a visitor) may see in a list, one version each:
+   * the public ones, their own, and those of scripts shared with them by name (sharing a
+   * script shares its configurators too, public or not). An unlisted configurator opens for
+   * anyone who has its link, but no list gives that link away.
+   *
+   * The code comes along only for the user's own. Of someone else's file the newest version
+   * they may see is listed, so an unlisted update does not hide the public version before it.
+   */
+  async listPublishedFor(username: string | null, author?: string): Promise<ScriptData[]>
+  {
+    const me = username?.toLowerCase() ?? null;
+    const sharedFiles = me ? await this.fileIdsSharedWith(me) : [];
+    const visible = or(
+      sql`(${scriptVersions.published}->>'public')::boolean IS TRUE`,
+      ...(me ? [eq(scriptVersions.author, me)] : []),
+      ...(sharedFiles.length ? [inArray(scriptVersions.fileId, sharedFiles)] : []),
+    );
+    const rows = await this.latestRowsWhere(and(
+      isNotNull(scriptVersions.published),
+      visible,
+      ...(author ? [eq(scriptVersions.author, author.toLowerCase())] : []),
+    ));
+    return rows.map((r) => (r.author === me ? this.rowToListed(r) : { ...this.rowToListed(r), code: '' }));
+  }
+
+  /** The files whose latest share names `username` (lowercase); reads no code. */
+  private async fileIdsSharedWith(username: string): Promise<string[]>
+  {
+    const heads = await db
+      .select({ fileId: scriptVersions.fileId, version: scriptVersions.version, updated: scriptVersions.updated, shared: scriptVersions.shared })
+      .from(scriptVersions)
+      .where(isNotNull(scriptVersions.shared));
+    return this.latestReleasePerFile(heads)
+      .filter((h) => (h.shared as ScriptShared | null)?.onlyUsers?.some((id) => id.toLowerCase() === username))
+      .map((h) => h.fileId);
+  }
   getPublishedVersions(author: string, name: string): Promise<string[]> { return this.libraryVersions(scriptVersions.published, author, name); }
   getPublished(author: string, name: string, version?: string): Promise<ScriptData | null> { return this.libraryGet(scriptVersions.published, author, name, version); }
 
