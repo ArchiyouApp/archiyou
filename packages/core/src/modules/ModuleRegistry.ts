@@ -51,7 +51,7 @@ export const RESERVED_SCOPE_NAMES: ReadonlySet<string> = new Set<string>([
     'exit',
     // JS basics the Runner injects
     'Math', 'JSON', 'Array', 'Object', 'Number', 'String', 'Boolean',
-    'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Error',
+    'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Infinity', 'NaN', 'Error',
     'roundTo', 'toRad', 'toDeg',
     // modeling functions, in both the cased and lowercased form the Runner binds
     ...MODELER_METHODS_INTO_GLOBAL,

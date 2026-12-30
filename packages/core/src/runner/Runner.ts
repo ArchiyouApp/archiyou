@@ -606,6 +606,9 @@ export class Runner
                 parseFloat: parseFloat,
                 isNaN: isNaN,
                 isFinite: isFinite,
+                // Numbers too: a name that is not in the scope is undefined, not an error
+                Infinity: Infinity,
+                NaN: NaN,
                 // Errors, so a script can throw something meaningful
                 Error: Error,
                 roundTo: roundTo,
