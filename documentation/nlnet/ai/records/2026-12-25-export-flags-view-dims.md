@@ -117,4 +117,9 @@ both kernels, every dimension line of the sheets in the same place after the mov
 
 ## Commits
 
-(filled when the unit closes)
+| Commit | Subject | Prompt it answers |
+|---|---|---|
+| meshup d3eec37 | Polygon.holes(): the holes as closed curves | "roundDecimals: ok. And by default. Foldout view uses Shape.autoDim() right? ..." |
+| 73a3bc5 | Export flags: includeVisible, includeHidden, includeHelpers and all | "Add flags for exporters, including helpers, visible etc" |
+| a58faf8 | autoDim('view'): outer sizes, diameters and steps, used by foldoutView | "roundDecimals: ok. And by default. ...", "Yes" |
+| 424992e | Hardware scripts: curve primitives, layer fixes, dimensions of views | "Please do a code review. ...", "1. Ok. 2. Yes. 3. Remove. 4. Fix", "roundDecimals: ok. And by default." |

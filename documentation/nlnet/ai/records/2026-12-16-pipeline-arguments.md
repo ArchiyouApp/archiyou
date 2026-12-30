@@ -14,11 +14,11 @@
 The prompts of the session that led to this change. The rest of the session is about the struct module.
 
 ```
-Rondom die belastingen tellen aspecten van hele huis mee. Zoals gewicht dak, en dus diepte van het huis. Kunnen we hier niet helder over zijn? Hoe dan?
-Kunnen we niet iets doen met pipeline args?
-Ik vind {  house } nog niet echt zelfdocumenterend, misschien alleen basis args accepteren? Wat denk jjj?
-Ja bouw het in een eigen worktree
-Ok volgende stap
+Around those loads, aspects of the whole house count. Like the weight of the roof, and so the depth of the house. Can we not be clear about this? How? (translated from Dutch)
+Can we not do something with pipeline args? (translated from Dutch)
+I do not find {  house } really self-documenting yet, maybe only accept basic args? What do you think? (translated from Dutch)
+Yes build it in its own worktree (translated from Dutch)
+Ok next step (translated from Dutch)
 ```
 
 ## Plan (agent output, proposed in the conversation before implementation)

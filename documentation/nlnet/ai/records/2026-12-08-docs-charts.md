@@ -17,7 +17,7 @@ this record, the automatic summary the tool writes when a long conversation is c
 tool's notes on images it showed. Answers to the agent's questions are under Review and decisions.
 
 ```
-2026-12-08 20:10 +0000  Ok, maak eens een plan voor de implementatie van diagrammen in archiyou docs - lijn, pie, staaf en scatter als types denk ik? Hou dit heel simpel en licht
+2026-12-08 20:10 +0000  Ok, make a plan for the implementation of charts in archiyou docs - line, pie, bar and scatter as types I think? Keep this very simple and light (translated from Dutch)
 2026-12-08 20:16 +0000  Because its the core archiyou ill switch to english. Ai disclosure publishes the prompts. Please use english from now on. For your questions: yes able to work with tables directly. Work in core but on worktree first.
 2026-12-08 21:32 +0000  Show me a screenshot of the types of charts
 2026-12-08 21:34 +0000  How much loc is chart?

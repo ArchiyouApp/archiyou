@@ -98,4 +98,9 @@ seven differences the intended ones), the scans 220/220, meshup 1626 tests, core
 
 ## Commits
 
-(filled when the unit closes)
+| Commit | Subject | Prompt it answers |
+|---|---|---|
+| meshup 18c0f08 | Curve primitives: regular polygon, star and arc around a centre | "Yes go ahead", "1. Ok. 2. Yes. 3. Remove. 4. Fix" |
+| 7b1cd04 | regularPolygon(), star() and arcAround() on both kernels | "Yes go ahead", "1. Ok. 2. Yes. 3. Remove. 4. Fix" |
+
+The script changes of this part are in 424992e, with the work of [the next record](./2026-12-25-export-flags-view-dims.md).
