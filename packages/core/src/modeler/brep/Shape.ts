@@ -71,6 +71,10 @@ import { hostModeler, hostAnnotator } from './host'
 import { tagIs, tagCollectionIs } from '../ifcTag'
 import { addAnchorMethods, copyMarks, moveAnchors, type Anchor, type AnchorOptions, type PlaceOptions, type PlaceTarget } from '../anchors'
 import { alignPartByPoints } from '../placing'
+import { addTopologyMethods } from '../topology/install'
+import { brepKernel } from '../topology/fromBrep'
+import type { Topology } from '../topology/Topology'
+import { addTopologyKernel, type TopologyOptions } from '../topology/read'
 
 
 // this can disable TS errors when subclasses are not initialized yet
@@ -5780,5 +5784,15 @@ export interface Shape
     helper(on?:boolean):this
     /** Put it somewhere by an anchor, moved and turned: on a face, an anchor, a point or { at, axis } */
     place(target:any, anchor?:string|Array<string>|PlaceOptions, options?:PlaceOptions):this
+    /** Its vertices, edges and faces, that know their neighbours. See the mesh kernel's Shape.topology() */
+    topology(options?:TopologyOptions):Topology
+    /** Short for topology() */
+    topo(options?:TopologyOptions):Topology
 }
 addAnchorMethods(Shape.prototype)
+addTopologyMethods(Shape.prototype)
+addTopologyKernel(brepKernel({
+    kernel: () => getKernel(),
+    shape: kShape => new Shape()._fromKShape(kShape),
+    collection: shapes => new ShapeCollection(...shapes),
+}))

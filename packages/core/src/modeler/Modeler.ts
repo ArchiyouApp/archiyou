@@ -85,6 +85,7 @@ import { defaultTextFont, getFont, registerFont, fetchFont } from "./TextFonts";
 import { SceneNodeGraphNode, isPointLike } from "@archiyou/meshup";
 import { Layouter, copyShapeDetached } from "./Layouter";
 import { findAnchor, withAnchor, type Anchor, type AnchorOptions, type AnchorSet } from './anchors';
+import './topology/install'; // shape.topology()
 import { GLTFBuilder } from "../GLTFBuilder";
 import { Animator, animationNamesFor } from "../animator/Animator";
 import { Make } from '../make/Make';

@@ -62,6 +62,10 @@ export { isMeshSolid } from './modeler/typeguards';
 // Named places a part is put by, and place()
 export { Anchor } from './modeler/anchors';
 export type { AnchorInfo, AnchorOptions, PlaceOptions, PlaceTarget } from './modeler/anchors';
+// How a shape hangs together: shape.topology()
+export { Topology, TopologyVertex, TopologyEdge, TopologyFace, TopologySet, TopologyGraph } from './modeler/topology/Topology';
+export type { TopologyIssue, TopologyPath } from './modeler/topology/Topology';
+export type { TopologyOptions } from './modeler/topology/read';
 
 // The make database: a versioned snapshot of the product sheet (make/db/snapshot.ts). The server
 // keeps them, the CLI makes them; both check them with the same schema.

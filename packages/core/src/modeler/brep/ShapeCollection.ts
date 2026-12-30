@@ -68,6 +68,9 @@ import { tagIs, tagCollectionIs } from '../ifcTag'
 import { addAnchorMethods, copyMarks, type Anchor, type AnchorOptions, type PlaceOptions, type PlaceTarget } from '../anchors'
 import { alignPartByPoints } from '../placing'
 import { addHelperMethod } from '../helper'
+import { addTopologyMethods } from '../topology/install'
+import type { Topology } from '../topology/Topology'
+import type { TopologyOptions } from '../topology/read'
 import { getKernel } from "./index"
 import type { Kernel, KShape } from "./kernel"
 
@@ -3053,6 +3056,11 @@ export interface ShapeCollection
     helper(on?:boolean):this
     /** Put it somewhere by an anchor, moved and turned: on a face, an anchor, a point or { at, axis } */
     place(target:any, anchor?:string|Array<string>|PlaceOptions, options?:PlaceOptions):this
+    /** The vertices, edges and faces of all of it together. See the mesh kernel's ShapeCollection.topology() */
+    topology(options?:TopologyOptions):Topology
+    /** Short for topology() */
+    topo(options?:TopologyOptions):Topology
 }
 addAnchorMethods(ShapeCollection.prototype)
+addTopologyMethods(ShapeCollection.prototype)
 addHelperMethod(Shape.prototype, ShapeCollection.prototype)

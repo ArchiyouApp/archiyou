@@ -55,6 +55,9 @@ const ENTRY_POINTS = [
     'src/modeler/anchors.ts', // Anchor, and the options of $anchor(), anchor() and place()
     'src/modeler/placing.ts', // alignByPoints()
     'src/modeler/helper.ts',
+    'src/modeler/topology/Topology.ts', // what topology() gives
+    'src/modeler/topology/read.ts', // its options
+    'src/modeler/topology/install.ts',
     'src/annotator/types.ts', // the options of annotations (the levels of autoDim())
     '../meshup/src/index.ts',
 ].map(p => join(ROOT, p))
@@ -63,6 +66,7 @@ const ENTRY_POINTS = [
 const CLASSES = [
     'Solid', 'Curve', 'Polygon', 'ShapeCollection', 'SceneNode', 'Sketch',
     'Point', 'Vector', 'Vertex', 'Bbox', 'OBbox', 'Anchor',
+    'Topology', 'TopologyVertex', 'TopologyEdge', 'TopologyFace', 'TopologySet', 'TopologyGraph',
     'Docs', 'Document', 'Calc', 'Make', 'PartManager', 'Pricing', 'MaterialManager',
     'ParamManager', 'RunnerComponentImporter', 'Handle',
     'Animator', 'Animation', 'Styler', 'Pipeline', 'Env',

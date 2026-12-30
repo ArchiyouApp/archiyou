@@ -340,4 +340,72 @@ In the future we'll offer more ways to intuitively combine and transform Shapes.
 | Shells        | vertices() | edges()                  | wires()                                                  | faces()                                        |                                             | check closed try close()                    |
 | Solids        | vertices() | edges()                  | wires()                                                  | faces()                                        | shells()                                    |                                             |
 
+## Who is next to whom: topology()
+
+The methods above give you the vertices, edges and faces of a Shape as Shapes: loose copies that know nothing of each other. With *topology()* (or *topo()* for short) you get them as they hang together: every edge knows its faces, every face its neighbours.
+
+``` js
+b = box(100, 200, 300);
+t = b.topology();
+print(t); // <Topology 8 vertices, 12 edges, 6 faces>
+face = t.faces()[0];
+print(face.neighbours().length); // 4
+print(t.edges(e => e.length > 250).length); // the 4 standing edges
+
+// make Shapes of what you found, and put them in the scene
+t.edges(e => e.length > 250).shapes().addToScene().color('red');
+```
+
+| | What you can ask |
+|---|---|
+| Vertex | point, x, y, z, valence (how many edges meet there), edges(), faces(), neighbours() |
+| Edge | length, angle, start, end, middle, direction, faces(), vertices(), neighbours(), boundary, loose, curved, source |
+| Face | area, normal, center, planarity, vertices(), holes(), edges(), neighbours(), source |
+| All of it | vertices(), edges(), faces(), closed(), manifold(), boundary(), check(), dual(), graph() |
+
+* The *angle* of an edge is the turn between its two faces: 0 when they are flat, 90 on the corner of a box, negative on an inside corner. Two panels that meet there are both cut at half that angle.
+* The *source* is the Shape that an edge or face came from.
+* Every element has an *id* such as E12, by its place in the model. It is the same every time you run the script, as long as the model is.
+* Give elements a name with *tag()* and find them again by it: `t.edges(e => e.angle > 45).tag('sharp')`, then `t.edges('sharp')`.
+
+:::caution
+A topology is a snapshot. When you move or cut the Shape afterwards the topology stays as it was: ask for a new one.
+:::
+
+### A collection as one
+
+The topology of a collection takes all its Shapes together: ends that meet are one vertex, edges that coincide are one edge. That makes a structure out of loose lines, and *graph()* finds your way in it:
+
+``` js
+frame = collection(
+    line([0,0,0],[0,0,300]),
+    line([0,0,300],[400,0,300]),
+    line([400,0,300],[400,0,0]),
+    line([400,0,300],[600,0,300]), // sticks out
+);
+t = frame.topology();
+g = t.graph();
+foot = t.vertices(v => v.z === 0)[0];
+tip = t.vertices(v => v.x === 600)[0];
+print(g.path(foot, tip).length); // the shortest way over the lines
+print(g.components().length); // 1: it is all connected
+print(g.bridges().length); // lines without which it falls apart
+```
+
+`t.graph('faces')` does the same from face to face.
+
+### Rooms from lines
+
+Lines that cross or touch halfway are not joined by themselves; *check()* tells you about them. Split them with the options *splitAtJunctions* and *splitAtCrossings*. For a flat drawing, such as the walls of a floorplan, *rooms* does both and makes a face of every region the lines enclose:
+
+``` js
+walls = collection(
+    rect(800, 600),
+    line([0,-300,0],[0,300,0]),
+    line([0,0,0],[400,0,0]),
+);
+t = walls.topology({ rooms: true });
+t.faces().forEach(room => print(room.id + ': ' + room.area + ', next to ' + room.neighbours().join(' and ')));
+```
+
 Let's quickly move on to [Constructive Solid Geometry modeling](/guide/modeling/csg/) which is a bit simpler.
