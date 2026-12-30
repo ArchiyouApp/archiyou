@@ -4,8 +4,9 @@
  * OpenSCAD itself is not available to this test run (the round trip through the OpenSCAD WASM build is
  * a separate suite), so the emitted geometry is checked by reading it back here:
  *
- *  - an extrusion's `multmatrix(M) linear_extrude(height = h) polygon(P)` is expanded into its prism
- *    corners, which must be exactly the mesh's vertices;
+ *  - an extrusion's `translate(..) rotate(..) ... linear_extrude(height = h) polygon(P)` is expanded
+ *    into its prism corners, with a reading of the transforms written here, apart from the
+ *    exporter's; they must be exactly the mesh's vertices;
  *  - a `polyhedron(points, faces)` must enclose the mesh's volume with every face clockwise from
  *    outside, as OpenSCAD requires.
  *
@@ -15,11 +16,13 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import * as meshup from '@archiyou/meshup'
+import * as brep from '../../../src/modeler/brep/index'
 
 import { Modeler } from '../../../src/modeler/Modeler'
 import type { ArchiyouModules } from '../../../src/types'
 import { installRecipeRecorder, uninstallRecipeRecorder, setRecipeRecording } from '../../../src/modeler/Recipe'
-import { buildSCAD, scadNumber, scadVector, placed, SCADNames } from '../../../src/exporters/SCADExporter'
+import { buildSCAD, scadNumber, scadVector, scadComment, placed, SCADNames, SCADValueError } from '../../../src/exporters/SCADExporter'
+import { affineCompose, type Affine } from '../../../src/modeler/Recipe'
 
 type V3 = [number, number, number]
 
@@ -37,20 +40,69 @@ function moduleBody(text: string, name: string): string
     throw new Error(`unterminated module ${name}`)
 }
 
-/** Corners of every `[multmatrix(M) | translate(t)] linear_extrude(height = h) polygon(P)` in a body */
+type M4 = number[][]
+
+const IDENTITY: M4 = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+const times = (A: M4, B: M4): M4 => A.map(row => [0, 1, 2, 3].map(c => row.reduce((sum, a, k) => sum + a * B[k][c], 0)))
+
+/** One OpenSCAD transform as a matrix, read from the OpenSCAD manual and not from the exporter */
+function transformMatrix(name: string, args: string): M4
+{
+    const v = JSON.parse(args) as number[] | number[][]
+    if (name === 'multmatrix') return v as number[][]
+    const [x, y, z] = v as number[]
+    if (name === 'translate') return [[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1]]
+    if (name === 'scale') return [[x, 0, 0, 0], [0, y, 0, 0], [0, 0, z, 0], [0, 0, 0, 1]]
+    if (name === 'mirror')
+    {
+        // a reflection in the plane through the origin with normal [x, y, z]
+        const l = Math.hypot(x, y, z), n = [x / l, y / l, z / l]
+        return [...[0, 1, 2].map(r => [...[0, 1, 2].map(c => (r === c ? 1 : 0) - 2 * n[r] * n[c]), 0]), [0, 0, 0, 1]]
+    }
+    // rotate([a, b, c]): about x, then about y, then about z
+    const about = (axis: number, degrees: number): M4 =>
+    {
+        const [s, c] = [Math.sin(degrees * Math.PI / 180), Math.cos(degrees * Math.PI / 180)]
+        const [i, j] = [(axis + 1) % 3, (axis + 2) % 3]
+        const R = IDENTITY.map(row => [...row])
+        R[i][i] = c; R[i][j] = -s; R[j][i] = s; R[j][j] = c
+        return R
+    }
+    return times(about(2, z), times(about(1, y), about(0, x)))
+}
+
+/** The matrix of a row of transforms, `translate(..) rotate(..) mirror(..)`: the leftmost applies last */
+function chainMatrix(chain: string): M4
+{
+    return [...chain.matchAll(/(translate|rotate|mirror|scale|multmatrix)\(([^)]*)\)/g)]
+        .reduce((M, call) => times(M, transformMatrix(call[1], call[2])), IDENTITY)
+}
+
+/** Corners of every `<transforms> linear_extrude(height = h) polygon(P)` in a body */
 function extrusionCorners(body: string): V3[]
 {
-    const corners: V3[] = []
-    const re = /(?:multmatrix\((\[\[.*?\]\])\)\s*|translate\((\[[^\]]*\])\)\s*)?linear_extrude\(height = ([^)]*)\)\s*polygon\((\[\[.*?\]\])\);/g
-    for (const m of body.matchAll(re))
+    const re = /((?:(?:translate|rotate|mirror|scale|multmatrix)\([^)]*\)\s*)*)linear_extrude\(height = ([^)]*)\)\s*polygon\((\[\[.*?\]\])\);/g
+    return [...body.matchAll(re)].flatMap(m =>
     {
-        const M: number[][] = m[1] ? JSON.parse(m[1]) : [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
-        if (m[2]) { const t = JSON.parse(m[2]); M[0][3] = t[0]; M[1][3] = t[1]; M[2][3] = t[2] }
-        const h = Number(m[3])
+        const M = chainMatrix(m[1])
+        const h = Number(m[2])
         const apply = (x: number, y: number, z: number): V3 => [0, 1, 2].map(r => M[r][0] * x + M[r][1] * y + M[r][2] * z + M[r][3]) as V3
-        for (const [x, y] of JSON.parse(m[4]) as number[][]) corners.push(apply(x, y, 0), apply(x, y, h))
-    }
-    return corners
+        return (JSON.parse(m[3]) as number[][]).flatMap(([x, y]) => [apply(x, y, 0), apply(x, y, h)])
+    })
+}
+
+/** Corners of every `<transforms> cube(size, center = true)` in a body */
+function cubeCorners(body: string): V3[]
+{
+    const re = /((?:(?:translate|rotate|mirror|scale|multmatrix)\([^)]*\)\s*)*)cube\((\[[^\]]*\]), center = true\);/g
+    return [...body.matchAll(re)].flatMap(m =>
+    {
+        const M = chainMatrix(m[1])
+        const [w, d, h] = JSON.parse(m[2]) as number[]
+        const signs = [-1, 1]
+        return signs.flatMap(i => signs.flatMap(j => signs.map((k): V3 =>
+            [0, 1, 2].map(r => M[r][0] * i * w / 2 + M[r][1] * j * d / 2 + M[r][2] * k * h / 2 + M[r][3]) as V3)))
+    })
 }
 
 /** Points, faces and six times the signed volume of a polyhedron in a body */
@@ -82,6 +134,19 @@ describe('OpenSCAD text helpers', () =>
         expect(scadVector([1, -2.5, 0])).toBe('[1, -2.5, 0]')
     })
 
+    it('refuses a value that is not a number, where 0 would hide it', () =>
+    {
+        expect(() => scadNumber(NaN)).toThrow(SCADValueError)
+        expect(() => scadVector([1, Infinity, 0])).toThrow(SCADValueError)
+    })
+
+    it('keeps a comment on one line, whatever the text holds', () =>
+    {
+        expect(scadComment('line one\nsphere(1000);')).toBe('// line one sphere(1000);')
+        expect(scadComment('a\r\n\u2028b\tc')).toBe('// a b c')
+        expect(scadComment('  indented')).toBe('//   indented')
+    })
+
     it('makes names unique identifiers that never shadow a builtin', () =>
     {
         const names = new SCADNames()
@@ -93,11 +158,60 @@ describe('OpenSCAD text helpers', () =>
         expect(names.allocate('Wand über')).toBe('Wand_uber')
     })
 
-    it('places a body by nothing, translate() or multmatrix()', () =>
+    it('places a body by nothing, or by translate(), rotate(), mirror() and scale()', () =>
     {
         expect(placed([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], 'cube(1);')).toBe('cube(1);')
         expect(placed([1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7], 'cube(1);')).toBe('translate([5, 6, 7]) cube(1);')
-        expect(placed([0, -1, 0, 1, 1, 0, 0, 2, 0, 0, 1, 3], 'cube(1);')).toBe('multmatrix([[0, -1, 0, 1], [1, 0, 0, 2], [0, 0, 1, 3], [0, 0, 0, 1]]) cube(1);')
+        expect(placed([0, -1, 0, 1, 1, 0, 0, 2, 0, 0, 1, 3], 'cube(1);')).toBe('translate([1, 2, 3]) rotate([0, 0, 90]) cube(1);')
+        expect(placed([1, 0, 0, 0, 0, -1, 0, 553, 0, 0, 1, 0], 'cube(1);')).toBe('translate([0, 553, 0]) mirror([0, 1, 0]) cube(1);')
+        expect(placed([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0], 'cube(1);')).toBe('scale([2, 2, 2]) cube(1);')
+        // half a turn about y is one turn, not two
+        expect(placed([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0], 'cube(1);')).toBe('rotate([0, 180, 0]) cube(1);')
+    })
+
+    it('leaves a mirror out along an axis the body is its own mirror image in', () =>
+    {
+        const mirroredY: Affine = [1, 0, 0, 0, 0, -1, 0, 553, 0, 0, 1, 0]
+        const mirroredZ: Affine = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 40]
+        expect(placed(mirroredY, 'cube(1);', [true, true, true])).toBe('translate([0, 553, 0]) cube(1);')
+        // a cylinder stands on z = 0: upside down is another place, flipped sideways is not
+        expect(placed(mirroredZ, 'cylinder(1);', [true, true, false])).toBe('translate([0, 0, 40]) rotate([0, 180, 0]) cylinder(1);')
+        expect(placed(mirroredY, 'cylinder(1);', [true, true, false])).toBe('translate([0, 553, 0]) cylinder(1);')
+        expect(placed(mirroredZ, 'part();')).toBe('translate([0, 0, 40]) mirror([0, 0, 1]) part();')
+    })
+
+    it('writes a shear, and only a shear, as a multmatrix', () =>
+    {
+        expect(placed([1, 0, 0.5, 0, 0, 1, 0, 0, 0, 0, 1, 0], 'cube(1);')).toBe('multmatrix([[1, 0, 0.5, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube(1);')
+    })
+
+    it('writes a placement that is the affine it was given', () =>
+    {
+        const turn = (axis: number, degrees: number): Affine =>
+        {
+            const [sin, cos] = [Math.sin(degrees * Math.PI / 180), Math.cos(degrees * Math.PI / 180)]
+            const [i, j] = [(axis + 1) % 3, (axis + 2) % 3]
+            const M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+            M[i * 4 + i] = cos; M[i * 4 + j] = -sin; M[j * 4 + i] = sin; M[j * 4 + j] = cos
+            return M as unknown as Affine
+        }
+        const sized = (x: number, y: number, z: number): Affine => [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0]
+        const moved = (x: number, y: number, z: number): Affine => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z]
+        const angles = [0, 30, 45, 90, -90, 180, 123.456, -17.25, 270, 89.999999]
+        const rotations = angles.flatMap((a, i) => angles.map((b, j) => affineCompose(turn(2, angles[(i + j) % angles.length]), affineCompose(turn(1, b), turn(0, a)))))
+        const sizes = [sized(1, 1, 1), sized(-1, 1, 1), sized(1, -1, 1), sized(1, 1, -1), sized(2, 3, 0.5), sized(-2, 3, 0.5), sized(1.5, 1.5, 1.5)]
+        const cases = rotations.flatMap(R => sizes.flatMap(S => [affineCompose(R, S), affineCompose(S, R)])).map(L => affineCompose(moved(1200.5, -37, 0.125), L))
+
+        const written = cases.map(M => ({ M, text: placed(M, 'cube(1);') }))
+        // every one of these is a rotation with a scale along the shape's axes or the world's: none needs a matrix
+        expect(written.filter(w => w.text.includes('multmatrix')).map(w => w.text)).toEqual([])
+        const worst = Math.max(...written.map(({ M, text }) =>
+        {
+            const read = chainMatrix(text.replace('cube(1);', ''))
+            return Math.max(...[0, 1, 2].flatMap(r => [0, 1, 2, 3].map(c => Math.abs(read[r][c] - M[r * 4 + c]))))
+        }))
+        expect(worst).toBeLessThan(1e-8)
+        expect(cases.length).toBe(1400)
     })
 })
 
@@ -151,11 +265,33 @@ describe('OpenSCAD export', () =>
         expect(moduleBody(text, 'ball')).toMatch(/translate\(\[100, 0, 0\]\) sphere\(r = 8(, \$fn = \d+)?\);/)
     })
 
-    it('writes a rotated box through multmatrix', () =>
+    it('writes a rotated box with rotate(), a mirrored one with mirror(), corners exact', () =>
     {
-        box(100, 10, 10).rotateZ(30).name('beam')
-        const body = moduleBody(exportScene().text, 'beam')
-        expect(body).toMatch(/multmatrix\(\[\[0\.866025403784, -0\.5, 0, 0\], \[0\.5, 0\.866025403784, 0, 0\], \[0, 0, 1, 0\], \[0, 0, 0, 1\]\]\) cube\(\[100, 10, 10\], center = true\);/)
+        const beam = box(100, 10, 10).rotateZ(30).name('beam')
+        const leg = box(89, 38, 822).move(82.5, 57, 411).mirror('y', 305).name('leg')
+        const tilted = box(40, 20, 10).rotateX(20).rotateZ(-35).move(5, 6, 7).name('tilted')
+        const { text } = exportScene()
+        expect(moduleBody(text, 'beam')).toContain('rotate([0, 0, 30]) cube([100, 10, 10], center = true);')
+        // a mirrored box is the same box: no mirror is written
+        expect(moduleBody(text, 'leg')).toContain('translate([82.5, 553, 411]) cube([89, 38, 822], center = true);')
+        expect(text).not.toContain('multmatrix(')
+        expect(text).not.toContain('mirror(')
+        ;[['beam', beam], ['leg', leg], ['tilted', tilted]].forEach(([name, shape]) =>
+            expect(new Set(cubeCorners(moduleBody(text, name as string)).map(key)), name as string)
+                .toEqual(new Set((shape as meshup.Mesh).positions().map(p => key([p.x, p.y, p.z])))))
+    })
+
+    it('writes a name with a line break as one comment line', () =>
+    {
+        modeler.layer('my\nlayer')
+        box(10).name('line one\nsphere(1000);')
+        const { text, parts } = exportScene({ name: 'script\ncube(5);' })
+        expect(parts[0].module).toBe('line_one_sphere_1000')
+        // every line is a comment, a statement of the exporter, or blank: nothing of the names is code
+        const stray = text.split('\n').filter(l => /^\s*(sphere|cube\(5|layer\))/.test(l))
+        expect(stray).toEqual([])
+        expect(text).toContain('// line one sphere(1000);  (layer my layer)')
+        expect(text.split('\n')[0]).toBe('// Archiyou -> OpenSCAD  |  script: script cube(5);  |  units: mm')
     })
 
     it('writes the editor start script as a coloured difference, the hidden tool only inside it', () =>
@@ -189,6 +325,17 @@ describe('OpenSCAD export', () =>
         expect(text).toContain('intersection() {')
     })
 
+    it('writes a mirrored and a scaled extrusion as the prism of the outline that went along', () =>
+    {
+        const wedge = (modeler.polyline([0, 0, 0], [100, 0, 0], [0, 40, 0]) as any).close().extrude(18).name('wedge') as meshup.Mesh
+        wedge.rotateZ(25)
+        wedge.mirror('x', 300)
+        wedge.scale([1, 2, 1], [0, 0, 0])
+        const body = moduleBody(exportScene().text, 'wedge')
+        expect(body).not.toMatch(/mirror\(|scale\(|multmatrix\(/)
+        expect(new Set(extrusionCorners(body).map(key))).toEqual(new Set(wedge.positions().map(p => key([p.x, p.y, p.z]))))
+    })
+
     it('writes a perpendicular extrusion whose prism corners are exactly the mesh', () =>
     {
         const beam = (modeler.line([0, 0, 0], [100, 0, 50]).extrude(20, [0, 1, 0]) as any).extrude(-10).name('beam') as meshup.Mesh
@@ -197,12 +344,13 @@ describe('OpenSCAD export', () =>
         expect(new Set(extrusionCorners(body).map(key))).toEqual(new Set(beam.positions().map(p => key([p.x, p.y, p.z]))))
     })
 
-    it('writes an oblique extrusion as a sheared multmatrix, corners exact', () =>
+    it('writes an oblique extrusion as a prism that leans, corners exact', () =>
     {
         const face = modeler.line([0, 0, 0], [100, 0, 0]).extrude(50, [0, 1, 0]) as any
         const sheared = face.extrude(30, [1, 0, 1]).name('sheared') as meshup.Mesh
         const body = moduleBody(exportScene().text, 'sheared')
-        expect(body).toMatch(/linear_extrude\(height = 1\) polygon\(/)
+        // the only matrix is the lean: x gets all of z, the height is the real rise
+        expect(body).toContain('multmatrix([[1, 0, 1, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) linear_extrude(height = 21.2132034356) polygon(')
         expect(new Set(extrusionCorners(body).map(key))).toEqual(new Set(sheared.positions().map(p => key([p.x, p.y, p.z]))))
     })
 
@@ -289,6 +437,24 @@ describe('OpenSCAD export', () =>
         expect(text).toContain('// Skipped: fold (a curved surface: OpenSCAD has no surfaces)')
     })
 
+    it('skips a tube without its ends: open on two sides, no solid with a gap', () =>
+    {
+        // four walls around z, each a quad: the open rims face each other, so nothing changes when it is moved
+        const corners = [[0, 0], [10, 0], [10, 10], [0, 10]]
+        const walls = corners.map(([x, y], i) =>
+        {
+            const [x2, y2] = corners[(i + 1) % 4]
+            return [[x, y, 0], [x2, y2, 0], [x2, y2, 30], [x, y, 30]]
+        })
+        const tube = meshup.Mesh.fromPolygons(walls as any)
+        modeler.addToScene(tube as any)
+        tube.name('tube')
+        box(10).name('solid')
+        const { text, parts } = exportScene()
+        expect(parts.map(p => p.label)).toEqual(['solid'])
+        expect(text).toContain('// Skipped: tube (a curved surface: OpenSCAD has no surfaces)')
+    })
+
     it('lists the script and its parameters in the header, for reference only', () =>
     {
         box(10).name('a')
@@ -323,5 +489,108 @@ describe('OpenSCAD export', () =>
         void legs; void brace
         await expect(exportScene({ name: 'table', version: '0.1.0', params: [{ name: 'WIDTH', _value: 600 }] }).text)
             .toMatchFileSnapshot('./__snapshots__/scad.table.scad')
+    })
+})
+
+/**
+ * The same exporter on the brep kernel. Its solids go the same way (recipe, else the faces of the
+ * tessellation); what differs is everything that is not a solid: wires, edges, faces and shells.
+ */
+describe('OpenSCAD export on the brep kernel', () =>
+{
+    let modeler: Modeler
+
+    beforeAll(async () =>
+    {
+        await brep.init()
+        modeler = new Modeler('brep')
+        await modeler.load()
+        modeler.setArchiyou({ modeler } as unknown as ArchiyouModules)
+        installRecipeRecorder({ mesh: meshup, brep })
+    }, 60000)
+
+    afterAll(() => uninstallRecipeRecorder())
+
+    beforeEach(() =>
+    {
+        modeler.reset()
+        modeler.units('mm')
+        setRecipeRecording(true)
+    })
+
+    const exportScene = (opts = {}) =>
+    {
+        const result = buildSCAD(modeler.scene(), { units: modeler.units(), ...opts })
+        expect(result).not.toBeNull()
+        return result!
+    }
+    it('writes recorded solids as CSG: primitives, a cut with two tools, a mirror, an extrusion', () =>
+    {
+        const make = modeler as any
+        const plate = (() => make.box(100, 50, 20).name('plate'))()
+        plate.subtract(make.cylinder(5, 40, [-30, 0, -20]).hide(), make.cylinder(5, 40, [30, 0, -20]).hide())
+        make.box(89, 38, 822).move(82.5, 57, 411).mirror('y', 305).name('leg')
+        make.rect(40, 30).extrude(5).move(0, 200, 0).name('slab')
+        const { text, parts } = exportScene()
+        expect(parts.map(p => [p.label, p.kind])).toEqual([['plate', 'csg'], ['leg', 'csg'], ['slab', 'csg']])
+        const body = moduleBody(text, 'plate')
+        expect(body).toContain('difference() {')
+        expect(body.match(/cylinder\(h = 40, r = 5\);/g)).toHaveLength(2)
+        expect(moduleBody(text, 'leg')).toContain('translate([82.5, 553, 411]) cube([89, 38, 822], center = true);')
+        expect(moduleBody(text, 'slab')).toMatch(/linear_extrude\(height = 5\) polygon\(/)
+        expect(text).not.toContain('polyhedron(')
+    })
+
+    it('bakes what the recorder cannot follow into a closed polyhedron of the tessellation', () =>
+    {
+        const make = modeler as any
+        const block = make.box(40).name('block')
+        block.fillet(5)
+        const { text, parts } = exportScene()
+        expect(parts[0]).toMatchObject({ kind: 'baked', reason: 'fillet() is not recorded' })
+        const poly = polyhedronOf(moduleBody(text, 'block'))
+        // closed and clockwise from outside: the signed volume is negative, and close to the exact one
+        expect(Math.abs(-poly.volume6 / 6 - block.volume()) / block.volume()).toBeLessThan(5e-3)
+    })
+
+    it('writes a closed wire, a closed edge and a face as 2D parts', () =>
+    {
+        const make = modeler as any
+        make.rect(50, 30).name('outline')
+        make.circle(10).name('ring')
+        make.rect(20, 10).name('rim').toFace().move(0, 0, 5).name('lid')   // toFace() leaves its outline in the scene
+        make.box(10).name('solid')
+        const { text, parts } = exportScene()
+        expect(parts.filter(p => p.kind === '2d').map(p => p.label).sort()).toEqual(['lid', 'outline', 'rim', 'ring'])
+        expect(moduleBody(text, 'outline')).toMatch(/polygon\(\[\[-?25, -?15\], \[-?25, -?15\], \[-?25, -?15\], \[-?25, -?15\]\]\);/)
+        expect(text).toContain('// lid: 2D, a surface without volume, in the plane z = 5')
+        expect(text).toContain('if (PART == "outline") outline();')
+        expect(text).not.toContain('PART == "" || PART == "outline"')
+        expect(text).not.toContain('polyhedron(')
+    })
+
+    it('lists an open wire or edge as skipped, and says nothing of a point', () =>
+    {
+        const make = modeler as any
+        make.line([0, 0, 0], [100, 0, 0]).name('guide')
+        make.polyline([0, 0, 0], [10, 0, 0], [10, 10, 0]).name('path')
+        make.vertex(1, 2, 3).name('dot')
+        make.box(10).name('solid')
+        const { text, parts } = exportScene()
+        expect(parts.map(p => p.label)).toEqual(['solid'])
+        expect(text).toContain('// Skipped: guide (open curve), path (open curve)')
+        expect(text).not.toContain('dot')
+    })
+
+    it('skips a curved surface, which OpenSCAD cannot hold', () =>
+    {
+        const make = modeler as any
+        // the wall of a cylinder, without its caps
+        const wall = make.cylinder(10, 30).name('rod').faces().toArray().find((face: any) => !face.isPlanar())
+        modeler.addToScene(wall)
+        wall.name('skin')
+        const { text, parts } = exportScene()
+        expect(parts.map(p => p.label)).toEqual(['rod'])
+        expect(text).toContain('skin (a curved surface: OpenSCAD has no surfaces)')
     })
 })

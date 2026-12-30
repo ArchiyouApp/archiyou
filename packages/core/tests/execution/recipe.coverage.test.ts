@@ -6,7 +6,7 @@
  * down) or baked somewhere in its tree, and why. The table is a file snapshot
  * (recipe.coverage.txt, refresh with `vitest -u`), so a change in capture shows up as a readable diff.
  *
- * This is the probe for the OpenSCAD exporter (plans/OPENSCAD.md, Part 1): the exporter can only emit
+ * This is the probe for the OpenSCAD exporter (plans/OPENSCAD_IO.md, Part A): the exporter can only emit
  * CSG for what is captured here. It requests `default/model/scad`, which switches recording on, checks
  * that the exporter writes CSG for exactly the solids captured here, and keeps every script's .scad
  * under tests/outputs/cadscripts for reading.

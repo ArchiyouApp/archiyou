@@ -3,19 +3,20 @@
  *
  * OpenSCAD (.scad) export. A shape whose recipe the recorder captured (boxes, boxbetween, cylinders,
  * cones, spheres, extrusions, transforms and booleans) becomes OpenSCAD CSG: cube(), cylinder(),
- * sphere(), linear_extrude() under translate()/multmatrix(), inside difference()/union()/intersection().
- * Anything else becomes a closed polyhedron() of its real geometry. Design: plans/OPENSCAD.md.
+ * sphere(), linear_extrude() under translate()/rotate()/mirror()/scale(), inside
+ * difference()/union()/intersection(). Anything else becomes a closed polyhedron() of its real
+ * geometry. Design and state: plans/OPENSCAD_IO.md.
  *
  * The file carries the MODEL, not the script's logic: fixed numbers, no Customizer parameters. The
  * script's parameter values are listed in a comment for reference only.
  *
  * Sections
  *   1. Options
- *   2. Text        numbers, vectors, identifiers, colours
- *   3. Frames      a 3x4 affine as nothing, translate() or multmatrix()
+ *   2. Text        numbers, vectors, comments, identifiers, colours
+ *   3. Frames      a 3x4 affine as translate() rotate() mirror()/scale(), or multmatrix() for a shear
  *   4. Mapping     recipe nodes -> OpenSCAD CSG (SCAD_MAPPING)
- *   5. Baking      polyhedron() from a welded shell
- *   6. 2D          polygon() for closed curves and faces
+ *   5. Baking      polyhedron() from a welded shell, of either kernel
+ *   6. 2D          polygon() for closed curves, faces and flat surfaces
  *   7. Scene walk  buildSCAD()
  *
  * Facts about OpenSCAD this file relies on (2021.01 and later):
@@ -23,7 +24,9 @@
  *  - cube(size, center = true) is centred on the origin, the recipe's box frame. cylinder() stands on
  *    z = 0 along +Z, the recipe's cylinder and cone frame. sphere() is centred.
  *  - linear_extrude(height) sweeps a 2D shape from z = 0 to z = height along +Z. Under a multmatrix
- *    whose third column is any vector, that is an exact oblique (sheared) extrusion.
+ *    that adds a share of z to x and y, that is an exact oblique (sheared) extrusion.
+ *  - rotate([a, b, c]) turns about x, then y, then z, in degrees. mirror([1, 0, 0]) flips x.
+ *    Transforms written in a row apply from right to left: the one next to the shape first.
  *  - polyhedron() wants each face's points clockwise when looking at the face from outside.
  *  - A module named like a builtin (cube, rotate...) shadows it everywhere, so part names never are.
  *  - 2D objects render in the XY plane only; a 2D part in another plane is written in its own plane's
@@ -37,12 +40,22 @@ import type { ModelUnits } from '../modeler/types'
 import { isBrepShape, brepShapeToMeshup, DEFAULT_MESHING_QUALITY } from '../modeler/brep/toMeshup'
 import { toRgb01 } from './exportStyle'
 import { exportFilter, type ExportScopeOptions } from './exportScope'
-import { weldFaces, meshFaces, signedVolume, newell, cross, dot, sub, len, unit, type Vec3, type PlanarFace } from './exportGeometry'
+import { weldFaces, meshFaces, polygonFace, newell, cross, dot, sub, scale, len, unit, type Vec3, type PlanarFace, type WeldedFaces } from './exportGeometry'
 import {
-    recipeOf, resolveRecipe, mapRecipe, affineCompose, RecipeReport,
-    type Affine, type LeafNode, type BooleanNode, type RecipeMapping,
+    recipeOf, resolveRecipe, mapRecipe, affineApply, RecipeReport,
+    type Affine, type LeafNode, type BooleanNode, type RecipeMapping, type MapContext,
 } from '../modeler/Recipe'
-import { isMeshSolid } from '../modeler/typeguards';
+
+/** A scene node as the exporter walks it. Its shape is of either kernel. */
+type SceneNode = meshup.SceneNode<any>
+
+/** What the shapes of both kernels share */
+interface AnyShape
+{
+    type: string
+    name(): string | undefined
+    style: meshup.Style
+}
 
 //// 1. OPTIONS ////
 
@@ -91,14 +104,25 @@ export interface SCADResult
 
 //// 2. TEXT ////
 
+/** A value OpenSCAD cannot read. The shape that holds it is skipped and listed, not written as 0. */
+export class SCADValueError extends Error {}
+
 /** A number as OpenSCAD reads it back: 12 significant digits, float noise and negative zero gone */
 export function scadNumber(n: number): string
 {
-    if (!Number.isFinite(n) || Math.abs(n) < 1e-9) return '0'
+    if (!Number.isFinite(n)) throw new SCADValueError(`a coordinate is ${n}`)
+    if (Math.abs(n) < 1e-9) return '0'
     return String(Number(n.toPrecision(12)))
 }
 
 export const scadVector = (v: readonly number[]) => `[${v.map(scadNumber).join(', ')}]`
+
+/** A line comment. Names of shapes, layers and scripts are the user's: whatever they hold, the
+ *  comment stays one line, so a line break in a name cannot put the rest of it in the file as code. */
+export function scadComment(text: unknown): string
+{
+    return `// ${String(text ?? '').replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ').trimEnd()}`
+}
 
 /** Keywords, builtin modules and builtin functions: a module with one of these names would shadow it */
 const SCAD_RESERVED = new Set([
@@ -134,11 +158,10 @@ const block = (head: string, children: string[]) => `${head} {\n${children.map(c
 
 /** color() for the colour and opacity someone chose, on the shape or a layer above it. Nothing when
  *  neither was chosen: the viewer's default shape colour is not the model's colour. */
-function colorOf(node: any, shape: any): string | null
+function colorOf(node: SceneNode, shape: AnyShape): string | null
 {
-    const explicit = (o: any) => { try { return o?.explicitData?.() ?? {} } catch { return {} } }
-    const own = explicit(shape?.style)
-    const inherited = explicit((() => { try { return node?.effectiveStyle?.() } catch { return null } })())
+    const own = shape.style.explicitData()
+    const inherited = node.effectiveStyle().explicitData()
     const color = own.color ?? inherited.color
     const opacity = own.opacity ?? inherited.opacity ?? 1
     if ((color === undefined || color === null) && opacity >= 1) return null
@@ -149,41 +172,144 @@ function colorOf(node: any, shape: any): string | null
 
 //// 3. FRAMES ////
 
-const TINY = 1e-12
+/*  A recipe places every primitive with one affine. Written as a matrix it is exact and unreadable;
+    someone who opens the file wants to see where a part is and how it is turned. So the affine is
+    taken apart into what OpenSCAD users write themselves:
 
-/** `body` placed by the affine: nothing for the identity, translate() for a pure move, else multmatrix() */
-export function placed(M: Affine, body: string): string
+        translate([x, y, z]) rotate([a, b, c]) mirror([1, 0, 0]) | scale([sx, sy, sz])  shape
+
+    That covers every move, rotation, mirror and scale along the shape's own axes, which is what
+    scripts do to parts. What is written is checked against the affine, so the short form is never
+    a different placement. A shear (a scale across a rotated shape) has no such form and stays a
+    multmatrix().
+
+    A mirror that changes nothing is left out: a centred cube mirrored along one of its own axes is
+    the same cube. The caller says along which of its axes a shape is its own mirror image. */
+
+/** The axes along which a shape is its own mirror image: all three of a centred cube and of a sphere,
+ *  x and y of a cylinder or cone that stands on z = 0 */
+export type MirrorAxes = readonly [boolean, boolean, boolean]
+const NO_AXES: MirrorAxes = [false, false, false]
+const ALL_AXES: MirrorAxes = [true, true, true]
+const ROUND_AXES: MirrorAxes = [true, true, false]
+
+/** Sine and cosine of an angle in degrees, exact at the quarter turns as OpenSCAD's own are */
+function sinCos(degrees: number): [number, number]
 {
-    const linearIdentity = [0, 1, 2].every(r => [0, 1, 2].every(c => Math.abs(M[r * 4 + c] - (r === c ? 1 : 0)) < TINY))
-    const moved = [3, 7, 11].some(i => Math.abs(M[i]) >= TINY)
-    if (linearIdentity && !moved) return body
-    if (linearIdentity) return `translate(${scadVector([M[3], M[7], M[11]])}) ${body}`
-    const rows = [0, 1, 2].map(r => scadVector([M[r * 4], M[r * 4 + 1], M[r * 4 + 2], M[r * 4 + 3]]))
-    return `multmatrix([${rows.join(', ')}, [0, 0, 0, 1]]) ${body}`
+    const quarter = degrees / 90
+    if (Number.isInteger(quarter)) return ([[0, 1], [1, 0], [0, -1], [-1, 0]] as Array<[number, number]>)[((quarter % 4) + 4) % 4]
+    const radians = degrees * Math.PI / 180
+    return [Math.sin(radians), Math.cos(radians)]
+}
+
+/** The matrix of rotate([a, b, c]), row by row: a turn about x, then y, then z */
+function eulerMatrix([a, b, c]: readonly number[]): number[]
+{
+    const [sa, ca] = sinCos(a), [sb, cb] = sinCos(b), [sc, cc] = sinCos(c)
+    return [
+        cb * cc, sa * sb * cc - ca * sc, ca * sb * cc + sa * sc,
+        cb * sc, sa * sb * sc + ca * cc, ca * sb * sc - sa * cc,
+        -sb, sa * cb, ca * cb,
+    ]
+}
+
+/** The angles of rotate([a, b, c]) for a rotation matrix (row by row), as they are written. Every
+ *  rotation has two such answers: the one with the fewest turns is given. */
+function eulerAngles(R: readonly number[]): [number, number, number]
+{
+    const degrees = (radians: number) => radians * 180 / Math.PI
+    /** In (-180, 180], rounded as it is written */
+    const written = (angle: number) =>
+    {
+        const wrapped = Number(scadNumber(((angle + 180) % 360 + 360) % 360 - 180))
+        return wrapped === -180 ? 180 : wrapped
+    }
+    // sine and cosine of the turn about y; by its cosine, which stays exact close to a quarter turn
+    const [sinB, cosB] = [-R[6], Math.hypot(R[0], R[3])]
+    // at a quarter turn about y, the turns about x and z are one and the same: all of it goes to x
+    const first: [number, number, number] = cosB < 1e-12
+        ? [degrees(Math.atan2(sinB > 0 ? R[1] : -R[1], R[4])), sinB > 0 ? 90 : -90, 0]
+        : [degrees(Math.atan2(R[7], R[8])), degrees(Math.atan2(sinB, cosB)), degrees(Math.atan2(R[3], R[0]))]
+    const answers = [first, [first[0] + 180, 180 - first[1], first[2] + 180]].map(angles => angles.map(written) as [number, number, number])
+    const turns = (angles: number[]) => angles.filter(angle => angle !== 0).length
+    return turns(answers[1]) < turns(answers[0]) ? answers[1] : answers[0]
+}
+
+/** The linear part L of an affine (row by row) as rotate() and scale() or mirror() calls, outermost
+ *  first. `axes` are its columns when the scale is along the shape's own axes (rotate() scale()),
+ *  its rows when it is along the world's (scale() rotate()). Null when the axes are not
+ *  perpendicular (a shear), or when what would be written is not L. */
+function rotationAndScale(L: readonly number[], axes: Vec3[], scaleInside: boolean, own: MirrorAxes): string[] | null
+{
+    const lengths = axes.map(len)
+    const largest = Math.max(...lengths)
+    if (lengths.some(l => l <= 1e-12 * largest)) return null
+    const units = axes.map(unit)
+    if (![[0, 1], [0, 2], [1, 2]].every(([i, j]) => Math.abs(dot(units[i], units[j])) < 1e-9)) return null
+
+    // a mirror is a scale of -1 along one axis: the axis that leaves the simplest rotation. Along an
+    // axis the shape is its own mirror image in, it is nothing at all, so such an axis goes first.
+    const mirrored = dot(units[0], cross(units[1], units[2])) < 0
+    const free = (axis: number) => scaleInside && own[axis]
+    const flips = !mirrored ? [-1] : [0, 1, 2].some(free) ? [0, 1, 2].filter(free) : [0, 1, 2]
+    const candidates = flips.map(flipped =>
+    {
+        const signs = [0, 1, 2].map(i => (i === flipped ? -1 : 1))
+        const [x, y, z] = units.map((axis, i) => scale(axis, signs[i]))
+        const angles = eulerAngles(scaleInside ? [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]] : [...x, ...y, ...z])
+        // what is checked against L has the mirror; what is written leaves a mirror that changes nothing out
+        const exact = lengths.map((l, i) => Number(scadNumber(l * signs[i])))
+        return { angles, exact, factors: exact.map((f, i) => (i === flipped && free(i) ? -f : f)), turns: angles.filter(angle => angle !== 0).length }
+    })
+    const { angles, exact, factors, turns } = candidates.reduce((best, next) => (next.turns < best.turns ? next : best))
+
+    const written = eulerMatrix(angles).map((value, i) => value * exact[scaleInside ? i % 3 : Math.floor(i / 3)])
+    if (written.some((value, i) => Math.abs(value - L[i]) > 1e-9 * largest)) return null
+
+    const rotate = turns ? [`rotate(${scadVector(angles)})`] : []
+    const sized = factors.every(f => f === 1) ? []
+        : factors.every(f => Math.abs(f) === 1) ? [`mirror(${scadVector(factors.map(f => (f < 0 ? 1 : 0)))})`]
+        : [`scale(${scadVector(factors)})`]
+    return scaleInside ? [...rotate, ...sized] : [...sized, ...rotate]
+}
+
+/** `body` placed by the affine, in the most readable form that is exactly it: nothing for the
+ *  identity, else translate() rotate() mirror()/scale(), and multmatrix() only for a shear.
+ *  `own`: the axes along which the body is its own mirror image, where a mirror is left out. */
+export function placed(M: Affine, body: string, own: MirrorAxes = NO_AXES): string
+{
+    const L = [M[0], M[1], M[2], M[4], M[5], M[6], M[8], M[9], M[10]]
+    const columns: Vec3[] = [[L[0], L[3], L[6]], [L[1], L[4], L[7]], [L[2], L[5], L[8]]]
+    const rows: Vec3[] = [[L[0], L[1], L[2]], [L[3], L[4], L[5]], [L[6], L[7], L[8]]]
+    const turned = rotationAndScale(L, columns, true, own) ?? rotationAndScale(L, rows, false, own)
+    if (!turned)
+    {
+        const matrix = [0, 1, 2].map(r => scadVector([M[r * 4], M[r * 4 + 1], M[r * 4 + 2], M[r * 4 + 3]]))
+        return `multmatrix([${matrix.join(', ')}, [0, 0, 0, 1]]) ${body}`
+    }
+    const move = scadVector([M[3], M[7], M[11]])
+    return [...(move === '[0, 0, 0]' ? [] : [`translate(${move})`]), ...turned, body].join(' ')
 }
 
 //// 4. MAPPING ////
 
 interface MappingEnv { sphereFn: number; fileFn: number }
 
-/** A leaf's primitive in its recipe frame */
-function leaf(node: LeafNode, body: string): string
-{
-    return placed(node.matrix, body)
-}
+const TINY = 1e-12
+
+/** `vector` without its share along the unit vector `n`: what is left lies in the plane n stands on */
+const inPlane = (vector: Vec3, n: Vec3): Vec3 => sub(vector, scale(n, dot(vector, n)))
 
 /** The extrusion frame of a ring: x along its first edge, y in its plane, z along the sweep side of its normal */
 function extrusionFrame(ring: readonly Vec3[], vector: Vec3): { origin: Vec3; u: Vec3; v: Vec3; n: Vec3; points: Array<[number, number]> } | null
 {
-    const nRaw = newell(ring)
-    if (len(nRaw) < TINY) return null
-    let n = unit(nRaw)
-    if (dot(n, vector) < 0) n = [-n[0], -n[1], -n[2]]
+    const normal = newell(ring)
+    if (len(normal) < TINY) return null
+    const n = dot(normal, vector) < 0 ? scale(unit(normal), -1) : unit(normal)
     const origin = ring[0]
-    const edge = ring.map((p, i) => sub(ring[(i + 1) % ring.length], p)).find(e => len(sub(e, [dot(e, n) * n[0], dot(e, n) * n[1], dot(e, n) * n[2]])) > TINY)
+    const edge = ring.map((p, i) => inPlane(sub(ring[(i + 1) % ring.length], p), n)).find(e => len(e) > TINY)
     if (!edge) return null
-    const inPlane = sub(edge, [dot(edge, n) * n[0], dot(edge, n) * n[1], dot(edge, n) * n[2]])
-    const u = unit(inPlane)
+    const u = unit(edge)
     const v = cross(n, u)
     const points = ring.map(p => { const d = sub(p, origin); return [dot(d, u), dot(d, v)] as [number, number] })
     return { origin, u, v, n, points }
@@ -191,42 +317,49 @@ function extrusionFrame(ring: readonly Vec3[], vector: Vec3): { origin: Vec3; u:
 
 function createSCADMapping(env: MappingEnv): RecipeMapping<string>
 {
-    const boolean = (head: string) => (node: BooleanNode, ctx: any) => block(head, [ctx.map(node.base), ...node.tools.map((t: any) => ctx.map(t))])
+    const boolean = (head: string) => (node: BooleanNode, ctx: MapContext<string>) => block(head, [ctx.map(node.base), ...node.tools.map(tool => ctx.map(tool))])
     return {
         box: (node: LeafNode) =>
         {
             const step = node.step as Extract<LeafNode['step'], { op: 'box' }>
-            return leaf(node, `cube(${scadVector(step.size)}, center = true);`)
+            return placed(node.matrix, `cube(${scadVector(step.size)}, center = true);`, ALL_AXES)
         },
         cylinder: (node: LeafNode) =>
         {
             const step = node.step as Extract<LeafNode['step'], { op: 'cylinder' }>
-            return leaf(node, `cylinder(h = ${scadNumber(step.height)}, r = ${scadNumber(step.radius)});`)
+            return placed(node.matrix, `cylinder(h = ${scadNumber(step.height)}, r = ${scadNumber(step.radius)});`, ROUND_AXES)
         },
         cone: (node: LeafNode) =>
         {
             const step = node.step as Extract<LeafNode['step'], { op: 'cone' }>
-            return leaf(node, `cylinder(h = ${scadNumber(step.height)}, r1 = ${scadNumber(step.r1)}, r2 = ${scadNumber(step.r2)});`)
+            return placed(node.matrix, `cylinder(h = ${scadNumber(step.height)}, r1 = ${scadNumber(step.r1)}, r2 = ${scadNumber(step.r2)});`, ROUND_AXES)
         },
         sphere: (node: LeafNode) =>
         {
             const step = node.step as Extract<LeafNode['step'], { op: 'sphere' }>
             const fn = env.sphereFn !== env.fileFn ? `, $fn = ${env.sphereFn}` : ''
-            return leaf(node, `sphere(r = ${scadNumber(step.radius)}${fn});`)
+            return placed(node.matrix, `sphere(r = ${scadNumber(step.radius)}${fn});`, ALL_AXES)
         },
-        extrude: (node: LeafNode, ctx) =>
+        extrude: (node: LeafNode, ctx: MapContext<string>) =>
         {
             const step = node.step as Extract<LeafNode['step'], { op: 'extrude' }>
-            const frame = extrusionFrame(step.ring, step.vector)
+            // where the profile and its sweep are now: a prism that was moved, turned, mirrored or scaled
+            // is the prism of the profile that went along, so no mirror or scale is left to write
+            const ring = step.ring.map(p => affineApply(node.matrix, p))
+            const vector = sub(affineApply(node.matrix, step.vector), affineApply(node.matrix, [0, 0, 0]))
+            const frame = extrusionFrame(ring, vector)
             if (!frame) return ctx.bake('extrusion profile without area')
             const { origin, u, v, n } = frame
-            const height = len(step.vector)
-            const perpendicular = Math.abs(dot(unit(step.vector), n) - 1) < 1e-9
-            // local x, y in the profile plane; local z along the sweep: the normal (readable) or the sweep vector itself (oblique)
-            const z: Vec3 = perpendicular ? n : step.vector
-            const local: Affine = [u[0], v[0], z[0], origin[0], u[1], v[1], z[1], origin[1], u[2], v[2], z[2], origin[2]]
-            const profile = `polygon([${frame.points.map(p => scadVector(p)).join(', ')}]);`
-            return placed(affineCompose(node.matrix, local), `linear_extrude(height = ${perpendicular ? scadNumber(height) : '1'}) ${profile}`)
+            // the profile in its own plane, swept up its normal by `rise`
+            const rise = dot(vector, n)
+            const prism = `linear_extrude(height = ${scadNumber(rise)}) polygon([${frame.points.map(p => scadVector(p)).join(', ')}]);`
+            // an oblique sweep is that prism leaning over: x and y get a share of z, nothing else moves
+            const lean = [dot(vector, u) / rise, dot(vector, v) / rise]
+            const body = Math.hypot(lean[0], lean[1]) > 1e-9
+                ? `multmatrix([${scadVector([1, 0, lean[0], 0])}, ${scadVector([0, 1, lean[1], 0])}, [0, 0, 1, 0], [0, 0, 0, 1]]) ${prism}`
+                : prism
+            const local: Affine = [u[0], v[0], n[0], origin[0], u[1], v[1], n[1], origin[1], u[2], v[2], n[2], origin[2]]
+            return placed(local, body)
         },
         cut: boolean('difference()'),
         fuse: boolean('union()'),
@@ -236,77 +369,189 @@ function createSCADMapping(env: MappingEnv): RecipeMapping<string>
 
 //// 5. BAKING ////
 
-/** A shape's real geometry as a closed polyhedron, or null when it has no faces */
-function polyhedronOf(shape: any): { text: string; closed: boolean } | null
+/** What became of one shape: a module body, a reason it was left out, or nothing to say (a point) */
+type Written =
+    | { kind: 'csg' | 'baked' | '2d'; body: string; reason?: string; plane?: string | null }
+    | { skipped: string }
+    | null
+
+/** A brep shape as the mesh kernel's solids: brep geometry is exact, OpenSCAD's is faceted */
+function solidsOf(shape: AnyShape): meshup.Solid[]
 {
-    const meshes: any[] = isBrepShape(shape)
-        ? [brepShapeToMeshup(shape, DEFAULT_MESHING_QUALITY, { edges: false })].flatMap((m: any) => m?.isShapeCollection?.() ? m.toArray() : [m]).filter((m: any) => isMeshSolid(m))
-        : [shape]
-    let faces: PlanarFace[] = meshes.flatMap(m => meshFaces(m))
-    // polyhedron faces cannot have holes: fall back to the kernel's own polygons, which never do
-    if (faces.some(f => f.holes?.length)) faces = meshes.flatMap(m => meshFaces(m, 1, false))
-    const span = Math.max(1, ...faces.flatMap(f => f.outer.map(p => Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])))))
+    if (shape instanceof meshup.Solid) return [shape]
+    const converted = brepShapeToMeshup(shape, DEFAULT_MESHING_QUALITY, { edges: false })
+    return membersOf(converted).filter((member): member is meshup.Solid => member instanceof meshup.Solid)
+}
+
+const membersOf = (converted: meshup.Shape | meshup.ShapeCollection | null): unknown[] =>
+    !converted ? [] : converted instanceof meshup.ShapeCollection ? converted.toArray() : [converted]
+
+/** The largest coordinate of the faces, at least 1: tolerances are a share of it */
+const spanOf = (faces: readonly PlanarFace[]) =>
+    Math.max(1, ...faces.flatMap(f => f.outer.map(p => Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])))))
+
+/** The integrals of x·nx, y·ny and z·nz over the faces. Over a closed shell each of the three is the
+ *  volume it encloses, wherever the shell is. */
+function axisVolumes(points: readonly Vec3[], faces: WeldedFaces['faces']): Vec3
+{
+    const total: [number, number, number] = [0, 0, 0]
+    faces.forEach(face => [face.outer, ...face.holes].forEach(ring =>
+    {
+        const [a, ...rest] = ring.map(i => points[i])
+        rest.slice(0, -1).forEach((b, i) =>
+        {
+            const c = rest[i + 1]
+            const normal = cross(sub(b, a), sub(c, a))      // twice the triangle's area, along its normal
+            total.forEach((_, k) => { total[k] += (a[k] + b[k] + c[k]) / 3 * normal[k] / 2 })
+        })
+    }))
+    return total
+}
+
+/** A shell that encloses no volume is a surface, which OpenSCAD cannot represent as a solid.
+ *
+ *  A closed shell encloses one. An open one may still be a solid with a tiny gap, and that stays a
+ *  (slightly open) polyhedron. It is told from a surface by what holds for every closed shell: the
+ *  volume measured along x, along y and along z is the same, here and anywhere else. A plate, a
+ *  tube without its ends or a dome gives three different answers, or others when it is moved. */
+function isSurface(welded: WeldedFaces, span: number): boolean
+{
+    if (welded.closed) return false
+    const shifted = welded.points.map((p): Vec3 => [p[0] + span, p[1] + 2 * span, p[2] + 3 * span])
+    const here = axisVolumes(welded.points, welded.faces)
+    const there = axisVolumes(shifted, welded.faces)
+    const volume = (here[0] + here[1] + here[2]) / 3
+    const spread = Math.max(...[...here, ...there].map(v => Math.abs(v - volume)))
+    const encloses = Math.abs(volume) > 1e-9 * span ** 3 && spread <= 1e-6 * Math.abs(volume)
+    return !encloses
+}
+
+/** A shape's real geometry: a closed polyhedron, or for a surface without volume its faces as a 2D
+ *  part when it is flat. The shape is welded once, and that decides both. */
+function bakedForm(shape: AnyShape, why: string): Written
+{
+    const solids = solidsOf(shape)
+    const faces = solids.flatMap(solid => meshFaces(solid))
+    const span = spanOf(faces)
     const welded = weldFaces(faces, 1e-9 * span)
-    if (!welded) return null
+    if (!welded) return { skipped: 'no faces' }
+
+    if (isSurface(welded, span))
+    {
+        const flat = flatFaces(faces) ? planarText(faces) : null
+        return flat
+            ? { kind: '2d', body: flat.text, plane: flat.plane, reason: 'a surface without volume' }
+            : { skipped: 'a curved surface: OpenSCAD has no surfaces' }
+    }
+
+    // polyhedron faces cannot have holes: then the kernel's own polygons, which never do
+    const shell = faces.some(f => f.holes?.length)
+        ? weldFaces(solids.flatMap(solid => meshFaces(solid, 1, false)), 1e-9 * span)
+        : welded
+    if (!shell) return { skipped: 'no faces' }
     // clockwise from outside: the reverse of the outward (counter-clockwise) rings
-    const rings = welded.faces.map(f => [...f.outer].reverse())
-    const text = `polyhedron(\n    points = [${welded.points.map(p => scadVector(p)).join(', ')}],\n    faces = [${rings.map(r => `[${r.join(', ')}]`).join(', ')}]\n);`
-    return { text, closed: welded.closed }
+    const rings = shell.faces.map(f => [...f.outer].reverse())
+    const body = `polyhedron(\n    points = [${shell.points.map(p => scadVector(p)).join(', ')}],\n    faces = [${rings.map(r => `[${r.join(', ')}]`).join(', ')}]\n);`
+    return { kind: 'baked', body, reason: shell.closed ? why : `${why}; the shell is not closed (render with --enable=lazy-union if it drops out)` }
 }
 
 //// 6. 2D ////
 
-/** A closed curve or face as polygon(points, paths), in its own plane's 2D coordinates */
-function polygonOf(shape: any): { text: string; plane: string | null } | null
+type Ring = Vec3[]
+interface FlatFace { outer: Ring; holes?: Ring[] }
+
+const xyz = (p: { x: number; y: number; z: number }): Vec3 => [p.x, p.y, p.z]
+const withoutClosing = (ring: Ring): Ring => ((ring.length > 1 && len(sub(ring[0], ring[ring.length - 1])) < 1e-9) ? ring.slice(0, -1) : ring)
+
+/** Do all the faces lie in the plane of the first one that has an area? */
+function flatFaces(faces: readonly FlatFace[]): boolean
 {
-    let outer: Vec3[] = []
-    let holes: Vec3[][] = []
-    if (shape.type === 'Polygon')
-    {
-        const poly = shape.inner?.()
-        if (!poly) return null
-        const position = (v: any): Vec3 => { const p = v.position(); return [p.x, p.y, p.z] }
-        outer = (poly.vertices() as any[]).map(position)
-        holes = ((poly.holes?.() ?? []) as any[][]).map(h => h.map(position))
-    }
-    else if (shape.type === 'Curve' && shape.isClosed?.())
-    {
-        const ring = (curve: any): Vec3[] => (curve.tessellate?.() ?? []).map((p: any) => [p.x, p.y, p.z])
-        outer = ring(shape)
-        holes = ((shape.holes?.() ?? []) as any[]).map(ring)
-    }
-    else return null
+    const first = faces.find(f => len(newell(f.outer)) >= TINY)
+    if (!first) return false
+    const n = unit(newell(first.outer))
+    const origin = first.outer[0]
+    const points = faces.flatMap(f => [f.outer, ...(f.holes ?? [])].flat())
+    const reach = Math.max(1, ...points.map(p => len(sub(p, origin))))
+    return points.every(p => Math.abs(dot(sub(p, origin), n)) <= 1e-6 * reach)
+}
 
-    const dropClosing = (r: Vec3[]) => (r.length > 1 && len(sub(r[0], r[r.length - 1])) < 1e-9) ? r.slice(0, -1) : r
-    outer = dropClosing(outer)
-    holes = holes.map(dropClosing).filter(h => h.length >= 3)
-    if (outer.length < 3) return null
+/** Polylines that follow each other, in any order and direction, as one closed ring. Null when they
+ *  leave a gap or an end open. (A brep wire comes as one polyline per edge.) */
+function closedRing(polylines: Ring[]): Ring | null
+{
+    const pieces = polylines.filter(p => p.length >= 2)
+    if (!pieces.length) return null
+    const reach = Math.max(1, ...pieces.flat().map(p => Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]))))
+    const meets = (a: Vec3, b: Vec3) => len(sub(a, b)) <= 1e-6 * reach
+    const chained = pieces.slice(1).reduce<{ ring: Ring; rest: Ring[] } | null>((chain) =>
+    {
+        if (!chain) return null
+        const end = chain.ring[chain.ring.length - 1]
+        const next = chain.rest.find(p => meets(p[0], end) || meets(p[p.length - 1], end))
+        if (!next) return null
+        const onward = meets(next[0], end) ? next : [...next].reverse()
+        return { ring: [...chain.ring, ...onward.slice(1)], rest: chain.rest.filter(p => p !== next) }
+    }, { ring: pieces[0], rest: pieces.slice(1) })
+    if (!chained || !meets(chained.ring[0], chained.ring[chained.ring.length - 1])) return null
+    const ring = chained.ring.slice(0, -1)
+    return ring.length >= 3 ? ring : null
+}
 
-    return planarText([{ outer, holes }])
+/** A face or a closed curve, of either kernel, as a 2D part in its own plane */
+function flatForm(shape: AnyShape): Written
+{
+    let face: FlatFace | null = null
+    if (shape instanceof meshup.Polygon)
+    {
+        face = polygonFace(shape.inner())
+    }
+    else if (shape instanceof meshup.Curve)
+    {
+        if (!shape.isClosed()) return { skipped: 'open curve' }
+        const ring = (curve: meshup.Curve): Ring => curve.tessellate().map(xyz)
+        face = { outer: ring(shape), holes: shape.holes().map(ring) }
+    }
+    else
+    {
+        // a brep wire or edge: one polyline per edge
+        const curves = membersOf(brepShapeToMeshup(shape, DEFAULT_MESHING_QUALITY)).filter((member): member is meshup.Curve => member instanceof meshup.Curve)
+        const ring = closedRing(curves.map(curve => curve.tessellate().map(xyz)))
+        if (!ring) return { skipped: 'open curve' }
+        face = { outer: ring }
+    }
+
+    const outer = withoutClosing(face.outer)
+    const holes = (face.holes ?? []).map(withoutClosing).filter(h => h.length >= 3)
+    if (outer.length < 3 || len(newell(outer)) < TINY) return { skipped: shape instanceof meshup.Polygon ? 'degenerate face' : 'a closed curve without area' }
+    if (!flatFaces([{ outer, holes }])) return { skipped: 'a closed curve that is not flat' }
+    const flat = planarText([{ outer, holes }])
+    return flat ? { kind: '2d', body: flat.text, plane: flat.plane } : { skipped: 'degenerate face' }
 }
 
 /** Planar faces (each an outer ring with holes) as 2D polygons in the plane of the first face: world
  *  x and y when that plane is horizontal, else its own 2D frame. Null when there is no plane. */
-function planarText(faces: Array<{ outer: Vec3[]; holes: Vec3[][] }>): { text: string; plane: string | null } | null
+function planarText(faces: readonly FlatFace[]): { text: string; plane: string | null } | null
 {
     const first = faces.find(f => len(newell(f.outer)) >= TINY)
     if (!first) return null
     const n = unit(newell(first.outer))
     const flat = Math.abs(Math.abs(n[2]) - 1) < 1e-9
     const origin: Vec3 = flat ? [0, 0, 0] : first.outer[0]
-    const edge = first.outer.map((p, i) => sub(first.outer[(i + 1) % first.outer.length], p)).find(e => len(e) > TINY)!
-    const u: Vec3 = flat ? [1, 0, 0] : unit(sub(edge, [dot(edge, n) * n[0], dot(edge, n) * n[1], dot(edge, n) * n[2]]))
+    const edge = first.outer.map((p, i) => inPlane(sub(first.outer[(i + 1) % first.outer.length], p), n)).find(e => len(e) > TINY)
+    if (!edge) return null
+    const u: Vec3 = flat ? [1, 0, 0] : unit(edge)
     const v: Vec3 = flat ? [0, 1, 0] : cross(n, u)
     const to2d = (p: Vec3): [number, number] => { const d = sub(p, origin); return [dot(d, u), dot(d, v)] }
 
     const polygons = faces.filter(f => f.outer.length >= 3).map(f =>
     {
-        const rings = [f.outer, ...f.holes]
-        const points = rings.flat().map(to2d)
-        if (rings.length === 1) return `polygon(${`[${points.map(p => scadVector(p)).join(', ')}]`});`
-        let offset = 0
-        const paths = rings.map(r => { const path = r.map((_, i) => offset + i); offset += r.length; return path })
-        return `polygon(points = [${points.map(p => scadVector(p)).join(', ')}], paths = [${paths.map(p => `[${p.join(', ')}]`).join(', ')}]);`
+        const rings = [f.outer, ...(f.holes ?? [])]
+        const points = `[${rings.flat().map(p => scadVector(to2d(p))).join(', ')}]`
+        if (rings.length === 1) return `polygon(${points});`
+        // each ring is a path: its points by their place in the one list
+        const starts = rings.map((_, i) => rings.slice(0, i).reduce((sum, ring) => sum + ring.length, 0))
+        const paths = rings.map((ring, i) => `[${ring.map((_, k) => starts[i] + k).join(', ')}]`)
+        return `polygon(points = ${points}, paths = [${paths.join(', ')}]);`
     })
     if (!polygons.length) return null
     const text = polygons.length === 1 ? polygons[0] : block('union()', polygons)
@@ -317,40 +562,23 @@ function planarText(faces: Array<{ outer: Vec3[]; holes: Vec3[][] }>): { text: s
     return { text, plane }
 }
 
-/** A mesh that encloses no volume is a surface, which OpenSCAD cannot represent as a solid. A flat one
- *  becomes 2D polygons in its plane; anything else has no OpenSCAD form.
- *
- *  "Encloses no volume": the signed volume of its faces is zero, or it changes when the faces are
- *  moved. A closed solid's enclosed volume does not depend on where it is; an open surface's sum does,
- *  while a solid with a tiny gap barely moves, so it stays a (slightly open) polyhedron. */
-function surfaceOf(shape: any): { flat: { text: string; plane: string | null } | null } | null
-{
-    const welded = weldFaces(meshFaces(shape, 1, false), 1e-9)
-    if (!welded) return null
-    const span = Math.max(1, ...welded.points.flatMap(p => p.map(Math.abs)))
-    const shifted = welded.points.map(p => [p[0] + span, p[1] + 2 * span, p[2] + 3 * span] as unknown as Vec3)
-    const here = signedVolume(welded.points, welded.faces) / 6
-    const there = signedVolume(shifted, welded.faces) / 6
-    const encloses = Math.abs(here) > 1e-9 * span ** 3 && Math.abs(there - here) <= 1e-6 * Math.abs(here)
-    if (encloses || welded.closed) return null
-    const faces = meshFaces(shape).map(f => ({ outer: [...f.outer], holes: (f.holes ?? []).map(h => [...h]) }))
-    const first = faces.find(f => len(newell(f.outer)) >= TINY)
-    if (!first) return { flat: null }
-    const n = unit(newell(first.outer))
-    const o = first.outer[0]
-    const reach = Math.max(1, ...faces.flatMap(f => f.outer.map(p => len(sub(p, o)))))
-    const planar = faces.every(f => f.outer.every(p => Math.abs(dot(sub(p, o), n)) <= 1e-6 * reach))
-    return { flat: planar ? planarText(faces) : null }
-}
-
 //// 7. SCENE WALK ////
 
+/** The kinds of shape there are to write, across the two kernels */
+function shapeKind(shape: AnyShape): 'solid' | 'surface' | 'outline' | 'point'
+{
+    if (shape instanceof meshup.Solid) return 'solid'              // a mesh "solid" may be a surface: bakedForm() tells
+    if (shape instanceof meshup.Polygon || shape instanceof meshup.Curve) return 'outline'
+    if (isBrepShape(shape)) return shape.type === 'Solid' ? 'solid' : (shape.type === 'Shell' || shape.type === 'Face') ? 'surface' : (shape.type === 'Wire' || shape.type === 'Edge') ? 'outline' : 'point'
+    return 'point'
+}
+
 /** Build an OpenSCAD file from a scene. Returns null when nothing exportable was found. */
-export function buildSCAD(root: meshup.SceneNode, opts: toSCADOptions = {}): SCADResult | null
+export function buildSCAD(root: SceneNode, opts: toSCADOptions = {}): SCADResult | null
 {
     const options = { units: 'mm' as ModelUnits, parametric: true, ...opts }
     const takes = exportFilter(options)
-    const quality: any = (meshup as any).getQuality?.() ?? {}
+    const quality = meshup.getQuality()
     const fileFn = Math.max(3, Math.round(options.fn ?? quality.cylinderSegmentsRadial ?? 32))
     const sphereFn = Math.max(3, Math.round(options.fn ?? quality.sphereSegmentsWidth ?? fileFn))
     const mapping = createSCADMapping({ fileFn, sphereFn })
@@ -360,77 +588,65 @@ export function buildSCAD(root: meshup.SceneNode, opts: toSCADOptions = {}): SCA
     const modules: string[] = []
     const skipped: string[] = []
 
-    const exportShape = (node: any, shape: any, layer: string) =>
+    /** A solid: its recipe as CSG, else (not recorded, or a step OpenSCAD has no word for) its real geometry */
+    const solidForm = (shape: AnyShape, subject: string): Written =>
     {
-        const label = String(shape.name?.() || node.name || shape.type || 'part')
-        const color = colorOf(node, shape)
-        const withColor = (body: string) => color ? `${color} ${body}` : body
-        /** A comment above the module when it says more than the module name does */
-        const heading = (module: string, note?: string): string[] =>
-            (module !== label || layer || note) ? [`// ${label}${layer ? `  (layer ${layer})` : ''}${note ? `: ${note}` : ''}`] : []
-
-        const surface = isMeshSolid(shape) ? surfaceOf(shape) : null
-        if (surface)
+        const recipe = options.parametric ? recipeOf(shape) : null
+        if (!recipe)
         {
-            if (!surface.flat)
-            {
-                skipped.push(`${label} (a curved surface: OpenSCAD has no surfaces)`)
-                return
-            }
-            const module = names.allocate(label)
-            parts.push({ module, label, path: node.path?.() ?? '', kind: '2d', reason: 'a surface without volume' })
-            modules.push([...heading(module, `2D, a surface without volume${surface.flat.plane ? `, ${surface.flat.plane}` : ''}`), block(`module ${module}()`, [withColor(surface.flat.text)])].join('\n'))
-            return
+            const why = options.parametric ? 'shape was not recorded' : 'parametric export is off'
+            const written = bakedForm(shape, why)
+            report.add({ subject, status: 'baked', reason: (written && 'reason' in written ? written.reason : undefined) ?? why, notes: [], tags: [] })
+            return written
         }
-
-        if (isMeshSolid(shape) || isBrepShape(shape))
-        {
-            const module = names.allocate(label)
-            let reason: string | undefined
-            const baked = (why: string): string =>
-            {
-                reason = why
-                const poly = polyhedronOf(shape)
-                if (!poly) return ''
-                if (!poly.closed) reason = `${why}; the shell is not closed (render with --enable=lazy-union if it drops out)`
-                return poly.text
-            }
-            const recipe = options.parametric ? recipeOf(shape) : null
-            const body = recipe
-                ? mapRecipe<string>(resolveRecipe(recipe), mapping, { subject: module, fallback: baked, report })
-                : baked(options.parametric ? 'shape was not recorded' : 'parametric export is off')
-            if (!recipe) report.add({ subject: module, status: 'baked', reason, notes: [], tags: [] })
-            if (!body)
-            {
-                skipped.push(`${label} (no faces)`)
-                return
-            }
-            const kind = reason === undefined ? 'csg' : 'baked'
-            parts.push({ module, label, path: node.path?.() ?? '', kind, ...(reason ? { reason } : {}) })
-            modules.push([...heading(module, reason ? `baked, ${reason}` : undefined), block(`module ${module}()`, [withColor(body)])].join('\n'))
-            return
-        }
-
-        if (shape.type === 'Polygon' || shape.type === 'Curve')
-        {
-            const poly = polygonOf(shape)
-            if (!poly)
-            {
-                skipped.push(`${label} (${shape.type === 'Curve' ? 'open curve' : 'degenerate face'})`)
-                return
-            }
-            const module = names.allocate(label)
-            parts.push({ module, label, path: node.path?.() ?? '', kind: '2d' })
-            modules.push([...heading(module, poly.plane ? `2D, ${poly.plane}` : '2D'), block(`module ${module}()`, [withColor(poly.text)])].join('\n'))
-        }
+        const baked: { form?: Written } = {}
+        const body = mapRecipe<string>(resolveRecipe(recipe), mapping, { subject, report, fallback: why => { baked.form = bakedForm(shape, why); return '' } })
+        return 'form' in baked ? baked.form ?? null : { kind: 'csg', body }
     }
 
-    const visit = (node: any, layer: string, isRoot: boolean) =>
+    const exportShape = (node: SceneNode, shape: AnyShape, layer: string): void =>
     {
-        const shape = node.shape?.()
+        const kind = shapeKind(shape)
+        if (kind === 'point') return
+        const label = String(shape.name() || node.name || shape.type || 'part')
+        // a name is taken before the shape is written: the report names its subject by it
+        const module = kind === 'outline' ? '' : names.allocate(label)
+        let written: Written
+        try
+        {
+            written = kind === 'solid' ? solidForm(shape, module)
+                : kind === 'surface' ? bakedForm(shape, 'a surface')
+                : flatForm(shape)
+        }
+        catch (e)
+        {
+            if (!(e instanceof SCADValueError)) throw e
+            written = { skipped: e.message }
+        }
+        if (!written) return
+        if ('skipped' in written)
+        {
+            skipped.push(`${label} (${written.skipped})`)
+            return
+        }
+
+        const name = module || names.allocate(label)
+        const color = colorOf(node, shape)
+        const note = written.kind === 'baked' ? `baked, ${written.reason}`
+            : written.kind === '2d' ? ['2D', written.reason, written.plane].filter(Boolean).join(', ')
+            : undefined
+        // a comment above the module when it says more than the module name does
+        const heading = (name !== label || layer || note) ? [scadComment(`${label}${layer ? `  (layer ${layer})` : ''}${note ? `: ${note}` : ''}`)] : []
+        parts.push({ module: name, label, path: node.path(), kind: written.kind, ...(written.reason ? { reason: written.reason } : {}) })
+        modules.push([...heading, block(`module ${name}()`, [color ? `${color} ${written.body}` : written.body])].join('\n'))
+    }
+
+    const visit = (node: SceneNode, layer: string, isRoot: boolean): void =>
+    {
+        const shape = node.shape() as AnyShape | null
         if (shape && takes(node, shape)) exportShape(node, shape, layer)
         const here = isRoot || shape ? layer : [layer, node.name].filter(Boolean).join('/')
-        for (const child of node.children?.() ?? []) visit(child, here, false)
+        node.children().forEach(child => visit(child, here, false))
     }
     visit(root, '', true)
 
@@ -444,13 +660,13 @@ export function buildSCAD(root: meshup.SceneNode, opts: toSCADOptions = {}): SCA
     const flat = parts.filter(p => p.kind === '2d')
     const params = (options.params ?? []).map(p => ({ name: p.name, value: p._value ?? p.value ?? p.default })).filter(p => p.value !== undefined)
     const header = [
-        `// Archiyou -> OpenSCAD${options.name ? `  |  script: ${options.name}${options.version ? ` ${options.version}` : ''}` : ''}  |  units: ${options.units}`,
-        `// OpenSCAD has no units: coordinates are in ${options.units}${options.units === 'mm' ? '' : ' (STL readers assume millimetres)'}.`,
-        `// Parts: ${solids.filter(p => p.kind === 'csg').length} CSG, ${solids.filter(p => p.kind === 'baked').length} baked, ${flat.length} 2D`,
-        ...solids.filter(p => p.kind === 'baked').map(p => `//   baked: ${p.module} (${p.reason})`),
-        ...(skipped.length ? [`// Skipped: ${skipped.join(', ')}`] : []),
-        ...(params.length ? ['// Parameters at export, for reference only (nothing in this file is linked to them):', ...params.map(p => `//   ${p.name} = ${JSON.stringify(p.value)}`)] : []),
-    ]
+        `Archiyou -> OpenSCAD${options.name ? `  |  script: ${options.name}${options.version ? ` ${options.version}` : ''}` : ''}  |  units: ${options.units}`,
+        `OpenSCAD has no units: coordinates are in ${options.units}${options.units === 'mm' ? '' : ' (STL readers assume millimetres)'}.`,
+        `Parts: ${solids.filter(p => p.kind === 'csg').length} CSG, ${solids.filter(p => p.kind === 'baked').length} baked, ${flat.length} 2D`,
+        ...solids.filter(p => p.kind === 'baked').map(p => `  baked: ${p.module} (${p.reason})`),
+        ...(skipped.length ? [`Skipped: ${skipped.join(', ')}`] : []),
+        ...(params.length ? ['Parameters at export, for reference only (nothing in this file is linked to them):', ...params.map(p => `  ${p.name} = ${JSON.stringify(p.value)}`)] : []),
+    ].map(scadComment)
     const selectors = [
         ...(solids.length ? ['// 3D parts', ...solids.map(p => `if (PART == "" || PART == "${p.module}") ${p.module}();`)] : []),
         ...(flat.length ? ['// 2D parts: select one with PART (OpenSCAD cannot render 2D and 3D together)', ...flat.map(p => `if (PART == "${p.module}") ${p.module}();`)] : []),

@@ -7,11 +7,16 @@
  * Every part is rendered on its own with OpenSCAD 2025.01 (WASM build, a devDependency), with both
  * geometry engines, and must have the model's volume and bounds.
  *
+ * A second scene does the same on the brep kernel. Its geometry is exact where OpenSCAD's is faceted,
+ * so a part with a cylinder, a sphere or a fillet is compared at the tolerance of the facets; a part
+ * of flat faces must match as closely as on the mesh kernel.
+ *
  * Checked with tests/unit/modeler/scad.render.ts. The corpus round trip is tests/execution/scad.roundtrip.test.ts.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import * as meshup from '@archiyou/meshup'
+import * as brep from '../../../src/modeler/brep/index'
 
 import { Modeler } from '../../../src/modeler/Modeler'
 import type { ArchiyouModules } from '../../../src/types'
@@ -109,4 +114,80 @@ describe('OpenSCAD round trip', () =>
             expect(result.parts).toHaveLength(18)
         }, 600_000)
     }
+})
+
+describe('OpenSCAD round trip on the brep kernel', () =>
+{
+    let modeler: Modeler
+    let result: SCADResult
+    const shapes = new Map<string, any>()
+
+    beforeAll(async () =>
+    {
+        await brep.init()
+        modeler = new Modeler('brep')
+        await modeler.load()
+        modeler.setArchiyou({ modeler } as unknown as ArchiyouModules)
+        installRecipeRecorder({ mesh: meshup, brep })
+        setRecipeRecording(true)
+        const make = modeler as any
+
+        make.box(100, 50, 20).move(10, 20, 30).name('moved')
+        make.box(100, 50, 20).rotateZ(30).rotateX(20).move(0, 200, 0).name('rotated')
+        make.box(60, 30, 10).move(50, 0, 0).mirror('x', 0).name('mirrored')
+        make.box(60, 30, 10).move(50, 400, 0).mirrorY(380).name('mirroredY')
+        make.cylinder(15, 80).rotateY(30).move(0, 600, 0).name('cylinder')
+        make.sphere(25, [0, 800, 0]).name('sphere')
+
+        const plate = make.box(100, 50, 20).move(300, 0, 0).name('twoHoles')
+        plate.subtract(make.box(10, 10, 50, [270, 0, 0]).hide(), make.box(10, 10, 50, [330, 0, 0]).hide())
+        const drilled = make.box(100, 50, 20).move(300, 200, 0).name('drilled')
+        drilled.subtract(make.cylinder(5, 40, [300, 200, -20]).hide())
+        make.box(20).move(500, 0, 0).union(make.box(20, 20, 20, [510, 5, 5]).hide()).name('union')
+        make.box(20).move(700, 0, 0).intersect(make.box(20, 20, 20, [710, 5, 5]).hide()).name('intersection')
+
+        make.line([0, 1000, 0], [100, 1000, 50]).extrude(20, [0, 1, 0]).extrude(10).name('beam')
+        make.line([200, 1000, 0], [300, 1000, 0]).extrude(50, [0, 1, 0]).extrude(30, [1, 0, 1]).name('oblique')
+        const slab = make.rect(400, 300).extrude(18).name('slab')
+        slab.rotateX(20); slab.move(600, 1000, 0)
+        make.circle(40).extrude(10).move(1200, 1000, 0).name('disc')          // a face with a curved edge: baked
+
+        // the solids of a collection, cut in place
+        const studs = new meshup.ShapeCollection(make.box(38, 89, 600).move(0, 1400, 300).name('stud'), make.box(38, 89, 600).move(400, 1400, 300).name('stud'))
+        studs.subtract(make.box(1000, 20, 20).move(200, 1400, 300).hide())
+
+        const block = make.box(40).move(0, 1600, 0).name('filleted')
+        block.fillet(5)
+
+        result = buildSCAD(modeler.scene(), { units: 'mm' })!
+        modeler.scene().descendants().filter((node: any) => node.shape()).forEach((node: any) => shapes.set(node.path(), node.shape()))
+    }, 120_000)
+
+    afterAll(() => uninstallRecipeRecorder())
+
+    it('writes every construct as the part it should be', () =>
+    {
+        expect(result.parts.map(p => [p.label, p.kind])).toEqual([
+            ['moved', 'csg'], ['rotated', 'csg'], ['mirrored', 'csg'], ['mirroredY', 'csg'], ['cylinder', 'csg'], ['sphere', 'csg'],
+            ['twoHoles', 'csg'], ['drilled', 'csg'], ['union', 'csg'], ['intersection', 'csg'],
+            ['beam', 'csg'], ['oblique', 'csg'], ['slab', 'csg'], ['disc', 'baked'], ['stud', 'csg'], ['stud', 'csg'], ['filleted', 'baked'],
+        ])
+        expect(result.text).not.toContain('multmatrix([[0')   // the only matrix is the lean of the oblique prism
+    })
+
+    /** Where the model is exact and OpenSCAD has facets: 32 on a turn is 0.6 % of a cylinder's volume */
+    const curved = new Set(['cylinder', 'sphere', 'drilled', 'disc', 'filleted'])
+    const tolerance = (label: string) => curved.has(label) ? 2e-2 : 1e-5
+
+    it(`renders every part to the model's volume and bounds`, async () =>
+    {
+        const rows: string[] = []
+        for (const part of result.parts)
+        {
+            const rendered = await renderPart(result.text, part.module, 'Manifold')
+            const c = compareWithShape(rendered, shapes.get(part.path), tolerance(part.label), tolerance(part.label))
+            if (!c.match) rows.push(`${part.module} (${part.kind}): ${c.detail}${rendered.warnings.length ? `; ${rendered.warnings.join('; ')}` : ''}`)
+        }
+        expect(rows).toEqual([])
+    }, 600_000)
 })

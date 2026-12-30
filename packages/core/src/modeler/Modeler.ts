@@ -48,7 +48,7 @@ import { buildSVG, buildProjectionSVG, buildThumbnailSVG, buildThumbnailSVGFromC
 import type { toDAEOptions } from "../exporters/DAEExporter";
 import { hasScopeOptions, scopeOptionsOf, scopedScene, scopedShapes, type ExportScopeOptions } from "../exporters/exportScope";
 import type { toFCStdOptions } from "../exporters/FCStdExporter";
-import type { toSCADOptions } from "../exporters/SCADExporter";
+import type { toSCADOptions, SCADResult } from "../exporters/SCADExporter";
 import type { BuildIFCOptions } from "../exporters/IFC4Exporter";
 
 /** The IFC classifier and exporter, loaded on demand like the other exporters: it is large and most
@@ -1740,10 +1740,17 @@ export class Modeler
      *  scene, where the recipes are. See SCADExporter.ts. */
     async toSCAD(options?: toSCADOptions): Promise<string | null>
     {
-        const { buildSCAD } = await import('../exporters/SCADExporter')
-        const result = buildSCAD(this.scene(), { units: this.units(), ...(options ?? {}) })
-        if (result) console.info(`Modeler::toSCAD(): ${result.report.toString()}`)
+        const result = await this.buildSCAD(options)
+        if (result) console.info(`Modeler::toSCAD(): ${result.report.summary()}`)
         return result?.text ?? null
+    }
+
+    /** The OpenSCAD file with what the export did: its text, the parts in it (module name, scene
+     *  path, CSG or baked or 2D, and why) and the report per shape. toSCAD() is its text alone. */
+    async buildSCAD(options?: toSCADOptions): Promise<SCADResult | null>
+    {
+        const { buildSCAD } = await import('../exporters/SCADExporter')
+        return buildSCAD(this.scene(), { units: this.units(), ...(options ?? {}) })
     }
 
     /** Build the ArchiyouStateData payload (scenegraph + annotations + managedHandles) used by

@@ -700,10 +700,7 @@ function bridgeCollectionSubtract(BrepShapeCtor: any, BrepCollectionCtor: any): 
             if (!own.length) return [shape]
             // The cut without the scene, as meshup's collection uses _difference(): subtract()
             // would put the pieces of a severed member in a group of their own
-            const result = shape._subtracted(new BrepCollectionCtor(...own))
-            if (!result) return [shape]
-            shape._kShape = (typeof result.toKCompound === 'function') ? result.toKCompound() : result._kShape
-            shape.clearMeshCache?.()
+            if (!shape._subtractInPlace(new BrepCollectionCtor(...own))) return [shape]
             const pieces = shape.solids().toArray()
             if (pieces.length <= 1) return [shape]
             // Severed: its pieces take its place on its layer, each a Shape of its own

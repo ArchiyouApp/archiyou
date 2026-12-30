@@ -2466,6 +2466,18 @@ let otherShape:AnyShape;
     }
 
     /* Subtract Shapes from this Shape and return a new Shape */
+    /** Subtract Shapes from this Shape in place, and leave the scene alone: a Shape the cut
+     *  severs keeps all its pieces. The cut of a collection's member (ShapeCollection.subtract()
+     *  in brep mode); subtract() is the one for scripts. False when the kernel made nothing. */
+    _subtractInPlace(others:AnyShapeOrCollection):boolean
+    {
+        const result = this._subtracted(others) as any;
+        if (!result){ return false; }
+        this._kShape = (typeof result.toKCompound === 'function') ? result.toKCompound() : result._kShape;
+        this.clearMeshCache?.();
+        return true;
+    }
+
     //@addResultShapesToScene
     @checkInput('AnyShapeOrCollection', 'ShapeCollection')
     @sceneAdd

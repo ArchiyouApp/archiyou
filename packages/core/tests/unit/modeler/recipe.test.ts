@@ -14,7 +14,7 @@ import {
 } from '../../../src/modeler/Recipe'
 
 /**
- * Recipe capture for the mesh kernel. See src/modeler/Recipe.ts and plans/OPENSCAD.md.
+ * Recipe capture for the mesh kernel. See src/modeler/Recipe.ts and plans/OPENSCAD_IO.md.
  *
  * The central assertion is `expectOnLeaves()`: every vertex of the real mesh, mapped back through
  * the inverse of its leaf's matrix, must lie on that primitive's surface. Bounds alone cannot see a
@@ -912,6 +912,67 @@ describe('Recipe on the brep kernel', () =>
         expectOnLeaf(a)
         expectOnLeaf(b)
         expect(affineApply((tree(b) as LeafNode).matrix, [0, 0, 0])[0]).toBeCloseTo(100, 9)
+    })
+
+    it('records mirror() and mirrorX/Y/Z(), which mirror in place', () =>
+    {
+        const box = modeler.box(10, 20, 30, [50, 0, 0]) as any
+        box.mirror('x', 10)
+        expect(recipe(box).steps.at(-1)).toEqual({ op: 'mirror', normal: [1, 0, 0], origin: [10, 0, 0] })
+        expectOnLeaf(box)
+        expect(box.center().x).toBeCloseTo(-30, 6)
+
+        const rod = modeler.cylinder(5, 40, [30, 0, 0]) as any
+        rod.rotateY(20)
+        rod.mirrorX(5)
+        rod.mirrorY()      // at its own centre
+        rod.mirrorZ(-3)
+        expect(recipe(rod).steps.filter(s => s.op === 'mirror')).toHaveLength(3)
+        expectOnLeaf(rod)
+    })
+
+    it('records the extrusion of a face, and of a closed outline, as the prism of its ring', () =>
+    {
+        const beam = (modeler.line([0, 0, 0], [100, 0, 50]) as any).extrude(20, [0, 1, 0]).extrude(10)
+        expect(tree(beam), explainRecipe(beam)).toMatchObject({ kind: 'leaf', step: { op: 'extrude' } })
+        expect(((tree(beam) as LeafNode).step as any).ring).toHaveLength(4)
+        expect(verifyRecipe(beam).ok, explainRecipe(beam)).toBe(true)
+
+        const plate = (modeler.rect(40, 30) as any).extrude(5)
+        expect(tree(plate)).toMatchObject({ kind: 'leaf', step: { op: 'extrude', vector: [0, 0, 5] } })
+        expect(verifyRecipe(plate).ok, explainRecipe(plate)).toBe(true)
+
+        // moved afterwards: the move is read back from the Location, as for a box
+        plate.move(100, 0, 0)
+        plate.rotateZ(30)
+        expect(verifyRecipe(plate).ok, explainRecipe(plate)).toBe(true)
+
+        const disc = (modeler.circle(10) as any).extrude(5)
+        expect(recipe(disc).steps).toEqual([{ op: 'baked', reason: 'extrude of a face with curved edges' }])
+    })
+
+    it('records every tool of a subtract, however they are given', () =>
+    {
+        const hole = (x: number) => modeler.box(10, 10, 50, [x, 0, 0]) as any
+        const plate = modeler.box(100, 50, 20) as any
+        plate.subtract(hole(-30), hole(30))
+        expect(tree(plate)).toMatchObject({ kind: 'boolean', op: 'cut' })
+        expect((tree(plate) as any).tools).toHaveLength(2)
+        expect(verifyRecipe(plate).ok, explainRecipe(plate)).toBe(true)
+        expect(plate.volume()).toBeCloseTo(100 * 50 * 20 - 2 * 10 * 10 * 20, 3)
+    })
+
+    it('records the cut of the solids in a collection', () =>
+    {
+        const a = modeler.box(20) as any
+        const b = modeler.box(20, 20, 20, [50, 0, 0]) as any
+        new meshup.ShapeCollection(a, b).subtract(modeler.box(200, 5, 5) as any)
+        ;[a, b].forEach(solid =>
+        {
+            expect(tree(solid), explainRecipe(solid)).toMatchObject({ kind: 'boolean', op: 'cut' })
+            expect(verifyRecipe(solid).ok, explainRecipe(solid)).toBe(true)
+            expect(solid.volume()).toBeCloseTo(20 * 20 * 20 - 20 * 5 * 5, 3)
+        })
     })
 
     it('bakes partial primitives and geometry rebuilt by unrecorded operations', () =>
