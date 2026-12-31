@@ -195,3 +195,4 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-25 | [Hardware review: anchor checks, export flags and dimensions of views](./records/2026-12-25-export-flags-view-dims.md) | Claude Opus 5.6 | develop (+ meshup develop) | 4 (1 in meshup) |
 | 2026-12-30 | [Commits of the hardware review, and every prompt in English](./records/2026-12-30-records-in-english.md) | Claude Opus 5.5 | develop | 1 |
 | 2026-12-30 | [Community: ready for the first deployment](./records/2026-12-30-community-release.md) | Claude Opus 5.6 | develop | 3 |
+| 2026-12-30 | [Viewer: three.js 0.188, light, shadows and ambient occlusion](./records/2026-12-30-viewer-ao.md) | Claude Opus 5.6 | develop | 1 |

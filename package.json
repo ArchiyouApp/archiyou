@@ -66,12 +66,12 @@
     "lit": "^3.2.0",
     "lucide-static": "^1.16.0",
     "oidc-client-ts": "^3.1.0",
-    "three": "^0.171.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@lit/localize-tools": "^0.7.2",
     "@types/node": "^25.5.0",
-    "@types/three": "^0.171.0",
+    "@types/three": "^0.188.0",
     "concurrently": "^9.2.1",
     "turbo": "^2.10.0",
     "typescript": "^5.7.3",

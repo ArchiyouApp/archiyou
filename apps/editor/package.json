@@ -47,13 +47,12 @@
     "json5": "^2.2.3",
     "lit": "^3.2.0",
     "lucide-static": "^1.16.0",
-    "n8ao": "^1.10.1",
-    "three": "^0.171.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@lit/localize-tools": "^0.7.2",
     "@types/node": "^25.5.0",
-    "@types/three": "^0.171.0",
+    "@types/three": "^0.188.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^4.1.4"

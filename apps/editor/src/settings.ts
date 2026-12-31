@@ -114,7 +114,9 @@ export const VIEWER_GRID_RECALC_FRACTION = 0.2;
 // and both the light position and its target are offset from the model centre by
 // that same direction — so the shadow angle is always exactly constant, regardless
 // of where the model sits in world space or how its bounding box grows.
-export const VIEWER_LIGHT_POSITION: [number, number, number] = [1000, -1000, 1000];
+// Off the diagonal on purpose: on it, the top, front and right face of a box get the same amount
+// of light, and the default view shows just those three.
+export const VIEWER_LIGHT_POSITION: [number, number, number] = [540, -900, 1380];
 
 // Origin UCS / navigation gizmo
 // Positive-arm length in world units at base scale. Because the gizmo is scaled by
