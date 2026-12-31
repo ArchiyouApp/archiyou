@@ -2446,8 +2446,10 @@ let otherShape:AnyShape;
         // Hack a little height for operant Faces
         this._solidifyOperantFaces(cutShapesCollection);
         
-        // subtract every Shape from the main: one that fails is skipped
-        const result = cutShapesCollection.toArray().reduce((kResult, shape) =>
+        // subtract every Shape from the main: one that fails is skipped. A closed outline on a
+        // Face takes out what it bounds
+        const cutters = cutShapesCollection.toArray().map(shape => this._regionOnFace(shape) ?? shape);
+        const result = cutters.reduce((kResult, shape) =>
         {
             try
             {
@@ -2566,6 +2568,11 @@ let otherShape:AnyShape;
                 console.error(`Shape::unioned: Error checking operants for Faces. Returned original!`)
                 return null;
         }
+
+        // a closed outline on a Face adds what it bounds
+        other = ShapeCollection.isShapeCollection(other)
+            ? new ShapeCollection((other as ShapeCollection).toArray().map(shape => this._regionOnFace(shape) ?? shape))
+            : this._regionOnFace(other) ?? other;
 
         // NOTE: Face Face operations don't work (anymore) - even with solidifying the operants: now use a own method
         if(ShapeCollection.isShapeCollection(other))
@@ -3153,6 +3160,21 @@ let otherShape:AnyShape;
         }
     }
 
+    /** What a closed outline bounds, when this Shape is a flat Face and the outline lies in its
+     *  plane: in the booleans of a Face an outline counts as its region, as on the mesh kernel.
+     *  Null for anything else. */
+    _regionOnFace(other:any):Face|null
+    {
+        const face = this as any as Face;
+        if (this.type !== 'Face' || !face.isPlanar()){ return null; }
+        const region = other?._asRegion?.() as Face|null;
+        if (!region){ return null; }
+        const normal = face.normal();
+        const parallel = Math.abs(Math.abs(normal.dot(region.normal())) - 1) < 1e-9;
+        const apart = Math.abs(normal.dot(region.center().toVector().subtracted(face.center().toVector())));
+        return (parallel && apart <= this._k.SHAPE_TOLERANCE) ? region : null;
+    }
+
     /** The regions (outline and area, largest first) in the Faces of a kernel boolean result */
     _regionsOf(kShape:any):Array<{ outline:Wire, area:number }>
     {
@@ -3202,6 +3224,10 @@ let otherShape:AnyShape;
                 return null;
             }
         }
+
+        // a Face and an outline on it: the part of the Face the outline bounds
+        const onFace = this._regionOnFace(other);
+        if (onFace){ return this._intersectionsCommon(onFace); }
 
         const isOpenLine = (s:AnyShape) => ['Edge','Wire'].includes(s.type) && !(s as any)._asRegion();
         const pair = ([[this, other], [other, this]] as Array<Array<any>>)
