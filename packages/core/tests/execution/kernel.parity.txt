@@ -28,9 +28,9 @@ ur_floor             success    16   16    16   16    0      0      0
 ur_floor_foundation  success    62   62    62   62    0      0      0  
 ur_house_sketch      success    79   79    79   79    0      0      0  
 ur_roof              success   149  149   143  143    0      6      6  
-                             only mesh: Scene/purlinsLeft/group9/blockingAtEaves [Solid]
-                             only mesh: Scene/purlinsLeft/group9/blockingBetweenPurlins [Solid]
                              only mesh: Scene/purlinsLeft/group9/blockingAtRidge [Solid]
+                             only mesh: Scene/purlinsLeft/group9/blockingBetweenPurlins [Solid]
+                             only mesh: Scene/purlinsLeft/group9/blockingAtEaves [Solid]
                              … 3 more only on mesh
                              only brep: Scene/purlinsLeft/group11/blockingBetweenPurlins [Solid]
                              only brep: Scene/purlinsLeft/group11/blockingAtEaves [Solid]
