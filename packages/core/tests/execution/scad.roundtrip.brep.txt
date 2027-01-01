@@ -5,8 +5,8 @@ gardenchair             23 parts   17 CSG  Manifold  23 match
 kakpinchedstool         15 parts    7 CSG  Manifold  15 match
 maritavolo              45 parts   45 CSG  Manifold  45 match
 number_ranges_demo       5 parts    5 CSG  Manifold   5 match
-panelize_dome          147 parts    0 CSG  Manifold 147 match
-panelize_meshes        237 parts    0 CSG  Manifold 237 match
+panelize_dome          175 parts    0 CSG  Manifold 175 match
+panelize_meshes        291 parts    0 CSG  Manifold 291 match
 programmaticparams       2 parts    2 CSG  Manifold   2 match
 sedia                   20 parts   20 CSG  Manifold  20 match
 simplestep              40 parts   32 CSG  Manifold  40 match
@@ -32,4 +32,4 @@ ur_roof                116 parts  104 CSG  Manifold 114 match
     Manifold waterproofing_2 (csg): volume 63358300 vs 63360400 (0.0000332537), bounds off by 0.000550781
 workbench               23 parts   23 CSG  Manifold  23 match
 
-corpus                 1109 parts  546 CSG  Manifold 1107 match
+corpus                 1191 parts  546 CSG  Manifold 1189 match
