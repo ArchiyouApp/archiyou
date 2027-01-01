@@ -28,6 +28,13 @@ const KNOWN_OFF: Record<string, string> = {
     // is 1e-5), from the precision of the coordinates in the SCAD file
     'ur_roof waterproofing': 'thin sloped membrane',
     'ur_roof waterproofing_2': 'thin sloped membrane',
+    // boards of 9 mm, up to 8 m from the origin: 1.1e-5 to 2.1e-5 off. Their corners rounded to single
+    // precision, as the file has them, give the same volumes
+    'panelize_meshes panel5_outside_B2': 'thin sloped board',
+    'panelize_meshes panel7_outside_B2m': 'thin sloped board',
+    'panelize_meshes panel16_outside_B5m': 'thin sloped board',
+    'panelize_meshes panel17_outside_B5m': 'thin sloped board',
+    'panelize_meshes panel23_outside_B7': 'thin sloped board',
 }
 
 interface PartResult { script: string; module: string; kind: string; results: Partial<Record<SCADBackend, { match: boolean; detail: string; warnings: string[] }>> }
