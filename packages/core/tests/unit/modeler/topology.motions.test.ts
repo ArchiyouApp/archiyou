@@ -5,7 +5,7 @@ import { Topology } from '../../../src/modeler/topology/Topology'
 import type { TopologyInput } from '../../../src/modeler/topology/build'
 import { frame, lineInput, random } from '../../fixtures/topology'
 
-const NOTHING = { vertex: () => null, line: () => null, face: () => null, collection: () => null }
+const NOTHING = { vertex: () => null, line: () => null, face: () => null, solid: () => null, collection: () => null }
 /** Lines in the plane of x and z, each [x, z, x, z] and what it is a piece of: by itself when left out */
 const input = (lines:Array<Array<number>>, of:Array<number> = lines.map((_, i) => i)):TopologyInput =>
     ({ ...lineInput(Float64Array.from(lines.flatMap(([a, b, c, d]) => [a, 0, b, c, 0, d]))), lineSources: Int32Array.from(of) })

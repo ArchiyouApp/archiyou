@@ -93,6 +93,9 @@ print('seat area', seat.area());               // shows in the run summary
   `frame.design.json`), and `$component('./frame', { SPAN: 4882 }).pipeline('struct').lookup('frame')`
   to read it: `{ values, from }`, the worst of the points around it between two values, a real run
   outside the table.
+- **Panels of a mesh** (a dome, a folded roof): `make.panelize(mesh, { width: 38, stock: 120, gap: 2, boards: { outside: 12, inside: 9 } })`
+  frames every flat face with beams cut on two axes, with boards on one or both sides, and gives `.panels`, a
+  `.cutlist` with angles and square sizes, and a `.boardlist`. Faces of more than three corners have to be flat. See `archiyou docs topology`.
 - **Callouts** name parts with text outside the model and a leader back to them:
   `roof.callout('Sedum roof on CLT 120', { maxWidth: 14 })`. The anchor is the middle of a face, an
   edge (arrowhead) or a solid's front (dot); `{ at: [x, y, z] }` picks the point yourself. The viewer

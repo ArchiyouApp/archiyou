@@ -84,6 +84,7 @@ export function brepKernel(classes: BrepClasses): TopologyKernel
             vertex: at => classes.shape(classes.kernel().makeVertex(...at)),
             line: (from, to) => classes.shape(classes.kernel().makeLine(from, to)),
             face: (outer, holes) => classes.shape(classes.kernel().makeFace(ring(outer), holes.map(ring))),
+            solid: faces => classes.shape(classes.kernel().makeSolid(classes.kernel().makeShell(faces.map(face => classes.kernel().makeFace(ring(face), []))))),
             collection: shapes => classes.collection(shapes),
         },
     }

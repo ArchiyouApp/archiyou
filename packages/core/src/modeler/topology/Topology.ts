@@ -44,6 +44,8 @@ export interface ShapeMakers
     vertex: (point: Point3) => any
     line: (from: Point3, to: Point3) => any
     face: (outer: Point3[], holes: Point3[][]) => any
+    /** Of flat faces that close it, seen from outside */
+    solid: (faces: Point3[][]) => any
     collection: (shapes: any[]) => any
 }
 

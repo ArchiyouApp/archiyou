@@ -13,7 +13,7 @@ import { mergeFlat } from '../../src/modeler/topology/merge'
 import { Topology } from '../../src/modeler/topology/Topology'
 import { floorplan, frame, geodesic, hangar, lineInput } from '../fixtures/topology'
 
-const none = { vertex: () => null, line: () => null, face: () => null, collection: () => null }
+const none = { vertex: () => null, line: () => null, face: () => null, solid: () => null, collection: () => null }
 
 /** The best of five */
 function time<T>(run: () => T): { ms: number, result: T }

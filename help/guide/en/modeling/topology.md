@@ -515,4 +515,44 @@ The face that is landed on is not cut: ask it for its *landings()*. Only flat fa
 
 Two plates that meet along their sides share an edge only when those sides are the same from end to end. With *splitAtJunctions* a longer side is split where the shorter one ends, and *splitAtCrossings* does the same where sides cross.
 
+### Panels: a frame in every face
+
+*make.panelize()* uses the topology to make buildable panels of a mesh: a geodesic dome, a folded roof, a faceted wall. Every flat face gets a frame of beams, with three corners or more, also with inward corners or a hole. The beams are cut on two axes: along their length at half the angle with the next panel, and at both ends by a mitre with a tilted blade. So the panels close against each other.
+
+``` js
+// a small pavilion: four slanted sides and a flat top, open below
+side = polyline([-1500,-1500,0],[1500,-1500,0],[700,-700,900],[-700,-700,900]).close().tmp().toFace().tmp();
+shape = collection([0, 90, 180, 270].map(turn => side.copy().rotateZ(turn, [0,0,0])), plane(1400, 1400).tmp().move(0, 0, 900));
+frames = make.panelize(shape, { width: 38, stock: 89, gap: 2, boards: 12 });
+
+print(frames.panels.map(p => p.type)); // A,A,A,A,B
+frames.panels.filter(p => p.type === 'B').forEach(p => p.beams.forEach(b => b.shape.color('red')));
+calc.table('cutlist', frames.cutlist);
+calc.table('boards', frames.boardlist);
+```
+
+* *width* is the thickness of the timber. Give the *depth* of the beams, or the height of the timber as *stock* and they get as deep as fits in it after the slanted cuts.
+* *corner* is `'mitre'` or `'butt'`, where one beam runs through and the next stands against it.
+* *boards* puts a board of that thickness on the outside. Both sides: `boards: { outside: 12, inside: 9 }`. Their edges are sawn at the angle of the joint, so that they close; with `edges: 'square'` they are cut straight and stay clear of each other. It can also be a function of the face, for a window or a panel without a board.
+* *skip* leaves faces out, by a function or a tag: `skip: 'door'`.
+* Open sides that lie in one plane together, like the foot of a dome, are cut along that plane, so it stands flat on the ground. `boundary: 'square'` cuts them square to their panel.
+
+In `frames.panels` every panel has its *face*, *beams* and *boards*. Panels of the same beams have the same *type* (A, B, ...), and so have equal beams (1, 2, ...), with *mirrored* when it is a mirror image. Each row of *cutlist* gives for one sort of beam the angles, and next to every angle the square size to set it out with:
+
+| | |
+|---|---|
+| length, outer | From point to point, and along the outer edge |
+| bevel, lean | Half the angle with the next panel, and how far the beam leans in over its depth. Below zero in a valley |
+| stock | Height of the timber it is sawn from |
+| mitre, across | The cut on the outer face: its angle from square, and along the beam |
+| slope, down | The same on the side of the beam |
+| tilt | How far the blade tilts on a saw set to the mitre |
+| trim | What goes off the tip where more than three panels meet and the beams would run into each other |
+
+A row of *boardlist* gives the smallest rectangle a sort of board comes out of (*length* and *width*), the angles of its edges (*bevels*) and how much smaller its other face is there (*runs*). Boards are not divided: check that they fit your sheets.
+
+:::caution
+Faces have to be flat. Three points always are; faces with four corners or more often are not, and then make.panelize() stops and says which. Divide those in triangles. Curved faces are refused too.
+:::
+
 Let's quickly move on to [Constructive Solid Geometry modeling](/guide/modeling/csg/) which is a bit simpler.

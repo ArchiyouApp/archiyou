@@ -35,6 +35,8 @@ import type { FoldoutPlacement, FoldoutProjection, FoldoutSide, SheetPoint, Shee
 import type { ViewSide } from '../annotator/types';
 import { MM_PER_UNIT } from '../units/UnitConverter';
 import { layOut, screwSize, type Box3, type FastenOptions, type Vec3 as FastenVec3 } from './build/fasten';
+import { boardList, cutList, panelize, type Panel, type PanelBeam, type PanelizeIssue, type PanelizeOptions } from './build/panelize';
+import { Topology } from '../modeler/topology/Topology';
 import { isClosedSolid, vote } from './pack/packChoice';
 import { measure, group as groupShapes, toInstance, toOptions, put, fromGrams } from './pack/pack3d';
 import { isMeshSolid } from '../modeler/typeguards';
@@ -2790,6 +2792,81 @@ export class Make
         if (options.show === false) { group.hide(); }
         (group as any).screws = screws;
         return group;
+    }
+
+    //// PANELS ////
+
+    /**
+     *  A frame of beams in every flat face of a mesh, cut so that the frames close against each
+     *  other: the panels of a geodesic dome, a folded roof, a faceted wall. The mesh can be any Shape
+     *  or collection with flat faces of three corners and up, also with inward corners and holes.
+     *
+     *  Each beam is cut on two axes: along its length at half the angle with the next panel (the
+     *  bevel), and at both ends by a mitre with a tilted blade. All of these come back as numbers, with
+     *  the square sizes to set them out with.
+     *
+     *  The faces look outward and the beams are on the inside of them. Curved and bent faces are
+     *  refused: divide those in triangles first.
+     *
+     *  Boards go on the outside of the frames, on the inside or on both, as `{ boards }` says.
+     *
+     *  @param mesh     The shape, or its topology: then faces can be left out by a tag.
+     *  @param options  - width: thickness of the beams, of the timber they are sawn from
+     *                  - depth: of the beams, square to the panel; or instead
+     *                    stock: the height of the timber, and the beams get as deep as fits in it
+     *                  - gap: between two panels, default 0
+     *                  - corner: 'mitre' (default) or 'butt': one beam runs through at each corner
+     *                  - boundary: 'flat' (default): open sides that lie in one plane together, like the
+     *                    foot of a dome, are cut along it. 'square': square to the panel
+     *                  - boards: thickness of a board on the outside; or `{ outside, inside, edges }` with
+     *                    edges 'bevel' (default, they close at the angle of the joint) or 'square'; or a
+     *                    function of the face that gives one of these
+     *                  - skip: faces without a panel, a function or the name of a tag
+     *                  - flip: beams on the other side of the faces
+     *                  - flatness: how far a face may be from flat, default 0.5 mm
+     *                  - same: beams that differ less are one sort, default 0.5 mm
+     *  @returns A group 'panels' with the groups `beams` and `boards`. Besides the shapes it has
+     *           `.panels`, with the face, beams and boards of each and its sort (A, B, ...); `.cutlist` and
+     *           `.boardlist`, a row for every sort of beam and board, for calc.table(); `.depth`; and
+     *           `.issues`, where beams do not fit. Parts are called after their panel and their sort:
+     *           'panel3_beam2', 'panel3_outside_B1', with an 'm' when it is the mirror image.
+     *
+     *  @example
+     *  // Four slanted sides and a flat top, open below
+     *  side = polyline([-1500, -1500, 0], [1500, -1500, 0], [700, -700, 900], [-700, -700, 900]).close().tmp().toFace().tmp()
+     *  shape = collection([0, 90, 180, 270].map(turn => side.copy().rotateZ(turn, [0, 0, 0])), plane(1400, 1400).tmp().move(0, 0, 900))
+     *  frames = make.panelize(shape, { width: 38, stock: 89, gap: 2, boards: 12 })
+     *  calc.table('cutlist', frames.cutlist)
+     *  calc.table('boards', frames.boardlist)
+     */
+    panelize(mesh: any, options: PanelizeOptions): ShapeCollection & { panels: Array<Panel>, cutlist: Array<Record<string, string | number>>, boardlist: Array<Record<string, string | number>>, depth: number, issues: Array<PanelizeIssue> }
+    {
+        const USAGE = `Make.panelize(mesh, { width, depth }): `;
+        const { width, depth, stock, gap, corner, boundary } = options ?? {};
+        const positive = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v > 0;
+        if (!positive(width) || !(positive(depth) || (depth === undefined && positive(stock)))) { throw new Error(`${USAGE}needs the width of the beams and their depth, or the height of the timber they are sawn from as { stock }`); }
+        if (gap !== undefined && !(positive(gap) || gap === 0)) { throw new Error(`${USAGE}gap has to be 0 or more`); }
+        if (corner !== undefined && !['mitre', 'butt'].includes(corner)) { throw new Error(`${USAGE}corner is 'mitre' or 'butt'`); }
+        if (boundary !== undefined && !['flat', 'square'].includes(boundary)) { throw new Error(`${USAGE}boundary is 'flat' or 'square'`); }
+
+        const modeler = this._anyKernelModeler as any;
+        const shapes = Array.isArray(mesh) ? modeler.collection(mesh) : mesh;
+        const topology: Topology | undefined = shapes instanceof Topology ? shapes : shapes?.topology?.();
+        if (!topology) { throw new Error(`${USAGE}needs a Shape, a collection or a topology`); }
+
+        const { panels, issues, depth: deep } = panelize(topology, options, MM_PER_UNIT[modeler.units() as keyof typeof MM_PER_UNIT] ?? 1);
+        issues.forEach(issue => console.warn(`Make.panelize(): ${issue.message}`));
+
+        const solid = (faces: Array<Array<[number, number, number]>>): any => topology._shape(kernel => kernel.solid(faces));
+        const beams = panels.flatMap((panel, p) => panel.beams.map((beam: PanelBeam) =>
+            beam.shape = solid(beam.faces).name(`panel${p + 1}_beam${beam.type}${beam.mirrored ? 'm' : ''}`)));
+        const boards = panels.flatMap((panel, p) => panel.boards.map(board =>
+            board.shape = board.holes.reduce((whole, hole) => whole.subtract(solid(hole)), solid(board.faces)).name(`panel${p + 1}_${board.side}_${board.type}${board.mirrored ? 'm' : ''}`)));
+
+        const group = modeler.group('panels') as any;
+        group.addGroup('beams', modeler.collection(beams));
+        if (boards.length) { group.addGroup('boards', modeler.collection(boards)); }
+        return Object.assign(group, { panels, cutlist: cutList(panels), boardlist: boardList(panels), depth: deep, issues });
     }
 
     /** Gone with the offer template (2026-12): an offer is a pipeline over the parts of a model. */

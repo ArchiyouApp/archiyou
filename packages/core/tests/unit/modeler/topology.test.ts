@@ -12,7 +12,7 @@ import { Topology } from '../../../src/modeler/topology/Topology'
 import { weldPoints } from '../../../src/modeler/topology/weld'
 import { faceInput, floorplan, frame, geodesic, hangar, hangarCounts, lineInput, random, shuffled } from '../../fixtures/topology'
 
-const NOTHING = { vertex: () => null, line: () => null, face: () => null, collection: () => null }
+const NOTHING = { vertex: () => null, line: () => null, face: () => null, solid: () => null, collection: () => null }
 const make = (input: TopologyInput, tolerance = 0.01) => new Topology({ input, tolerance, sources: [], make: NOTHING })
 const total = (list: Iterable<number>) => [...list].reduce((sum, n) => sum + n, 0)
 
