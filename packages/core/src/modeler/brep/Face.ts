@@ -677,29 +677,69 @@ this._fromKFace(this._kShape.reversed());
     }
 
 
-    /** Make a bigger (+amount) or smaller (-amount) Face (private)
+    /** Make a bigger (+amount) or smaller (-amount) Face (private). Its holes go along: they get
+     *  smaller where the Face gets bigger. One without room left closes
      *  NOTE: onPlaneNormal is for consistency and does nothing
     */
     @checkInput([[Number,FACE_OFFSET_AMOUNT],[String, FACE_OFFSET_TYPE],['PointLike',null]], ['auto', 'auto', 'Vector'])
     _offsetted(amount?:number, type?:string, onPlaneNormal?:PointLike):this
     {
-if (!this.isPlanar())
+        if (!this.isPlanar())
         {
             console.warn(`Face::offsetted: Cannot offset non-planar Face! You can try to convert to Shell and offset.`);
             return this;
         }
 
-        // use Wire method
-        const offsetWire = this._toWire()._offsetted(amount,type);
-        if(!offsetWire)
+        const outline = this._offsetRing(this._toWire(), amount, type);
+        if(!outline)
         {
-            console.warn(`Face::offsetted: Failed to offset Wire. Returned copy of original`);
-            return this.copy() as this; // avoid TS warning 
+            console.warn(`Face::offsetted: The outline of the Face runs into itself at an offset of ${amount}. Returned copy of original`);
+            return this._copy() as this; // avoid TS warning
         }
-        
-        const newFace = offsetWire._toFace()._copy() as this; // avoid TS warning 
 
-        return newFace;        
+        const newFace = outline._copy() as this; // avoid TS warning
+        const holes = this.holes()
+                        .map(hole => this._offsetRing(hole, -amount, type))
+                        .filter(hole => hole !== null);
+        if (holes.length < this.holeCount())
+        {
+            console.warn(`Face::offsetted: ${this.holeCount() - holes.length} hole(s) without room at an offset of ${amount}: closed`);
+        }
+        if (holes.length === 0){ return newFace; }
+
+        // bigger holes can run into each other and into the outline: what is left can be in pieces
+        const left = newFace._subtracted(new ShapeCollection(holes)) as any;
+        const pieces = ((left?.type === 'Face') ? [left] : new ShapeCollection(left).toArray().flatMap((s:any) => s.type === 'Face' ? [s] : s.faces().toArray()) as Array<Face>)
+                        .sort((a, b) => b.area() - a.area());
+        if (pieces.length === 0)
+        {
+            console.warn(`Face::offsetted: Nothing is left of the Face at an offset of ${amount}. Returned copy of original`);
+            return this._copy() as this;
+        }
+        if (pieces.length > 1)
+        {
+            console.warn(`Face::offsetted: The Face falls apart into ${pieces.length} pieces: kept the largest`);
+        }
+        return pieces[0] as this;
+    }
+
+    /** What the outline or a hole of this Face bounds at a distance (positive is bigger). Null when
+     *  there is no room for it: the kernel then turns the ring inside out, so that it comes closer to
+     *  the original than the distance, or flattens it. */
+    _offsetRing(ring:Wire, amount:number, type?:string):Face|null
+    {
+        try
+        {
+            const moved = ring._offsetted(amount, type);
+            const tolerance = Math.max(this._k.SHAPE_TOLERANCE, Math.abs(amount) * 1e-6);
+            const hasRoom = moved && this._k.distance(moved._kShape, ring._kShape)[0] >= Math.abs(amount) - tolerance;
+            const region = hasRoom ? moved._toFace() : null;
+            return (region && region.area() > tolerance * moved.length()) ? region : null;
+        }
+        catch(e)
+        {
+            return null; // nothing left of it
+        }
     }
 
 

@@ -2732,7 +2732,7 @@ let otherShape:AnyShape;
 
         let otherCollection = others as ShapeCollection; // auto-converted by //@checkInput
 
-        const kPieces = this._k.split(this._kShape, otherCollection.toArray().map(o => o._kShape));
+        const kPieces = this._k.split(this._kShape, otherCollection.toArray().map(o => (this._sheetThroughHoles(o) ?? o)._kShape));
         let splitShapes = new ShapeCollection(new Shape()._fromKShape(kPieces));
 
         // if flag set, don't include the results that overlap with operant others
@@ -2749,6 +2749,18 @@ let otherShape:AnyShape;
         return splitShapes.checkSingle();
     }
 
+
+    /** The kernel does not split a Face along a line that runs through a hole in it, but does along a
+     *  sheet: an upright one on that line. Null for any other Shape or cutter */
+    _sheetThroughHoles(cutter:AnyShape):AnyShape|null
+    {
+        const face = this as any as Face;
+        if (this.type !== 'Face' || !['Edge', 'Wire'].includes(cutter?.type) || !face.hasHoles() || !face.isPlanar()){ return null; }
+        const normal = face.normal();
+        const height = Math.max(this.bbox().maxSize() * 0.05, 1);
+        const lowered = cutter._copy().move(normal.copy().scale(-height / 2) as any);
+        return lowered._extruded(height, normal) as AnyShape;
+    }
 
     @checkInput([['AnyShapeOrCollection', null],['Boolean', false]], ['ShapeCollection', 'auto'])
     split(others:AnyShapeOrCollection, excludeOverlapping:boolean):AnyShapeOrCollection

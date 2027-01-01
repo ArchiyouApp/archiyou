@@ -1675,6 +1675,10 @@ export class Wire extends Shape
             'tangent' : true,
             'arc' : false,
             'intersection' : true,
+            // the names of the mesh kernel
+            'sharp' : true,
+            'round' : false,
+            'smooth' : true,
             }
 
         if (!this.planar())

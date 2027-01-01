@@ -23,21 +23,34 @@ The session that builds the joints module found that a flat face minus a face in
 - **Brep kernel.** An outline drawn in the plane of a flat face now counts as the region it bounds, as on mesh (`_regionOnFace` in `Shape.ts`).
 - **Changed behaviour.** A cutter that lies fully inside a face makes a hole, where the face used to stay whole. One test in meshup expected the old result and was changed.
 
+## Second step: split, cutoff and offset
+
+The human agreed to let these take the holes along too.
+
+- **Mesh, split and cutoff.** They run on the same regions as the booleans. Since the area leaves out the holes, they had refused a face with a hole altogether.
+- **Mesh, offset.** Written anew for a region with its holes (`flatOffset.ts`). Rings that stay clear of each other are moved; otherwise what lies within the distance is cut away edge by edge. So holes close, meet or run into the outline as they should.
+- **Both kernels.** An offset past the middle of a face gave the outline turned inside out, with an area. Now nothing is left: mesh gives `null`, brep a copy of the face, both with a warning.
+- **Brep.** `offset()` takes holes along (`Face.ts`). A line through a hole splits the face (`_sheetThroughHoles` in `Shape.ts`). The corner names of mesh (`sharp`, `round`, `smooth`) work on brep.
+
 ## What still differs or is left
 
 - A cut that severs a face: mesh keeps the largest piece and warns, brep keeps all pieces.
 - Mesh projects a cutter onto the plane of the face, brep wants it in that plane.
-- On mesh, `split()`, `cutoff()` and `offset()` still drop holes, with a warning; `loft()` and `toCurve()` use the outline only.
+- On mesh, `loft()` and `toCurve()` use the outline only.
+- An offset at which the outline runs into itself (a slot closes, a neck breaks): mesh works it out, brep keeps the face as it was and warns. A hole that only partly closes is closed as a whole on brep, with a warning.
+- Splitting with a closed shape: brep also gives the part inside it, mesh only what is around it.
 
 ## Checks
 
-- New tests: 16 in meshup, and 32 in core that run on both kernels.
-- All 29 example scripts, 3,741 parts, on the old and the new mesh kernel: identical, at the same speed.
+- New tests: 31 in meshup, and 48 in core that run on both kernels.
+- Offsets of 400 random regions against the distance of 120,000 points to them: no point on the wrong side. A smaller set is kept as a test.
+- All 29 example scripts, 3,741 parts, on the old and the new mesh kernel, after each step. The first step: identical. The second: the same boxes, volumes and areas; some beams of `gardenchair` have a face less.
 - The suites of meshup, core, ui and the joints module. The three failures in core (`ifc.house`) were there before.
 
 ## Review and decisions by the human
 
 - Agreed to the change of behaviour before it was made.
+- Chose to do split, cutoff and offset next.
 
 ## Commits
 | Commit | Subject | Prompt it answers |

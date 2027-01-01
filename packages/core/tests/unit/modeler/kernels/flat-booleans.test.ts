@@ -1,6 +1,6 @@
 /**
- *  Booleans of flat faces on both kernels: a cut inside a face leaves a hole, holes stay in what
- *  follows, and a closed outline counts as the region it bounds. The mesh kernel used to leave the
+ *  Booleans, offsets and splits of flat faces on both kernels: a cut inside a face leaves a hole, holes
+ *  stay in what follows, and a closed outline counts as the region it bounds. The mesh kernel used to leave the
  *  face whole and drop its holes, brep did nothing with an outline.
  */
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
@@ -56,6 +56,55 @@ describe.each(['mesh', 'brep'] as const)('booleans of a face on %s', (kernel) =>
         const holed = face().subtract(patch(200, 100))
         expect(holed.copy().area()).toBeCloseTo(FACE - 20000, 3)
         expect(holed.extrude(10).volume()).toBeCloseTo((FACE - 20000) * 10, 2)
+    })
+
+    describe('a face with a hole', () =>
+    {
+        const holed = () => face().subtract(patch(200, 100))
+        const upright = (x: number) => m.line([x, -500, 0], [x, 500, 0])
+        const areas = (pieces: any): Array<number> => pieces.toArray().map((p: any) => Math.round(p.area() * 1e4) / 1e4).sort((a: number, b: number) => b - a)
+
+        it.each([
+            ['grows, and its hole shrinks', 10, 420 * 320 - 180 * 80, 1],
+            ['shrinks, and its hole grows', -10, 380 * 280 - 220 * 120, 1],
+            ['grows until the hole closes', 50, 500 * 400, 0],
+            ['grows past that', 70, 540 * 440, 0],
+        ] as Array<[string, number, number, number]>)('%s', (_, distance, area, holes) =>
+        {
+            const offset = holed().offset(distance)
+            expect(offset.area()).toBeCloseTo(area, 3)
+            expect(offset.holeCount()).toBe(holes)
+        })
+
+        it('shrinks until its hole runs into the edge', () =>
+        {
+            const open = face().subtract(patch(100, 100, 130)).offset(-15)
+            expect(open.area()).toBeCloseTo(370 * 270 - 130 * 120, 3)
+            expect(open.holeCount()).toBe(0)
+        })
+
+        it('stays as it was when nothing would be left', () =>
+        {
+            const [same, plain] = [holed(), face()]
+            same.offset(-120)
+            plain.offset(-160)
+            expect([same.area(), plain.area()].map(Math.round)).toEqual([FACE - 20000, FACE])
+        })
+
+        it('is split beside its hole and through it', () =>
+        {
+            expect(areas(holed().split(upright(150)))).toEqual([85000, 15000])
+            expect(areas(holed().split(upright(-50)))).toEqual([60000, 40000])
+            expect(areas(face().subtract(patch(50, 50, -100)).subtract(patch(50, 50, 100)).split(m.line([-500, 0, 0], [500, 0, 0])))).toEqual([57500, 57500])
+        })
+
+        it('is cut off beside its hole and through it, also standing up', () =>
+        {
+            expect(holed().cutoff('x', 150).area()).toBeCloseTo(85000, 3)
+            expect(holed().cutoff('x', -50).area()).toBeCloseTo(60000, 3)
+            expect(holed().cutoffBy(upright(-50)).area()).toBeCloseTo(60000, 3)
+            expect(holed().rotateX(90).cutoffBy(m.line([-50, 0, -500], [-50, 0, 500])).area()).toBeCloseTo(60000, 3)
+        })
     })
 
     it('an outline that is not in the plane of the face is left out of it', () =>
