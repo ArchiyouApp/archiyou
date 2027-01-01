@@ -17,9 +17,11 @@ timberwall              16 parts   16 CSG  Manifold  16 match
 timberwallopenings      38 parts   33 CSG  Manifold  38 match
 tomy                     4 parts    0 CSG  Manifold   4 match
 topo_dome              125 parts   14 CSG  Manifold 125 match
-topo_floorplan          19 parts   19 CSG  Manifold  19 match
-topo_frame               8 parts    8 CSG  Manifold   8 match
+topo_floorplan          15 parts   15 CSG  Manifold  15 match
+topo_frame              25 parts   25 CSG  Manifold  25 match
+topo_hangar              2 parts    2 CSG  Manifold   2 match
 topo_plate               1 parts    1 CSG  Manifold   1 match
+topo_rigidity            6 parts    6 CSG  Manifold   6 match
 ur_floor                16 parts   16 CSG  Manifold  16 match
 ur_floor_foundation     54 parts   38 CSG  Manifold  54 match
 ur_house_sketch         43 parts   41 CSG  Manifold  43 match
@@ -28,4 +30,4 @@ ur_roof                116 parts  104 CSG  Manifold 114 match
     Manifold waterproofing_2 (csg): volume 63358300 vs 63360400 (0.0000332537), bounds off by 0.000550781
 workbench               23 parts   23 CSG  Manifold  23 match
 
-corpus                 704 parts  525 CSG  Manifold 702 match
+corpus                 725 parts  546 CSG  Manifold 723 match
