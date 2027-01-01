@@ -79,6 +79,7 @@ export class EditorHelpTool extends SignalWatcher(LitElement)
           type="search"
           placeholder=${msg('Search the API')}
           .value=${query}
+          with-clear
           @input=${(e: Event) => this._search((e.target as HTMLInputElement).value)}
         >
           <wa-icon slot="start" library="lucide" name="search"></wa-icon>

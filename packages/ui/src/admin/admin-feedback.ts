@@ -57,6 +57,7 @@ export class AdminFeedbackList extends SignalWatcher(LitElement)
             size="small"
             placeholder=${msg('Search message, configurator or sender')}
             .value=${this._q}
+            with-clear
             @input=${this._onSearch}
           >
             <wa-icon slot="start" library="lucide" name="search"></wa-icon>

@@ -70,6 +70,7 @@ export class AdminConfigurators extends SignalWatcher(LitElement)
             size="small"
             placeholder=${msg('Search script or author')}
             .value=${this._q}
+            with-clear
             @input=${this._onSearch}
           >
             <wa-icon slot="start" library="lucide" name="search"></wa-icon>

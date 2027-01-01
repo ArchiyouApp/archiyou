@@ -55,6 +55,10 @@ export class UserPicker extends LitElement
             @input=${(e: InputEvent) => this._onQueryInput((e.target as HTMLInputElement).value)}
           />
           ${this._searching ? html`<wa-spinner class="search-spinner"></wa-spinner>` : nothing}
+          ${this._query ? html`
+            <button class="search-clear" type="button" title="Clear search" aria-label="Clear search" @click=${this._clearSearch}>
+              <wa-icon library="lucide" name="x"></wa-icon>
+            </button>` : nothing}
         </div>
         ${this._results.length > 0
           ? html`
@@ -92,8 +96,13 @@ export class UserPicker extends LitElement
   /** Forget the search (the dialog around it was reset). */
   reset()
   {
-    this._query = '';
-    this._results = [];
+    this._onQueryInput('');
+  }
+
+  private _clearSearch()
+  {
+    this.reset();
+    this.renderRoot.querySelector<HTMLInputElement>('.search-input')?.focus();
   }
 
   private _onQueryInput(value: string)
@@ -108,17 +117,18 @@ export class UserPicker extends LitElement
       try
       {
         const results = await searchUsers(q);
+        if (this._query.trim() !== q) return; // cleared or changed while waiting
         const chosen = new Set(this.users.map(u => u.id));
         this._results = results.filter(u => !chosen.has(u.id));
       }
       catch (err)
       {
         console.error('User search failed:', err);
-        this._results = [];
+        if (this._query.trim() === q) this._results = [];
       }
       finally
       {
-        this._searching = false;
+        if (this._query.trim() === q) this._searching = false;
       }
     }, 250);
   }
@@ -181,6 +191,14 @@ export class UserPicker extends LitElement
       color: var(--color-text);
     }
     .search-spinner { font-size: 13px; }
+    .search-clear {
+      flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      width: 16px; height: 16px; padding: 0;
+      border: none; background: transparent; cursor: pointer;
+      color: var(--color-text-muted); font-size: 12px;
+    }
+    .search-clear:hover { color: var(--color-text); }
 
     .results {
       display: flex; flex-direction: column;
