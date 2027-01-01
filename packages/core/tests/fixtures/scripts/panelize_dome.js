@@ -17,7 +17,7 @@ $PARAMS.define('EDGES', 'options', { label: 'Edges of boards', default: 'bevel',
 
 GAP = 2;        // between two panels
 OUTSIDE = 12, INSIDE = 9, GLASS = 10;       // thickness of the boards and the skylight
-SHEET = [2500, 1250];                       // what boards come from
+SHEET = [2500, 1250];                       // what boards come out of: larger ones are divided, with a stud behind the seam
 
 //// 1. THE MESH: any flat faces will do. These are made here, they could be of a file as well
 
@@ -28,15 +28,18 @@ toFaces = (rings) => collection(rings.map(ring => polyline(ring).close().tmp().t
 ring = (z, turn) => [0, 1, 2, 3, 4].map(i => [Math.cos((i * 72 + turn) * Math.PI / 180) * 2 / Math.sqrt(5), Math.sin((i * 72 + turn) * Math.PI / 180) * 2 / Math.sqrt(5), z / Math.sqrt(5)]);
 upper = ring(1, 18);
 lower = ring(-1, 54);
-icosahedron = [0, 1, 2, 3, 4].flatMap(i => {
+icosahedron = [0, 1, 2, 3, 4].flatMap(i =>
+{
     const next = (i + 1) % 5;
     return [
         [[0, 0, 1], upper[i], upper[next]], [upper[i], lower[i], upper[next]],
         [upper[next], lower[i], lower[next]], [[0, 0, -1], lower[next], lower[i]],
     ];
 });
-divide = ([a, b, c], n) => {
-    const at = (i, j) => {
+divide = ([a, b, c], n) =>
+{
+    const at = (i, j) =>
+    {
         const p = [0, 1, 2].map(k => a[k] + (b[k] - a[k]) * i / n + (c[k] - a[k]) * j / n);
         return p.map(x => x * $RADIUS / Math.hypot(...p));
     };
@@ -50,14 +53,16 @@ triangles = icosahedron.flatMap(face => divide(face, $FREQUENCY));
 
 // dual(): the other way around, a face for every point. With its corners where the planes that touch
 // the sphere in those points meet, every pentagon and hexagon is flat
-hexagons = () => {
+hexagons = () =>
+{
     const sphere = toFaces(triangles).topology();
     const { points, faces } = sphere.dual(face => face.normal.map(x => x * $RADIUS * $RADIUS / dot(face.normal, face.vertices()[0].point)));
     return faces.map(face => face.map(i => points[i]));
 };
 
 // cut flat at the ground, which leaves faces with four and five corners
-aboveGround = (ring) => ring.flatMap((p, i) => {
+aboveGround = (ring) => ring.flatMap((p, i) =>
+{
     const q = ring[(i + 1) % ring.length], t = p[2] / (p[2] - q[2]);
     return [...(p[2] > -0.01 ? [p] : []), ...(Math.abs(p[2]) > 0.01 && Math.abs(q[2]) > 0.01 && p[2] * q[2] < 0 ? [p.map((x, k) => k === 2 ? 0 : x + (q[k] - x) * t)] : [])];
 });
@@ -80,15 +85,17 @@ dome = make.panelize(t, {
     boards: face => ({
         outside: face.tags().includes('skylight') ? GLASS : $BOARDS === 'none' ? 0 : OUTSIDE,
         inside: $BOARDS === 'both' && !face.tags().includes('skylight') ? INSIDE : 0, edges: $EDGES,
+        sheet: face.tags().includes('skylight') ? undefined : SHEET,
     }),
 });
 
 // panels of one sort have one colour
 COLORS = ['#c8553d', '#e3a857', '#588157', '#3d6b99', '#7d5ba6', '#8a6a4a', '#5c6b73', '#d98e73'];
 sorts = [...new Set(dome.panels.map(panel => panel.type))].sort((a, b) => a.length - b.length || a.localeCompare(b));
-dome.panels.forEach(({ type, beams, face, boards }) => {
+dome.panels.forEach(({ type, beams, studs, face, boards }) =>
+{
     const color = COLORS[sorts.indexOf(type) % COLORS.length], glass = face.tags().includes('skylight');
-    beams.forEach(beam => beam.shape.color(color));
+    [...beams, ...studs].forEach(beam => beam.shape.color(color));
     boards.forEach(board => glass ? board.shape.color('#a8d5e5').opacity(0.5) : board.shape.color(board.side === 'outside' ? color : '#d9cbb0'));
 });
 
@@ -96,19 +103,21 @@ dome.panels.forEach(({ type, beams, face, boards }) => {
 
 calc.table('cutlist', dome.cutlist);
 calc.table('boards', dome.boardlist);
-calc.table('panels', sorts.map(type => {
+calc.table('panels', sorts.map(type =>
+{
     const panels = dome.panels.filter(panel => panel.type === type);
     const first = panels.find(panel => !panel.mirrored);
     return { panel: type, pieces: panels.length, mirrored: panels.filter(panel => panel.mirrored).length, corners: first.face.vertices().length,
         beams: first.beams.map(beam => beam.type).join(' '), area: Number((first.face.area / 1e6).toFixed(2)) };
 }));
-beams = dome.panels.flatMap(panel => panel.beams);
-print(`${dome.panels.length} panels of ${sorts.length} sorts, ${beams.length} beams of ${dome.cutlist.length} sorts, ${(beams.reduce((sum, beam) => sum + beam.length, 0) / 1000).toFixed(1)} m of ${$BEAM_WIDTH} x ${$STOCK}, ${dome.depth.toFixed(1)} deep`);
+beams = dome.panels.flatMap(panel => [...panel.beams, ...panel.studs]);       // studs are beams too: behind the seams of boards
+studs = dome.panels.flatMap(panel => panel.studs);
+metres = (some) => (some.reduce((sum, beam) => sum + beam.length, 0) / 1000).toFixed(1);
+print(`${dome.panels.length} panels of ${sorts.length} sorts, ${beams.length - studs.length} beams of ${dome.cutlist.length - new Set(studs.map(stud => stud.type)).size} sorts, ${metres(beams.filter(beam => beam.edge))} m of ${$BEAM_WIDTH} x ${$STOCK}, ${dome.depth.toFixed(1)} deep`);
+if (studs.length) { print(`${studs.length} studs of ${new Set(studs.map(stud => stud.type)).size} sorts, ${metres(studs)} m of ${$BEAM_WIDTH} x ${dome.depth.toFixed(1)}`); }
 boards = dome.panels.flatMap(panel => panel.boards);
-fits = ({ length, width }) => length <= SHEET[0] && width <= SHEET[1];
-print(`${boards.length} boards of ${dome.boardlist.length} sorts, ${(boards.reduce((sum, board) => sum + board.area, 0) / 1e6).toFixed(1)} m2`);
-large = boards.filter(board => !fits(board));
-if (large.length) { print(`${large.length} boards do not come out of a sheet of ${SHEET.join(' x ')}: make them of two with a stud behind the seam, or the dome smaller`); }
+glass = new Set(dome.panels.filter(panel => panel.face.tags().includes('skylight')).flatMap(panel => panel.boards.map(board => board.type)));
+print(`${boards.length} boards of ${dome.boardlist.length} sorts, ${(boards.reduce((sum, board) => sum + board.area, 0) / 1e6).toFixed(1)} m2. Out of sheets of ${SHEET.join(' x ')}, but for the glass`);
 print(`Entrance: ${Math.round(Math.max(...entrance.flatMap(face => face.vertices().map(v => v.z))))} mm high`);
 
 //// 5. THE SPEC SHEET: every slanted cut with its angle and the two square sizes to set it out with
@@ -118,13 +127,14 @@ one = (x) => Math.round(x * 10) / 10;
 pieces = ({ pieces, mirrored }) => mirrored ? `${pieces - mirrored} + ${mirrored} mirrored` : `${pieces}`;
 drawn = dome.cutlist.slice(0, MOST).map(row => ({ row, beam: beams.find(beam => beam.type === row.beam && !beam.mirrored) }));
 drawnBoards = dome.boardlist.slice(0, MOST).map(row => ({ row, board: boards.find(board => board.type === row.board && !board.mirrored) }));
-panelSorts = sorts.map(type => ({ type, panel: dome.panels.find(panel => panel.type === type && !panel.mirrored) }));
+// the one with the most studs: a skylight has none
+panelSorts = sorts.map(type => ({ type, panel: dome.panels.filter(panel => panel.type === type && !panel.mirrored).reduce((a, b) => b.studs.length > a.studs.length ? b : a) }));
 
 $pipeline('spec', function()
 {
     const END = 130, BREAK = 30;    // what a beam shows of its two ends, and the gap between them
     const VIEW = [-1, -1.4, 0.9];
-    const out = { iso_frame: dome.beams.iso(VIEW, { dims: false }) };
+    const out = { iso_frame: collection(beams.map(beam => beam.shape)).iso(VIEW, { dims: false }) };
     if (boards.length) { out.iso_boards = dome.iso(VIEW, { dims: false }); }
     const draw = (points, kind = 'timber') => polyline(points.map(([x, y]) => [x, y, 0])).close().addClass(kind);
     const note = (at, text) => annotator.label([...at, 0], text, { labelOnly: true, stroke: false });
@@ -191,16 +201,16 @@ $pipeline('spec', function()
     const middleOf = (corners) => [0, 1].map(k => corners.reduce((sum, p) => sum + p[k] / corners.length, 0));
     const toward = (p, q, part) => p.map((v, k) => v + (q[k] - v) * part);
 
-    // a panel from outside with its longest side down
+    // a panel from outside with its longest side down, and where the outer edge of each stud starts and ends
     panelSorts.forEach(({ type, panel }) =>
     {
         const low = panel.beams.reduce((a, b) => b.outer > a.outer + 1 ? b : a), [from, to] = low.outside;
-        const quads = panel.beams.map(beam => beam.outside.map(flatten(from, to, panel.face.normal)));
-        const corners = quads.map(quad => quad[1]);      // the end of a beam is in the corner, also of one that runs through
+        const all = [...panel.beams, ...panel.studs], quads = all.map(beam => beam.outside.map(flatten(from, to, panel.face.normal)));
+        const corners = quads.slice(0, panel.beams.length).map(quad => quad[1]);      // the end of a beam is in the corner, also of one that runs through
         const middle = middleOf(corners);
         sheet(`panel${type}`, quads.map(quad => draw(quad)), [
-            ...steps(corners),
-            ...quads.map((quad, i) => note(toward(toward(quad[0], quad[1], 0.5), middle, 0.25), `${panel.beams[i].type}${panel.beams[i].mirrored ? 'm' : ''}`)),
+            ...steps([...corners, ...quads.slice(corners.length).flatMap(quad => quad.slice(0, 2))]),
+            ...quads.map((quad, i) => note(i < corners.length ? toward(toward(quad[0], quad[1], 0.4), middle, 0.25) : toward(toward(quad[0], quad[1], 0.5), toward(quad[2], quad[3], 0.5), 0.5), `${all[i].type}${all[i].mirrored ? 'm' : ''}`)),
         ]);
     });
 
@@ -234,24 +244,27 @@ place = (name, title, [x, y, width, height], scale) => spec
     .view(name, { scale }).shapes(name).pivot('topleft').position(x, y - 0.03).width(width).height(height - 0.03);
 inPages = (list, count) => Array.from({ length: Math.ceil(list.length / count) }, (_, i) => list.slice(i * count, (i + 1) * count));
 
-panelRows = panelSorts.map(({ type, panel }) => {
+panelRows = panelSorts.map(({ type, panel }) =>
+{
     const same = dome.panels.filter(other => other.type === type);
-    return { panel: type, pieces: pieces({ pieces: same.length, mirrored: same.filter(other => other.mirrored).length }), beams: panel.beams.map(beam => beam.type).join(', '),
+    return { panel: type, pieces: pieces({ pieces: same.length, mirrored: same.filter(other => other.mirrored).length }), beams: panel.beams.map(beam => beam.type).join(', '), studs: panel.studs.map(stud => stud.type).join(', '),
         ...(boards.length ? { boards: [...new Set(same.flatMap(other => other.boards.map(board => board.type)))].join(', ') } : {}) };
 });
-inPages(panelRows, 14).forEach((rows, i) => {
+inPages(panelRows, 14).forEach((rows, i) =>
+{
     newPage(`dome ${i + 1}`, `Dome of ${$FACES}, radius ${$RADIUS} mm`, `Beams of ${$BEAM_WIDTH} x ${$STOCK} mm, ${one(dome.depth)} mm deep`);
-    if (i === 0) {
+    if (i === 0)
+    {
         place('iso_frame', 'Frame', [0, 0.92, boards.length ? 0.3 : 0.55, 0.6]);
         if (boards.length) { place('iso_boards', 'With its boards', [0.32, 0.92, 0.3, 0.6]); }
     }
-    spec.table(rows, { title: 'Panels' }).pivot('topright').position(1, 0.92).width(0.35).height(0.55);
+    spec.table(rows, { title: 'Panels', ...(rows.some(row => row.studs) ? { caption: 'Studs: behind the seams. Glass is in one piece and has none' } : {}) }).pivot('topright').position(1, 0.92).width(0.35).height(0.55);
 });
 
 // an angle with its square size
 cut = (row, angle, over) => `${Math.abs(row[angle])}° (${row[over]})`;
 trimmed = dome.cutlist.some(row => row['trim 1'] || row['trim 2']);
-inPages(dome.cutlist, 14).forEach((rows, i) => newPage(`beams ${i + 1}`, 'Beams', 'Angles with the square size in mm')
+inPages(dome.cutlist, 14).forEach((rows, i) => newPage(`beams ${i + 1}`, studs.length ? 'Beams and studs' : 'Beams', 'Angles with the square size in mm')
     .table(rows.map(row => ({
         beam: row.beam, pieces: pieces(row), length: row.length, bevel: `${Math.abs(row.bevel)}° (${one($BEAM_WIDTH * Math.tan(Math.abs(row.bevel) * Math.PI / 180))})`,
         'face left': cut(row, 'mitre 1', 'across 1'), 'face right': cut(row, 'mitre 2', 'across 2'),
@@ -260,14 +273,17 @@ inPages(dome.cutlist, 14).forEach((rows, i) => newPage(`beams ${i + 1}`, 'Beams'
     })), { title: 'Beams', caption: 'Blade: its tilt on a saw set to the angle of the face. A size below zero makes the beam longer' })
     .pivot('topleft').position(0, 0.92).width(1).height(0.55));
 
-inPages(panelSorts.slice(0, MOST), 2).forEach((some, i) => {
+inPages(panelSorts.slice(0, MOST), 2).forEach((some, i) =>
+{
     newPage(`panels ${i + 1}`, `Panel${some.length > 1 ? 's' : ''} ${some.map(({ type }) => type).join(' and ')}`, 'Seen from outside, over the outer edges');
     some.forEach(({ type }, k) => place(`panel${type}`, `Panel ${type}`, [k * 0.5, 0.92, 0.47, 0.54], ['1:15', '1:20', '1:25', '1:30']));
 });
 
-inPages(drawn, 2).forEach((some, i) => {
+inPages(drawn, 2).forEach((some, i) =>
+{
     newPage(`beam ${i + 1}`, `Beam${some.length > 1 ? 's' : ''} ${some.map(({ row }) => row.beam).join(' and ')}`, 'The outer face, and the side folded down');
-    some.forEach(({ row }, k) => {
+    some.forEach(({ row }, k) =>
+    {
         const y = 0.92 - k * 0.4;
         place(`beam${row.beam}_outer`, `Beam ${row.beam}, ${pieces(row)}: outer face`, [0, y, 0.31, 0.38], ['1:4', '1:5']);
         place(`beam${row.beam}_side`, 'Side against the next panel', [0.32, y, 0.27, 0.38], ['1:4', '1:5']);
@@ -275,15 +291,15 @@ inPages(drawn, 2).forEach((some, i) => {
     });
 });
 
-inPages(dome.boardlist, 14).forEach((rows, i) => newPage(`boards ${i + 1}`, 'Boards', 'Largest face, in mm')
+inPages(dome.boardlist, 14).forEach((rows, i) => newPage(`boards ${i + 1}`, 'Boards', `Sheets of ${SHEET.join(' x ')} mm. The glass is in one piece`)
     .table(rows.map(row => ({
-        board: row.board, pieces: pieces(row), side: row.side, thickness: row.thickness, 'out of': `${row.length} x ${row.width}`, corners: row.corners,
+        board: row.board, pieces: pieces(row), of: glass.has(row.board) ? 'glass' : 'sheet', side: row.side, thickness: row.thickness, 'out of': `${row.length} x ${row.width}`, corners: row.corners,
         'edges': row.bevels.split(', ').map((angle, k) => `${angle}° (${row.runs.split(', ')[k]})`).join(', '),
-        [`sheet ${SHEET.join(' x ')}`]: fits(row) ? 'fits' : 'too large',
-    })), { title: 'Boards', caption: 'Edges: their angle from square, and how much smaller the other face is there. Below zero it is larger' })
+    })), { title: 'Boards', caption: 'Sizes of the largest face. Edges: their angle from square, and how much smaller the other face is there. Below zero it is larger' })
     .pivot('topleft').position(0, 0.92).width(1).height(0.55));
 
-inPages(drawnBoards, 2).forEach((some, i) => {
+inPages(drawnBoards, 2).forEach((some, i) =>
+{
     newPage(`board ${i + 1}`, `Board${some.length > 1 ? 's' : ''} ${some.map(({ row }) => row.board).join(' and ')}`, 'The largest face, and how far the other is in');
     some.forEach(({ row }, k) => place(`board${row.board}`, `Board ${row.board}, ${pieces(row)}: ${row.side}, ${row.thickness} mm`, [k * 0.5, 0.92, 0.47, 0.54], ['1:15', '1:20', '1:25', '1:30']));
 });

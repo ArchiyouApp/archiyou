@@ -534,10 +534,11 @@ calc.table('boards', frames.boardlist);
 * *width* is the thickness of the timber. Give the *depth* of the beams, or the height of the timber as *stock* and they get as deep as fits in it after the slanted cuts.
 * *corner* is `'mitre'` or `'butt'`, where one beam runs through and the next stands against it.
 * *boards* puts a board of that thickness on the outside. Both sides: `boards: { outside: 12, inside: 9 }`. Their edges are sawn at the angle of the joint, so that they close; with `edges: 'square'` they are cut straight and stay clear of each other. It can also be a function of the face, for a window or a panel without a board.
+* With `boards: { outside: 12, sheet: [2500, 1250] }` boards that are larger than a sheet are divided in as few pieces as it can, one way or two ways. Behind every seam comes a stud from beam to beam, and the boards stay *gap* apart there.
 * *skip* leaves faces out, by a function or a tag: `skip: 'door'`.
 * Open sides that lie in one plane together, like the foot of a dome, are cut along that plane, so it stands flat on the ground. `boundary: 'square'` cuts them square to their panel.
 
-In `frames.panels` every panel has its *face*, *beams* and *boards*. Panels of the same beams have the same *type* (A, B, ...), and so have equal beams (1, 2, ...), with *mirrored* when it is a mirror image. Each row of *cutlist* gives for one sort of beam the angles, and next to every angle the square size to set it out with:
+In `frames.panels` every panel has its *face*, *beams*, *studs* and *boards*. Panels of the same beams have the same *type* (A, B, ...), and so have equal beams (1, 2, ...), with *mirrored* when it is a mirror image. Each row of *cutlist* gives for one sort of beam the angles, and next to every angle the square size to set it out with:
 
 | | |
 |---|---|
@@ -549,7 +550,7 @@ In `frames.panels` every panel has its *face*, *beams* and *boards*. Panels of t
 | tilt | How far the blade tilts on a saw set to the mitre |
 | trim | What goes off the tip where more than three panels meet and the beams would run into each other |
 
-A row of *boardlist* gives the smallest rectangle a sort of board comes out of (*length* and *width*), the angles of its edges (*bevels*) and how much smaller its other face is there (*runs*). Boards are not divided: check that they fit your sheets.
+A row of *boardlist* gives the smallest rectangle a sort of board comes out of (*length* and *width*), the angles of its edges (*bevels*) and how much smaller its other face is there (*runs*). Boards are only divided when they have a *sheet*: without it, check that they fit yours. Studs are in the *cutlist* as S1, S2, ...
 
 :::caution
 Faces have to be flat. Three points always are; faces with four corners or more often are not, and then make.panelize() stops and says which. Divide those in triangles. Curved faces are refused too.

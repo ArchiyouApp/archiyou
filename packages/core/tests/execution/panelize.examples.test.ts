@@ -25,7 +25,7 @@ async function ask<T>(runner: Runner, name: string, probe: string, params: Recor
 
 /** What the beams and boards of a result share, as pairs of names */
 const CHECK = `((frames) => {
-    const solids = [...frames.beams.toArray(), ...(frames.boards?.toArray() ?? [])].map(s => ({ s, box: s.bbox() }));
+    const solids = [...frames.beams.toArray(), ...(frames.studs?.toArray() ?? []), ...(frames.boards?.toArray() ?? [])].map(s => ({ s, box: s.bbox() }));
     const apart = (p, q) => ['x', 'y', 'z'].some(k => p.box.max()[k] <= q.box.min()[k] + 0.01 || q.box.max()[k] <= p.box.min()[k] + 0.01);
     return {
         clashes: solids.flatMap((p, i) => solids.slice(i + 1).filter(q => !apart(p, q)).flatMap(q => {
@@ -33,8 +33,8 @@ const CHECK = `((frames) => {
             return Math.abs(shared?.volume?.() ?? 0) > 1 ? [p.s.name() + ' x ' + q.s.name()] : [];
         })),
         low: Math.min(...solids.map(({ box }) => box.min().z)), issues: frames.issues.length,
-        panels: frames.panels.length, beams: frames.beams.length, boards: frames.boards?.length ?? 0,
-        sorts: [new Set(frames.panels.map(p => p.type)).size, frames.cutlist.length],
+        panels: frames.panels.length, beams: frames.beams.length + (frames.studs?.length ?? 0), large: frames.panels.flatMap(p => p.boards).filter(b => b.thickness !== 10 && (b.length > 2500.01 || b.width > 1250.01)).length, boards: frames.boards?.length ?? 0,
+        sorts: [new Set(frames.panels.map(p => p.type)).size, frames.cutlist.filter(row => !row.beam.startsWith('S')).length],
         pieces: frames.cutlist.reduce((sum, row) => sum + row.pieces, 0),
         corners: [...new Set(frames.panels.map(p => p.beams.length))].sort(),
         stock: Math.max(...frames.cutlist.map(row => row.stock)), trim: Math.max(...frames.cutlist.flatMap(row => [row['trim 1'], row['trim 2']])),
@@ -44,7 +44,7 @@ const CHECK = `((frames) => {
 
 interface Checked
 {
-    clashes: string[], low: number, issues: number, panels: number, beams: number, boards: number
+    clashes: string[], low: number, issues: number, panels: number, beams: number, large: number, boards: number
     sorts: [number, number], pieces: number, corners: number[], stock: number, trim: number, valleys: number
 }
 
@@ -57,8 +57,9 @@ describe('panelize examples', () =>
     it.each<[Kernel, Record<string, unknown>, Partial<Checked>]>([
         // pentagons and hexagons meet three by three: no tips to cut off
         ['mesh', { BOARDS: 'none' }, { panels: 23, boards: 1, sorts: [3, 6], corners: [5, 6], trim: 0 }],
-        ['brep', { CORNER: 'butt' }, { panels: 23, boards: 23, corners: [5, 6], trim: 0 }],
-        ['mesh', { STRETCH: 1.8, CORNER: 'butt', BOARDS: 'both', EDGES: 'square' }, { panels: 23, boards: 45, trim: 0 }],
+        ['brep', { CORNER: 'butt' }, { panels: 23, boards: 37, corners: [5, 6], trim: 0 }],
+        ['mesh', { STRETCH: 1.8, CORNER: 'butt', BOARDS: 'both', EDGES: 'square' }, { panels: 23, trim: 0 }],
+        ['mesh', { RADIUS: 6000, STRETCH: 1.5, BOARDS: 'both' }, { panels: 23, corners: [5, 6] }],
         ['mesh', { FREQUENCY: 4, RADIUS: 6000 }, { sorts: [7, 15], corners: [5, 6], trim: 0 }],
         ['mesh', { FACES: 'triangles' }, { panels: 37, sorts: [4, 7], corners: [3] }],
         ['brep', { FACES: 'triangles', STRETCH: 1.3 }, { panels: 37, corners: [3] }],
@@ -66,7 +67,7 @@ describe('panelize examples', () =>
     ])('panelize_dome on %s with %j', async (kernel, params, known) =>
     {
         const dome = await ask<Checked>(runner, 'panelize_dome', `${CHECK}(dome)`, params, kernel)
-        expect(dome).toMatchObject({ clashes: [], issues: 0, ...known })
+        expect(dome).toMatchObject({ clashes: [], issues: 0, large: 0, ...known })
         expect(dome.pieces).toBe(dome.beams)
         expect(dome.low).toBeCloseTo(0, 2)
         expect(dome.stock).toBe(120)
@@ -78,7 +79,7 @@ describe('panelize examples', () =>
     ])('panelize_meshes on %s with %j', async (kernel, params) =>
     {
         const { house, canopy, screen } = await ask<Record<string, Checked>>(runner, 'panelize_meshes', `{ house: ${CHECK}(house), canopy: ${CHECK}(canopy), screen: ${CHECK}(screen) }`, params, kernel)
-        ;[house, canopy, screen].forEach(frames => expect(frames).toMatchObject({ clashes: [], issues: 0 }))
+        ;[house, canopy, screen].forEach(frames => expect(frames).toMatchObject({ clashes: [], issues: 0, large: 0 }))
         // the main house has two gables, three pieces of long wall and two roofs; the wing a gable, two walls and two roofs
         expect([house!.panels, canopy!.panels, screen!.panels]).toEqual([12, 30, 5])
         expect(house!.valleys).toBeGreaterThan(0)

@@ -18,10 +18,15 @@
  *  Boards go on the outside of the frame, on its inside or both. Their edges follow the sides of the
  *  panel (bevelled), or are square and stop where they would cross into the next panel.
  *
+ *  Boards larger than a sheet are divided, with a stud behind every seam: see panelseams.ts.
+ *
  *  Lengths are in model units, angles in degrees unless they are called `lean` (radians).
  */
 
 import type { Topology, TopologyEdge, TopologyFace, TopologySet, TopologyVertex, Point3 } from '../../modeler/topology/Topology';
+import { areaVector, between, centerOf, clip, cross, degrees, dot, minus, plus, shared, size, unit, volumeOf } from './flatsolid';
+import type { HalfSpace } from './flatsolid';
+import { divide, fitsIn, rectangles } from './panelseams';
 
 /** Steeper than this an open side is not cut along the plane it lies in: what is left is a knife */
 const STEEPEST = Math.PI / 3;
@@ -68,6 +73,9 @@ export type PanelBoards = number | {
     /** 'bevel' (default): at the angle of the joint, so that boards close against each other. 'square':
      *  cut straight, and small enough to stay clear of the next panel. */
     edges?: 'bevel' | 'square';
+    /** Length and width of the sheets they come out of. Boards that are larger are divided, with a stud
+     *  behind every seam and the gap between panels in it. */
+    sheet?: [number, number];
 };
 
 /** How one end of a beam is cut. A size is how much shorter the beam gets over that distance:
@@ -96,7 +104,8 @@ export interface PanelBeam
     type: string;
     /** It is the mirror image of its sort */
     mirrored: boolean;
-    edge: TopologyEdge;
+    /** The one it is on. Studs have none */
+    edge: TopologyEdge | null;
     /** From point to point: what it takes of the timber */
     length: number;
     /** Along its outer long edge */
@@ -130,9 +139,13 @@ export interface Panel
     mirrored: boolean;
     face: TopologyFace;
     beams: PanelBeam[];
-    /** The one on the outside first */
+    /** Beams across it, behind the seams of its boards */
+    studs: PanelBeam[];
+    /** Those on the outside first */
     boards: PanelBoard[];
     /** @internal Without inward corners or holes: only then can its boards be trimmed */ convex: boolean;
+    /** @internal What is free within the beams, on the outside and on the inside */ free: [Point3[][], Point3[][]];
+    /** @internal What its boards come out of, when they are divided */ sheet?: [number, number];
 }
 
 export interface PanelBoard
@@ -174,76 +187,6 @@ export interface Panelized
     depth: number;
     issues: PanelizeIssue[];
 }
-
-//// VECTORS ////
-
-const dot = (a: Point3, b: Point3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Point3, b: Point3): Point3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const plus = (p: Point3, a: Point3, f = 1): Point3 => [p[0] + a[0] * f, p[1] + a[1] * f, p[2] + a[2] * f];
-const minus = (a: Point3, b: Point3): Point3 => plus(a, b, -1);
-const size = (a: Point3): number => Math.hypot(a[0], a[1], a[2]);
-const unit = (a: Point3): Point3 => { const l = size(a); return [a[0] / l, a[1] / l, a[2] / l]; };
-const centerOf = (points: Point3[]): Point3 => points.reduce((sum: Point3, p) => plus(sum, p, 1 / points.length), [0, 0, 0]);
-const degrees = (radians: number): number => radians * 180 / Math.PI;
-
-//// SOLIDS WITH FLAT FACES ////
-
-/** Keeps points x with normal · x <= at */
-interface HalfSpace { normal: Point3; at: number }
-
-const planesOf = (faces: Point3[][]): HalfSpace[] => faces.map(face =>
-{
-    const normal = unit(areaVector(face));
-    return { normal, at: dot(normal, face[0]!) };
-});
-
-const areaVector = (face: Point3[]): Point3 => face.slice(2).reduce(
-    (sum: Point3, p, i) => plus(sum, cross(minus(face[i + 1]!, face[0]!), minus(p, face[0]!)), 0.5), [0, 0, 0]);
-
-/** Volume inside flat faces that are all seen from outside */
-export function volumeOf(faces: Point3[][]): number
-{
-    const from = faces[0]?.[0];
-    return from ? faces.reduce((sum, face) => sum + dot(minus(face[0]!, from), areaVector(face)) / 3, 0) : 0;
-}
-
-/** What is left of a convex solid on one side of a plane */
-export function clip(faces: Point3[][], { normal, at }: HalfSpace, tolerance: number): Point3[][]
-{
-    const cut: Point3[] = [];
-    const over = faces.map(face => face.map(p => { const d = dot(normal, p) - at; return Math.abs(d) < tolerance ? 0 : d; }));
-    if (!over.some(ds => ds.some(d => d > 0))) { return faces; }
-    const left = faces.map((face, f) => face.flatMap((p, i) =>
-    {
-        const j = (i + 1) % face.length, d = over[f]![i]!, e = over[f]![j]!;
-        const crossing = d * e < 0 ? [plus(p, minus(face[j]!, p), d / (d - e))] : [];
-        if (d === 0) { cut.push(p); }
-        cut.push(...crossing);
-        return [...(d <= 0 ? [p] : []), ...crossing];
-    })).filter(face => face.length > 2 && size(areaVector(face)) > tolerance * tolerance);
-    if (!left.length) { return []; }
-
-    // the new face: the points on the plane, in order around its normal
-    const around = cut.filter((p, i) => cut.findIndex(q => size(minus(p, q)) < tolerance) === i);
-    if (around.length < 3) { return left; }
-    const middle = centerOf(around);
-    const x = unit(minus(around.reduce((a, b) => size(minus(b, middle)) > size(minus(a, middle)) ? b : a), middle)), y = cross(normal, x);
-    const turn = (p: Point3): number => Math.atan2(dot(minus(p, middle), y), dot(minus(p, middle), x));
-    return [...left, [...around].sort((a, b) => turn(a) - turn(b))];
-}
-
-/** The volume two convex solids share */
-const shared = (a: Point3[][], b: Point3[][], tolerance: number): number =>
-    Math.max(0, volumeOf(planesOf(b).reduce((rest, plane) => rest.length ? clip(rest, plane, tolerance) : rest, a)));
-
-/** The faces between a ring and the same ring further on, the first one seen from outside. Points of a
- *  ring can coincide, in the one and not in the other */
-const between = (outside: Point3[], inside: Point3[], tolerance: number): Point3[][] =>
-    [outside, [...inside].reverse(), ...outside.map((p, i) =>
-    {
-        const j = (i + 1) % outside.length;
-        return [outside[j]!, p, inside[i]!, inside[j]!];
-    })].map(face => face.filter((p, i) => size(minus(p, face[(i + 1) % face.length]!)) > tolerance)).filter(face => face.length > 2);
 
 //// THE SIDES OF A FACE ////
 
@@ -385,8 +328,9 @@ export function panelize(topology: Topology, options: PanelizeOptions, mm = 1): 
     const overlaps = trimTips(topology, all, gap, normalOf, tolerance).filter(face => !skipped.has(face));
 
     const panels = all.filter(({ face }) => !skipped.has(face));
-    panels.forEach(panel => panel.boards.forEach(board => measureBoard(board, normalOf(panel.face))));
+    panels.forEach(panel => finish(panel, sides.get(panel.face)!, normalOf(panel.face), { width, depth, gap, tolerance }));
     nameTypes(panels, same);
+    nameStuds(panels, same);
     nameBoards(panels, same);
     const list = (of: TopologyFace[]): string => `${of.slice(0, 6).map(f => f.id).join(', ')}${of.length > 6 ? ', ...' : ''}`;
     return {
@@ -413,13 +357,35 @@ function checkFaces(topology: Topology, skipped: Set<TopologyFace>, flatness: nu
 }
 
 /** What boards a face gets */
-function boardsOf(boards: PanelizeOptions['boards'], face: TopologyFace): { outside: number, inside: number, square: boolean }
+function boardsOf(boards: PanelizeOptions['boards'], face: TopologyFace): { outside: number, inside: number, square: boolean, sheet?: [number, number] }
 {
     const given = typeof boards === 'function' ? boards(face) : boards;
-    const { outside = 0, inside = 0, edges = 'bevel' } = typeof given === 'object' ? given ?? {} : { outside: given ?? 0 } as Exclude<PanelBoards, number>;
+    const { outside = 0, inside = 0, edges = 'bevel', sheet } = typeof given === 'object' ? given ?? {} : { outside: given ?? 0 } as Exclude<PanelBoards, number>;
     if (![outside, inside].every(t => Number.isFinite(t) && t >= 0)) { throw new Error(`Make.panelize(): boards are a thickness, or { outside, inside }, got ${JSON.stringify(given)}`); }
     if (!['bevel', 'square'].includes(edges)) { throw new Error(`Make.panelize(): the edges of boards are 'bevel' or 'square', got '${edges}'`); }
-    return { outside, inside, square: edges === 'square' };
+    if (sheet !== undefined && !(Array.isArray(sheet) && sheet.length === 2 && sheet.every(x => Number.isFinite(x) && x > 0))) { throw new Error(`Make.panelize(): the sheet of boards is its [length, width], got ${JSON.stringify(sheet)}`); }
+    return { outside, inside, square: edges === 'square', sheet };
+}
+
+/** A beam between two faces of four corners, with how it is cut */
+function beamOf(edge: TopologyEdge | null, outside: PanelBeam['outside'], inside: PanelBeam['inside'], along: Point3, normal: Point3, { lean, width, depth, tolerance }: { lean: number, width: number, depth: number, tolerance: number }): PanelBeam
+{
+    const { tan, cos } = Math, face = width / cos(lean), side = depth / cos(lean);
+    const all = [...outside, ...inside].map(p => dot(minus(p, outside[0]), along));
+    const cut = (a: number, b: number, sign: 1 | -1): PanelEnd =>
+    {
+        const across = minus(outside[b]!, outside[a]!), down = minus(inside[a]!, outside[a]!);
+        const over = sign * dot(across, along), under = sign * dot(down, along);
+        return {
+            mitre: degrees(Math.atan2(over, face)), across: over, slope: degrees(Math.atan2(under, side)), down: under,
+            tilt: degrees(Math.asin(Math.abs(dot(unit(cross(across, down)), normal)))) * (Math.sign(under) || 1), trim: 0,
+        };
+    };
+    const faces = between(outside, inside, tolerance);
+    return {
+        type: '', mirrored: false, edge, length: Math.max(...all) - Math.min(...all), outer: all[1]!, bevel: degrees(lean), lean: depth * tan(lean),
+        face, side, stock: side + width * tan(Math.abs(lean)), ends: [cut(0, 3, 1), cut(1, 2, -1)], volume: volumeOf(faces), outside, inside, faces,
+    };
 }
 
 /** The beams and boards of one panel, or null when they do not fit */
@@ -440,23 +406,7 @@ function frame(face: TopologyFace, loops: Side[][], normal: Point3, { width, dep
         const x = (p: Point3): number => dot(minus(p, side.from), side.along);
         if ([outside, inside].some(([a, b, c, d]) => x(b) - x(a) <= tolerance || x(c) - x(d) <= tolerance)) { return null; }
 
-        const all = [...outside, ...inside].map(x), { tan, cos } = Math;
-        const cut = (a: number, b: number, sign: 1 | -1): PanelEnd =>
-        {
-            const across = minus(outside[b]!, outside[a]!), down = minus(inside[a]!, outside[a]!);
-            const over = sign * dot(across, side.along), under = sign * dot(down, side.along);
-            return {
-                mitre: degrees(Math.atan2(over, side.width)), across: over,
-                slope: degrees(Math.atan2(under, depth / cos(side.lean))), down: under,
-                tilt: degrees(Math.asin(Math.abs(dot(unit(cross(across, down)), normal)))) * (Math.sign(under) || 1), trim: 0,
-            };
-        };
-        const faces = between(outside, inside, tolerance);
-        return {
-            type: '', mirrored: false, edge: side.edge, length: Math.max(...all) - Math.min(...all), outer: x(outside[1]) - x(outside[0]),
-            bevel: degrees(side.lean), lean: depth * tan(side.lean), face: side.width, side: depth / cos(side.lean), stock: depth / cos(side.lean) + width * tan(Math.abs(side.lean)),
-            ends: [cut(0, 3, 1), cut(1, 2, -1)], volume: volumeOf(faces), outside, inside, faces,
-        };
+        return beamOf(side.edge, outside, inside, side.along, normal, { lean: side.lean, width, depth, tolerance });
     }));
     if (beams.some(beam => !beam)) { return null; }
 
@@ -488,11 +438,27 @@ function frame(face: TopologyFace, loops: Side[][], normal: Point3, { width, dep
     if (made.includes(null)) { return null; }
 
     const convex = loops.length === 1 && loops[0]!.every((side, i, sides) => dot(cross(side.along, sides[(i + 1) % sides.length]!.along), normal) > -1e-9);
-    return { type: '', mirrored: false, face, beams: beams as PanelBeam[], boards: made as PanelBoard[], convex };
+    const inner = cornersOf(loops, 'mitre', depths);
+    const free = depths.map(deep => inner.map(corners => corners.flatMap(corner => (['end', 'start'] as const).map(end => drop(corner(end, deep, true), deep))))) as Panel['free'];
+    return { type: '', mirrored: false, face, beams: beams as PanelBeam[], studs: [], boards: made as PanelBoard[], convex, free, sheet: boards.sheet };
+}
+
+/** Divides the boards that are larger than a sheet, and measures them all */
+function finish(panel: Panel, loops: Side[][], normal: Point3, { width, depth, gap, tolerance }: { width: number, depth: number, gap: number, tolerance: number }): void
+{
+    const { free, boards, sheet } = panel;
+    if (sheet && boards.length)
+    {
+        const { pieces, studs } = divide({ free, boards, sides: loops.flat().map(side => side.along), normal, width, sheet, gap, tolerance });
+        panel.boards = boards.flatMap((board, i) => pieces[i]!.length === 1 ? [board] : pieces[i]!.map(piece =>
+            ({ ...board, ...piece, volume: volumeOf(piece.faces) - piece.holes.reduce((sum, hole) => sum + volumeOf(hole), 0) })));
+        panel.studs = studs.map(({ outside, inside, along }) => beamOf(null, outside, inside, along, normal, { lean: 0, width, depth, tolerance }));
+    }
+    panel.boards.forEach(board => measureBoard(board, normal, sheet));
 }
 
 /** What there is to say of a board as it is in the end, trimmed and all */
-function measureBoard(board: PanelBoard, normal: Point3): void
+function measureBoard(board: PanelBoard, normal: Point3, sheet?: [number, number]): void
 {
     const flat = board.faces.map(face => { const area = areaVector(face); return { face, size: size(area), normal: unit(area) }; });
     const [large] = flat.filter(f => Math.abs(dot(f.normal, normal)) > 1 - 1e-9).sort((a, b) => b.size - a.size);
@@ -506,13 +472,9 @@ function measureBoard(board: PanelBoard, normal: Point3): void
         const lean = beside ? -Math.asin(Math.max(-1, Math.min(1, dot(beside.normal, large!.normal)))) : 0;
         return { length: size(minus(q, p)), bevel: degrees(lean) + 0, run: thickness * Math.tan(lean) + 0 };
     });
-    // the smallest rectangle has a side along the line through two corners
-    const boxes = outline.flatMap((p, i) => outline.slice(i + 1).map(q =>
-    {
-        const x = unit(minus(q, p)), y = cross(normal, x);
-        const [length, width] = [x, y].map(way => { const at = outline.map(point => dot(point, way)); return Math.max(...at) - Math.min(...at); }).sort((a, b) => b - a) as [number, number];
-        return { length, width };
-    }));
+    // the smallest rectangle that comes out of the sheet, or else the smallest
+    const around = rectangles(outline, normal), fitting = sheet ? around.filter(fitsIn(sheet, 1e-6 * thickness)) : [];
+    const boxes = fitting.length ? fitting : around;
     Object.assign(board, boxes.reduce((a, b) => b.length * b.width < a.length * a.width * (1 - 1e-9) ? b : a));
     // a hole has a face in the same plane
     const open = board.holes.map(hole => hole.find(face => face.every(p => Math.abs(dot(minus(p, outline[0]!), large!.normal)) < 1e-6 * thickness))!);
@@ -526,7 +488,7 @@ type Piece = PanelBeam | PanelBoard;
 
 /** What a panel has in one of its corners. A board with inward corners can not be cut here */
 const piecesAt = (panel: Panel, vertex: TopologyVertex): Piece[] =>
-    [...panel.beams.filter(({ edge }) => edge.start === vertex || edge.end === vertex), ...(panel.convex ? panel.boards : [])];
+    [...panel.beams.filter(({ edge }) => edge!.start === vertex || edge!.end === vertex), ...(panel.convex ? panel.boards : [])];
 
 /** Cuts a piece in a corner of its panel. False when that would take half of it
  *  @param given the piece before any other trim: how much goes does not depend on the order */
@@ -556,7 +518,7 @@ function standOn(panels: Panel[], openings: Opening[], normalOf: (face: Topology
         if (!side || Math.abs(dot(normal, normalOf(panel.face))) > Math.sin(STEEPEST)) { return; }
         const plane = { normal: plus([0, 0, 0], normal, side), at: at * side };
         panel.face.vertices().filter(vertex => vertices.has(vertex)).forEach(vertex =>
-            piecesAt(panel, vertex).filter(piece => !('edge' in piece && edges.has(piece.edge))).forEach(piece => trim(piece, plane, vertex, tolerance)));
+            piecesAt(panel, vertex).filter(piece => !('edge' in piece && edges.has(piece.edge!))).forEach(piece => trim(piece, plane, vertex, tolerance)));
     }));
 }
 
@@ -678,6 +640,29 @@ function nameTypes(panels: Panel[], same: number): void
     });
 }
 
+/** The same for studs, S1, S2 ... A stud is square: it can be turned over and end for end */
+function nameStuds(panels: Panel[], same: number): void
+{
+    const close = (a: number[], b: number[]): boolean => a.every((x, i) => Math.abs(x - b[i]!) <= same);
+    const sizes = (outer: number, [a, b]: [PanelEnd, PanelEnd], over: number, under: number, swap: boolean): number[] =>
+    {
+        // along another of its four long edges
+        const length = outer - (over < 0 ? a.across + b.across : 0) - (under < 0 ? a.down + b.down : 0);
+        const ends = [a, b].map(end => [end.across * over, end.down * under]);
+        return [length, ...(swap ? ends.reverse() : ends).flat()];
+    };
+    const kinds: number[][] = [], round = (x: number): number => Math.round(x / same);
+    panels.flatMap(panel => panel.studs).sort((a, b) => round(b.length) - round(a.length)).forEach(stud =>
+    {
+        // turned around one of its three axes; its mirror images are those with one change more
+        const turned = ([[1, 1, false], [-1, -1, false], [-1, 1, true], [1, -1, true]] as const).map(([over, under, swap]) => sizes(stud.outer, stud.ends, over, under, swap));
+        const images = ([[1, 1, true], [-1, -1, true], [-1, 1, false], [1, -1, false]] as const).map(([over, under, swap]) => sizes(stud.outer, stud.ends, over, under, swap));
+        const as = kinds.findIndex(kind => turned.some(own => close(kind, own))), mirror = as < 0 ? kinds.findIndex(kind => images.some(own => close(kind, own))) : -1;
+        stud.type = `S${Math.max(as, mirror) >= 0 ? Math.max(as, mirror) + 1 : kinds.push(turned[0]!)}`;
+        stud.mirrored = mirror >= 0;
+    });
+}
+
 /** The same for boards, by their outline, how far their edges go in and where their holes are */
 function nameBoards(panels: Panel[], same: number): void
 {
@@ -710,13 +695,13 @@ function nameBoards(panels: Panel[], same: number): void
 /** A, B, ... Z, AA, AB ... */
 const letterOf = (i: number): string => (i < 26 ? '' : letterOf(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + i % 26);
 
-/** A row per sort of beam, for a table */
+/** A row per sort of beam, for a table. The studs last */
 export function cutList(panels: Panel[], decimals = 1): Array<Record<string, string | number>>
 {
     const round = (x: number): number => Number(x.toFixed(decimals)) + 0;
-    const sorts = panels.flatMap(panel => panel.beams).reduce((all, beam) =>
+    const sorts = panels.flatMap(panel => [...panel.beams, ...panel.studs]).reduce((all, beam) =>
         all.set(beam.type, [...(all.get(beam.type) ?? []), beam]), new Map<string, PanelBeam[]>());
-    return [...sorts.entries()].sort((a, b) => Number(a[0]) - Number(b[0])).map(([type, beams]) =>
+    return [...sorts.entries()].sort((a, b) => Number(a[0].startsWith('S')) - Number(b[0].startsWith('S')) || Number(a[0].replace('S', '')) - Number(b[0].replace('S', ''))).map(([type, beams]) =>
     {
         const beam = beams.find(b => !b.mirrored)!;
         return {

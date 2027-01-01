@@ -281,6 +281,113 @@ describe.each(['mesh', 'brep'])('make.panelize on %s', (kernel) =>
         expect(top('square').map(([, mirrored]: any) => mirrored)).toEqual([false, false])
     })
 
+    /** What every divided panel has to keep: no stud in a beam or another stud, every piece fits, nothing lost but the gaps */
+    const checkSeams = (frames: any, sheet: [number, number]) => frames.panels.forEach((panel: Panel) =>
+    {
+        const solids = [...panel.beams, ...panel.studs].map(({ shape, volume }) => ({ shape, volume }))
+        solids.slice(panel.beams.length).forEach(({ shape, volume }, i) =>
+        {
+            expect(volume).toBeGreaterThan(0)
+            expect(shape.volume()).toBeCloseTo(volume, 0)
+            solids.slice(0, panel.beams.length + i).forEach(other => expect(Math.abs(shape.copy().intersection(other.shape)?.volume?.() ?? 0)).toBeLessThan(1))
+        })
+        panel.boards.forEach(board =>
+        {
+            expect(board.length).toBeLessThanOrEqual(Math.max(...sheet) + 0.01)
+            expect(board.width).toBeLessThanOrEqual(Math.min(...sheet) + 0.01)
+            expect(board.shape.volume() / board.volume).toBeCloseTo(1, 4)
+        })
+    })
+    const amount = (frames: any): number => frames.panels.flatMap((panel: Panel) => panel.boards).reduce((sum: number, board: any) => sum + board.volume, 0)
+    const rect = (x: number, y: number): V[] => [[0, 0, 0], [x, 0, 0], [x, y, 0], [0, y, 0]]
+
+    it('divides boards that are larger than a sheet, with a stud behind the seam', () =>
+    {
+        const sheet: [number, number] = [2500, 1250]
+        const one = panelize([rect(2400, 2000)], { width: 40, depth: 90, gap: 2, boards: { outside: 12, inside: 9, sheet } })
+        checkSeams(one, sheet)
+        // square to the long side: that stud is the shortest
+        expect(one.panels[0].studs.map((stud: PanelBeam) => [around(stud.length), stud.edge, stud.type])).toEqual([[1920, null, 'S1']])
+        expect(one.boardlist.map((row: any) => [row.side, row.pieces, row.length, row.width])).toEqual([['outside', 2, 2000, 1199], ['inside', 2, 2000, 1199]])
+        expect(amount(one)).toBeCloseTo((2400 - 2) * 2000 * (12 + 9), 0)
+        expect(one.cutlist.at(-1)).toMatchObject({ beam: 'S1', pieces: 1, length: 1920, stock: 90, bevel: 0, 'mitre 1': 0, 'slope 2': 0 })
+        expect(one.studs.toArray().map((s: any) => s.name())).toEqual(['panel1_studS1'])
+
+        // one that fits stays whole
+        const small = panelize([rect(2500, 1250)], { width: 40, depth: 90, gap: 2, boards: { outside: 12, sheet } })
+        expect([small.panels[0].studs.length, small.boards.length, small.studs.length]).toEqual([0, 1, 0])
+    })
+
+    it('has seams two ways in a panel that is larger than a sheet both ways', () =>
+    {
+        const sheet: [number, number] = [2500, 1250]
+        const frames = panelize([rect(5000, 3600)], { width: 40, depth: 90, boards: { outside: 12, sheet } })
+        checkSeams(frames, sheet)
+        expect(frames.boards.length).toBe(6)            // 2 x 3 of 2500 x 1200
+        expect(amount(frames)).toBeCloseTo(5000 * 3600 * 12, 0)
+        // the studs of one way run through, the others are in between
+        const way = (stud: PanelBeam) => Math.abs(stud.outside[1][0] - stud.outside[0][0]) > 1 ? 'x' : 'y'
+        expect(new Set(frames.panels[0].studs.map(way))).toEqual(new Set(['x', 'y']))
+    })
+
+    it('divides around inward corners and holes', () =>
+    {
+        const sheet: [number, number] = [1500, 1000]
+        const shape = mesh([[[0, 0, 0], [4000, 0, 0], [4000, 1500, 0], [1700, 1500, 0], [1700, 3000, 0], [0, 3000, 0]]]).first()
+        const hole = M().polyline([2200, 400, 0], [3100, 400, 0], [3100, 1000, 0], [2200, 1000, 0]).close().toFace()
+        const frames = M().make.panelize(shape.subtract(hole), { width: 40, depth: 80, boards: { outside: 10, sheet } })
+        checkSeams(frames, sheet)
+        expect(frames.issues).toEqual([])
+        // seams that fall together with an edge are moved by 2 micron
+        expect(amount(frames) / 10 / (4000 * 1500 + 1700 * 1500 - 900 * 600)).toBeCloseTo(1, 5)
+        // small windows that no seam runs through stay holes
+        const wide = mesh([rect(3000, 1000)]).first(), window = M().polyline([300, 300, 0], [700, 300, 0], [700, 700, 0], [300, 700, 0]).close().toFace()
+        const half = M().make.panelize(wide.subtract(window), { width: 40, depth: 80, boards: { outside: 10, sheet } })
+        checkSeams(half, sheet)
+        expect(half.panels[0].boards.map((board: any) => board.holes.length).sort()).toEqual([0, 1])
+        expect(half.panels[0].studs).toHaveLength(1)
+    })
+
+    it('keeps studs within the panel where a hole is close to its edge', () =>
+    {
+        // the beams around the hole reach over the one along the edge
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const shape = mesh([rect(2004, 1551)]).first(), hole = M().polyline([38, 385, 0], [840, 385, 0], [840, 951, 0], [38, 951, 0]).close().toFace()
+        const frames = M().make.panelize(shape.subtract(hole), { width: 45, depth: 95, gap: 2, boards: { outside: 12, inside: 9, sheet: [2500, 1250] } })
+        warn.mockRestore()
+        expect(frames.issues.map((issue: any) => issue.code)).toEqual(['overlap'])
+        const studs: PanelBeam[] = frames.panels[0].studs
+        expect(studs.length).toBeGreaterThan(0)
+        studs.forEach(stud =>
+        {
+            stud.faces.flat().forEach(([x, y]) => expect(x > 44.9 && x < 1959.1 && y > 44.9 && y < 1506.1).toBe(true))
+            frames.panels[0].beams.forEach((beam: PanelBeam) => expect(Math.abs(stud.shape.copy().intersection(beam.shape)?.volume?.() ?? 0)).toBeLessThan(1))
+        })
+    })
+
+    it('has a group of studs whenever boards have a sheet, and asks for the boards of a face once', () =>
+    {
+        const asked: number[] = []
+        const t = mesh([rect(1200, 1000), rect(1200, 1000).map(([x, y]) => [x, y + 1000, 0] as V)]).topology()
+        const frames = M().make.panelize(t, { width: 40, depth: 80, boards: (face: any) => { asked.push(face.index); return { outside: 12, sheet: [2500, 1250] } } })
+        expect(asked.sort()).toEqual([0, 1])
+        expect([frames.studs.length, frames.boards.length, frames.panels.flatMap((panel: Panel) => panel.studs).length]).toEqual([0, 2, 0])
+        expect(panelize([rect(1200, 1000)], { width: 40, depth: 80, boards: 12 }).studs).toBeUndefined()
+    })
+
+    it.each(['football', 'icosahedron', 'cuboctahedron'])('cuts studs to the beams they stand between (%s)', (name) =>
+    {
+        const sheet: [number, number] = [900, 450]
+        const frames = panelize(stretched(SOLIDS[name]!).map(face => face.map(p => scale(p, 1.3))), { width: 30, depth: 60, gap: 2, boards: { outside: 10, inside: 8, sheet } })
+        checkSeams(frames, sheet)
+        const studs = frames.panels.flatMap((panel: Panel) => panel.studs)
+        expect(studs.length).toBeGreaterThan(frames.panels.length / 2)
+        expect(frames.cutlist.filter((row: any) => /^S/.test(row.beam)).reduce((sum: number, row: any) => sum + row.pieces, 0)).toBe(studs.length)
+        const whole = panelize(stretched(SOLIDS[name]!).map(face => face.map(p => scale(p, 1.3))), { width: 30, depth: 60, gap: 2, boards: { outside: 10, inside: 8 } })
+        expect(amount(frames) / amount(whole)).toBeGreaterThan(0.985)
+        expect(amount(frames) / amount(whole)).toBeLessThan(1)
+    }, 60_000)
+
     it('can give every face its own boards', () =>
     {
         const t = mesh(SOLIDS.cube!).topology()
@@ -290,6 +397,7 @@ describe.each(['mesh', 'brep'])('make.panelize on %s', (kernel) =>
         expect(panelize(SOLIDS.cube!, { width: 40, depth: 60 }).boardlist).toEqual([])
         expect(() => panelize(SOLIDS.cube!, { width: 40, depth: 60, boards: -3 })).toThrow(/boards are a thickness/)
         expect(() => panelize(SOLIDS.cube!, { width: 40, depth: 60, boards: { outside: 9, edges: 'round' } })).toThrow(/edges of boards/)
+        expect(() => panelize(SOLIDS.cube!, { width: 40, depth: 60, boards: { outside: 9, sheet: 1250 } })).toThrow(/sheet of boards/)
     })
 
     it('tells a beam from its mirror image', () =>

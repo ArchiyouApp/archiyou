@@ -2820,16 +2820,17 @@ export class Make
      *                    foot of a dome, are cut along it. 'square': square to the panel
      *                  - boards: thickness of a board on the outside; or `{ outside, inside, edges }` with
      *                    edges 'bevel' (default, they close at the angle of the joint) or 'square'; or a
-     *                    function of the face that gives one of these
+     *                    function of the face that gives one of these. With `sheet: [2500, 1250]` larger
+     *                    boards are divided, and every seam gets a stud
      *                  - skip: faces without a panel, a function or the name of a tag
      *                  - flip: beams on the other side of the faces
      *                  - flatness: how far a face may be from flat, default 0.5 mm
      *                  - same: beams that differ less are one sort, default 0.5 mm
-     *  @returns A group 'panels' with the groups `beams` and `boards`. Besides the shapes it has
-     *           `.panels`, with the face, beams and boards of each and its sort (A, B, ...); `.cutlist` and
+     *  @returns A group 'panels' with the group `beams`, `boards` when there are any, and `studs` when they have a sheet. Besides the shapes it has
+     *           `.panels`, with the face, beams, studs and boards of each and its sort (A, B, ...); `.cutlist` and
      *           `.boardlist`, a row for every sort of beam and board, for calc.table(); `.depth`; and
      *           `.issues`, where beams do not fit. Parts are called after their panel and their sort:
-     *           'panel3_beam2', 'panel3_outside_B1', with an 'm' when it is the mirror image.
+     *           'panel3_beam2', 'panel3_studS1', 'panel3_outside_B1', with an 'm' when it is the mirror image.
      *
      *  @example
      *  // Four slanted sides and a flat top, open below
@@ -2860,11 +2861,14 @@ export class Make
         const solid = (faces: Array<Array<[number, number, number]>>): any => topology._shape(kernel => kernel.solid(faces));
         const beams = panels.flatMap((panel, p) => panel.beams.map((beam: PanelBeam) =>
             beam.shape = solid(beam.faces).name(`panel${p + 1}_beam${beam.type}${beam.mirrored ? 'm' : ''}`)));
+        const studs = panels.flatMap((panel, p) => panel.studs.map((stud: PanelBeam) =>
+            stud.shape = solid(stud.faces).name(`panel${p + 1}_stud${stud.type}${stud.mirrored ? 'm' : ''}`)));
         const boards = panels.flatMap((panel, p) => panel.boards.map(board =>
             board.shape = board.holes.reduce((whole, hole) => whole.subtract(solid(hole)), solid(board.faces)).name(`panel${p + 1}_${board.side}_${board.type}${board.mirrored ? 'm' : ''}`)));
 
         const group = modeler.group('panels') as any;
         group.addGroup('beams', modeler.collection(beams));
+        if (panels.some(panel => panel.sheet)) { group.addGroup('studs', modeler.collection(studs)); }
         if (boards.length) { group.addGroup('boards', modeler.collection(boards)); }
         return Object.assign(group, { panels, cutlist: cutList(panels), boardlist: boardList(panels), depth: deep, issues });
     }
