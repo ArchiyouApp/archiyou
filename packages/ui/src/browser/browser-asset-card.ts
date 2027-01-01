@@ -145,31 +145,28 @@ export class BrowserAssetCard extends LitElement
       align-items: center;
       justify-content: center;
       aspect-ratio: 16 / 10;
-      /* Keeps the 16:10 box when a (square) thumbnail would make it taller:
+      /* Keeps the 16:10 box when an older, square thumbnail would make it taller:
          aspect-ratio only holds as a minimum for content that fits. */
       overflow: hidden;
       background: var(--color-gray);
       color: var(--color-text-muted);
     }
 
-    /* contain, not cover: previews are square renders of the model, already framed with
-       padding. Cropping one to fill 16:10 cuts off the geometry that makes it
-       recognisable — the whole point of having a thumbnail. */
+    /* contain, not cover: previews are drawn for this 16:10 box with a little room around
+       the model, and older ones are square. Cropping one cuts off the geometry that makes
+       it recognisable — the whole point of having a thumbnail. */
     .preview img {
       width: 100%;
       height: 100%;
       object-fit: contain;
       box-sizing: border-box;
-      /* The renders leave room around the model: scaled up, it fills more of the 16:10
-         box, and only that empty margin is cut off */
-      transform: scale(1.15);
       transition: transform 900ms cubic-bezier(0.2, 0.7, 0.2, 1);
     }
 
     /* Pointed at, the model comes a little closer */
     :host(:hover) .preview img,
     :host(:focus-visible) .preview img {
-      transform: scale(1.35);
+      transform: scale(1.08);
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -179,7 +176,7 @@ export class BrowserAssetCard extends LitElement
 
       :host(:hover) .preview img,
       :host(:focus-visible) .preview img {
-        transform: scale(1.15);
+        transform: none;
       }
     }
 

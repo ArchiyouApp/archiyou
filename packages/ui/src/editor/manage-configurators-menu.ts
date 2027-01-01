@@ -402,11 +402,11 @@ export class ManageConfiguratorsMenu extends SignalWatcher(LitElement)
       border-radius: var(--radius-sm, 4px);
       background: var(--color-bg);
     }
-    /* contain: the drawing is already square-framed with padding — see the note in
+    /* contain: the drawing already has room around the model — see the note in
        script-manager-item. Republishing this version regenerates it (the filename is
        content-addressed, so a new drawing always gets a new URL). */
     .item-thumb {
-      flex: none; width: 40px; height: 40px;
+      flex: none; width: 58px; height: 36px;
       display: flex; align-items: center; justify-content: center;
       color: var(--color-text-muted);
     }

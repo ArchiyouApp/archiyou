@@ -231,7 +231,7 @@ export class AddToProjectMenu extends SignalWatcher(LitElement)
         ({ number, title } = project);
       }
       // The picture is a bonus: the configuration is there whether or not it lands
-      void uploadConfigurationThumbnail(projectId, configurationId);
+      void uploadConfigurationThumbnail(projectId, configurationId, configuration.script.name);
       this._added = { projectId, configurationId, rev, label: `${projectLabel(number)} ${title}` };
       this.dispatchEvent(new CustomEvent('add-to-project-done', {
         detail: { projectId, configurationId },

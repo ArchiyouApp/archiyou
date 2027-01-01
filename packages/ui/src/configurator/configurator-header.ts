@@ -186,20 +186,14 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
       user-select: none;
     }
 
-    /* Square rather than a disc: this is the model's drawing, not a person's avatar,
-       and a circular crop would clip the corners of the framed geometry. */
+    /* The 16:10 of the drawing rather than a disc: this is the model, not a person's
+       avatar, and a circular crop would clip its corners. */
     .thumb
     {
       flex-shrink: 0;
-      width: 40px;
+      width: 64px;
       height: 40px;
       object-fit: contain;
-      border-radius: var(--radius-sm, 4px);
-      /* At 40px the thin, colored lines of the drawing wash out. Filters run on the
-         downscaled image: grayscale, then contrast darkens the lines while white faces
-         stay white ((brightness - 0.5) * contrast = 0.5). Keep the slope (brightness *
-         contrast) moderate: steeper loses the anti-aliasing and the lines turn jagged. */
-      filter: grayscale(1) brightness(0.6) contrast(5);
     }
 
     .titles
@@ -358,10 +352,15 @@ export class ConfiguratorHeader extends SignalWatcher(LitElement)
 
       .header { gap: var(--space-sm); }
 
-      .avatar,
-      .thumb
+      .avatar
       {
         width: 28px;
+        height: 28px;
+      }
+
+      .thumb
+      {
+        width: 45px;
         height: 28px;
       }
 

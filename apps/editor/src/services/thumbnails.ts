@@ -1,10 +1,9 @@
 /**
  * thumbnails — a script's preview, made and delivered in the background.
  *
- * A preview is a render of the model: the GLB a run produced anyway, drawn off screen by
- * the viewer with a fixed camera and style (model-viewer's renderModelThumbnail) — a few
- * hundred milliseconds on the main thread however dense the model, spent off the run
- * path. Three things ask for one, and none of them ever waits:
+ * A preview is a drawing of the model: the GLB a run produced anyway, drawn in a worker of
+ * its own from a fixed viewpoint in one style (ui viewer/drawing/model-drawing.ts), so it
+ * never holds up the page, nor the runs. Three things ask for one, and none of them ever waits:
  *
  *   working   the editor, after every successful run (`scheduleWorkingThumbnail`): debounced
  *             so a slider drag renders once, superseded by the next run, uploaded for the
@@ -62,14 +61,19 @@ const GLB_OUTPUT = 'default/model/glb';
 /**
  * The PNG for a model GLB, or null when there is nothing to show or rendering is not
  * possible here. The run's scenegraph says which shapes the script hid — the GLB does not
- * carry that. The viewer module is loaded on demand: the editor page has it anyway, the
- * browser page only pays for three.js once it actually has a picture to make.
+ * carry that. The script's name decides which side of the model is yellow.
+ *
+ * What cannot be drawn (loose points, a model far too large) is rendered by the viewer
+ * instead, which is only loaded then.
  */
-export async function renderThumbnailPng(glb: ArrayBuffer | null | undefined, scenegraph?: SceneNodeData | null): Promise<ArrayBuffer | null>
+export async function renderThumbnailPng(glb: ArrayBuffer | null | undefined, scenegraph?: SceneNodeData | null, name?: string): Promise<ArrayBuffer | null>
 {
   if (!glb || glb.byteLength === 0) return null;
   try
   {
+    const { renderModelDrawing, THUMBNAIL_SIZE } = await import('@archiyou/ui/viewer/drawing/model-drawing.js');
+    const drawing = await renderModelDrawing(glb, { ...THUMBNAIL_SIZE, scenegraph, name });
+    if (drawing) return drawing;
     const { renderModelThumbnail } = await import('@archiyou/ui/viewer/model-viewer.js');
     return await renderModelThumbnail(glb, { scenegraph });
   }
@@ -80,14 +84,15 @@ export async function renderThumbnailPng(glb: ArrayBuffer | null | undefined, sc
   }
 }
 
-/** The PNG of the model for a configurator's social card (ui card-picture.ts), or null as above. */
-export async function renderCardPng(glb: ArrayBuffer | null | undefined, scenegraph?: SceneNodeData | null): Promise<ArrayBuffer | null>
+/** The PNG of the model for a configurator's social card, or null when it cannot be drawn:
+ *  the card then shows the thumbnail. */
+export async function renderCardPng(glb: ArrayBuffer | null | undefined, scenegraph?: SceneNodeData | null, name?: string): Promise<ArrayBuffer | null>
 {
   if (!glb || glb.byteLength === 0) return null;
   try
   {
-    const { renderCardPicture } = await import('@archiyou/ui/viewer/card-picture.js');
-    return await renderCardPicture(glb, scenegraph);
+    const { renderModelDrawing, CARD_PICTURE_SIZE } = await import('@archiyou/ui/viewer/drawing/model-drawing.js');
+    return await renderModelDrawing(glb, { ...CARD_PICTURE_SIZE, scenegraph, name });
   }
   catch (err)
   {
@@ -259,7 +264,7 @@ async function takeWorkingPicture(script: Script, glb: ArrayBuffer, scenegraph: 
   const fileId = script.fileId;
   try
   {
-    const png = await renderThumbnailPng(glb, scenegraph);
+    const png = await renderThumbnailPng(glb, scenegraph, script.name);
     // A newer run happened meanwhile: its own job follows with a fresher model.
     if (token !== workingToken) return;
     if (!png) return; // nothing to show — an empty model; already logged
@@ -367,7 +372,7 @@ async function backfillOne(t: BackfillTarget): Promise<void>
     } as RunnerScriptExecutionRequest, { background: true });
 
     const render = t.cardPicture ? renderCardPng : renderThumbnailPng;
-    const png = result?.status === 'error' ? null : await render(glbOf(result), scenegraphOf(result));
+    const png = result?.status === 'error' ? null : await render(glbOf(result), scenegraphOf(result), data.name);
     if (!png) { markSkipped(t); return; } // drew nothing, or failed — not worth another run
 
     if (t.cardPicture)

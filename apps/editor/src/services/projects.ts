@@ -126,10 +126,10 @@ export async function setConfigurationLabel(projectId: string, id: string, label
  * Give a configuration the picture of the model on screen (the last run's GLB). Best
  * effort: a configuration without a picture is still a configuration.
  */
-export async function uploadConfigurationThumbnail(projectId: string, id: string): Promise<string | null>
+export async function uploadConfigurationThumbnail(projectId: string, id: string, scriptName?: string): Promise<string | null>
 {
   const result = executionResult.get();
-  const png = await renderThumbnailPng(glbOf(result), scenegraphOf(result));
+  const png = await renderThumbnailPng(glbOf(result), scenegraphOf(result), scriptName);
   if (!png) return null;
   try
   {
@@ -349,7 +349,7 @@ export async function generateDeliveryFiles(
     if (!files.length) throw new Error('The outputs made no files.');
     return files;
   }
-  const png = await renderThumbnailPng(glbOf(result), scenegraphOf(result));
+  const png = await renderThumbnailPng(glbOf(result), scenegraphOf(result), script.name);
   return png ? [...files, { name: 'preview.png', data: new Uint8Array(png), mime: 'image/png' }] : files;
 }
 
