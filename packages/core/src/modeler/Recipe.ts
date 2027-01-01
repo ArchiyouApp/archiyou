@@ -3,7 +3,7 @@
  *
  * A kernel-neutral record of HOW a shape was made, read by the procedural exporters (FreeCAD,
  * STEP, IFC, BTLx, OpenSCAD) so they can emit parametric constructs instead of facets.
- * Design and rationale: plans/OPENSCAD.md (capture of boxbetween, extrude and cutoff).
+ * Design and state: plans/OPENSCAD_IO.md (capture of boxbetween, extrude and cutoff; the rows per kernel).
  *
  * The pipeline is three stages, each readable on its own:
  *
@@ -643,6 +643,69 @@ function sameBounds(a: Bounds, b: Bounds, tol: number): boolean
     return [0, 1, 2].every(i => Math.abs(a.min[i] - b.min[i]) <= tol && Math.abs(a.max[i] - b.max[i]) <= tol);
 }
 
+/** A brep cut: every shape among the arguments is a tool. subtract(a, b) takes its tools one by
+ *  one, as a collection or as an array, and the kernel cuts them all. */
+function brepCut(self: any, args: any[]): RecipeStep | typeof PASS_THROUGH
+{
+    const tools = args.flatMap(membersOf).filter(tool => tool !== self && adapterFor(tool)?.name === 'brep');
+    return tools.length ? { op: 'cut', tools: tools.map(toolRecipe) } : PASS_THROUGH;
+}
+
+/** A mirror in the plane across a main axis, at a coordinate or (left out) at the shape's centre: brep mirrorX/Y/Z() */
+function mirrorAt(self: any, axis: 0 | 1 | 2, at: unknown): RecipeStep
+{
+    const normal: [number, number, number] = [0, 0, 0];
+    normal[axis] = 1;
+    return { op: 'mirror', normal, origin: (typeof at === 'number') ? scale(normal, at) : vec(self.center()) };
+}
+
+/** Segments that follow each other, in any order and direction, as one closed ring of corners.
+ *  Null when they leave a gap. */
+function chainRing(segments: Array<[Vec3, Vec3]>): Vec3[] | null
+{
+    if (segments.length < 3) return null;
+    const reach = Math.max(1, ...segments.flat().map(p => Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]))));
+    const meets = (a: Vec3, b: Vec3) => length(sub(a, b)) <= 1e-6 * reach;
+    const chained = segments.slice(1).reduce<{ ring: Vec3[]; rest: Array<[Vec3, Vec3]> } | null>((chain) =>
+    {
+        if (!chain) return null;
+        const end = chain.ring[chain.ring.length - 1];
+        const next = chain.rest.find(s => meets(s[0], end) || meets(s[1], end));
+        if (!next) return null;
+        return { ring: [...chain.ring, meets(next[0], end) ? next[1] : next[0]], rest: chain.rest.filter(s => s !== next) };
+    }, { ring: [segments[0][0], segments[0][1]], rest: segments.slice(1) });
+    if (!chained || !meets(chained.ring[0], chained.ring[chained.ring.length - 1])) return null;
+    return chained.ring.slice(0, -1);
+}
+
+/** The outline of a brep face as a plain ring, when it is one: flat, straight edges, no holes.
+ *  Else the reason its extrusion is not a prism of a ring. */
+function brepFaceRing(face: any): Vec3[] | { baked: string }
+{
+    if (!face.isPlanar()) return { baked: 'extrude of a face that is not flat' };
+    if (face.innerWires().toArray().length > 0) return { baked: 'extrude of a face with holes' };
+    const edges: any[] = face.outerWire().edges().toArray();
+    const ends = (edge: any): [Vec3, Vec3] => [vec(edge.start()), vec(edge.end())];
+    // straight by the kernel's word, or by where it runs: the edges of a face swept from a line
+    // are splines, and straight
+    const straight = (edge: any) =>
+    {
+        if (edge.edgeType?.() === 'Line') return true;
+        const [from, to] = ends(edge);
+        const along = normalize(sub(to, from));
+        const reach = Math.max(1, length(sub(to, from)));
+        // the kernel's own points on the curve (Edge.pointAt() rounds), by how far they are off the line
+        return [0.25, 0.5, 0.75].every(at =>
+        {
+            const [x, y, z] = Array.from(edge._kShape.pointAt(at)) as number[];
+            const off = sub([x, y, z], from);
+            return length(sub(off, scale(along, dot(off, along)))) <= 1e-6 * reach;
+        });
+    };
+    if (!edges.every(straight)) return { baked: 'extrude of a face with curved edges' };
+    return chainRing(edges.map(ends)) ?? { baked: 'extrude of a face whose outline does not close' };
+}
+
 const fullTurn = (angle: unknown) => angle === undefined || angle === null || Math.abs(Number(angle) - 360) < 1e-9;
 
 /** The brep kernel capture table. Moves and rotations need no rows: the Shape keeps them as a
@@ -692,23 +755,10 @@ export const BREP_OPS: Readonly<Record<string, OpRow<any>>> = {
 
     //// booleans: subtract() replaces its own geometry; the others return a new shape ////
 
-    'Shape.subtract': {
-        on: b => [b.Shape.prototype, 'subtract'],
-        step: (self, [others]) =>
-        {
-            const tools = membersOf(others).filter(t => t !== self);
-            return tools.length ? { op: 'cut', tools: tools.map(toolRecipe) } : PASS_THROUGH;
-        },
-    },
-    'Shape._subtracted': {
-        on: b => [b.Shape.prototype, '_subtracted'],
-        derive: true,
-        step: (self, [others]) =>
-        {
-            const tools = membersOf(others).filter(t => t !== self);
-            return tools.length ? { op: 'cut', tools: tools.map(toolRecipe) } : PASS_THROUGH;
-        },
-    },
+    'Shape.subtract': { on: b => [b.Shape.prototype, 'subtract'], step: brepCut },
+    'Shape._subtracted': { on: b => [b.Shape.prototype, '_subtracted'], derive: true, step: brepCut },
+    // the cut of a collection's member: ShapeCollection.subtract() in brep mode (shapeAnnotations.ts)
+    'Shape._subtractInPlace': { on: b => [b.Shape.prototype, '_subtractInPlace'], step: brepCut },
     'Shape.union': {   // in place, like subtract(): the receiver becomes the union (kernel-divergences item 2)
         on: b => [b.Shape.prototype, 'union'],
         step: (self, [other]) => (adapterFor(other)?.name === 'brep' && other !== self)
@@ -750,6 +800,30 @@ export const BREP_OPS: Readonly<Record<string, OpRow<any>>> = {
         on: b => [b.Shape.prototype, '_mirrored'],
         derive: true,
         step: (_self, [origin, normal]) => ({ op: 'mirror', normal: normalize(pointLike(normal, [1, 0, 0])), origin: pointLike(origin, [0, 0, 0]) }),
+    },
+    // mirror() and mirrorX/Y/Z() are in place: they take over the geometry _mirrored() made
+    'Shape.mirror': {
+        on: b => [b.Shape.prototype, 'mirror'],
+        step: (self, [dir, pos]) =>
+        {
+            const plane = inFrame(false, () => self._mirrorPlane(dir, pos));
+            return { op: 'mirror', normal: normalize(vec(plane.normal)), origin: vec(plane.origin) };
+        },
+    },
+    'Shape.mirrorX': { on: b => [b.Shape.prototype, 'mirrorX'], step: (self, [at]) => mirrorAt(self, 0, at) },
+    'Shape.mirrorY': { on: b => [b.Shape.prototype, 'mirrorY'], step: (self, [at]) => mirrorAt(self, 1, at) },
+    'Shape.mirrorZ': { on: b => [b.Shape.prototype, 'mirrorZ'], step: (self, [at]) => mirrorAt(self, 2, at) },
+
+    //// extrusions: a face, or a closed outline the kernel makes a face of first, sweeps into a prism ////
+
+    'Face._extruded': {   // extrude() and extruded() of a Face, a closed Wire and a closed Edge all end here
+        on: b => [b.Face.prototype, '_extruded'],
+        leaf: ([amount, direction], _result, _b, self) => inFrame(false, () =>
+        {
+            const ring = brepFaceRing(self);
+            if (!Array.isArray(ring)) return ring;
+            return extrudeCapture(ring, direction ? pointLike(direction, [0, 0, 1]) : vec(self.normal()), amount ?? 100);
+        }),
     },
 
     //// copies: _copy() and copied variants go through copy() ////

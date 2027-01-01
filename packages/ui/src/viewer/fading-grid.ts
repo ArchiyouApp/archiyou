@@ -91,7 +91,7 @@ export class FadingGrid extends THREE.GridHelper
           #include <logdepthbuf_fragment>
           vec3 lineCol = vec3(1.0);
           #ifdef USE_COLOR
-            lineCol = vColor;
+            lineCol = vColor.rgb;
           #endif
           float d = length(vWorldPos.xy); // Z-up: ground plane is XY
           float t = smoothstep(0.0, max(uFadeRadius, 1e-4), d);

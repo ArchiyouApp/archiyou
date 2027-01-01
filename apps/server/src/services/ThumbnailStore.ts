@@ -1,8 +1,8 @@
 /**
  * ThumbnailStore.ts — thumbnail PNGs as files on disk, a URL on the Script.
  *
- * Thumbnails are renders produced in the BROWSER: the viewer draws the model of a run it
- * just did off screen (packages/ui model-viewer's renderModelThumbnail) and the editor
+ * Thumbnails are drawings produced in the BROWSER: the model of a run it just did, drawn in
+ * a worker (packages/ui viewer/drawing/model-drawing.ts). The editor
  * uploads the PNG in the background — after a run, after a share/publish, or when the
  * browser page backfills scripts that have none (apps/editor/src/services/thumbnails.ts).
  * Server-side script execution is disabled by design, so the server never generates one
@@ -56,7 +56,7 @@ const SAFE_SEGMENT = /^[a-zA-Z0-9._-]+$/;
 /** The filename stem of a working copy's preview (a version's stem is its id). */
 const WORKING_STEM = 'working';
 
-/** Largest side a thumbnail may have. The client renders 512; this leaves room for a
+/** Largest side a thumbnail may have. The client draws 768×480; this leaves room for a
  *  retina variant without accepting a poster. */
 export const MAX_THUMBNAIL_DIMENSION = 2048;
 

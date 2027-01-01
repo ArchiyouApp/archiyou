@@ -97,7 +97,7 @@ export class CommunityDesignCard extends LitElement
       display: flex;
       align-items: center;
       justify-content: center;
-      aspect-ratio: 4 / 3;
+      aspect-ratio: 16 / 10;
       overflow: hidden;
       background: var(--color-primary-subtle);
       color: var(--color-primary);

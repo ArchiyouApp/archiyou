@@ -177,7 +177,7 @@ export class ScriptManagerItem extends LitElement
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 32px;
+      width: 45px;
       height: 32px;
       color: var(--color-gray-dark, #666);
       font-size: var(--text-lg);
@@ -188,12 +188,12 @@ export class ScriptManagerItem extends LitElement
     }
 
     /* Leading preview of the model, in the file icon's place.
-       contain (not cover): the drawing is already framed square with padding, and
+       contain (not cover): the drawing already has a little room around the model, and
        cropping a line drawing removes the very geometry that identifies it. */
     .thumb {
       flex-shrink: 0;
-      width: 32px;
-      height: 32px;
+      width: 45px;
+      height: 28px;
       object-fit: contain;
       display: block;
     }

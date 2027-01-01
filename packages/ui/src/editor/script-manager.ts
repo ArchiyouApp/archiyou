@@ -90,6 +90,11 @@ export class ScriptManager extends SignalWatcher(LitElement)
               .value=${this._filter}
               @input=${(e: InputEvent) => { this._onFilterInput((e.target as HTMLInputElement).value); }}
             />
+            ${this._filter ? html`
+              <button class="search-clear" title="Clear search" aria-label="Clear search" @click=${this._clearFilter}>
+                <wa-icon library="lucide" name="x"></wa-icon>
+              </button>
+            ` : nothing}
           </div>
           ${this._tab === 'mine' ? this._renderSort() : nothing}
           <button class="close-btn" @click=${this._cancel}>
@@ -303,6 +308,12 @@ export class ScriptManager extends SignalWatcher(LitElement)
     }
   }
 
+  private _clearFilter()
+  {
+    this._onFilterInput('');
+    this.renderRoot.querySelector<HTMLInputElement>('.search-input')?.focus();
+  }
+
   private _onFilterInput(value: string)
   {
     this._filter = value;
@@ -500,6 +511,23 @@ export class ScriptManager extends SignalWatcher(LitElement)
       color: var(--color-text-muted);
       opacity: 0.7;
     }
+
+    .search-clear {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: var(--color-text-muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .search-clear:hover { color: var(--color-text); }
 
     /* ── Tabs ── */
 

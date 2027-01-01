@@ -190,11 +190,14 @@ The script refuses a message that contains a link or a co-author trailer, a summ
 | 2026-12-23 | [Component data without a run, anchors and place(), helper shapes](./records/2026-12-23-component-data.md) | Claude Opus 5.6 | component-data (+ meshup) | 4 (1 in meshup) |
 | 2026-12-23 | [The designs on both kernels: drawings, booleans and test runs](./records/2026-12-23-designs-kernel-fixes.md) | Claude Opus 5.6 | develop (+ meshup develop) | 4 (2 in meshup) |
 | 2026-12-23 | [Hardware on both kernels: screw threads, names, scale per axis and drawings](./records/2026-12-23-hardware-brep-parity.md) | Claude Opus 5.6 | develop (+ meshup develop) | 2 (1 in meshup) |
-| 2026-12-24 | [The hardware library complete, and kernel memory between runs](./records/2026-12-24-hardware-library.md) | Claude Opus 5.6 | develop | 2 |
+| 2026-12-24 | [The hardware library complete, and kernel memory between runs](./records/2026-12-24-hardware-library.md) | Claude Opus 5.6 | develop | 3 |
 | 2026-12-24 | [Hardware review: curve primitives instead of trigonometry](./records/2026-12-24-curve-primitives.md) | Claude Fable 5.2 | develop (+ meshup develop) | 2 (1 in meshup) |
 | 2026-12-25 | [Hardware review: anchor checks, export flags and dimensions of views](./records/2026-12-25-export-flags-view-dims.md) | Claude Opus 5.6 | develop (+ meshup develop) | 4 (1 in meshup) |
 | 2026-12-30 | [Commits of the hardware review, and every prompt in English](./records/2026-12-30-records-in-english.md) | Claude Opus 5.5 | develop | 1 |
 | 2026-12-30 | [Community: ready for the first deployment](./records/2026-12-30-community-release.md) | Claude Opus 5.6 | develop | 3 |
 | 2026-12-29 | [Topology: how a shape hangs together](./records/2026-12-29-topology.md) | Claude Opus 5.6, Claude Fable 5.2 | develop (+ meshup develop) | 13 (3 in meshup) |
+| 2026-12-30 | [A clear button in the search boxes](./records/2026-12-30-search-clear.md) | Claude Opus 5.6 | develop | 1 |
+| 2026-12-30 | [Viewer: three.js 0.188, light, shadows and ambient occlusion](./records/2026-12-30-viewer-ao.md) | Claude Opus 5.6 | develop | 1 |
+| 2026-12-31 | [Thumbnails and social cards as a two colour print](./records/2026-12-31-model-drawings.md) | Claude Opus 5.6 | develop | 1 |
 | 2026-12-31 | [Cuts along a slanted plane of a solid (mesh kernel)](./records/2026-12-31-flush-cuts.md) | Claude Opus 5.6 | develop (+ meshup develop) | 2 (1 in meshup) |
 | 2026-12-31 | [Holes in booleans, splits and offsets of flat faces (both kernels)](./records/2026-12-31-flat-face-holes.md) | Claude Opus 5.6 | develop (+ meshup develop) | 4 (2 in meshup) |

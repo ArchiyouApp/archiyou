@@ -234,8 +234,8 @@ export class ProjectConfigurations extends LitElement
     }
 
     .thumb {
-      flex: 0 0 5rem;
-      height: 5rem;
+      flex: 0 0 7rem;
+      height: 4.5rem;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -249,8 +249,6 @@ export class ProjectConfigurations extends LitElement
       width: 100%;
       height: 100%;
       object-fit: contain;
-      padding: var(--space-xs);
-      box-sizing: border-box;
     }
 
     .body {

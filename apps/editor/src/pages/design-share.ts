@@ -228,9 +228,9 @@ export class PageDesignShare extends LitElement
 
     .thumb {
       flex: none;
-      width: 72px;
-      height: 72px;
-      object-fit: cover;
+      width: 112px;
+      height: 70px;
+      object-fit: contain;
       border: 1px solid var(--color-border);
       border-radius: var(--radius-md);
       background: #ffffff;

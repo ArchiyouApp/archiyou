@@ -294,7 +294,7 @@ export class ShareScriptMenu extends SignalWatcher(LitElement)
         messages:   ['error'],
         unitSystem: scriptData.units, // the override; unset follows units()
       } as RunnerScriptExecutionRequest, { background: true });
-      this._thumbnailPng = result?.status === 'error' ? null : await renderThumbnailPng(glbOf(result), scenegraphOf(result));
+      this._thumbnailPng = result?.status === 'error' ? null : await renderThumbnailPng(glbOf(result), scenegraphOf(result), scriptData.name);
     }
     catch
     {

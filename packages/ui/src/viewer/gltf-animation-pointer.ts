@@ -1,7 +1,7 @@
 /**
  * gltf-animation-pointer.ts
  *
- * KHR_animation_pointer for three.js, which (r171) does not read it: a GLTFLoader plugin that
+ * KHR_animation_pointer for three.js, which (r188) does not read it: a GLTFLoader plugin that
  * turns the colour and opacity channels Archiyou bakes (GLTFBuilder._bakeStyle in core) into
  * tracks three.js plays natively.
  *
@@ -48,7 +48,7 @@ export interface PointerClipData
   edgeFades: EdgeFade[];
 }
 
-/** Kept beside the clip rather than on it: AnimationClip has no userData in r171. */
+/** Kept beside the clip rather than in its userData, which three.js copies as JSON. */
 const clipData = new WeakMap<THREE.AnimationClip, PointerClipData>();
 
 export class GLTFAnimationPointerPlugin implements GLTFLoaderPlugin

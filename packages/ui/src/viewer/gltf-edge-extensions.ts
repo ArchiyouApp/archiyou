@@ -160,7 +160,6 @@ async function _attachEdgeLines(
         const geo = (morphs?.length) ? _plainLineGeometry(edges.verts) : (edges.plain ??= _plainLineGeometry(edges.verts));
         const lines = new THREE.LineSegments(geo, mat);
         if (morphs?.length) _morphLikeMesh(lines, mesh, edges.pairs);
-        lines.userData.cannotReceiveAO = true;
         lines.userData.isEdgeOverlay = true;
         mesh.add(lines);
     }
@@ -168,7 +167,6 @@ async function _attachEdgeLines(
     {
         const geo2 = edges.fat ??= new LineSegmentsGeometry().setPositions(edges.verts);
         const lines2 = new LineSegments2(geo2, mat as LineMaterial);
-        lines2.userData.cannotReceiveAO = true;
         lines2.userData.isEdgeOverlay = true;
         mesh.add(lines2);
     }
@@ -242,7 +240,7 @@ function _hardEdges(
  *  which the animation mixer writes in place. */
 function _morphLikeMesh(lines: THREE.LineSegments, mesh: THREE.Mesh, pairs: number[]): void
 {
-    const targets = mesh.geometry.morphAttributes.position;
+    const targets = mesh.geometry.morphAttributes.position ?? [];
     lines.geometry.morphAttributes.position = targets.map(target =>
     {
         const values = new Float32Array(pairs.length * 3);

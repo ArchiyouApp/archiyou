@@ -36,6 +36,7 @@ export class BrowserHeader extends LitElement
           type="search"
           placeholder=${msg('Search…')}
           .value=${this.search}
+          with-clear
           @input=${this._onSearch}
         >
           <wa-icon slot="start" library="lucide" name="search"></wa-icon>

@@ -19,6 +19,11 @@ export interface ViewStyleLightConfig {
   castShadow?: boolean;
 }
 
+/** The fill light: `color` from above, `groundColor` from below. */
+export interface ViewStyleHemiLightConfig extends ViewStyleLightConfig {
+  groundColor?: number;
+}
+
 export interface ViewStyleGridConfig {
   visible: boolean;
   /** Colour of the bolder, periodic "primary" lines (every `primaryEvery` cells). */
@@ -47,7 +52,9 @@ export interface ViewStyle {
   environmentIntensity?: number;
   ambientLight?: ViewStyleLightConfig;
   spotlight?: ViewStyleLightConfig;
-  hemiLight?: ViewStyleLightConfig;
+  hemiLight?: ViewStyleHemiLightConfig;
+  /** Darken corners and contacts (surface-ao.ts); for styles that keep the model's materials. */
+  ambientOcclusion?: boolean;
 
   // Material overrides: undefined = no override, null = hide, object = replace
   mesh?: ViewStyleMaterialConfig | null;
@@ -87,8 +94,11 @@ export const VIEW_STYLES: ViewStyle[] = [
     // The room IBL is untinted white light. Too much of it desaturates everything toward
     // white — it was the main reason a pure red sphere read as salmon.
     environmentIntensity: 0.4,
-    ambientLight: { enabled: true, color: 0xffffff, intensity: 0.08 },
-    spotlight: { enabled: true, color: 0xffffff, intensity: 12, castShadow: true },
+    // Fill from above and a little less from below, so faces out of the sun differ too
+    ambientLight: { enabled: false },
+    hemiLight: { enabled: true, color: 0xffffff, groundColor: 0x8a8f99, intensity: 1.1 },
+    spotlight: { enabled: true, color: 0xffffff, intensity: 6.2, castShadow: true },
+    ambientOcclusion: true,
     grid: { visible: true, primaryColor: 0xDDDDDD, secondaryColor: 0xEEEEEE, primaryEvery: 5 },
     groundPlane: true,
   },

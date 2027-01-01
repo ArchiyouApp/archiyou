@@ -792,8 +792,8 @@ export class PublishScriptMenu extends SignalWatcher(LitElement)
       // execution: the run already has to happen to measure duration and collect
       // ScriptMeta. Best-effort: a script that draws nothing gets no preview, and nothing
       // here ever blocks publishing.
-      this._thumbnailPng = result?.status === 'error' ? null : await renderThumbnailPng(glbOf(result), scenegraphOf(result));
-      this._cardPng = result?.status === 'error' ? null : await renderCardPng(glbOf(result), scenegraphOf(result));
+      this._thumbnailPng = result?.status === 'error' ? null : await renderThumbnailPng(glbOf(result), scenegraphOf(result), scriptData.name);
+      this._cardPng = result?.status === 'error' ? null : await renderCardPng(glbOf(result), scenegraphOf(result), scriptData.name);
 
       // Heaviness only blocks a fresh publish — an already-published configurator
       // must stay editable.

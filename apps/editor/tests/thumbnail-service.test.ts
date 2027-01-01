@@ -20,8 +20,8 @@ const viewer = vi.hoisted(() => ({
   renderModelThumbnail: vi.fn<(glb: ArrayBuffer) => Promise<ArrayBuffer | null>>(),
 }));
 
-const cards = vi.hoisted(() => ({
-  renderCardPicture: vi.fn<(glb: ArrayBuffer) => Promise<ArrayBuffer | null>>(),
+const drawing = vi.hoisted(() => ({
+  renderModelDrawing: vi.fn<(glb: ArrayBuffer, options: Record<string, unknown>) => Promise<ArrayBuffer | null>>(),
 }));
 
 const net = vi.hoisted(() => ({
@@ -41,8 +41,10 @@ vi.mock('@archiyou/ui/viewer/model-viewer.js', () => ({
   renderModelThumbnail: viewer.renderModelThumbnail,
 }));
 
-vi.mock('@archiyou/ui/viewer/card-picture.js', () => ({
-  renderCardPicture: cards.renderCardPicture,
+vi.mock('@archiyou/ui/viewer/drawing/model-drawing.js', () => ({
+  renderModelDrawing: drawing.renderModelDrawing,
+  THUMBNAIL_SIZE: { width: 768, height: 480 },
+  CARD_PICTURE_SIZE: { width: 1328, height: 1124 },
 }));
 
 vi.mock('../src/services/api.js', () => ({
@@ -97,8 +99,8 @@ beforeEach(() => {
   worker.busy = false;
   worker.lastRunAt = 0;
   worker.runScript.mockReset().mockResolvedValue(withGlb());
-  viewer.renderModelThumbnail.mockReset().mockResolvedValue(PNG);
-  cards.renderCardPicture.mockReset().mockResolvedValue(PNG);
+  drawing.renderModelDrawing.mockReset().mockResolvedValue(PNG);
+  viewer.renderModelThumbnail.mockReset().mockResolvedValue(null);
   net.get.mockReset();
   net.putBinary.mockReset().mockImplementation(async (path) => ({ thumbnail: `/thumbnails/mark/${path.split('/')[3]}/x.png` }));
   user.id = 'mark';
@@ -122,11 +124,11 @@ describe('scheduleWorkingThumbnail — after a run in the editor', () => {
     await settle(WORKING_DEBOUNCE_MS / 2);
     scheduleWorkingThumbnail(s as never, GLB); // a slider tick — restarts the clock
     await settle(WORKING_DEBOUNCE_MS / 2);
-    expect(viewer.renderModelThumbnail).not.toHaveBeenCalled(); // still waiting
+    expect(drawing.renderModelDrawing).not.toHaveBeenCalled(); // still waiting
 
     await settle(WORKING_DEBOUNCE_MS);
-    expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(1);
-    expect(viewer.renderModelThumbnail.mock.calls[0][0]).toBe(GLB);
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(1);
+    expect(drawing.renderModelDrawing.mock.calls[0][0]).toBe(GLB);
     expect(net.putBinary).toHaveBeenCalledTimes(1);
     expect(net.putBinary.mock.calls[0][0]).toBe('/scripts/mark/f1/thumbnail?kind=working');
     expect(net.putBinary.mock.calls[0][2]).toBe('image/png');
@@ -135,15 +137,27 @@ describe('scheduleWorkingThumbnail — after a run in the editor', () => {
     expect(state.saves).toBe(1);
   });
 
+  it('gives the drawing the name of the script, and has the viewer render what cannot be drawn', async () => {
+    const { renderThumbnailPng } = await import('../src/services/thumbnails.js');
+    expect(await renderThumbnailPng(GLB, null, 'chair')).toBe(PNG);
+    expect(drawing.renderModelDrawing.mock.calls[0][1]).toMatchObject({ width: 768, height: 480, name: 'chair' });
+    expect(viewer.renderModelThumbnail).not.toHaveBeenCalled();
+
+    const RENDER = new ArrayBuffer(4);
+    drawing.renderModelDrawing.mockResolvedValueOnce(null);
+    viewer.renderModelThumbnail.mockResolvedValueOnce(RENDER);
+    expect(await renderThumbnailPng(GLB, null, 'points')).toBe(RENDER);
+  });
+
   it('lets a newer run supersede a picture still being taken', async () => {
     const { scheduleWorkingThumbnail, WORKING_DEBOUNCE_MS } = await import('../src/services/thumbnails.js');
     const s = script('f2');
     let finishRender!: (png: ArrayBuffer) => void;
-    viewer.renderModelThumbnail.mockReturnValueOnce(new Promise((resolve) => { finishRender = resolve; }));
+    drawing.renderModelDrawing.mockReturnValueOnce(new Promise((resolve) => { finishRender = resolve; }));
 
     scheduleWorkingThumbnail(s as never, GLB);
     await settle(WORKING_DEBOUNCE_MS);
-    expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(1);
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(1);
 
     scheduleWorkingThumbnail(s as never, new ArrayBuffer(32)); // the next run, while the first picture is in flight
     finishRender(PNG);
@@ -151,7 +165,7 @@ describe('scheduleWorkingThumbnail — after a run in the editor', () => {
     expect(net.putBinary).not.toHaveBeenCalled(); // the stale one is dropped…
 
     await settle(WORKING_DEBOUNCE_MS);
-    expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(2); // …and the fresh one taken
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(2); // …and the fresh one taken
     expect(net.putBinary).toHaveBeenCalledTimes(1);
   });
 
@@ -162,11 +176,11 @@ describe('scheduleWorkingThumbnail — after a run in the editor', () => {
     user.id = null;
     scheduleWorkingThumbnail(script('f4') as never, GLB);
     user.id = 'mark';
-    viewer.renderModelThumbnail.mockResolvedValueOnce(null);
+    drawing.renderModelDrawing.mockResolvedValueOnce(null);
     scheduleWorkingThumbnail(script('f5') as never, GLB);
 
     await settle(WORKING_DEBOUNCE_MS * 2);
-    expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(1); // f5 only
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(1); // f5 only
     expect(net.putBinary).not.toHaveBeenCalled();
   });
 });
@@ -202,7 +216,7 @@ describe('enqueueBackfill — the browser page', () => {
       script: { fileId: 'b1', author: 'mark' }, outputs: ['default/model/glb'], kernel: 'mesh',
     });
     expect(worker.runScript.mock.calls[0][1]).toEqual({ background: true });
-    expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(2);
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(2);
     expect(net.putBinary.mock.calls.map((c) => c[0])).toEqual([
       '/scripts/mark/b1/thumbnail?kind=backfill',
       '/scripts/mark/b2/versions/v9/thumbnail?kind=backfill',
@@ -222,7 +236,7 @@ describe('enqueueBackfill — the browser page', () => {
     const refused = { fileId: 'n2', versionId: 'v1', script: { fileId: 'n2', code: 'box(1);' } as never };
     const flaky   = { fileId: 'n3', script: { fileId: 'n3', code: 'box(2);' } as never };
 
-    viewer.renderModelThumbnail
+    drawing.renderModelDrawing
       .mockResolvedValueOnce(null)   // n1 draws nothing
       .mockResolvedValue(PNG);
     net.putBinary
@@ -248,7 +262,7 @@ describe('enqueueBackfill — the browser page', () => {
     worker.runScript.mockResolvedValueOnce(withGlb('error'));
     enqueueBackfill([{ fileId: 'n4', script: { fileId: 'n4', code: 'box(3);' } as never }]);
     await settle(10_000);
-    expect(viewer.renderModelThumbnail).toHaveBeenCalledTimes(5);
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -260,8 +274,8 @@ describe('card pictures — the social card of a configurator', () =>
     enqueueBackfill([{ fileId: 'c1', versionId: 'v1', script: { fileId: 'c1', code: 'box(1);' } as never, cardPicture: true }]);
     await settle(5000);
 
-    expect(cards.renderCardPicture).toHaveBeenCalledTimes(1);
-    expect(viewer.renderModelThumbnail).not.toHaveBeenCalled();
+    expect(drawing.renderModelDrawing).toHaveBeenCalledTimes(1);
+    expect(drawing.renderModelDrawing.mock.calls[0][1]).toMatchObject({ width: 1328, height: 1124 });
     expect(net.putBinary.mock.calls).toEqual([['/scripts/mark/c1/versions/v1/card-picture', PNG, 'image/png']]);
   });
 

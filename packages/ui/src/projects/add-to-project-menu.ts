@@ -98,7 +98,7 @@ export class AddToProjectMenu extends SignalWatcher(LitElement)
         ${this._projects.length > this.visibleRows
           ? html`
             <wa-input class="search" size="small" type="search" placeholder=${msg('Search projects…')}
-              .value=${this._query} @input=${(e: Event) => { this._query = (e.target as HTMLInputElement).value; }}>
+              .value=${this._query} with-clear @input=${(e: Event) => { this._query = (e.target as HTMLInputElement).value; }}>
               <wa-icon slot="start" library="lucide" name="search"></wa-icon>
             </wa-input>`
           : nothing}
@@ -231,7 +231,7 @@ export class AddToProjectMenu extends SignalWatcher(LitElement)
         ({ number, title } = project);
       }
       // The picture is a bonus: the configuration is there whether or not it lands
-      void uploadConfigurationThumbnail(projectId, configurationId);
+      void uploadConfigurationThumbnail(projectId, configurationId, configuration.script.name);
       this._added = { projectId, configurationId, rev, label: `${projectLabel(number)} ${title}` };
       this.dispatchEvent(new CustomEvent('add-to-project-done', {
         detail: { projectId, configurationId },

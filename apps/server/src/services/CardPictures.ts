@@ -1,7 +1,7 @@
 /**
  * CardPictures.ts — the model picture on a published version's social card.
  *
- * Drawn in the author's browser when a version is published (packages/ui card-picture.ts) and
+ * Drawn in the author's browser when a version is published (packages/ui model-drawing.ts) and
  * kept in the database (schema.ts cardPictures says why not on disk). SocialCard.ts puts it on
  * the card.
  *

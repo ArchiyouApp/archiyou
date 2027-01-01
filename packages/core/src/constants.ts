@@ -124,8 +124,8 @@ export const SCRIPT_OUTPUT_ENTITYLESS_CATEGORIES = ['model','data']
 
 /** The output path for a script's thumbnail as an SVG line drawing (see
  *  exporters/SVGExporter.ts) — for headless consumers that want the drawing itself. The app
- *  no longer stores these: its previews are PNGs rendered from the run's GLB by the viewer
- *  (packages/ui model-viewer's renderModelThumbnail). */
+ *  does not store these: its previews are PNGs drawn from the run's GLB in the browser
+ *  (packages/ui viewer/drawing/model-drawing.ts). */
 export const THUMBNAIL_OUTPUT_PATH =
     'default/model/svg?thumbnail=1&view=iso&hidden=0&square=1&maxBytes=65536'
 

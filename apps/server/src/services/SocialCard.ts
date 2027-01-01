@@ -9,8 +9,8 @@
  *   the page   the SPA shell with a title, a description and og:/twitter: tags written
  *              into <head> (configuratorPage). Nothing else about it changes, so the
  *              configurator loads exactly as it did from the static file.
- *   the card   a 1200×630 PNG (renderCard): the model in yellow lines on the
- *              dark brand colour, beside the title. The values the link sets are in the
+ *   the card   a 1200×630 PNG (renderCard): the model beside the title, as the same two
+ *              colour print a script's thumbnail is. The values the link sets are in the
  *              page's description, not on the card.
  *
  * The picture is the model at its DEFAULTS, drawn by the editor when the version was
@@ -202,7 +202,7 @@ function escapeXml(text: string): string
 const FONT_DIR = fileURLToPath(new URL('../../assets/fonts/', import.meta.url));
 /** The brand logo, from the editor's own public assets (the api container mounts the whole
  *  checkout). A card without it is still a card. */
-const LOGO_PATH = fileURLToPath(new URL('../../../editor/public/img/ay_logo_white.png', import.meta.url));
+const LOGO_PATH = fileURLToPath(new URL('../../../editor/public/img/archiyou_logo_header.png', import.meta.url));
 
 /** resvg loads no system fonts (the container has none): only the two families the app
  *  itself uses, as static TTFs — resvg reads no WOFF. Glyphs outside them stay blank. */
@@ -217,10 +217,10 @@ const RESVG: ResvgRenderOptions = {
 /** The app's design tokens (apps/editor/src/styles/design-tokens.ts) as plain values: this
  *  is a picture, not a page, so there is nothing for a CSS variable to resolve against. */
 const COLORS = {
-  background: '#180c2d', // colorSecondary
-  grid: '#8f7bff',
-  title: '#ffffff',
-  accent: '#ffe200',     // colorAccent
+  background: '#f3f3f3', // colorGray, as behind a thumbnail
+  grid: '#925fff',
+  title: '#180c2d',      // colorSecondary
+  accent: '#2447e6',     // colorPrimary
 };
 
 interface TextStyle
@@ -234,7 +234,7 @@ interface TextStyle
 
 const MARGIN = 56;
 const LOGO = { x: MARGIN, y: 48, width: 230, height: 46 };
-/** Where the model goes; the editor draws it at twice this size (card-picture.ts). */
+/** Where the model goes; the editor draws it at twice this size (model-drawing.ts). */
 const PICTURE = { x: 528, y: 34, width: 664, height: 562 };
 /** The room for the title beside the picture. */
 const TEXT_WIDTH = 464;

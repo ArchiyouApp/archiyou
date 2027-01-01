@@ -255,8 +255,8 @@ export const ScriptSchema = Type.Object(
     // Presentation preference — does not rescale geometry. Default 'metric'.
     units:       Type.Optional(Type.Union([Type.Literal('metric'), Type.Literal('imperial')])),
 
-    /** Public URL of this version's generated thumbnail (a PNG the viewer renders from the
-     *  model — see packages/ui model-viewer's renderModelThumbnail), or null when none.
+    /** Public URL of this version's generated thumbnail (a PNG the browser draws of the
+     *  model — see packages/ui viewer/drawing/model-drawing.ts), or null when none.
      *
      *  Only a URL lives here: the bytes are written to disk by the server and served as a
      *  static file, so library list responses (which already carry every script's `code`)

@@ -7,6 +7,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { AOPacing, SurfaceAO } from './surface-ao';
 import { buildScenegraphPath, executionResult, activePipeline, pipelineModelPath, scenegraph, scriptParams, updateParam, selectedPath, setSelectedPath, interactiveShapes, activeParamEntry, setActiveParamEntry, isObjectListParam, paramItemSchema } from '@archiyou/editor/src/state/workspace';
 import { formatDimensionValue } from './gltf-annotations.js';
 import { scheduleExecution, viewerParamStore, resetCameraCounter,
@@ -55,7 +56,7 @@ import {
 } from './instruct-playback.js';
 import type { InstructApplied, InstructDoc, InstructStep } from './instruct-playback.js';
 export type { InstructDoc, InstructStep } from './instruct-playback.js';
-import type { ViewStyle, ViewStyleMaterialConfig } from './view-styles.js';
+import type { ViewStyle, ViewStyleHemiLightConfig, ViewStyleMaterialConfig } from './view-styles.js';
 import { FadingGrid } from './fading-grid.js';
 
 /** Raw geometry node types that are implementation details of a GLB scene — never a
@@ -69,6 +70,9 @@ import './viewer-menu.js';
 /** Below this opacity a surface is see-through (X-Ray, an instruct step's ghosted parts):
  *  it hides no label or handle behind it. */
 const OCCLUDER_MIN_OPACITY = 0.5;
+/** The key light's shadow map: its size in texels, and how many of them its edge is soft over */
+const SHADOW_MAP_SIZE = 2048;
+const SHADOW_RADIUS = 2.5;
 /** How far short of an anchor the occlusion ray stops, as a share of the distance to it, so
  *  an anchor on a face (a handle, a leader's target) is not hidden by that face, nor by the
  *  facets of a tessellated curve lying a little in front of the true surface. */
@@ -318,6 +322,37 @@ function fitShadowFrustum(light: THREE.DirectionalLight, box: THREE.Box3, ground
   camera.near = -view.max.z - margin;
   camera.far  = -view.min.z + margin;
   camera.updateProjectionMatrix();
+
+  // The model receives its own shadow. The bias that keeps a surface from shadowing itself
+  // follows the size of a shadow map texel, which follows the size of the model.
+  const texel = Math.max(camera.right - camera.left, camera.top - camera.bottom) / SHADOW_MAP_SIZE;
+  light.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+  light.shadow.radius = SHADOW_RADIUS;
+  light.shadow.bias = -0.0002;
+  light.shadow.normalBias = texel * (1.5 + SHADOW_RADIUS);
+}
+
+/** The model's surfaces throw a shadow, on each other too. Glass does not: it would leave a
+ *  room behind a window dark. */
+function applyShadows(mesh: THREE.Mesh): void
+{
+  mesh.castShadow = [mesh.material].flat().some(isOccluding);
+  mesh.receiveShadow = true;
+}
+
+/** Room environment for image-based lighting, made for y up as three.js has it, turned to z up. */
+function applyRoomEnvironment(scene: THREE.Scene, texture: THREE.Texture): void
+{
+  scene.environment = texture;
+  scene.environmentRotation.set((VIEWER_MODEL_COORDSYSTEM.up === 'z') ? Math.PI / 2 : 0, 0, 0);
+}
+
+function createHemisphereLight(config: ViewStyleHemiLightConfig): THREE.HemisphereLight
+{
+  const light = new THREE.HemisphereLight(config.color ?? 0xffffff, config.groundColor ?? 0x888888, config.intensity ?? 1);
+  // Its position is the direction of the sky
+  light.position.set(0, (VIEWER_MODEL_COORDSYSTEM.up === 'z') ? 0 : 1, (VIEWER_MODEL_COORDSYSTEM.up === 'z') ? 1 : 0);
+  return light;
 }
 
 /**
@@ -624,6 +659,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     cancelAnimationFrame(this._frameId);
     this._resizeObserver?.disconnect();
     this._controls?.dispose();
+    this._ao?.dispose();
     this._renderer?.dispose();
     this._roomEnvTexture?.dispose();
   }
@@ -686,13 +722,16 @@ export class ModelViewer extends SignalWatcher(LitElement)
   private _gizmoSceneSize = 0;
   private _gizmoScale = 0;
   private _roomEnvTexture?: THREE.Texture;
+  /** Darkens corners and contacts; undefined when the browser cannot. */
+  private _ao?: SurfaceAO;
+  private _aoPacing = new AOPacing();
 
   // Model / animation
   private _gltfLoader!: GLTFLoader;
   private _resizeObserver?: ResizeObserver;
   private _frameId = 0;
   private _mixer?: THREE.AnimationMixer;
-  private _clock = new THREE.Clock();
+  private _timer = new THREE.Timer();
   @state() private _animationClips: THREE.AnimationClip[] = [];
   @state() private _activeAnimationName: string | null = null;
   /** The animation playing, paused or held: see the ANIMATIONS section. */
@@ -722,7 +761,10 @@ export class ModelViewer extends SignalWatcher(LitElement)
    *  tool's commands wait until it is done (renderAnimationFrames). */
   private _recordingFrames = false;
   private _unregisterFrameSource: (() => void) | null = null;
+  /** The scene changed: draw it again, its shadow map included. */
   private _dirty = true;
+  /** Only the view on it changed (the camera, a label): draw it again with the same shadow map. */
+  private _viewDirty = false;
   private _currentModel?: THREE.Object3D;
   /** The labels being projected each frame: the annotations, or the current step's. */
   private _htmlLabels: HtmlLabelDef[] = [];
@@ -864,9 +906,15 @@ export class ModelViewer extends SignalWatcher(LitElement)
     r.toneMapping = THREE.AgXToneMapping;
     r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    // The light stands still, so the shadow map is only drawn again when the scene changed, not
+    // when just the camera moved: _drawFrame()
+    r.shadowMap.autoUpdate = false;
     r.setClearColor(this._resolveBackground(VIEWER_BACKGROUND_COLOR));
     this._renderer = r;
+    canvas.addEventListener('webglcontextrestored', () => { this._dirty = true; });
+
+    if (SurfaceAO.supports(r)) this._ao = new SurfaceAO(r);
   }
 
   /** Resolve a style's background against the active theme. The neutral light
@@ -887,7 +935,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     const pmrem = new THREE.PMREMGenerator(this._renderer);
     const envScene = new RoomEnvironment();
     this._roomEnvTexture = pmrem.fromScene(envScene, 0.04).texture;
-    this._scene.environment = this._roomEnvTexture;
+    applyRoomEnvironment(this._scene, this._roomEnvTexture);
     envScene.dispose();
     pmrem.dispose();
 
@@ -906,10 +954,6 @@ export class ModelViewer extends SignalWatcher(LitElement)
     const dir = new THREE.DirectionalLight(0xffffff, 3);
     dir.position.set(...VIEWER_LIGHT_POSITION);
     dir.castShadow = true;
-    dir.shadow.mapSize.set(2048, 2048);
-    dir.shadow.bias = 0;
-    dir.shadow.normalBias = 0.02;
-    dir.shadow.radius = 6;
     // Frustum will be resized per model in _updateSpotlightForModel().
     // Use safe defaults until then.
     dir.shadow.camera.near = 1;
@@ -966,7 +1010,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
 
     // Belt-and-suspenders: mark dirty on any camera change event, in addition
     // to the controls.update() return-value check in the render loop.
-    c.addEventListener('change', () => { this._dirty = true; });
+    c.addEventListener('change', () => { this._viewDirty = true; });
 
     // On Linux/GTK, switching from a pointer-drag to a scroll wheel can fire
     // `pointercancel`, which releases browser pointer-capture without notifying
@@ -976,7 +1020,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     canvas.addEventListener('pointercancel', () =>
     {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (c as any).state = -1; // _STATE.NONE = -1 in Three.js r0.171
+      (c as any).state = -1; // _STATE.NONE = -1 in Three.js r188
     });
 
     this._controls = c;
@@ -1023,7 +1067,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     );
     this._controls.update();
     if (this._isOrtho) this._buildOrthoFromPersp();
-    this._dirty = true;
+    this._viewDirty = true;
   };
 
   private _zoomOut = () =>
@@ -1036,7 +1080,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     );
     this._controls.update();
     if (this._isOrtho) this._buildOrthoFromPersp();
-    this._dirty = true;
+    this._viewDirty = true;
   };
 
   private _centerCamera = () =>
@@ -1135,6 +1179,9 @@ export class ModelViewer extends SignalWatcher(LitElement)
 
       // Switch from rAF to XR animation loop
       cancelAnimationFrame(this._frameId);
+      // Two eyes in a target of the headset's own: no occlusion there, which is made for the canvas
+      if (this._ao) this._ao.strength = 0;
+      this._renderer.shadowMap.autoUpdate = true;
       this._renderer.setAnimationLoop(() =>
       {
         if (this._controls.update()) this._dirty = true;
@@ -1148,6 +1195,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
         this._xrSession = undefined;
         this._renderer.xr.enabled = false;
         this._renderer.setAnimationLoop(null);
+        this._renderer.shadowMap.autoUpdate = false;
         this._loop();
         this._dirty = true;
       });
@@ -1338,10 +1386,6 @@ export class ModelViewer extends SignalWatcher(LitElement)
     this._keyLight.position.copy(lightPos);
     this._keyLight.target.position.copy(center);
     this._keyLight.target.updateMatrixWorld();
-    this._keyLight.shadow.mapSize.set(2048, 2048);
-    this._keyLight.shadow.bias = 0;
-    this._keyLight.shadow.normalBias = 0.02;
-    this._keyLight.shadow.radius = 6;
 
     // Keep the frustum tight around the model and its shadow on the ground catcher: a tight
     // frustum = more shadow-map texels per world unit = no acne without a huge normalBias.
@@ -1876,7 +1920,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
         this._camera.updateProjectionMatrix();
         if (this._isOrtho) this._buildOrthoFromPersp();
 
-        this._renderer.render(this._scene, this._isOrtho ? this._orthoCamera! : this._camera);
+        this._drawFrame(true, 1);
         await frame(this._renderer.domElement, i);
       }, Promise.resolve());
       return true;
@@ -1908,7 +1952,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
       this._resize();
       this._controls.update();
       if (this._isOrtho) this._buildOrthoFromPersp();
-      this._clock.getDelta(); // the time spent recording is not time played
+      this._timer.update(); // the time spent recording is not time played
       this._dirty = true;
       this.requestUpdate(); // the commands that waited
     }
@@ -2339,7 +2383,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
         envScene.dispose();
         pmrem.dispose();
       }
-      this._scene.environment = this._roomEnvTexture;
+      applyRoomEnvironment(this._scene, this._roomEnvTexture);
     }
     else if (style.environment === null)
     {
@@ -2356,10 +2400,11 @@ export class ModelViewer extends SignalWatcher(LitElement)
     {
       if (!this._hemiLight)
       {
-        this._hemiLight = new THREE.HemisphereLight(0xffffff, 0x888888, 1);
+        this._hemiLight = createHemisphereLight(style.hemiLight);
         this._scene.add(this._hemiLight);
       }
       this._applyLightConfig(this._hemiLight, style.hemiLight);
+      this._hemiLight.groundColor.setHex(style.hemiLight.groundColor ?? 0x888888);
     }
     else if (this._hemiLight)
     {
@@ -2820,18 +2865,14 @@ export class ModelViewer extends SignalWatcher(LitElement)
   {
     const model = gltf.scene;
 
-    // Enable shadow casting on every mesh so the model projects onto the
-    // ground catcher. Avoid mesh self-receive here: the viewer's main shadow
-    // use-case is the ground shadow, and self-shadowing from a single
-    // directional shadow map is the main source of front-face acne / moire.
+    // The model throws its shadow on the ground catcher and on itself.
     // polygonOffset still pushes surfaces back so coplanar edge lines never
     // z-fight with them.
     model.traverse((n) =>
     {
       if ((n as THREE.Mesh).isMesh)
       {
-        n.castShadow = true;
-        n.receiveShadow = false;
+        applyShadows(n as THREE.Mesh);
         const mats = Array.isArray((n as THREE.Mesh).material)
           ? (n as THREE.Mesh).material as THREE.Material[]
           : [(n as THREE.Mesh).material as THREE.Material];
@@ -2846,6 +2887,8 @@ export class ModelViewer extends SignalWatcher(LitElement)
 
     this._scene.add(model);
     this._currentModel = model;
+    this._ao?.setModel(model, this._groundShadowMesh);
+    this._aoPacing.reset();
 
     // Reposition fixed-size helpers against the current model.
     this._updateGrid();
@@ -3011,6 +3054,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     this._userHiddenObjects = [];
 
     this._scene.remove(this._currentModel);
+    this._ao?.clear();
     this._currentModel.traverse((n) =>
     {
       const obj = n as any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -3268,6 +3312,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
           .resolution.set(w, h);
       }
     });
+    this._aoPacing.reset();
     this._dirty = true;
   }
 
@@ -3275,15 +3320,18 @@ export class ModelViewer extends SignalWatcher(LitElement)
   {
     this._frameId = requestAnimationFrame(this._loop);
     if (this._recordingFrames) return; // renderAnimationFrames() draws meanwhile
-    const dt = this._clock.getDelta();
+    this._timer.update();
+    const dt = this._timer.getDelta();
 
     if (this._mixer)
     {
+      const playing = !!this._animationAction && this._animationAction.enabled && !this._animationAction.paused;
       /*  At most a tenth of a second per frame: after the tab was hidden the clock hands over
           the whole time it was away, and a clip would jump to its end instead of carrying on. */
       this._mixer.update(Math.min(dt, 0.1));
       this._selectionBox?.update(); // keep the highlight box on the animated node
-      this._dirty = true;
+      // Held at a moment nothing moves; what puts it there (pause, seek, stop) asks for its own frame
+      if (playing) this._dirty = true;
 
       if (this._animationAction)
       {
@@ -3313,7 +3361,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
       this._camera.up.lerp(tw.upTarget, k);
       this._controls.update();
       if (this._isOrtho) this._buildOrthoFromPersp();
-      this._dirty = true;
+      this._viewDirty = true;
       if (tw.t >= 1)
       {
         this._camera.position.copy(tw.to);
@@ -3324,18 +3372,21 @@ export class ModelViewer extends SignalWatcher(LitElement)
       }
     }
 
-    if (this._controls.update()) this._dirty = true;
+    if (this._controls.update()) this._viewDirty = true;
 
     // Keep the orthographic camera mirrored to the perspective camera that
     // OrbitControls actually drives, so orbit/pan/zoom stay in sync in ortho.
     if (this._isOrtho) this._buildOrthoFromPersp();
 
-    if (this._dirty)
+    const changed = this._dirty || this._viewDirty;
+    const fading = this._aoPacing.next(dt, changed);
+    if (changed || fading)
     {
-      this._renderer.render(this._scene, this._isOrtho ? this._orthoCamera! : this._camera);
+      this._drawFrame(this._dirty, this._aoPacing.strength);
       /*  Cleared before the overlays are updated, not after: an overlay that asks for another
           frame (a text easing to its place, one not measured yet) does so by setting it again. */
       this._dirty = false;
+      this._viewDirty = false;
 
       // Project HTML overlay labels and interaction handles to screen, faded where the
       // model is in front of them
@@ -3345,6 +3396,21 @@ export class ModelViewer extends SignalWatcher(LitElement)
       if (this._htmlHandles.length) this._updateHandleOverlay(occluders);
     }
   };
+
+  /** Draw the scene as the camera sees it. `sceneChanged`: something moved, appeared or got
+   *  another material, so its shadow map is drawn again too. */
+  private _drawFrame(sceneChanged: boolean, aoStrength: number)
+  {
+    const camera = this._isOrtho ? this._orthoCamera! : this._camera;
+    if (sceneChanged) this._renderer.shadowMap.needsUpdate = true;
+    if (this._ao)
+    {
+      const wanted = VIEW_STYLES.find(s => s.id === this._activeStyleId)?.ambientOcclusion ?? false;
+      this._ao.strength = (wanted && this._currentModel) ? aoStrength : 0;
+      if (this._ao.strength > 0) this._ao.compute(camera, this._controls.target);
+    }
+    this._renderer.render(this._scene, camera);
+  }
 
   /** Re-format dimension label text from cached raw data when the unit system
    *  changes, and push the new text into the overlay (positions unchanged). */
@@ -3488,7 +3554,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     const labelSizes = labelsOverlay?.sizes() ?? new Map();
     const calloutSizes = calloutsOverlay?.sizes() ?? new Map();
     const unmeasured = labelSizes.size < this._htmlLabels.length || calloutSizes.size < callouts.length;
-    if (unmeasured && this._measureFrames-- > 0) this._dirty = true; // again next frame
+    if (unmeasured && this._measureFrames-- > 0) this._viewDirty = true; // again next frame
 
     const labels = this._htmlLabels.map((l) => ({
       l, leader: labelLeader(l), size: labelSizes.get(l.id), ...see(l.anchorLocal),
@@ -3547,7 +3613,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
       // ease from where the text was to where it goes; a text that was not shown jumps there
       const was = this._calloutAt.get(s.c.id);
       const at = was ? { x: was.x + (p.x - was.x) * TEXT_EASE, y: was.y + (p.y - was.y) * TEXT_EASE } : { x: p.x, y: p.y };
-      if (Math.abs(at.x - p.x) > 0.5 || Math.abs(at.y - p.y) > 0.5) this._dirty = true;
+      if (Math.abs(at.x - p.x) > 0.5 || Math.abs(at.y - p.y) > 0.5) this._viewDirty = true;
       else { at.x = p.x; at.y = p.y; }
       this._calloutAt.set(s.c.id, at);
 
@@ -3570,7 +3636,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     const goal = { dx: p.x + p.width / 2 - anchor.x, dy: p.y + p.height / 2 - anchor.y };
     const was = this._valueAt.get(id) ?? goal;
     const at = { dx: was.dx + (goal.dx - was.dx) * TEXT_EASE, dy: was.dy + (goal.dy - was.dy) * TEXT_EASE };
-    if (Math.abs(at.dx - goal.dx) > 0.5 || Math.abs(at.dy - goal.dy) > 0.5) this._dirty = true;
+    if (Math.abs(at.dx - goal.dx) > 0.5 || Math.abs(at.dy - goal.dy) > 0.5) this._viewDirty = true;
     else { at.dx = goal.dx; at.dy = goal.dy; }
     this._valueAt.set(id, at);
 
@@ -3586,7 +3652,7 @@ export class ModelViewer extends SignalWatcher(LitElement)
     const was = this._labelAngles.get(id);
     const turn = (was === undefined) ? 0 : Math.atan2(Math.sin(goal - was), Math.cos(goal - was));
     const angle = (Math.abs(turn) > 0.01) ? was! + turn * TEXT_EASE : goal;
-    if (angle !== goal) this._dirty = true;
+    if (angle !== goal) this._viewDirty = true;
     this._labelAngles.set(id, angle);
     return { dx: Math.cos(angle) * length, dy: Math.sin(angle) * length };
   }
@@ -4322,7 +4388,7 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
     renderer.toneMappingExposure = style.toneMappingExposure ?? 1;
     const shadows = style.shadows ?? true;
     renderer.shadowMap.enabled = shadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     if (background === null) renderer.setClearColor(0x000000, 0);
     else
     {
@@ -4339,7 +4405,7 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
       envScene.dispose();
       pmrem.dispose();
       disposables.push(envTexture);
-      scene.environment = envTexture;
+      applyRoomEnvironment(scene, envTexture);
       scene.environmentIntensity = style.environmentIntensity ?? 1;
     }
     if (style.ambientLight?.enabled !== false)
@@ -4348,7 +4414,7 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
     }
     if (style.hemiLight?.enabled)
     {
-      scene.add(new THREE.HemisphereLight(style.hemiLight.color ?? 0xffffff, 0x888888, style.hemiLight.intensity ?? 1));
+      scene.add(createHemisphereLight(style.hemiLight));
     }
     const keyLight = new THREE.DirectionalLight(style.spotlight?.color ?? 0xffffff, style.spotlight?.intensity ?? 3);
     keyLight.visible = style.spotlight?.enabled !== false;
@@ -4457,8 +4523,7 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
       const isLine = n.type === 'LineSegments2' || n instanceof THREE.LineSegments || n instanceof THREE.Line;
       if (mesh.isMesh && !isLine)
       {
-        mesh.castShadow = true;
-        mesh.receiveShadow = false;
+        applyShadows(mesh);
         if (style.mesh === null)
         {
           mesh.material = new THREE.MeshBasicMaterial({ visible: false });
@@ -4518,21 +4583,28 @@ export async function renderModelThumbnail(glb: ArrayBuffer, options: ModelThumb
     keyLight.position.copy(center).addScaledVector(lightVec.normalize(), lightDistance);
     keyLight.target.position.copy(center);
     keyLight.target.updateMatrixWorld();
-    keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.normalBias = 0.02;
-    keyLight.shadow.radius = 6;
     fitShadowFrustum(keyLight, box, box.min.z - maxDim * 0.001);
 
     // A shadow catcher under the model — the only ground there is; no grid.
+    let ground: THREE.Mesh | undefined;
     if (shadows && (style.groundPlane ?? false))
     {
-      const ground = new THREE.Mesh(
+      ground = new THREE.Mesh(
         new THREE.PlaneGeometry(maxDim * 6, maxDim * 6),
         new THREE.ShadowMaterial({ opacity: 0.16 }),
       );
       ground.receiveShadow = true;
       ground.position.set(center.x, center.y, box.min.z - maxDim * 0.001);
       scene.add(ground);
+    }
+
+    if (style.ambientOcclusion && SurfaceAO.supports(renderer))
+    {
+      const ao = new SurfaceAO(renderer);
+      disposables.push(ao);
+      ao.setModel(model, ground);
+      ao.strength = 1;
+      ao.compute(camera, center);
     }
 
     renderer.render(scene, camera);
