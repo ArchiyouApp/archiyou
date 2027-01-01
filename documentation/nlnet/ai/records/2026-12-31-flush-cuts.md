@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-31 → (open) |
+| Dates | 2026-12-31 |
 | Model | Claude Opus 5.6 (claude-opus-5-6), Claude Code agent |
 | Tool | Claude Code as agent |
 | Human | Mark van der Net: wrote the prompts, agreed to the order of the work |
@@ -10,7 +10,9 @@
 | Session transcript | kept locally; the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
-(filled when the unit closes)
+```
+2026-12-31 18:14 +0000  Ok
+```
 
 ## Plan (agent output, reviewed by the human before implementation)
 
@@ -31,8 +33,10 @@ The session that builds the joints module found that two cuts sharing one slante
 
 ## Review and decisions by the human
 
-- Agreed to fix the loads of the struct module first and then this fault. The struct part is not in these commits: it lives in the modules repository.
+- Agreed ("Ok") to fix the loads of the struct module first and then this fault. The struct part is not in these commits: it lives in the modules repository.
 
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| b974496 (meshup) | Cuts along a slanted plane no longer lose the solid | 18:14 |
+| d0cbca5 | meshup: cuts along a slanted plane no longer lose the solid | 18:14 |

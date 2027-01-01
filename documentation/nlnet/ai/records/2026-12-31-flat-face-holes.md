@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Dates | 2026-12-31 → (open) |
+| Dates | 2026-12-31 → 2027-01-01 |
 | Model | Claude Opus 5.6 (claude-opus-5-6), Claude Code agent |
 | Tool | Claude Code as agent |
 | Human | Mark van der Net: wrote the prompts, agreed to the change of behaviour |
@@ -10,7 +10,10 @@
 | Session transcript | kept locally; the prompts are reproduced in full below |
 
 ## Prompts (verbatim, local time)
-(filled when the unit closes)
+```
+2026-12-31 21:27 +0000  Ok go ahead
+2026-12-31 22:20 +0000  yes, start with split, cutoff and offset
+```
 
 ## Plan (agent output, reviewed by the human before implementation)
 
@@ -51,7 +54,12 @@ The human agreed to let these take the holes along too.
 
 - Agreed to the change of behaviour before it was made.
 - Chose to do split, cutoff and offset next.
+- Approved the four commits by their messages, and with them the changed answer of an offset past the middle of a face.
 
 ## Commits
 | Commit | Subject | Prompt it answers |
 |---|---|---|
+| 9373352 (meshup) | Booleans of flat faces cut and keep holes | 12-31 21:27 |
+| 24d4030 | Holes in flat faces work on both kernels | 12-31 21:27 |
+| 0fe0b13 (meshup) | Split, cutoff and offset of flat faces take holes along | 12-31 22:20 |
+| d6a4890 | Split and offset of faces with holes, on both kernels | 12-31 22:20 |

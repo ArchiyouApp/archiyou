@@ -441,8 +441,8 @@ the asset proxy — so anything network-shaped belongs here, where the run's `as
 to you. It is awaited on **every** execution, right after the modules are loaded and before the
 scope is built, so keep it cheap on repeat: cache across runs rather than refetching. Unlike
 `init()`, throwing costs nothing but a log line — a warm-up is an optimisation, and the run
-continues without it. (The `pv` module uses it to have a default weather site ready, so a script can
-read `pv.site` with no `await` anywhere.)
+continues without it. (The `energy` module uses it to have a default weather site ready, so a script can
+read `energy.site` with no `await` anywhere.)
 
 Script parameters are not on `ay`; they live on the scope. Reach them with
 `ay.runner.getActiveScope().$PARAMS` (that is how `optimize` builds its search space).
