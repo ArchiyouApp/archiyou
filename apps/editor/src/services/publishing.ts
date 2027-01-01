@@ -7,7 +7,8 @@
  *    its documents show (published.texts), which the server translates with the rest.
  *  - fetchPublishedScript(): the latest published version of a file (author/name),
  *    used to prefill the publish menu (last version + description/licence/fulfillments).
- *  - fetchPublishedConfigurators(): the whole published library, for the browser.
+ *  - fetchPublishedConfigurators(): the published library as this user may see it, for the
+ *    browser: public, their own and those shared with them; code only of their own.
  *
  * The published library GET wraps its payload in `{ success, data }`; the
  * owner-scoped `/scripts/{user}/…/publish` endpoint returns the ScriptData raw.
@@ -44,8 +45,9 @@ export async function fetchPublishedScript(author: string, name: string): Promis
   }
 }
 
-/** The latest published version of every configurator, across all authors — the browser's
- *  Configurators section. Includes non-public ones: the caller decides what to show. */
+/** The latest published version of every configurator this user may see, across all authors —
+ *  the browser's Configurators section: public ones, their own and those of scripts shared
+ *  with them (the server decides). `code` is empty for someone else's. */
 export async function fetchPublishedConfigurators(): Promise<ScriptData[]> {
   const res = await api.get<Envelope<ScriptData[]>>('/scripts/published');
   return res.data ?? [];

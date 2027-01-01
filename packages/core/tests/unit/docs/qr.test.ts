@@ -100,10 +100,10 @@ describe('the share link in the title block', () =>
         expect(doc._getShareUrl()).toBe('https://archiyou.com/designs/maker/shelf/share?v=1.2.0&WIDTH=900')
     })
 
-    it('puts the code and its line next to the title block', async () =>
+    it('puts the code and its line next to the title block with qr: true', async () =>
     {
         const doc = makeDocs(PUBLIC_SHELF, [param('WIDTH', 800, 900)]).create('sheet')
-        doc.page('p').titleblock({ title: 'Shelf', logoUrl: LOGO })
+        doc.page('p').titleblock({ title: 'Shelf', logoUrl: LOGO, qr: true })
         const svg = (await doc.toSVGPages())[0].svg
         expect(svg).toContain('fill="black" shape-rendering="crispEdges"')
         expect(svg).toContain('Scan to share your build')
@@ -117,7 +117,7 @@ describe('the share link in the title block', () =>
         expect(doc._getShareUrl()).toBe('https://archiyou.com/designs/maker/shelf/share?v=1.2.0')
     })
 
-    it('leaves the code out for a design that is not public, an unpublished run, or when asked', async () =>
+    it('leaves the code out by default, and for a design that is not public or an unpublished run', async () =>
     {
         const svgOf = async (script:Record<string, unknown>|null, qr?:boolean) =>
         {
@@ -125,10 +125,11 @@ describe('the share link in the title block', () =>
             doc.page('p').titleblock({ title: 'Shelf', logoUrl: LOGO, ...(qr === undefined ? {} : { qr }) })
             return (await doc.toSVGPages())[0].svg
         }
-        expect(await svgOf({ ...PUBLIC_SHELF, published: { public: false } })).not.toContain('Scan to share')
-        expect(await svgOf({ name: 'shelf' })).not.toContain('Scan to share')
-        expect(await svgOf(null)).not.toContain('Scan to share')
+        expect(await svgOf({ ...PUBLIC_SHELF, published: { public: false } }, true)).not.toContain('Scan to share')
+        expect(await svgOf({ name: 'shelf' }, true)).not.toContain('Scan to share')
+        expect(await svgOf(null, true)).not.toContain('Scan to share')
         expect(await svgOf(PUBLIC_SHELF, false)).not.toContain('Scan to share')
-        expect(await svgOf(PUBLIC_SHELF)).toContain('Scan to share')
+        expect(await svgOf(PUBLIC_SHELF)).not.toContain('Scan to share')
+        expect(await svgOf(PUBLIC_SHELF, true)).toContain('Scan to share')
     })
 })

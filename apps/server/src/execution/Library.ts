@@ -586,6 +586,13 @@ export class Library
             return null;
         }
 
+        // The list of a v2 library gives no code of someone else's scripts: never save such an empty one
+        if(!incomingScriptObj.code)
+        {
+            console.warn(`Library::migrateFromOtherLibrary(): Script "${incomingScriptObj.author}/${incomingScriptObj.name}" came without code. Skipped.`);
+            return null;
+        }
+
         // Check if script already exists in current library
         const incomingVersion = incomingScriptObj.version ?? incomingScriptObj.published?.version; // new format: version is top-level; fall back to legacy published.version
         const existingScript = await this.getScript(incomingScriptObj.author, incomingScriptObj.name, incomingVersion);

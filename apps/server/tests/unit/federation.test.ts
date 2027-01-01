@@ -55,7 +55,10 @@ beforeAll(async () =>
   process.env.SERVER_DATABASE_URL = 'memory://';
   process.env.FRONTEND_URL = FRONTEND;
   process.env.SERVER_CONTRIBUTION_PATH = dataDir;
+  process.env.SERVER_ACTIVITYPUB = 'on';
   process.env.SERVER_ACTIVITYPUB_POST_DELAY_MS = '0';
+  // The root .env may set another one; the card's address is checked below
+  process.env.SERVER_API_BASE_URL = '/api';
   const { runMigrations } = await import('../../src/db/migrate');
   await runMigrations();
 

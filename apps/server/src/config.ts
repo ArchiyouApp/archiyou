@@ -550,8 +550,11 @@ export const config = {
    * `/.well-known/nodeinfo` and `/ap/*` to this server unchanged (Caddyfile).
    */
   activitypub: {
-    /** Off with SERVER_ACTIVITYPUB=off: the routes answer 404 and nothing is posted. */
-    enabled: (process.env.SERVER_ACTIVITYPUB ?? 'on') !== 'off',
+    /** Only with SERVER_ACTIVITYPUB=on; otherwise the routes answer 404 and nothing is posted.
+     *  For one server per database, the one on the public host: what is posted is recorded as
+     *  posted, with links to FRONTEND_URL, so a dev server on the shared database would post
+     *  localhost links and the public server would then skip those designs. */
+    enabled: process.env.SERVER_ACTIVITYPUB === 'on',
     /** The actor's name: `@community@archiyou.com`. */
     handle: process.env.SERVER_ACTIVITYPUB_HANDLE ?? 'community',
     /** How often new versions on /community are looked for, to post. */

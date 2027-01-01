@@ -8,8 +8,8 @@
  * Server-side script execution is disabled by design, so the server never generates one
  * itself: this store checks and writes the bytes and hands back a URL, which is persisted.
  *
- * Why files rather than a DB column or table: every library list response already carries
- * each script's full `code`, and `GET /scripts/published` returns them all. Tens of KB of
+ * Why files rather than a DB column or table: a library list response already carries
+ * the full `code` of the shared scripts and of the caller's own configurators. Tens of KB of
  * image per script in that payload would make the very lists this feature exists to improve
  * markedly worse. A ~60-byte URL costs nothing, and the bytes are then served by a plain
  * static mount with proper caching (see plugin.ts) instead of through the JSON API.
