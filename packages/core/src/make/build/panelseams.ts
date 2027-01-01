@@ -206,7 +206,10 @@ function lineAt({ rings: flat, point, along }: Flat, { at, width, between, nudge
     const room: Range[] = [-Infinity, ...taken.map(([, to]) => to)].map((from, i): Range => [from, taken[i]?.[0] ?? Infinity]);
 
     const four = flat.flatMap(rings => sides.map(x => within(rings, x)));
-    const corners = flat.flatMap(rings => rings.flat()).filter(([x]) => x > sides[0] && x < sides[1]).map(([, y]) => y);
+    // corners of the panel behind the stud. One right on its side is not: or which side a seam through a
+    // corner moves to would depend on the last decimal
+    const hair = 1e-6 * width;
+    const corners = flat.flatMap(rings => rings.flat()).filter(([x]) => x > sides[0] + hair && x < sides[1] - hair).map(([, y]) => y);
     const common = both(four.reduce(both), room);
     const middle = both(within(flat[0]!, at), room).reduce((sum, [from, to]) => sum + to - from, 0);
 

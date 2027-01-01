@@ -422,6 +422,38 @@ describe.each(['mesh', 'brep'])('make.panelize on %s', (kernel) =>
         expect(Math.max(...beamsOf(all).flatMap(beam => beam.ends.map(end => end.trim)))).toBeGreaterThan(1)
     })
 
+    it('divides equal panels alike, wherever they are in the mesh', () =>
+    {
+        const frames = panelize(stretched(SOLIDS.icosahedron!).map(face => face.map(p => scale(p, 3))), { width: 38, depth: 90, gap: 2, boards: { outside: 12, sheet: [1250, 1250] } })
+        const parts = (panel: Panel) => [...panel.studs, ...panel.boards].map(part => `${part.type}${part.mirrored ? 'm' : ''}`).sort().join(' ')
+        const sorts = frames.panels.reduce((all: Map<string, Set<string>>, panel: Panel) =>
+        {
+            const key = `${panel.type}${panel.mirrored ? 'm' : ''}`
+            return all.set(key, (all.get(key) ?? new Set<string>()).add(parts(panel)))
+        }, new Map<string, Set<string>>())
+        expect(sorts.size).toBeGreaterThan(3)
+        expect([...sorts.values()].map((ways: any) => ways.size)).toEqual([...sorts.keys()].map(() => 1))
+    })
+
+    it('gives the same lists in metres as in millimetres', () =>
+    {
+        const lists = (unit: string, f: number) =>
+        {
+            M().units(unit)
+            const frames = panelize(stretched(SOLIDS.icosahedron!).map(face => face.map(p => scale(p, 3 * f))), { width: 38 * f, depth: 90 * f, gap: 2 * f, boards: { outside: 12 * f, sheet: [1250 * f, 1250 * f] } })
+            M().units('mm')
+            return [frames.cutlist, frames.boardlist]
+        }
+        const [cuts, boards] = lists('mm', 1), [cutsM, boardsM] = lists('m', 0.001)
+        expect(cuts.some((row: any) => /^S/.test(row.beam))).toBe(true)
+        const SIZES = /^(length|outer|stock|lean|across|down|trim|thickness|width)/
+        const inMm = (rows: any[]) => rows.map(row => Object.fromEntries(Object.entries(row).map(([key, value]: [string, any]) =>
+            [key, SIZES.test(key) ? Number((value * 1000).toFixed(1)) + 0 : key === 'runs' ? value.split(', ').map((x: string) => Number((Number(x) * 1000).toFixed(1)) + 0).join(', ') : value])))
+        expect(inMm(cutsM)).toEqual(cuts)
+        expect(inMm(boardsM)).toEqual(boards)
+        expect(cutsM[0].length).not.toBe(Number(cutsM[0].length.toFixed(1)))      // more than a decimal of a metre
+    })
+
     it('says where it can not be done', () =>
     {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

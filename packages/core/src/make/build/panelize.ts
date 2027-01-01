@@ -328,10 +328,10 @@ export function panelize(topology: Topology, options: PanelizeOptions, mm = 1): 
     const overlaps = trimTips(topology, all, gap, normalOf, tolerance).filter(face => !skipped.has(face));
 
     const panels = all.filter(({ face }) => !skipped.has(face));
+    nameTypes(panels, same, mm);
     panels.forEach(panel => finish(panel, sides.get(panel.face)!, normalOf(panel.face), { width, depth, gap, tolerance }));
-    nameTypes(panels, same);
     nameStuds(panels, same);
-    nameBoards(panels, same);
+    nameBoards(panels, same, mm);
     const list = (of: TopologyFace[]): string => `${of.slice(0, 6).map(f => f.id).join(', ')}${of.length > 6 ? ', ...' : ''}`;
     return {
         panels, depth,
@@ -449,7 +449,10 @@ function finish(panel: Panel, loops: Side[][], normal: Point3, { width, depth, g
     const { free, boards, sheet } = panel;
     if (sheet && boards.length)
     {
-        const { pieces, studs } = divide({ free, boards, sides: loops.flat().map(side => side.along), normal, width, sheet, gap, tolerance });
+        // the ways seams can run, by the sorts of the beams: equal panels are divided alike, wherever they start
+        const ways = loops.flat().map((side, i) => ({ along: side.along, beam: panel.beams[i]! }))
+            .sort((a, b) => Number(a.beam.type) - Number(b.beam.type) || Number(a.beam.mirrored) - Number(b.beam.mirrored)).map(({ along }) => along);
+        const { pieces, studs } = divide({ free, boards, sides: ways, normal, width, sheet, gap, tolerance });
         panel.boards = boards.flatMap((board, i) => pieces[i]!.length === 1 ? [board] : pieces[i]!.map(piece =>
             ({ ...board, ...piece, volume: volumeOf(piece.faces) - piece.holes.reduce((sum, hole) => sum + volumeOf(hole), 0) })));
         panel.studs = studs.map(({ outside, inside, along }) => beamOf(null, outside, inside, along, normal, { lean: 0, width, depth, tolerance }));
@@ -600,14 +603,15 @@ function trimTips(topology: Topology, panels: Panel[], gap: number, normalOf: (f
 
 //// WHAT IS THE SAME ////
 
-/** Gives beams and panels that are the same one name, and finds which are mirrored */
-function nameTypes(panels: Panel[], same: number): void
+/** Gives beams and panels that are the same one name, and finds which are mirrored
+ *  @param mm how many millimetres there are in a model unit: the order they are named in does not depend on it */
+function nameTypes(panels: Panel[], same: number, mm: number): void
 {
     const sizes = (beam: PanelBeam, [a, b]: [PanelEnd, PanelEnd]): number[] => [beam.outer, beam.lean, a.across, a.down, a.trim, b.across, b.down, b.trim];
     const close = (a: number[], b: number[]): boolean => a.every((x, i) => Math.abs(x - b[i]!) <= same);
 
     // the longest first. Only beams of about the same length are held next to each other
-    const beams = panels.flatMap(panel => panel.beams).sort((a, b) => Math.round(b.outer * 1000) - Math.round(a.outer * 1000));
+    const beams = panels.flatMap(panel => panel.beams).sort((a, b) => Math.round(b.outer * mm * 1000) - Math.round(a.outer * mm * 1000));
     const kinds: Array<{ sizes: number[], equal: boolean }> = [];
     let first = 0;
     beams.forEach(beam =>
@@ -630,7 +634,7 @@ function nameTypes(panels: Panel[], same: number): void
         own: around(panel.beams.map(beam => hand(beam, false))),
         other: around([...panel.beams].reverse().map(beam => hand(beam, true))),
     }));
-    const letters = new Map<string, string>(), area = (panel: Panel): number => Math.round(panel.face.area * 1000);
+    const letters = new Map<string, string>(), area = (panel: Panel): number => Math.round(panel.face.area * mm * mm * 1000);
     described.sort((a, b) => area(b.panel) - area(a.panel) || a.panel.face.index - b.panel.face.index).forEach(({ panel, own, other }) =>
     {
         panel.mirrored = !letters.has(own) && letters.has(other);
@@ -664,7 +668,7 @@ function nameStuds(panels: Panel[], same: number): void
 }
 
 /** The same for boards, by their outline, how far their edges go in and where their holes are */
-function nameBoards(panels: Panel[], same: number): void
+function nameBoards(panels: Panel[], same: number, mm: number): void
 {
     interface Kind { type: string, thickness: number, around: number[][], volume: number }
     // at each corner: on to the next one and the one after that, the edge to the next, and across to the holes
@@ -674,7 +678,7 @@ function nameBoards(panels: Panel[], same: number): void
     const close = (a: number[][], b: number[][]): boolean => a.length === b.length
         && a.some((_, turn) => b.every((sizes, i) => sizes.every((x, k) => Math.abs(x - a[(i + turn) % a.length]![k]!) <= same)));
     const kinds: Kind[] = [];
-    const round = (x: number): number => Math.round(x / same);
+    const round = (area: number): number => Math.round(area * mm / same);
     panels.flatMap(panel => panel.boards).sort((a, b) => round(b.area) - round(a.area)).forEach(board =>
     {
         const { outline, thickness, volume } = board, runs = board.edges.map(edge => edge.run);
@@ -695,10 +699,19 @@ function nameBoards(panels: Panel[], same: number): void
 /** A, B, ... Z, AA, AB ... */
 const letterOf = (i: number): string => (i < 26 ? '' : letterOf(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + i % 26);
 
-/** A row per sort of beam, for a table. The studs last */
-export function cutList(panels: Panel[], decimals = 1): Array<Record<string, string | number>>
+/** Sizes to a tenth of a millimetre, whatever the unit of the model; angles to a tenth of a degree
+ *  @param mm how many millimetres there are in a model unit */
+const rounding = (mm: number): { size: (x: number) => number, angle: (x: number) => number } =>
 {
-    const round = (x: number): number => Number(x.toFixed(decimals)) + 0;
+    const decimals = Math.max(0, Math.ceil(Math.log10(mm) - 1e-9) + 1);
+    return { size: x => Number(x.toFixed(decimals)) + 0, angle: x => Number(x.toFixed(1)) + 0 };
+};
+
+/** A row per sort of beam, for a table. The studs last
+ *  @param mm how many millimetres there are in a model unit */
+export function cutList(panels: Panel[], mm = 1): Array<Record<string, string | number>>
+{
+    const { size: round, angle } = rounding(mm), ANGLES = ['mitre', 'slope', 'tilt'];
     const sorts = panels.flatMap(panel => [...panel.beams, ...panel.studs]).reduce((all, beam) =>
         all.set(beam.type, [...(all.get(beam.type) ?? []), beam]), new Map<string, PanelBeam[]>());
     return [...sorts.entries()].sort((a, b) => Number(a[0].startsWith('S')) - Number(b[0].startsWith('S')) || Number(a[0].replace('S', '')) - Number(b[0].replace('S', ''))).map(([type, beams]) =>
@@ -707,23 +720,24 @@ export function cutList(panels: Panel[], decimals = 1): Array<Record<string, str
         return {
             beam: type, pieces: beams.length, mirrored: beams.filter(b => b.mirrored).length,
             length: round(beam.length), outer: round(beam.outer), stock: round(beam.stock),
-            bevel: round(beam.bevel), lean: round(beam.lean),
-            ...Object.fromEntries(beam.ends.flatMap((end, i) => (['mitre', 'across', 'slope', 'down', 'tilt', 'trim'] as const).map(key => [`${key} ${i + 1}`, round(end[key])]))),
+            bevel: angle(beam.bevel), lean: round(beam.lean),
+            ...Object.fromEntries(beam.ends.flatMap((end, i) => (['mitre', 'across', 'slope', 'down', 'tilt', 'trim'] as const).map(key => [`${key} ${i + 1}`, (ANGLES.includes(key) ? angle : round)(end[key])]))),
         };
     });
 }
 
-/** A row per sort of board, for a table */
-export function boardList(panels: Panel[], decimals = 1): Array<Record<string, string | number>>
+/** A row per sort of board, for a table
+ *  @param mm how many millimetres there are in a model unit */
+export function boardList(panels: Panel[], mm = 1): Array<Record<string, string | number>>
 {
-    const round = (x: number): number => Number(x.toFixed(decimals)) + 0;
+    const { size: round, angle } = rounding(mm);
     const sorts = panels.flatMap(panel => panel.boards).reduce((all, board) =>
         all.set(board.type, [...(all.get(board.type) ?? []), board]), new Map<string, PanelBoard[]>());
     return [...sorts.entries()].sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1))).map(([type, boards]) =>
     {
         const board = boards.find(b => !b.mirrored)!;
         // every angle once, with its size over the thickness
-        const bevels = new Map(board.edges.map(edge => [round(edge.bevel), round(edge.run)]));
+        const bevels = new Map(board.edges.map(edge => [angle(edge.bevel), round(edge.run)]));
         return {
             board: type, pieces: boards.length, mirrored: boards.filter(b => b.mirrored).length, side: [...new Set(boards.map(b => b.side))].join(', '),
             thickness: round(board.thickness), length: round(board.length), width: round(board.width), corners: board.outline.length,

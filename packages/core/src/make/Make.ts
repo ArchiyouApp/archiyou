@@ -2855,7 +2855,8 @@ export class Make
         const topology: Topology | undefined = shapes instanceof Topology ? shapes : shapes?.topology?.();
         if (!topology) { throw new Error(`${USAGE}needs a Shape, a collection or a topology`); }
 
-        const { panels, issues, depth: deep } = panelize(topology, options, MM_PER_UNIT[modeler.units() as keyof typeof MM_PER_UNIT] ?? 1);
+        const mm = MM_PER_UNIT[modeler.units() as keyof typeof MM_PER_UNIT] ?? 1;
+        const { panels, issues, depth: deep } = panelize(topology, options, mm);
         issues.forEach(issue => console.warn(`Make.panelize(): ${issue.message}`));
 
         const solid = (faces: Array<Array<[number, number, number]>>): any => topology._shape(kernel => kernel.solid(faces));
@@ -2870,7 +2871,7 @@ export class Make
         group.addGroup('beams', modeler.collection(beams));
         if (panels.some(panel => panel.sheet)) { group.addGroup('studs', modeler.collection(studs)); }
         if (boards.length) { group.addGroup('boards', modeler.collection(boards)); }
-        return Object.assign(group, { panels, cutlist: cutList(panels), boardlist: boardList(panels), depth: deep, issues });
+        return Object.assign(group, { panels, cutlist: cutList(panels, mm), boardlist: boardList(panels, mm), depth: deep, issues });
     }
 
     /** Gone with the offer template (2026-12): an offer is a pipeline over the parts of a model. */
