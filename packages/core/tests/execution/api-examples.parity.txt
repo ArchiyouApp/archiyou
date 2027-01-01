@@ -1,5 +1,5 @@
-130 API reference examples, each run on mesh and on brep
-  same on both kernels  126
+131 API reference examples, each run on mesh and on brep
+  same on both kernels  127
   differ                4
   fail on brep only     0
   fail on mesh only     0

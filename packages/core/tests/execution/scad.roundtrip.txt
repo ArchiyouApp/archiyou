@@ -5,6 +5,18 @@ gardenchair             23 parts  Manifold  23 match  CGAL  23 match
 kakpinchedstool         15 parts  Manifold  15 match  CGAL  15 match
 maritavolo              45 parts  Manifold  45 match  CGAL  45 match
 number_ranges_demo       5 parts  Manifold   5 match  CGAL   5 match
+panelize_dome          147 parts  Manifold 147 match  CGAL 147 match
+panelize_meshes        237 parts  Manifold 232 match  CGAL 232 match
+    Manifold panel5_outside_B2 (baked): volume 11350800 vs 11351000 (0.0000208996), bounds off by 0.000242363
+    CGAL     panel5_outside_B2 (baked): volume 11350800 vs 11351000 (0.0000208996), bounds off by 0.000242363
+    Manifold panel7_outside_B2m (baked): volume 11350900 vs 11351000 (0.0000173243), bounds off by 0.000242363
+    CGAL     panel7_outside_B2m (baked): volume 11350900 vs 11351000 (0.0000173243), bounds off by 0.000242363
+    Manifold panel16_outside_B5m (baked): volume 10055700 vs 10055600 (0.0000107169), bounds off by 0.00022312
+    CGAL     panel16_outside_B5m (baked): volume 10055700 vs 10055600 (0.0000107169), bounds off by 0.00022312
+    Manifold panel17_outside_B5m (baked): volume 10055700 vs 10055600 (0.0000107169), bounds off by 0.00022312
+    CGAL     panel17_outside_B5m (baked): volume 10055700 vs 10055600 (0.0000107169), bounds off by 0.00022312
+    Manifold panel23_outside_B7 (baked): volume 9814240 vs 9814350 (0.0000107365), bounds off by 0.000150022
+    CGAL     panel23_outside_B7 (baked): volume 9814240 vs 9814350 (0.0000107365), bounds off by 0.000150022
 programmaticparams       2 parts  Manifold   2 match  CGAL   2 match
 sedia                   20 parts  Manifold  20 match  CGAL  20 match
 simplestep              40 parts  Manifold  40 match  CGAL  40 match
@@ -35,4 +47,4 @@ ur_roof                116 parts  Manifold 114 match  CGAL 114 match
     CGAL     waterproofing_2 (csg): volume 63358300 vs 63360400 (0.0000332537), bounds off by 0.000129061
 workbench               23 parts  Manifold  23 match  CGAL  23 match
 
-corpus                 725 parts  Manifold 723 match  CGAL 723 match
+corpus                 1109 parts  Manifold 1102 match  CGAL 1102 match
